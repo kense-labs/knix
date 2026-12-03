@@ -23,6 +23,14 @@ import shim.x86_64.partition;
 
 namespace knix_run;
 
+let PARTITION_CALLS = [
+    knix_abi::SYS_READ, knix_abi::SYS_WRITE, knix_abi::SYS_CLOSE, knix_abi::SYS_FSTAT,
+    knix_abi::SYS_LSEEK, knix_abi::SYS_PREAD64, knix_abi::SYS_SCHED_YIELD, knix_abi::SYS_DUP,
+    knix_abi::SYS_GETPID, knix_abi::SYS_EXIT, knix_abi::SYS_ARCH_PRCTL, knix_abi::SYS_GETTID,
+    knix_abi::SYS_SET_TID_ADDRESS, knix_abi::SYS_CLOCK_GETTIME, knix_abi::SYS_EXIT_GROUP,
+    knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT,
+];
+
 fn report(message: const u8[:]) {
     write_stderr("knix: ");
     write_stderr(message);
@@ -135,9 +143,10 @@ fn start_traced(program: const knix_program::ProgramImage&, image: const u8[:], 
 }
 
 fn partition_supports(call: u64) -> bool {
-    return call != knix_abi::SYS_RT_SIGRETURN && !knix_signals::is_signal_call(call) &&
-           call != knix_abi::SYS_CLONE && call != knix_abi::SYS_FUTEX &&
-           call != knix_abi::SYS_MMAP && call != knix_abi::SYS_MPROTECT && call != knix_abi::SYS_MUNMAP;
+    for allowed in PARTITION_CALLS {
+        if call == allowed { return true; }
+    }
+    return false;
 }
 
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
