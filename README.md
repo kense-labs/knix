@@ -18,7 +18,8 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
-Linux uses a ptrace and seccomp worker. On **Windows x64**, a K broker starts an
+On Linux, K schedules the guest and dispatches stops from a ptrace and seccomp
+worker. On **Windows x64**, a K broker starts an
 AppContainer worker in a Job Object and supplies read-only snapshots of the
 ELF and the files granted at launch.
 The worker runs verified code from read-execute pages on a native thread.

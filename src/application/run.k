@@ -17,6 +17,7 @@ import domain.execution.thread_group;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
+import platform.linux_trace;
 import platform.native;
 import shim.elf64;
 import shim.initial_stack;
@@ -232,7 +233,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         var quantum: i32 = 0;
         if threads.active > 1 { quantum = 10; }
         if thread.delivery != 0 { knix_execution::deliver_signal(actions, thread.delivery); }
-        let event = knix_platform::knix_native_next(pid, target, deadline, frame[..], thread.delivery, quantum);
+        let event = if partition {
+            knix_platform::knix_native_next(pid, target, deadline, frame[..], thread.delivery, quantum)
+        } else {
+            knix_linux_trace::next(pid, target, deadline, frame[..], thread.delivery, quantum, machine == knix_elf::AARCH64)
+        };
         threads.entries[slot].delivery = 0;
         if event == 1 && machine == knix_elf::AARCH64 {
             knix_arm64::decode(frame[..]);
