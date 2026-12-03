@@ -65,10 +65,10 @@ credentials into the guest's identity, and clears external queued-signal payload
 It scans pending signals in bounded batches and applies the guest thread's mask
 before deciding whether a parked futex wait should wake.
 
-The K platform adapter validates host paths and reads snapshots up to their
-authorized size. The Linux bindings open files without blocking on FIFOs and
-check the open descriptor before K reads it. K forwards guest streams using
-the host descriptor type and the guest deadline. Pipe output uses nonblocking
+The Linux bindings open files with nonblocking flags and return descriptor
+metadata. K checks the open descriptor's type and size before reading a file
+snapshot, and uses the same metadata to select the stream relay or verify the
+SNP device. K enforces the guest output deadline. Pipe output uses nonblocking
 staging, and the relay restores the caller's SIGPIPE disposition after each
 write.
 

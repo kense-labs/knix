@@ -127,6 +127,15 @@ def check_stream_outputs(expected_stdout, *args):
     assert result.returncode == 99 and not result.stderr, result
 
 
+def check_nonregular_grant(guest):
+    with TemporaryDirectory(prefix="knix file grant ") as directory:
+        fifo = Path(directory) / "input"
+        os.mkfifo(fifo)
+        for source in (Path(directory), fifo):
+            result = invoke("run", "--ro", "/input", source, "--", guest)
+            assert result.returncode == 126 and b"invalid read-only file grant" in result.stderr, result
+
+
 def check_static_musl():
     compiler = os.environ.get("MUSL_CC") or shutil.which("musl-gcc")
     if not compiler:
@@ -217,6 +226,7 @@ def check_dynamic_glibc():
 
 def check_x86_64():
     hello = build_fixture("hello")
+    check_nonregular_grant(hello)
     check_bootstrap_location(b"hello from knix\n", "--", hello, "x")
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0, inspected
@@ -302,6 +312,7 @@ def check_x86_64():
 
 def check_aarch64():
     hello = build_fixture("hello-arm64", "hello_arm64")
+    check_nonregular_grant(hello)
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0 and b"machine=aarch64" in inspected.stdout, inspected
 

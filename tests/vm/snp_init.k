@@ -46,7 +46,7 @@ fn run() -> const u8[:] {
     var challenge: u8[knix_snp_report::CHALLENGE_SIZE] = [0; knix_snp_report::CHALLENGE_SIZE];
     if !read_challenge(challenge[..]) { return "invalid challenge"; }
     var response: u8[knix_snp_report::RESPONSE_SIZE] = [0; knix_snp_report::RESPONSE_SIZE];
-    let request = knix_snp_platform::knix_snp_request(challenge[..], response[..]);
+    let request = knix_snp_platform::request_report(challenge[..], response[..]);
     if request == device_file_missing || request == device_unavailable {
         write_stdout("KNIX_SNP_UNAVAILABLE\n");
         return "";

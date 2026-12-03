@@ -1,3 +1,4 @@
+import platform.host_file;
 import platform.linux_file;
 import platform.linux_seccomp;
 import platform.linux_signal;
@@ -23,7 +24,6 @@ var launch_filter: knix_seccomp::Instruction[..knix_seccomp::FILTER_CAPACITY] = 
 
 extern fn knix_worker_set_parent_death_signal(signal_number: i32) -> i32;
 extern fn get_parent_pid() -> i32 = "getppid";
-extern fn knix_worker_source_size(fd: i32) -> i64;
 extern fn knix_worker_read_header(fd: i32, header: knix_linux_startup::Startup&, offset: u64, size: u64) -> i64;
 extern fn knix_worker_read_pages(fd: i32, address: u64, offset: u64, size: u64) -> i64;
 extern fn knix_worker_reserve_pages(address: u64, length: u64) -> u64;
@@ -34,17 +34,6 @@ extern fn knix_worker_architecture() -> u32;
 extern fn knix_worker_set_limit(resource: i32, limit: u64) -> i32;
 extern fn knix_worker_restrict(filter: const knix_seccomp::Instruction[:]);
 
-fn transfer_all<Transfer>(length: u64, transfer: Transfer) -> bool {
-    var offset: u64 = 0;
-    while offset < length {
-        let count = transfer(offset, length - offset);
-        if count == knix_linux_file::ERR_INTR { continue; }
-        if count <= 0 || (count as u64) > length - offset { return false; }
-        offset += count as u64;
-    }
-    return true;
-}
-
 fn install_backing(target: i32, source: i32, offset: u64, length: u64) -> bool {
     var fd = knix_linux_file::knix_linux_memfd("knix-backing\x00");
     if fd < 0 { return false; }
@@ -53,7 +42,7 @@ fn install_backing(target: i32, source: i32, offset: u64, length: u64) -> bool {
     let copy = fn[fd: i32, source: i32, offset: u64](position: u64, size: u64) -> i64 {
         return knix_worker_copy_backing(fd, source, offset + position, size);
     };
-    if !transfer_all(length, copy) { return false; }
+    if !knix_host_file::transfer_all(length, copy) { return false; }
     if knix_linux_file::knix_linux_add_seals(fd, knix_linux_file::SNAPSHOT_SEALS) < 0 { return false; }
     if fd == target { fd = -1; return true; }
     if dup3(fd, target, CLOSE_ON_EXEC) < 0 { return false; }
@@ -70,7 +59,7 @@ fn map_pages(input: i32, address: u64, length: u64, protection: u32,
     let read = fn[input: i32, destination: u64, source: u64](position: u64, size: u64) -> i64 {
         return knix_worker_read_pages(input, destination + position, source + position, size);
     };
-    return transfer_all(bytes, read) && knix_worker_protect_pages(address, length, protection) == 0;
+    return knix_host_file::transfer_all(bytes, read) && knix_worker_protect_pages(address, length, protection) == 0;
 }
 
 fn map_image(startup: const knix_linux_startup::Startup&, input: i32, image: u64, user_limit: u64,
@@ -136,14 +125,15 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     var header: knix_linux_startup::Startup[1] = [knix_linux_startup::Startup {}];
     let header_bytes = bytes_of(header).len;
     let maximum_payload = (knix_linux_startup::MAX_IMAGE + knix_linux_startup::MAX_FILE_BYTES) as u64 + MAX_STACK_BYTES;
-    let source_size = knix_worker_source_size(input);
-    if source_size < header_bytes { return; }
+    var mode: u32 = 0;
+    var source_size: i64 = 0;
+    if knix_host_file::knix_host_fstat(input, mode, source_size) < 0 || source_size < header_bytes { return; }
     let payload = (source_size - header_bytes) as u64;
     if payload > maximum_payload { return; }
     let read = fn[input: i32, startup: knix_linux_startup::Startup& = header[0]](offset: u64, size: u64) -> i64 {
         return knix_worker_read_header(input, startup, offset, size);
     };
-    if !transfer_all(header_bytes as u64, read) || header[0].parent != (parent as u64) { return; }
+    if !knix_host_file::transfer_all(header_bytes as u64, read) || header[0].parent != (parent as u64) { return; }
 
     var windows: knix_seccomp::Window[..knix_linux_startup::MAX_MAPPINGS] = [];
     if !prepare(header[0], input, header_bytes as u64, payload, user_limit, windows) ||

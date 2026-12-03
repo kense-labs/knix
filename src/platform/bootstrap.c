@@ -12,7 +12,6 @@
 #include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/sendfile.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 struct filter_slice {
@@ -32,11 +31,6 @@ void knix_worker_stop_runtime(void);
 
 int32_t knix_worker_set_parent_death_signal(int32_t signal_number) {
     return prctl(PR_SET_PDEATHSIG, signal_number, 0, 0, 0);
-}
-
-int64_t knix_worker_source_size(int32_t fd) {
-    struct stat stat;
-    return fstat(fd, &stat) < 0 ? -errno : stat.st_size;
 }
 
 int64_t knix_worker_read_header(int32_t fd, void *header, uint64_t offset, uint64_t size) {

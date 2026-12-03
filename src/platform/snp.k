@@ -1,3 +1,4 @@
+import platform.host_file;
 import platform.native;
 
 namespace knix_snp_platform;
@@ -5,7 +6,6 @@ namespace knix_snp_platform;
 let CHALLENGE_BYTES: i64 = 64;
 let RESPONSE_BYTES: i64 = 4000;
 let MESSAGE_VERSION: u8 = 1;
-let CHARACTER_DEVICE: i32 = 0x2000;
 let ERR_INVAL: i32 = -22;
 let ERR_NODEV: i32 = -19;
 
@@ -16,7 +16,6 @@ struct ReportRequest {
 }
 
 extern fn knix_snp_open(path: const u8[:]) -> i32;
-extern fn knix_snp_device_mode(fd: i32) -> i32;
 extern fn knix_snp_get_report(fd: i32, version: u8, request: const u8[:], response: u8[:]) -> i32;
 
 fn prepare_request(challenge: const u8[:], request: ReportRequest&) -> bool {
@@ -33,9 +32,9 @@ fn request_report(challenge: const u8[:], response: u8[:]) -> i32 {
     let fd = knix_snp_open("/dev/sev-guest\x00");
     if fd < 0 { return fd; }
     defer knix_platform::knix_host_close(fd);
-    let mode = knix_snp_device_mode(fd);
+    let mode = knix_host_file::descriptor_type(fd);
     if mode < 0 { return mode; }
-    if mode != CHARACTER_DEVICE { return ERR_NODEV; }
+    if mode != knix_host_file::CHARACTER_DEVICE { return ERR_NODEV; }
 
     var reply: u8[RESPONSE_BYTES] = [0; RESPONSE_BYTES];
     let status = knix_snp_get_report(fd, MESSAGE_VERSION, bytes_of(requests), reply[..]);

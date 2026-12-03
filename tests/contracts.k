@@ -7,10 +7,10 @@ import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.virtual_files;
+import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;
 import knix_core.platform.linux_signal;
 import knix_core.platform.linux_trace;
-import knix_core.platform.linux_worker;
 import knix_core.platform.snp;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
@@ -169,7 +169,7 @@ fn check_contracts() {
     check_signal_queue();
     check_linux_signal_projection();
     check_syscall_record();
-    check_worker_transfer();
+    check_host_file();
     check_elf();
     check_elf_interpreter();
     check_stack();
@@ -215,7 +215,12 @@ fn check_syscall_record() {
     assert(info.value == -14 && info.number == 0 && info.args[5] == 0);
 }
 
-fn check_worker_transfer() {
+fn check_host_file() {
+    assert(knix_host_file::file_type(0x81a4) == knix_host_file::REGULAR);
+    assert(knix_host_file::file_type(0x1180) == knix_host_file::FIFO);
+    assert(knix_host_file::file_type(0xc180) == knix_host_file::SOCKET);
+    assert(knix_host_file::file_type(0x2180) == knix_host_file::CHARACTER_DEVICE);
+
     var calls: i64 = 0;
     let read = fn[calls: i64&](offset: u64, size: u64) -> i64 {
         calls += 1;
@@ -226,9 +231,9 @@ fn check_worker_transfer() {
         assert(offset == 2 && size == 3);
         return 3;
     };
-    assert(knix_linux_worker::transfer_all(5, read) && calls == 3);
+    assert(knix_host_file::transfer_all(5, read) && calls == 3);
     let eof = fn(offset: u64, size: u64) -> i64 { return 0; };
-    assert(!knix_linux_worker::transfer_all(5, eof));
+    assert(!knix_host_file::transfer_all(5, eof));
 }
 
 fn check_tee_deadline() {

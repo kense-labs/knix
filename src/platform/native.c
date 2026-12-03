@@ -4,7 +4,6 @@
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
-#include <sys/stat.h>
 #if defined(_WIN32)
 #include <io.h>
 #include <stdio.h>
@@ -76,19 +75,6 @@ int32_t knix_image_open(struct knix_bytes path) {
     if (fd < 0) return -errno;
 #endif
     return fd;
-}
-
-int64_t knix_image_size(int32_t fd) {
-#if defined(_WIN32)
-    struct _stat64 stat;
-    if (_fstat64(fd, &stat) < 0) return -errno;
-    if ((stat.st_mode & _S_IFMT) != _S_IFREG) return -EINVAL;
-#else
-    struct stat stat;
-    if (fstat(fd, &stat) < 0) return -errno;
-    if (!S_ISREG(stat.st_mode)) return -EINVAL;
-#endif
-    return stat.st_size;
 }
 
 int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) {
@@ -422,17 +408,8 @@ int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data)
     return count < 0 ? -errno : count;
 }
 
-// Descriptor kinds and SIGPIPE storage shared with the K stream relay.
-enum { STREAM_PIPE = 1, STREAM_SOCKET = 2, SIGNAL_ACTION_BYTES = 256 };
+enum { SIGNAL_ACTION_BYTES = 256 };
 _Static_assert(sizeof(struct sigaction) <= SIGNAL_ACTION_BYTES, "SIGPIPE snapshot size");
-
-int32_t knix_stream_kind(int32_t fd) {
-    struct stat target;
-    if (fstat(fd, &target) < 0) return -errno;
-    if (S_ISFIFO(target.st_mode)) return STREAM_PIPE;
-    if (S_ISSOCK(target.st_mode)) return STREAM_SOCKET;
-    return 0;
-}
 
 int32_t knix_stream_pipe(int32_t *read_end, int32_t *write_end) {
     int ends[2];
@@ -534,11 +511,6 @@ int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
 
 int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data) {
     (void)pid; (void)address; (void)data;
-    return -ENOSYS;
-}
-
-int32_t knix_stream_kind(int32_t fd) {
-    (void)fd;
     return -ENOSYS;
 }
 
