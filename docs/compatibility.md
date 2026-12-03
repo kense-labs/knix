@@ -34,13 +34,16 @@ release gates.
 
 ## AArch64
 
-The 4 KiB-page AArch64 backend starts little-endian static ELF programs. The
+The 4 KiB-page AArch64 backend starts little-endian ELF programs. The
 verified profile covers initial arguments and BSS, read-only file grants,
-standard output, fault status, and deadline and controller crash cleanup.
+file metadata, private mappings, fault status, deadlines and controller crash
+cleanup. Static musl and dynamic glibc fixtures exercise ELF TLS. The glibc
+fixture uses explicit read grants for its interpreter and libc.
+
 The worker suppresses guest syscalls at the Linux entry stop and awaits the
-matching exit stop before the K controller supplies a result. The worker's
-seccomp filter allows the skipped-syscall marker only. Dynamic loading,
-runtime page operations and multithreading require further validation.
+matching exit stop. K validates page changes before the worker applies them.
+The worker's seccomp filter confines those calls to the same address windows
+as on x86-64. Signals and multithreading require further validation.
 
 ## Run verification
 
@@ -56,7 +59,7 @@ and procfs support. This harness requires neither a disk image nor networking.
 python3 tests/vm/run.py /path/to/linux-x86-64-bzImage
 ```
 
-Use `--glibc-root /path/to/x86-64-root` to include the dynamic glibc fixture.
+Use `--glibc-root /path/to/x86-64-root` to include the dynamic glibc fixtures.
 The root must contain `lib64/ld-linux-x86-64.so.2` and
 `lib/x86_64-linux-gnu/libc.so.6`. Only those two files enter the VM.
 
@@ -70,3 +73,6 @@ can add `--accel hvf`.
 ```sh
 python3 tests/vm/run.py /path/to/linux-arm64-Image --arch aarch64
 ```
+
+For AArch64 dynamic glibc verification, supply `--glibc-root` with
+`lib/ld-linux-aarch64.so.1` and `lib/aarch64-linux-gnu/libc.so.6`.

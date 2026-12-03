@@ -19,7 +19,6 @@ fn prepare_program(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
 
     var transfer = plan.entry;
     if link.interpreter_length > 0 {
-        if machine == knix_elf::AARCH64 { return "AArch64 execution requires a static ELF"; }
         let path = image[link.interpreter_start..link.interpreter_start + link.interpreter_length];
         var key: u8[>..] = [];
         if !knix_resources::path_key(path, key) { return "invalid guest interpreter path"; }

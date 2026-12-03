@@ -4,6 +4,8 @@ import domain.execution.page_arena;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
+import shim.elf64;
+import shim.linux_stat;
 import shim.linux_x86_64.syscall;
 import platform.native;
 
@@ -22,13 +24,13 @@ fn install_streams(table: knix_resources::DescriptorTable&, grants: knix_policy:
 
 fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
             table: knix_resources::DescriptorTable&, frame: const u64[:], buffer: u8[:],
-            output_left: u64&, deadline: i64) -> i64 {
+            output_left: u64&, deadline: i64, machine: u16) -> i64 {
     let fd = knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 };
     if frame[0] == knix_abi::SYS_OPENAT {
-        return open_at(pid, memory, files, table, frame[1], frame[2], frame[3] & 0xffffffff, buffer);
+        return open_at(pid, memory, files, table, frame[1], frame[2], frame[3] & 0xffffffff, buffer, machine);
     }
     if frame[0] == knix_abi::SYS_NEWFSTATAT {
-        return stat_at(pid, memory, files, table, frame, buffer);
+        return stat_at(pid, memory, files, table, frame, buffer, machine);
     }
     if frame[0] == knix_abi::SYS_DUP { return fd_result(knix_resources::duplicate(table, fd)); }
     if frame[0] == knix_abi::SYS_CLOSE {
@@ -53,7 +55,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         return result;
     }
     if frame[0] == knix_abi::SYS_FSTAT {
-        return stat_file(pid, memory, files, description, frame[2], buffer);
+        return stat_file(pid, memory, files, description, frame[2], buffer, machine);
     }
     if description.kind != .File {
         if frame[0] == knix_abi::SYS_LSEEK || frame[0] == knix_abi::SYS_PREAD64 {
@@ -87,9 +89,12 @@ fn fd_result(result: i64) -> i64 {
 }
 
 fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
-           table: knix_resources::DescriptorTable&, directory: u64, address: u64, flags: u64, buffer: u8[:]) -> i64 {
+           table: knix_resources::DescriptorTable&, directory: u64, address: u64, flags: u64, buffer: u8[:],
+           machine: u16) -> i64 {
     if (flags & 0x243) != 0 { return knix_abi::ERR_ROFS; }
-    if (flags & ~0x88000) != 0 { return knix_abi::ERR_INVAL; }
+    var largefile: u64 = 0x8000;
+    if machine == knix_elf::AARCH64 { largefile = 0x20000; }
+    if (flags & ~(0x80000 | largefile)) != 0 { return knix_abi::ERR_INVAL; }
 
     let length = read_path(pid, memory, address, buffer[..knix_resources::MAX_PATH]);
     if length < 0 { return length; }
@@ -149,12 +154,8 @@ fn seek_file(table: knix_resources::DescriptorTable&, fd: knix_resources::GuestF
     return base as i64;
 }
 
-fn put_field(out: u8[:], at: i64, value: u64, width: i64) {
-    for i in width { out[at + i] = ((value >> (i * 8)) & 255) as u8; }
-}
-
 fn stat_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
-           table: const knix_resources::DescriptorTable&, frame: const u64[:], buffer: u8[:]) -> i64 {
+           table: const knix_resources::DescriptorTable&, frame: const u64[:], buffer: u8[:], machine: u16) -> i64 {
     let flags = frame[4] & 0xffffffff;
     if (flags & ~0x1900) != 0 { return knix_abi::ERR_INVAL; }
     let length = read_path(pid, memory, frame[2], buffer[..knix_resources::MAX_PATH]);
@@ -163,31 +164,25 @@ fn stat_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
         let id = knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 };
         let description, found = knix_resources::describe(table, id);
         if !found { return knix_abi::ERR_BADF; }
-        return stat_file(pid, memory, files, description, frame[3], buffer);
+        return stat_file(pid, memory, files, description, frame[3], buffer, machine);
     }
     let file = find_path(files, frame[1], buffer[..length]);
     if file < 0 { return file; }
     let description = knix_resources::OpenFileDescription { kind: .File, resource: file };
-    return stat_file(pid, memory, files, description, frame[3], buffer);
+    return stat_file(pid, memory, files, description, frame[3], buffer, machine);
 }
 
 fn stat_file(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
-             description: knix_resources::OpenFileDescription, address: u64, buffer: u8[:]) -> i64 {
-    let data = buffer[..144];
-    for i in data.len { data[i] = 0; }
+             description: knix_resources::OpenFileDescription, address: u64, buffer: u8[:], machine: u16) -> i64 {
     let regular = description.kind == .File;
     var size: u64 = 0;
     if regular {
         size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
     }
-    put_field(data, 8, (description.resource + 1) as u64, 8);
-    put_field(data, 16, 1, 8);
     var mode: u64 = 0x2180;
     if regular { mode = 0x8124; }
-    put_field(data, 24, mode, 4);
-    put_field(data, 48, size, 8);
-    put_field(data, 56, 4096, 8);
-    put_field(data, 64, (size + 511) / 512, 8);
+    let count = knix_stat::encode(buffer, machine, (description.resource + 1) as u64, mode, size);
+    let data = buffer[..count];
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                    knix_execution::CAN_WRITE) < (data.len as u64) {
         return knix_abi::ERR_FAULT;

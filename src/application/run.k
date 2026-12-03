@@ -242,7 +242,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = response;
                 backend_status = status;
             } else {
-                result = knix_io::dispatch(target, memory, files, table, frame[..], buffer[..], output_left, deadline);
+                result = knix_io::dispatch(target, memory, files, table, frame[..], buffer[..],
+                                           output_left, deadline, machine);
             }
             if (result == knix_abi::ERR_TIMEDOUT && frame[0] != knix_abi::SYS_FUTEX) ||
                backend_status == knix_abi::ERR_TIMEDOUT {

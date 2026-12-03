@@ -85,6 +85,10 @@ static int check_profile(void) {
     char *other[] = {"/knix", "run", "--", "/hello-x86", NULL};
     char *fault[] = {"/knix", "run", "--", "/fault-arm64", NULL};
     char *loop[] = {"/knix", "run", "--", "/loop-arm64", NULL};
+    char *static_native[] = {"/static-c", NULL};
+    char *static_guest[] = {"/knix", "run", "--", "/static-c", NULL};
+    char *pages_native[] = {"/pages-c", "/data", NULL};
+    char *pages_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/pages-c", "/input", NULL};
     int ok = check("AArch64 inspect", inspect, 0, -1);
     ok &= check("AArch64 native", native, 42, -1);
     ok &= check("AArch64 guest", guest, 42, -1);
@@ -93,6 +97,23 @@ static int check_profile(void) {
     ok &= check("AArch64 fault", fault, 132, -1);
     ok &= check("AArch64 deadline", loop, 124, -1);
     ok &= check_cleanup(loop, 1);
+    ok &= check("AArch64 static C native", static_native, 42, -1);
+    ok &= check("AArch64 static C guest", static_guest, 42, -1);
+    ok &= check("AArch64 stat and pages native", pages_native, 42, -1);
+    ok &= check("AArch64 stat and pages guest", pages_guest, 42, -1);
+    if (access("/dynamic-glibc", X_OK) == 0) {
+        char *loader = "/lib/ld-linux-aarch64.so.1";
+        char *library = "/lib/aarch64-linux-gnu/libc.so.6";
+        char *dynamic_native[] = {"/dynamic-glibc", NULL};
+        char *dynamic_denied[] = {"/knix", "run", "--", "/dynamic-glibc", NULL};
+        char *dynamic_guest[] = {
+            "/knix", "run", "--ro", loader, loader, "--ro", library, library,
+            "--ro", "/usr/lib/aarch64-linux-gnu/libc.so.6", library, "--", "/dynamic-glibc", NULL
+        };
+        ok &= check("AArch64 dynamic glibc native", dynamic_native, 42, -1);
+        ok &= check("AArch64 dynamic glibc guest", dynamic_guest, 42, -1);
+        ok &= check("AArch64 interpreter denied", dynamic_denied, 126, -1);
+    }
 #else
     char *inspect[] = {"/knix", "inspect", "/hello", NULL};
     char *hello[] = {"/knix", "run", "--", "/hello", "x", NULL};

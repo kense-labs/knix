@@ -15,6 +15,8 @@ let CALLS = [
     Syscall { 63, knix_abi::SYS_READ },
     Syscall { 64, knix_abi::SYS_WRITE },
     Syscall { 67, knix_abi::SYS_PREAD64 },
+    Syscall { 79, knix_abi::SYS_NEWFSTATAT },
+    Syscall { 80, knix_abi::SYS_FSTAT },
     Syscall { 93, knix_abi::SYS_EXIT },
     Syscall { 94, knix_abi::SYS_EXIT_GROUP },
     Syscall { 96, knix_abi::SYS_SET_TID_ADDRESS },
@@ -23,6 +25,9 @@ let CALLS = [
     Syscall { 124, knix_abi::SYS_SCHED_YIELD },
     Syscall { 172, knix_abi::SYS_GETPID },
     Syscall { 178, knix_abi::SYS_GETTID },
+    Syscall { 215, knix_abi::SYS_MUNMAP },
+    Syscall { 222, knix_abi::SYS_MMAP },
+    Syscall { 226, knix_abi::SYS_MPROTECT },
 ];
 
 fn operation(number: u64) -> u64 {

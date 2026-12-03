@@ -9,8 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests" / "fixtures"
-GLIBC_LOADER = "lib64/ld-linux-x86-64.so.2"
-GLIBC_LIBRARY = "lib/x86_64-linux-gnu/libc.so.6"
+GLIBC_LOADER = {"x86_64": "lib64/ld-linux-x86-64.so.2", "aarch64": "lib/ld-linux-aarch64.so.1"}
 ASSEMBLY = (
     "hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages",
     "protected_page", "file_pages", "signals", "threads", "thread_exit", "futex", "futex_signal",
@@ -31,18 +30,20 @@ def compile_guest(out, arch, compiler, glibc_root):
         "-o", out / "knix-bootstrap")
     run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
     run(*cc, *native, out / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", out / "knix")
+    run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", out / "static-c")
+    if glibc_root:
+        run("zig", "cc", "-target", f"{arch}-linux-gnu.2.34", "-O2", "-no-pie", SOURCE / "static_c.c",
+            "-o", out / "dynamic-glibc")
     if arch == "aarch64":
         run(*cc, *raw, SOURCE / "hello_arm64.S", "-o", out / "hello-arm64")
         run(*cc, *raw, "-DFAULT=1", SOURCE / "hello_arm64.S", "-o", out / "fault-arm64")
         run(*cc, *raw, "-DLOOP=1", SOURCE / "hello_arm64.S", "-o", out / "loop-arm64")
         run("zig", "cc", "-target", "x86_64-linux-musl", *raw,
             SOURCE / "hello.S", "-o", out / "hello-x86")
-        return ("hello-arm64", "fault-arm64", "loop-arm64", "hello-x86")
-    run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", out / "static-c")
+        run(*cc, *native, "-no-pie", SOURCE / "pages_c.c", "-o", out / "pages-c")
+        return ("static-c", "hello-arm64", "fault-arm64", "loop-arm64", "hello-x86", "pages-c")
     run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
     if glibc_root:
-        run("zig", "cc", "-target", "x86_64-linux-gnu", "-O2", "-no-pie", SOURCE / "static_c.c",
-            "-o", out / "dynamic-glibc")
         run("zig", "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
             SOURCE / "pthread_c.c", "-o", out / "pthread-glibc")
 
@@ -56,7 +57,7 @@ def compile_guest(out, arch, compiler, glibc_root):
     return ("static-c", "pthread-musl", "dynamic-entry", *ASSEMBLY)
 
 
-def initramfs(out, fixtures, glibc_root):
+def initramfs(out, arch, fixtures, glibc_root):
     archive = bytearray()
 
     def entry(name, content, mode, rmajor=0, rminor=0):
@@ -79,12 +80,16 @@ def initramfs(out, fixtures, glibc_root):
     entry("bad", b"\x7fELF", stat.S_IFREG | 0o644)
     entry("data", b"abcdef", stat.S_IFREG | 0o644)
     if glibc_root:
-        for directory in ("lib64", "lib", "lib/x86_64-linux-gnu"):
+        library_dir = f"lib/{arch}-linux-gnu"
+        if arch == "x86_64":
+            entry("lib64", b"", stat.S_IFDIR | 0o755)
+        for directory in ("lib", library_dir):
             entry(directory, b"", stat.S_IFDIR | 0o755)
-        for library in (GLIBC_LOADER, GLIBC_LIBRARY):
+        for library in (GLIBC_LOADER[arch], f"{library_dir}/libc.so.6"):
             entry(library, (glibc_root / library).read_bytes(), stat.S_IFREG | 0o755)
         entry("dynamic-glibc", (out / "dynamic-glibc").read_bytes(), stat.S_IFREG | 0o755)
-        entry("pthread-glibc", (out / "pthread-glibc").read_bytes(), stat.S_IFREG | 0o755)
+        if arch == "x86_64":
+            entry("pthread-glibc", (out / "pthread-glibc").read_bytes(), stat.S_IFREG | 0o755)
     entry("TRAILER!!!", b"", 0)
     path = out / "initramfs.cpio.gz"
     path.write_bytes(gzip.compress(archive, mtime=0))
@@ -97,10 +102,8 @@ def main():
     cli.add_argument("--arch", choices=("x86_64", "aarch64"), default="x86_64")
     cli.add_argument("--accel", choices=("tcg", "hvf", "kvm"), default="tcg")
     cli.add_argument("--k", default=os.environ.get("KNIX_K"), help="path to the K compiler")
-    cli.add_argument("--glibc-root", type=Path, help="root containing the Linux x86-64 glibc loader and libc")
+    cli.add_argument("--glibc-root", type=Path, help="root containing the matching Linux glibc loader and libc")
     args = cli.parse_args()
-    if args.arch != "x86_64" and args.glibc_root:
-        cli.error("--glibc-root requires --arch x86_64")
     kernel = args.kernel.resolve(strict=True)
 
     compiler = args.k or subprocess.check_output(
@@ -118,7 +121,8 @@ def main():
         [f"qemu-system-{args.arch}", "-machine", f"{machine},accel={args.accel}",
          "-cpu", "max" if args.accel == "tcg" else "host", "-m", "384",
          "-smp", "1", "-nic", "none", "-display", "none", "-monitor", "none",
-         "-serial", "stdio", "-no-reboot", "-kernel", kernel, "-initrd", initramfs(out, fixtures, args.glibc_root),
+         "-serial", "stdio", "-no-reboot", "-kernel", kernel,
+         "-initrd", initramfs(out, args.arch, fixtures, args.glibc_root),
          "-append", f"console={console} rdinit=/init panic=1 oops=panic quiet"],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
     )
