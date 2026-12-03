@@ -102,23 +102,6 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
     return fd_result(knix_resources::open_resource(table, entry.kind, entry.resource));
 }
 
-fn find_path(files: const knix_resources::VirtualFiles&, table: const knix_resources::DescriptorTable&,
-             directory: u64, path: const u8[:]) -> knix_resources::PathEntry, i64 {
-    if path.len == 0 { return knix_resources::PathEntry {}, knix_abi::ERR_NOENT; }
-    var base = knix_resources::DirectoryId {};
-    if path[0] != 47 && (directory & 0xffffffff) != AT_FDCWD {
-        let fd = knix_resources::GuestFd { (directory & 0xffffffff) as i64 };
-        let description, found = knix_resources::describe(table, fd);
-        if !found { return knix_resources::PathEntry {}, knix_abi::ERR_BADF; }
-        if description.kind != .Directory { return knix_resources::PathEntry {}, knix_abi::ERR_NOTDIR; }
-        base.value = description.resource;
-    }
-    let entry, status = knix_resources::resolve_path(files, base, path);
-    if status == .Missing { return entry, knix_abi::ERR_NOENT; }
-    if status == .NotDirectory { return entry, knix_abi::ERR_NOTDIR; }
-    return entry, 0;
-}
-
 fn read_directory(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
                    table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
                    description: knix_resources::OpenFileDescription, address: u64, length: u64, buffer: u8[:]) -> i64 {
@@ -173,37 +156,17 @@ fn read_path(pid: i32, memory: const knix_execution::GuestMemory&, address: u64,
 fn stat_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
            table: const knix_resources::DescriptorTable&, frame: const u64[:], buffer: u8[:], machine: u16) -> i64 {
     let flags = frame[4] & 0xffffffff;
-    if (flags & ~0x1900) != 0 { return knix_abi::ERR_INVAL; }
+    if (flags & ~FSTATAT_FLAGS) != 0 { return knix_abi::ERR_INVAL; }
     let length = read_path(pid, memory, frame[2], buffer[..knix_resources::MAX_PATH]);
     if length < 0 { return length; }
-    if length == 0 && (flags & 0x1000) != 0 {
-        if (frame[1] & 0xffffffff) == AT_FDCWD {
-            return stat_file(pid, memory, files, knix_resources::OpenFileDescription { kind: .Directory },
-                             frame[3], buffer, machine);
-        }
-        let id = knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 };
-        let description, found = knix_resources::describe(table, id);
-        if !found { return knix_abi::ERR_BADF; }
-        return stat_file(pid, memory, files, description, frame[3], buffer, machine);
-    }
-    let entry, status = find_path(files, table, frame[1], buffer[..length]);
+    let description, status = stat_description(files, table, frame[1], buffer[..length], flags);
     if status < 0 { return status; }
-    let description = knix_resources::OpenFileDescription { kind: entry.kind, resource: entry.resource };
     return stat_file(pid, memory, files, description, frame[3], buffer, machine);
 }
 
 fn stat_file(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
              description: knix_resources::OpenFileDescription, address: u64, buffer: u8[:], machine: u16) -> i64 {
-    let regular = description.kind == .File;
-    var size: u64 = 0;
-    if regular {
-        size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
-    }
-    var mode: u64 = 0x2180;
-    if regular { mode = 0x8124; }
-    else if description.kind == .Directory { mode = 0x416d; }
-    let inode = knix_resources::inode(description.kind, description.resource);
-    let count = knix_stat::encode(buffer, machine, inode, mode, size);
+    let count = encode_stat(files, description, buffer, machine);
     let data = buffer[..count];
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                    knix_execution::CAN_WRITE) < (data.len as u64) {

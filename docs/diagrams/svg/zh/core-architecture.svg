@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="736" viewBox="0 0 1000 736" role="img" aria-labelledby="title description">
   <title id="title">Knix 核心架构</title>
-  <desc id="description">Knix 使用 K 控制器运行 Linux ELF。Windows x64 由 AppContainer 工作进程校验并执行静态 ELF 子集，在进程内用 K 分派系统调用，再由本地代理转发输出。Linux 由受跟踪的工作进程执行。OP-TEE 和离线证明验证属于可选模式。</desc>
+  <desc id="description">Knix 使用 K 控制器运行 Linux ELF。Windows x64 由 AppContainer 工作进程校验并执行受支持的 ELF 及其授权解释器，在进程内用 K 分派系统调用，再由本地代理转发输出。Linux 由受跟踪的工作进程执行。OP-TEE 和离线证明验证属于可选模式。</desc>
   <rect width="1000" height="736" rx="14" fill="#F8F6F0"/>
   <g font-family="&quot;PingFang SC&quot;, &quot;Noto Sans SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Menlo, monospace">
     <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413"/>
@@ -20,7 +20,7 @@
     <g>
       <rect x="668" y="115" width="296" height="72" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="816" y="145" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">Windows 映像准入</text>
-      <text x="816" y="167" fill="#645F56" font-size="14.5" text-anchor="middle">静态 ELF · musl TLS</text>
+      <text x="816" y="167" fill="#645F56" font-size="14.5" text-anchor="middle">ELF · 授权解释器</text>
     </g>
     <path d="M184 187V222" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
     <polyline points="180,215 184,222 188,215" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
@@ -92,7 +92,7 @@
     <g>
       <rect x="686" y="442" width="260" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="816" y="476" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">宿主资源代理</text>
-      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">只读 ELF 快照</text>
+      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">只读文件快照</text>
       <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">校验输出 · 转发退出状态</text>
     </g>
     <path d="M686 310H648" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>

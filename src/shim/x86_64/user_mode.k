@@ -1,5 +1,3 @@
-import shim.elf64;
-
 namespace knix_x64_user;
 
 let INSTRUCTION: u8 = 1;
@@ -8,7 +6,7 @@ let NO_REGISTER: i64 = -1;
 let RSP: i64 = 4;
 
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
-enum Op { None, Move, Extend, Address, Add, Subtract, And, Or, Xor, Compare, Test, ConditionalMove, VectorMove, Push, Pop }
+enum Op { None, Move, Extend, Address, Add, Subtract, And, Or, Xor, Compare, Test, ConditionalMove, VectorMove, Push, Pop, LoadString }
 enum Location { None, Register, HighByte, Memory, Immediate }
 
 struct Operand {
@@ -138,7 +136,8 @@ fn decode(code: const u8[:]) -> Instruction {
     if code.len >= 2 && code[0] == 0x66 && code[1] == 0x90 { return Instruction { length: 2 }; }
 
     let fs = code[0] == 0x64;
-    if fs { offset += 1; }
+    let word = code[0] == 0x66;
+    if fs || word { offset += 1; }
     var rex: u8 = 0;
     if offset < code.len && code[offset] >= 0x40 && code[offset] <= 0x4f {
         rex = code[offset];
@@ -147,9 +146,15 @@ fn decode(code: const u8[:]) -> Instruction {
     if offset >= code.len { return Instruction {}; }
     let opcode = code[offset];
     offset += 1;
-    var width: u64 = if (rex & 8) != 0 { 8 } else { 4 };
+    if word && (opcode != 0x81 || (rex & 8) != 0) { return Instruction {}; }
+    var width: u64 = if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
     var instruction = Instruction {};
 
+    if opcode == 0xac || opcode == 0xad {
+        if opcode == 0xac { width = 1; }
+        let src = Operand { location: .Memory, width: width, reg: 6, fs_relative: fs };
+        return Instruction { length: offset, op: .LoadString, dst: register(0, width, true), src: src, intercept: true };
+    }
     if !fs && rex == 0 {
         if opcode >= 0x70 && opcode <= 0x7f { return relative(code, offset, 1, .Branch); }
         if opcode == 0xeb { return relative(code, offset, 1, .Jump); }
@@ -248,7 +253,7 @@ fn decode(code: const u8[:]) -> Instruction {
         size = if opcode == 0xc6 { 1 } else { 4 };
     } else if opcode == 0x80 || opcode == 0x81 || opcode == 0x83 {
         instruction.op = arithmetic(group);
-        size = if opcode == 0x81 { 4 } else { 1 };
+        size = if word { 2 } else if opcode == 0x81 { 4 } else { 1 };
     } else if opcode == 0x84 || opcode == 0x85 || ((opcode == 0xf6 || opcode == 0xf7) && group == 0) {
         instruction.op = .Test;
         if opcode == 0xf6 { size = 1; }
@@ -268,45 +273,6 @@ fn decode(code: const u8[:]) -> Instruction {
     instruction.src = if to_register { rm } else { reg };
     instruction.intercept = if vector { rm.location == .Memory } else { memory_or_stack(rm) || touches_stack(reg) };
     return instruction;
-}
-
-fn prepare(original: const u8[:], code: u8[:], entry: i64, marks: u8[>..]&) -> bool {
-    if entry < 0 || entry >= code.len || original.len != code.len { return false; }
-    marks.clear();
-    marks.resize(code.len, 0);
-    var offset: i64 = 0;
-    while offset < code.len {
-        let insn = decode(original[offset..]);
-        if insn.length == 0 { return false; }
-        marks[offset] = if insn.intercept { TRAP } else { INSTRUCTION };
-        offset += insn.length;
-        if offset == code.len && insn.flow != .Jump && insn.flow != .IndirectJump &&
-           insn.flow != .Return && insn.flow != .Fault { return false; }
-    }
-    if marks[entry] == 0 { return false; }
-
-    offset = 0;
-    while offset < code.len {
-        let insn = decode(original[offset..]);
-        if insn.flow == .Jump || insn.flow == .Branch || insn.flow == .Call {
-            let target = offset + insn.length + insn.displacement;
-            if target < 0 || target >= code.len || marks[target] == 0 { return false; }
-        }
-        offset += insn.length;
-    }
-    offset = 0;
-    while offset < code.len {
-        let insn = decode(original[offset..]);
-        if insn.intercept {
-            if insn.length == 1 { code[offset] = 0xcc; }
-            else {
-                code[offset] = 0x0f;
-                code[offset + 1] = 0x0b;
-            }
-        }
-        offset += insn.length;
-    }
-    return true;
 }
 
 fn effective_address(operand: Operand, registers: const u64[:], next_ip: u64, fs_base: u64) -> u64 {

@@ -1,13 +1,20 @@
 import std;
 import os;
-import application.windows_admission;
+import application.file_calls;
+import application.program_image;
+import application.windows_files;
 import application.windows_instructions;
 import domain.execution.address_space;
+import domain.policy.grants;
+import domain.resources.descriptor_table;
+import domain.resources.virtual_files;
 import platform.windows_admission;
 import platform.windows_api;
 import platform.windows_gate;
 import shim.initial_stack;
+import shim.elf64;
 import shim.linux_x86_64.syscall;
+import shim.x86_64.code_map;
 import shim.x86_64.user_mode;
 
 namespace knix_windows_run;
@@ -60,10 +67,13 @@ fn write_guest_stream(plan: const knix_execution::LoadPlan&, output: u64, used: 
 }
 
 fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::LoadPlan&,
-             sp: u64, code_start: u64, original: const u8[:], marks: const u8[:], output: u64, used: u64&) -> i64 {
+             sp: u64, code_map: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
+             output: u64, used: u64&) -> i64 {
     let handles: u64[2] = [gate.ready, gate.thread];
     let deadline = knix_win::tick_count() + 4000;
     var state = knix_windows_instructions::State { stack_pointer: sp };
+    var table = knix_resources::DescriptorTable {};
+    knix_io::install_streams(table, knix_policy::GrantSet { stdout: true, stderr: true });
     while true {
         let now = knix_win::tick_count();
         if now >= deadline { return 124; }
@@ -86,30 +96,36 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
         let register_bytes = (regs.len * 8) as u64;
         knix_win::read_native_words(regs[0], register_address, register_bytes);
         let code = exception & 0xffffffff;
-        if (code != 0xc000001d && code != 0x80000003) || ip < code_start || ip - code_start >= (marks.len as u64) ||
-           marks[(ip - code_start) as i64] != knix_x64_user::TRAP {
+        let insn = knix_x64_code::instruction_at(code_map, ip);
+        if (code != 0xc000001d && code != 0x80000003) || !insn.intercept {
             let status: u32 = if code == 0xc0000005 || code == 0xc0000096 { 139 }
                               else if code == 0xc0000094 { 136 } else if code == 0x80000003 { 133 } else { 132 };
             return exit_guest(gate, context, regs[..], status);
         }
-        let insn = knix_x64_user::decode(original[((ip - code_start) as i64)..]);
-        if !insn.intercept || (insn.length == 1) != (code == 0x80000003) { return -1; }
+        if (insn.length == 1) != (code == 0x80000003) { return -1; }
         var flags: u64 = 0;
         knix_win::read_native_words(flags, context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
         if insn.flow == .Syscall {
             let operation = regs[knix_windows_gate::RAX] & 0xffffffff;
             let arg0 = regs[knix_windows_gate::RDI];
             let arg1 = regs[knix_windows_gate::RSI];
+            let arg2 = regs[knix_windows_gate::RDX];
             if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
                 return exit_guest(gate, context, regs[..], knix_abi::exit_status(arg0) as u32);
             }
             var result = knix_abi::ERR_NOSYS;
             if operation == knix_abi::SYS_WRITE {
-                result = write_guest_stream(plan, output, used, arg0 & 0xffffffff, arg1, regs[knix_windows_gate::RDX]);
+                let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
+                let description, found = knix_resources::describe(table, fd);
+                result = if found && description.kind == .Stream {
+                    write_guest_stream(plan, output, used, description.resource as u64, arg1, arg2)
+                } else { knix_abi::ERR_BADF };
             } else if operation == knix_abi::SYS_ARCH_PRCTL {
                 result = knix_windows_instructions::arch_prctl(plan, state, arg0 & 0xffffffff, arg1);
             } else if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID || operation == knix_abi::SYS_SET_TID_ADDRESS {
                 result = 1;
+            } else {
+                result = knix_windows_files::dispatch(plan, files, table, operation, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
             }
             regs[knix_windows_gate::RAX] = result as u64;
             regs[knix_windows_gate::RIP] = ip + 2;
@@ -118,7 +134,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
         } else {
             let native_sp = regs[knix_windows_gate::RSP];
             regs[knix_windows_gate::RSP] = state.stack_pointer;
-            let fault = knix_windows_instructions::step(plan, state, insn, regs[..], ip, context, flags, code_start, marks);
+            let fault = knix_windows_instructions::step(plan, state, insn, regs[..], ip, context, flags, code_map);
             state.stack_pointer = regs[knix_windows_gate::RSP];
             regs[knix_windows_gate::RSP] = native_sp;
             if fault != 0 { return exit_guest(gate, context, regs[..], fault as u32); }
@@ -130,10 +146,11 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
     return -1;
 }
 
-fn map_image(image: const u8[:], plan: const knix_execution::LoadPlan&) -> u64 {
+fn map_image(image: const u8[:], segments: const knix_execution::LoadSegment[:],
+             code_map: const knix_x64_code::CodeMap&) -> u64 {
     var lower = knix_execution::USER_END;
     var upper: u64 = 0;
-    for segment in plan.segments {
+    for segment in segments {
         let range = knix_execution::page_range(segment.address, segment.memory_size);
         lower = min(lower, range.start & ~65535);
         upper = max(upper, range.limit);
@@ -144,15 +161,21 @@ fn map_image(image: const u8[:], plan: const knix_execution::LoadPlan&) -> u64 {
     var complete = false;
     defer { if !complete { knix_win::virtual_free(reserve, 0, 0x8000); } }
     if reserve != lower { return 0; }
-    for segment in plan.segments {
+    for segment in segments {
         let range = knix_execution::page_range(segment.address, segment.memory_size);
         let length = range.limit - range.start;
         if knix_win::virtual_alloc(range.start, length, 0x1000, 4) != range.start { return 0; }
         if segment.file_size != 0 {
-            knix_win::copy_native_bytes(segment.address.value, image[segment.file_offset as i64], segment.file_size);
+            let prefix = segment.address.value - range.start;
+            knix_win::copy_native_bytes(range.start, image[(segment.file_offset - prefix) as i64], prefix + segment.file_size);
         }
         var protection: u32 = 1;
-        if (segment.permissions & knix_execution::CAN_EXEC) != 0 { protection = 0x20; }
+        if (segment.permissions & knix_execution::CAN_EXEC) != 0 {
+            let region = knix_x64_code::region_at(code_map, segment.address.value);
+            if region.size == 0 { return 0; }
+            knix_win::copy_native_bytes(segment.address.value, code_map.prepared[region.offset], region.size as u64);
+            protection = 0x20;
+        }
         else if (segment.permissions & knix_execution::CAN_WRITE) != 0 { protection = 4; }
         else if (segment.permissions & knix_execution::CAN_READ) != 0 { protection = 2; }
         var previous: u32 = 0;
@@ -163,27 +186,27 @@ fn map_image(image: const u8[:], plan: const knix_execution::LoadPlan&) -> u64 {
     return reserve;
 }
 
-fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
-    var plan = knix_execution::LoadPlan {};
-    reply[0] = knix_windows_image::static_plan(image, plan) as u64;
+fn execute(image: u8[>..]&, packed_args: u8[:], files: const knix_resources::VirtualFiles&, reply: u64[:]) {
+    var program = knix_program::ProgramImage {};
+    reply[0] = knix_program::plan_program(image, files, knix_elf::X86_64, program) as u64;
     if reply[0] != 0 { return; }
-
-    var code = knix_execution::LoadSegment {};
-    for candidate in plan.segments {
-        if (candidate.permissions & knix_execution::CAN_EXEC) == 0 { continue; }
-        if code.memory_size != 0 { reply[0] = UNSUPPORTED_CODE; return; }
-        code = candidate;
+    let plan = program.plan;
+    var code_map = knix_x64_code::CodeMap {};
+    var ranges: u64[..64] = [];
+    for segment in plan.segments {
+        if (segment.permissions & knix_execution::CAN_EXEC) == 0 { continue; }
+        let start = segment.file_offset as i64;
+        let end = start + (segment.file_size as i64);
+        if segment.file_size != segment.memory_size ||
+           !knix_x64_code::index(code_map, segment.address.value, image[start..end]) {
+            reply[0] = UNSUPPORTED_CODE;
+            return;
+        }
+        ranges.push(segment.address.value);
+        ranges.push(segment.address.value + segment.file_size);
     }
-    var marks: u8[>..] = [];
-    var original: u8[>..] = [];
-    let start = code.file_offset as i64;
-    let end = start + (code.file_size as i64);
-    if code.file_size == 0 || code.file_size != code.memory_size || plan.entry.value < code.address.value {
-        reply[0] = UNSUPPORTED_CODE;
-        return;
-    }
-    original.append(image[start..end]);
-    if !knix_x64_user::prepare(original[..], image[start..end], (plan.entry.value - code.address.value) as i64, marks) {
+    if knix_x64_code::mark_at(code_map, plan.entry.value) == 0 ||
+       knix_x64_code::mark_at(code_map, program.transfer.value) == 0 || !knix_x64_code::seal(code_map) {
         reply[0] = UNSUPPORTED_CODE;
         return;
     }
@@ -204,9 +227,15 @@ fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
 
     reply[1] = 125;
     reply[3] = FAILED_IMAGE_MAPPING;
-    let mapped = map_image(image, plan);
+    let mapped = map_image(image[..], plan.segments[..program.main_segment_count], code_map);
     if mapped == 0 { return; }
     defer knix_win::virtual_free(mapped, 0, 0x8000);
+    var interpreter: u64 = 0;
+    defer { if interpreter != 0 { knix_win::virtual_free(interpreter, 0, 0x8000); } }
+    if program.main_segment_count < plan.segments.len {
+        interpreter = map_image(image[..], plan.segments[program.main_segment_count..], code_map);
+        if interpreter == 0 { return; }
+    }
     reply[3] = FAILED_GUEST_STACK;
     let stack = knix_win::virtual_alloc(knix_execution::STACK_BASE, knix_execution::STACK_SIZE, 0x3000, 4);
     if stack == 0 { return; }
@@ -232,11 +261,10 @@ fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
     let sp = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP, data[..]);
     if sp == 0 || sp < knix_execution::STACK_BASE { return; }
     knix_win::copy_native_bytes(sp, data[0], data.len as u64);
-    let base = code.address.value;
     reply[3] = FAILED_GUEST_START;
-    if !knix_windows_gate::start(gate, plan.entry.value, base, base + code.file_size) { return; }
+    if !knix_windows_gate::start(gate, program.transfer.value, ranges[..]) { return; }
     var used: u64 = 0;
-    let status = dispatch(gate, plan, sp, base, original[..], marks[..], output, used);
+    let status = dispatch(gate, plan, sp, code_map, files, output, used);
     if status < 0 { reply[3] = FAILED_GUEST_DISPATCH; return; }
     reply[1] = status as u64;
     reply[2] = used;

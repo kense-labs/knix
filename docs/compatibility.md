@@ -133,32 +133,40 @@ architecture being qualified.
 executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
 the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
-worker. `knix run -- ELF [ARG ...]` also requires one executable load segment
-using the supported x86-64 instruction subset. It maps the image, initializes
-the Linux argument stack, and executes it on a native worker thread. Supported
-syscalls are `write` to stdout or stderr, `getpid`, `gettid`, `exit`,
+worker. `knix run [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]` admits the
+main image and any interpreter named by `PT_INTERP` in the launch grants. It
+maps their segments, initializes the Linux argument stack, and starts the main
+image or interpreter on a native worker thread. Executable code must use the
+supported x86-64 instruction subset.
+
+Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`,
+`close`, `fstat`, and `newfstatat`. Files are served from launch snapshots. Other
+supported calls cover `write` to stdout or stderr, `getpid`, `gettid`, `exit`,
 `exit_group`, the single-thread `set_tid_address` return value, and `arch_prctl`
-for `ARCH_SET_FS` and `ARCH_GET_FS`. Other syscalls return `ENOSYS`. Output is
-buffered and capped at 4 MiB including record headers. The execution deadline
-is four seconds.
+for `ARCH_SET_FS` and `ARCH_GET_FS`. Unimplemented syscalls return `ENOSYS`.
+Output is buffered and capped at 4 MiB including record headers. The execution
+deadline is four seconds.
 [Execution design](design.md#windows-user-mode-execution-target)
 
 Native Windows x64 tests cover the argument stack, zero-initialized data,
 syscall errors, exact stdout bytes, and exit status. The static musl fixture
-also initializes, reads and modifies TLS. Negative cases cover invalid images,
-direct and indirect branches into an instruction, a write to executable code,
-a guest fault, and a CPU loop that reaches its deadline. Dynamic linking,
-thread groups, and the run with hardware virtualization disabled remain
-qualification milestones.
+initializes, reads and modifies TLS. The interpreter fixture checks `AT_BASE`
+and transfers control to `AT_ENTRY`. The file fixture checks positioned reads,
+shared cursors, metadata and denial when the file grant is absent. Further
+negative cases cover an absent or invalid interpreter, invalid branches,
+writes to executable code, guest faults and an execution deadline. General
+shared-library mapping, thread groups and native Windows qualification with
+hardware virtualization disabled remain milestones.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
-runner and four ELF inputs. On Windows, run these commands from the directory
+runner and six ELF inputs. On Windows, run these commands from the directory
 containing the built artifacts.
 
 ```powershell
-.\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf
+.\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf .\interpreter.so .\files-x86-64.elf
 .\knix.exe run -- .\hello-x86-64.elf x
 .\knix.exe run -- .\static-musl-x86-64.elf
+.\knix.exe run --ro /interpreter .\interpreter.so -- .\dynamic-x86-64.elf
 ```
 
 ## Windows partition preview

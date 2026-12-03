@@ -51,18 +51,18 @@ caller's SIGCHLD disposition and any inherited signal mask.
 ## Windows user-mode execution target
 
 The Windows x64 target runs admitted Linux ELF code directly on the host CPU
-in a restricted user-mode process. The launch bundle identifies the ELF program,
-its interpreter, and its shared libraries by digest. Admission validates the
-images and prepares supported syscall sites for the K dispatcher inside the
-worker. The worker maps executable code only after admission. K owns the load
-plan, virtual address permissions and Linux syscall semantics.
+in a restricted user-mode process. The host broker snapshots the ELF and each
+explicitly granted file into a read-only section. In the worker, admission
+validates the ELF program and resolves `PT_INTERP` through the same virtual
+file table that handles guest file operations. The shared ELF planner supplies
+`AT_BASE` and `AT_ENTRY` and selects the interpreter's entry point for launch.
+K owns the load plan, virtual address permissions and Linux syscall semantics.
 
 The host resource broker starts the worker suspended, checks its AppContainer
 identity and Job Object membership, and resumes it with a private local IPC
-channel. It validates bounded requests against the launch grants and mediates
-host files and streams. The guest receives read-only snapshots and virtual
-descriptors. Startup failures and deadlines terminate the job and close the
-IPC channel.
+channel. The worker serves granted files from the snapshot table with virtual
+descriptors. Host file paths stay with the broker. Startup failures and deadlines
+terminate the job and close the IPC channel.
 
 The execution adapter delivers syscall stops, faults, time slices and exit
 statuses to the K dispatcher and provides checked guest memory access. Host
@@ -71,8 +71,9 @@ isolation policy. Image preparation supplies the Linux ABI handoff. Windows
 process isolation and independent grant checks in the broker establish the
 host resource boundary.
 
-The current execution profile accepts one static x86-64 executable segment.
-The K decoder checks instruction boundaries and direct branch targets. It
+The current execution profile indexes instructions in the admitted executable
+segments of the program and its interpreter. The K decoder checks instruction
+boundaries and direct branch targets across those regions. It
 replaces syscalls, memory accesses, stack operations, and indirect transfers
 with recorded traps before the worker seals the code read-execute. Register-only
 instructions and verified direct branches run on the native thread. A Windows
@@ -86,12 +87,13 @@ exception delivery. The host broker checks the output record descriptor and
 length before relaying bytes to stdout or stderr. The AppContainer token, Job
 Object, and restricted inherited handles establish the process isolation boundary.
 
-The static musl TLS fixture passes on native Windows x64. Release qualification
-also requires explicitly granted glibc images, threads, signals, futexes and a
-native Windows run with hardware virtualization disabled. The negative cases
-cover rejected images, writes to executable pages, ungranted host files and
-network access, and worker cleanup after a broker crash. File grants and
-interpreter and library admission remain implementation targets.
+Native Windows x64 tests cover static musl TLS, authorized interpreter
+handoff, and reads from authorized file snapshots. Release qualification also
+requires mapping general shared libraries, verifying program and library
+digests, executing glibc workloads, threads, signals, futexes and a native
+Windows run with hardware virtualization disabled. The negative cases cover
+rejected images, writes to executable pages, ungranted host files and network
+access, and worker cleanup after a broker crash.
 
 ## Platform qualification
 

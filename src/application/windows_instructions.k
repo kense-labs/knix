@@ -2,6 +2,7 @@ import domain.execution.address_space;
 import platform.windows_api;
 import platform.windows_gate;
 import shim.linux_x86_64.syscall;
+import shim.x86_64.code_map;
 import shim.x86_64.user_mode;
 
 namespace knix_windows_instructions;
@@ -81,7 +82,7 @@ fn stack_pop(regs: u64[:]) -> u64, bool {
 }
 
 fn transfer(plan: const knix_execution::LoadPlan&, state: const State&, insn: knix_x64_user::Instruction,
-            regs: u64[:], next_ip: u64, code: u64, marks: const u8[:]) -> i64 {
+            regs: u64[:], next_ip: u64, code: const knix_x64_code::CodeMap&) -> i64 {
     var target = next_ip + (insn.displacement as u64);
     if insn.flow == .Return {
         let pointer, ok = stack_pop(regs);
@@ -92,7 +93,7 @@ fn transfer(plan: const knix_execution::LoadPlan&, state: const State&, insn: kn
         if !ok { return 139; }
         target = pointer;
     }
-    if target < code || target - code >= (marks.len as u64) || marks[(target - code) as i64] == 0 { return 139; }
+    if knix_x64_code::mark_at(code, target) == 0 { return 139; }
     if (insn.flow == .Call || insn.flow == .IndirectCall) && !stack_push(regs, next_ip) { return 139; }
     regs[knix_windows_gate::RIP] = target;
     return 0;
@@ -126,6 +127,12 @@ fn operation(plan: const knix_execution::LoadPlan&, state: const State&, insn: k
     }
     let source, source_ok = read(plan, state, insn.src, regs, next_ip);
     if !source_ok { return false; }
+    if insn.op == .LoadString {
+        let width = insn.src.width;
+        if (flags & 0x400) != 0 { regs[insn.src.reg] -= width; }
+        else { regs[insn.src.reg] += width; }
+        return move_to(plan, state, insn.dst, regs, next_ip, source);
+    }
     if insn.op == .Move { return move_to(plan, state, insn.dst, regs, next_ip, source); }
     if insn.op == .Extend {
         return move_to(plan, state, insn.dst, regs, next_ip, knix_x64_user::sign_extend(source, insn.src.width));
@@ -144,10 +151,10 @@ fn operation(plan: const knix_execution::LoadPlan&, state: const State&, insn: k
 }
 
 fn step(plan: const knix_execution::LoadPlan&, state: const State&, insn: knix_x64_user::Instruction,
-        regs: u64[:], ip: u64, context: u64, flags: u64&, code: u64, marks: const u8[:]) -> i64 {
+        regs: u64[:], ip: u64, context: u64, flags: u64&, code: const knix_x64_code::CodeMap&) -> i64 {
     let next_ip = ip + (insn.length as u64);
     if insn.flow == .Call || insn.flow == .Return || insn.flow == .IndirectCall || insn.flow == .IndirectJump {
-        return transfer(plan, state, insn, regs, next_ip, code, marks);
+        return transfer(plan, state, insn, regs, next_ip, code);
     }
     if !operation(plan, state, insn, regs, next_ip, context, flags) { return 139; }
     regs[knix_windows_gate::RIP] = next_ip;

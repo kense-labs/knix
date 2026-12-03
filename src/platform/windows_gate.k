@@ -13,6 +13,7 @@ let RDX: i64 = 2;
 let RSP: i64 = 4;
 let RSI: i64 = 6;
 let RDI: i64 = 7;
+let R10: i64 = 10;
 let R11: i64 = 11;
 let RIP: i64 = 16;
 
@@ -68,7 +69,8 @@ fn movabs(bytes: u8[>..]&, reg: u8, value: u64) {
     for i in 8 { bytes.push(((value >> (i * 8)) & 255) as u8); }
 }
 
-fn start(gate: Gate&, entry: u64, lower: u64, upper: u64) -> bool {
+fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
+    if ranges.len == 0 || ranges.len > 64 || ranges.len % 2 != 0 { return false; }
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
     let kernel = knix_win::module_handle(kernel32[0]);
     if kernel == 0 { return false; }
@@ -84,14 +86,18 @@ fn start(gate: Gate&, entry: u64, lower: u64, upper: u64) -> bool {
     for i in 8 { bytes.push(((entry >> (i * 8)) & 255) as u8); }
     bytes.resize(TRAP_OFFSET as i64, 0xcc);
 
-    // Win64 VEH receives EXCEPTION_POINTERS in RCX. Forward only guest addresses.
+    // Win64 VEH receives EXCEPTION_POINTERS in RCX. Check the sealed code ranges.
     bytes.append("\x48\x8b\x01\x48\x8b\x40\x10"); // RAX = ExceptionRecord->ExceptionAddress.
-    movabs(bytes, 2, lower);
-    bytes.append("\x48\x39\xd0\x72\x00"); // CMP RAX,RDX; JB continue_search.
-    let below = bytes.len - 1;
-    movabs(bytes, 2, upper);
-    bytes.append("\x48\x39\xd0\x73\x00"); // CMP RAX,RDX; JAE continue_search.
-    let above = bytes.len - 1;
+    bytes.append("\x48\x8d\x15\x00\x00\x00\x00"); // LEA RDX,[RIP+range_table].
+    let table_offset = bytes.len - 4;
+    movabs(bytes, 8, (ranges.len / 2) as u64);
+    let compare = bytes.len;
+    bytes.append("\x48\x3b\x02\x72\x06\x48\x3b\x42\x08\x72\x00"); // Lower and exclusive upper bounds.
+    let matched = bytes.len - 1;
+    bytes.append("\x48\x83\xc2\x10\x49\xff\xc8\x75\x00"); // Advance to next pair and decrement R8.
+    bytes[bytes.len - 1] = ((compare - bytes.len) as i8) as u8;
+    bytes.append("\x31\xc0\xc3"); // CONTINUE_SEARCH.
+    bytes[matched] = (bytes.len - matched - 1) as u8;
     movabs(bytes, 2, gate.mailbox);
     bytes.append("\x48\x89\x0a\x48\x83\xec\x28"); // Publish RCX and reserve Win64 shadow space.
     movabs(bytes, 1, gate.ready);
@@ -103,11 +109,11 @@ fn start(gate: Gate&, entry: u64, lower: u64, upper: u64) -> bool {
     bytes.append("\xff\xd0");
     // Return -1 (CONTINUE_EXECUTION) on a signaled result or zero (CONTINUE_SEARCH).
     bytes.append("\x85\xc0\x0f\x94\xc0\x0f\xb6\xc0\xf7\xd8\x48\x83\xc4\x28\xc3");
-    let search = bytes.len;
-    bytes.append("\x31\xc0\xc3");
-    if search - below - 1 > 127 { return false; }
-    bytes[below] = (search - below - 1) as u8;
-    bytes[above] = (search - above - 1) as u8;
+    let table_displacement = (bytes.len - table_offset - 4) as u32;
+    for i in 4 { bytes[table_offset + i] = ((table_displacement >> (i * 8)) & 255) as u8; }
+    for bound in ranges {
+        for i in 8 { bytes.push(((bound >> (i * 8)) & 255) as u8); }
+    }
     knix_win::copy_native_bytes(gate.code, bytes[0], bytes.len as u64);
     var previous: u32 = 0;
     if knix_win::virtual_protect(gate.code, 4096, 0x20, previous) == 0 ||

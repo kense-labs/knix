@@ -1,8 +1,11 @@
 import knix_core from "./src";
+import knix_core.application.file_snapshots;
 import knix_core.application.inspect;
+import knix_core.application.program_image;
 import knix_core.application.windows_admission;
 import knix_core.application.windows_run;
 import knix_core.domain.execution.address_space;
+import knix_core.domain.resources.virtual_files;
 import knix_core.platform.windows_admission;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
@@ -11,16 +14,21 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var image: u8[>..] = [];
     var packed: u8[>..] = [];
+    var snapshots: u8[>..] = [];
     if !knix_windows_admission::worker_read_input(knix_execution::MAX_IMAGE_BYTES, knix_stack::MAX_ARG_BYTES,
-                                                   image, packed) { return 125; }
+                                                   knix_file_snapshots::MAX_PACKET_BYTES, image, packed, snapshots) { return 125; }
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     if packed.len == 0 { knix_windows_image::inspect_static_image(image[..], reply[..]); }
-    else { knix_windows_run::execute(image[..], packed[..], reply[..]); }
+    else {
+        var files = knix_resources::VirtualFiles {};
+        if !knix_file_snapshots::unpack(snapshots[..], files) { return 125; }
+        knix_windows_run::execute(image, packed[..], files, reply[..]);
+    }
     return if knix_windows_admission::worker_reply(reply[..]) { 0 } else { 125 };
 }
 
@@ -68,7 +76,7 @@ fn relay_output(output: const u8[:]) -> const u8[:] {
     return "";
 }
 
-fn run(argv: u8[:][:]) -> i64 {
+fn run(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
     var image: u8[>..] = [];
     if !knix_windows_admission::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         write_stderr("knix: cannot read ELF image\n");
@@ -83,9 +91,23 @@ fn run(argv: u8[:][:]) -> i64 {
         packed.append(arg);
         packed.push(0);
     }
+    var files = knix_resources::VirtualFiles {};
+    var contents: u8[>..] = [];
+    for i in inputs.len / 2 {
+        let guest = inputs[i * 2];
+        let host = inputs[i * 2 + 1];
+        if guest.len == 0 || guest[0] != 47 ||
+           !knix_windows_admission::read_image(host, knix_resources::remaining_bytes(files), contents) ||
+           !knix_resources::add_file(files, guest, contents[..]) {
+            write_stderr("knix: invalid read-only file grant\n");
+            return 126;
+        }
+    }
+    var snapshots: u8[>..] = [];
+    knix_file_snapshots::pack(files, snapshots);
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     var output: u8[>..] = [];
-    let status, step = knix_windows_admission::run(image[..], packed[..], reply[..], output, ADMISSION_TIMEOUT_MS);
+    let status, step = knix_windows_admission::run(image[..], packed[..], snapshots[..], reply[..], output, ADMISSION_TIMEOUT_MS);
     if status != 0 {
         write_stderr(str("knix: ", step, " failed (error ", status, ")\n"));
         return 125;
@@ -93,7 +115,7 @@ fn run(argv: u8[:][:]) -> i64 {
     if reply[0] != 0 {
         let message = if reply[0] == knix_windows_run::UNSUPPORTED_CODE { "ELF code is outside the Windows execution subset" }
                       else if reply[0] == knix_windows_run::INVALID_ARGUMENTS { "invalid guest arguments" }
-                      else { knix_windows_image::reason(reply[0] as i64) };
+                      else { knix_program::reason(reply[0] as i64) };
         write_stderr(str("knix: ", message, "\n"));
         return 126;
     }
@@ -112,7 +134,16 @@ fn run(argv: u8[:][:]) -> i64 {
 fn main() {
     let argv = args();
     if argv.len == 2 && argv[1] == "--admission-worker" { exit(worker()); }
-    if argv.len >= 4 && argv[1] == "run" && argv[2] == "--" { exit(run(argv[3..])); }
+    if argv.len >= 4 && argv[1] == "run" {
+        var offset: i64 = 2;
+        var inputs: u8[:][>..] = [];
+        while offset + 2 < argv.len && argv[offset] == "--ro" {
+            inputs.push(argv[offset + 1]);
+            inputs.push(argv[offset + 2]);
+            offset += 3;
+        }
+        if offset + 1 < argv.len && argv[offset] == "--" { exit(run(argv[offset + 1..], inputs[..])); }
+    }
     if argv.len == 3 && (argv[1] == "admit" || argv[1] == "inspect") { exit(inspect_or_admit(argv[2], argv[1] == "inspect")); }
     if argv.len == 2 && (argv[1] == "--help" || argv[1] == "-h") {
         write_stdout(USAGE);

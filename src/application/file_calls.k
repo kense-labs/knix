@@ -1,12 +1,15 @@
 import domain.policy.grants;
 import domain.resources.descriptor_table;
+import domain.resources.virtual_files;
 import shim.elf64;
+import shim.linux_stat;
 import shim.linux_x86_64.syscall;
 
 namespace knix_io;
 
 let AT_FDCWD: u64 = 0xffffff9c;
 let O_NONBLOCK: u64 = 0x800;
+let FSTATAT_FLAGS: u64 = 0x1900;
 
 fn install_streams(table: knix_resources::DescriptorTable&, grants: knix_policy::GrantSet) {
     for i in 2 {
@@ -38,6 +41,47 @@ fn rooted_path(directory: u64, path: const u8[:]) -> i64 {
 }
 
 fn directory_flag(machine: u16) -> u64 { return if machine == knix_elf::AARCH64 { 0x4000 } else { 0x10000 }; }
+
+fn find_path(files: const knix_resources::VirtualFiles&, table: const knix_resources::DescriptorTable&,
+             directory: u64, path: const u8[:]) -> knix_resources::PathEntry, i64 {
+    if path.len == 0 { return knix_resources::PathEntry {}, knix_abi::ERR_NOENT; }
+    var base = knix_resources::DirectoryId {};
+    if path[0] != 47 && (directory & 0xffffffff) != AT_FDCWD {
+        let fd = knix_resources::GuestFd { (directory & 0xffffffff) as i64 };
+        let description, found = knix_resources::describe(table, fd);
+        if !found { return knix_resources::PathEntry {}, knix_abi::ERR_BADF; }
+        if description.kind != .Directory { return knix_resources::PathEntry {}, knix_abi::ERR_NOTDIR; }
+        base.value = description.resource;
+    }
+    let entry, status = knix_resources::resolve_path(files, base, path);
+    if status == .Missing { return entry, knix_abi::ERR_NOENT; }
+    if status == .NotDirectory { return entry, knix_abi::ERR_NOTDIR; }
+    return entry, 0;
+}
+
+fn stat_description(files: const knix_resources::VirtualFiles&, table: const knix_resources::DescriptorTable&,
+                    directory: u64, path: const u8[:], flags: u64) -> knix_resources::OpenFileDescription, i64 {
+    if path.len == 0 && (flags & 0x1000) != 0 {
+        let fd = directory & 0xffffffff;
+        if fd == AT_FDCWD { return knix_resources::OpenFileDescription { kind: .Directory }, 0; }
+        let description, found = knix_resources::describe(table, knix_resources::GuestFd { fd as i64 });
+        return description, if found { 0 } else { knix_abi::ERR_BADF };
+    }
+    let entry, status = find_path(files, table, directory, path);
+    return knix_resources::OpenFileDescription { kind: entry.kind, resource: entry.resource }, status;
+}
+
+fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_resources::OpenFileDescription,
+               buffer: u8[:], machine: u16) -> i64 {
+    var size: u64 = 0;
+    var mode: u64 = 0x2180;
+    if description.kind == .File {
+        size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
+        mode = 0x8124;
+    } else if description.kind == .Directory { mode = 0x416d; }
+    let inode = knix_resources::inode(description.kind, description.resource);
+    return knix_stat::encode(buffer, machine, inode, mode, size);
+}
 
 fn seek_file(table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
              current: u64, size: i64, delta: u64, origin: u64) -> i64 {

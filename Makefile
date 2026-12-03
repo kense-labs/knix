@@ -47,6 +47,8 @@ windows-admission-test: windows-user-mode
 		-o build/windows-user-mode/windows-admission-test.exe
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello.S -o build/windows-user-mode/hello-x86-64.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		tests/fixtures/files.S -o build/windows-user-mode/files-x86-64.elf
 	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie \
 		tests/fixtures/static_c.c -o build/windows-user-mode/static-musl-x86-64.elf
 	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \

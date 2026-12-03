@@ -5,18 +5,21 @@ import os;
 import std;
 
 fn check(knix: const u8[:], operation: const u8[:], input: const u8[:], expected: i32,
-         stdout: const u8[:] = "") -> bool {
+         stdout: const u8[:] = "", grant: const u8[:] = "", argument: const u8[:] = "x") -> bool {
     var packed: u8[>..] = [];
     packed.append(knix);
     packed.push(0);
     packed.append(operation);
     packed.push(0);
-    if operation == "run" { packed.append("--\0"); }
+    if operation == "run" {
+        packed.append(grant);
+        packed.append("--\0");
+    }
     if input.len != 0 {
         packed.append(input);
         packed.push(0);
     }
-    if operation == "run" { packed.append("x\0"); }
+    if operation == "run" && argument.len != 0 { packed.append(argument); packed.push(0); }
     packed.push(0);
     let child = spawn(packed[..], stdout, "", 10000);
     if child < 0 {
@@ -32,17 +35,38 @@ fn check(knix: const u8[:], operation: const u8[:], input: const u8[:], expected
     return true;
 }
 
-fn check_output(knix: const u8[:], input: const u8[:], expected: const u8[:]) -> bool {
+fn check_output(knix: const u8[:], input: const u8[:], expected: const u8[:], status: i32 = 42,
+                grant: const u8[:] = "", argument: const u8[:] = "x") -> bool {
     var directory: u8[>..] = [];
     if !temp_dir(directory) { return false; }
     let output = str(directory[..], "/knix-guest-", getpid(), "-", random_seed(), ".stdout");
     defer delete_file(output);
     var observed: u8[>..] = [];
-    if !check(knix, "run", input, 42, output) || !read_file(output, observed) || observed[..] != expected {
+    if !check(knix, "run", input, status, output, grant, argument) || !read_file(output, observed) || observed[..] != expected {
         write_stderr(str("unexpected Windows guest output from ", input, "\n"));
         return false;
     }
     return true;
+}
+
+fn check_linking(knix: const u8[:], program: const u8[:], loader: const u8[:], wrong_machine: const u8[:]) -> bool {
+    let grant = str("--ro\0/interpreter\0", loader, "\0");
+    let wrong_path = str("--ro\0/another-interpreter\0", loader, "\0");
+    let wrong_image = str("--ro\0/interpreter\0", wrong_machine, "\0");
+    return check(knix, "run", program, 126) && check(knix, "run", program, 126, "", wrong_path) &&
+           check(knix, "run", program, 126, "", wrong_image) &&
+           check_output(knix, program, "ELF interpreter handoff passed\n", 42, grant, "");
+}
+
+fn check_snapshot(knix: const u8[:], program: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    if !temp_dir(directory) { return false; }
+    let path = str(directory[..], "/knix-guest-", getpid(), "-", random_seed(), ".input");
+    if !write_file(path, "abcdef") { return false; }
+    defer delete_file(path);
+    let grant = str("--ro\0/input\0", path, "\0");
+    return check_output(knix, program, "file contracts passed\n", 0, grant, "/input") &&
+           check(knix, "run", program, 99, "", "", "/input");
 }
 
 fn check_guest_stops(knix: const u8[:], input: const u8[:]) -> bool {
@@ -87,16 +111,17 @@ fn check_guest_stops(knix: const u8[:], input: const u8[:]) -> bool {
 
 fn main() {
     let argv = args();
-    if argv.len != 6 {
-        write_stderr("Usage: windows-admission-test KNIX STATIC_X86_64 STATIC_AARCH64 DYNAMIC_X86_64 MUSL_X86_64\n");
+    if argv.len != 8 {
+        write_stderr("Usage: windows-admission-test KNIX STATIC_X86_64 STATIC_AARCH64 DYNAMIC_X86_64 MUSL_X86_64 INTERPRETER FILES_X86_64\n");
         exit(2);
     }
     let knix = argv[1];
     if !check(knix, "inspect", argv[2], 0) || !check(knix, "admit", argv[2], 0) ||
        !check(knix, "admit", argv[3], 126) || !check(knix, "admit", argv[4], 126) ||
        !check(knix, "admit", knix, 126) || !check(knix, "--admission-worker", "", 125) ||
-       !check_output(knix, argv[2], "hello from knix\n") || !check(knix, "run", argv[4], 126) ||
+       !check_output(knix, argv[2], "hello from knix\n") || !check_linking(knix, argv[4], argv[6], argv[3]) ||
        !check_output(knix, argv[5], "static C with TLS passed\n") ||
+       !check_snapshot(knix, argv[7]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

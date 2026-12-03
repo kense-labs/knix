@@ -4,8 +4,8 @@
 
 Knix is an independently implemented library OS written in K. It runs Linux
 ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 user-mode build
-runs a subset of static x86-64 Linux ELF programs in AppContainer processes
-using Win32 user-mode APIs.
+runs supported x86-64 Linux ELF programs in AppContainer processes using Win32
+user-mode APIs. The verified cases include an explicitly granted ELF interpreter.
 
 ## Core architecture
 
@@ -18,13 +18,15 @@ descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
 Linux uses a ptrace and seccomp worker. On **Windows x64**, a K broker starts an
-AppContainer worker in a Job Object and supplies a read-only ELF snapshot.
+AppContainer worker in a Job Object and supplies read-only snapshots of the
+ELF and the files granted at launch.
 The worker maps prepared code read-execute and runs it on a native thread.
 Windows exceptions transfer syscalls, guest memory accesses and indirect
 branches to K for validation and execution. K keeps the Linux stack and TLS
 state separate from the Windows thread's stack and segment registers. The
-broker validates and relays guest output over local IPC. Interpreter and
-shared-library admission and file grants are planned.
+broker validates and relays guest output over local IPC. K resolves the
+interpreter and guest file opens against the same virtual file table. Loading
+and mapping general shared libraries remains planned.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional profiles have independent entry points. OP-TEE runs ELF workloads on
@@ -49,8 +51,8 @@ interpreter handoff, guest signals, and pthread synchronization.
 
 Build the Windows user-mode executable with
 `make windows-x64 K="$(sh scripts/toolchain.sh)"`. On Windows,
-`knix.exe admit ELF` validates the layout and `knix.exe run -- ELF [ARG ...]`
-runs admitted code from the supported instruction subset, including the static
-musl TLS fixture. The loader, ABI dispatcher, broker, and Win32 bindings are
-written in K.
+`knix.exe admit ELF` validates a static layout and `knix.exe run -- ELF [ARG ...]`
+runs admitted code. Use `--ro GUEST_PATH HOST_FILE` before `--` to supply a file
+snapshot, including the image named by `PT_INTERP`. The loader, ABI dispatcher,
+broker, and Win32 bindings are written in K.
 [Compatibility and verification](docs/compatibility.md#windows-user-mode-target)
