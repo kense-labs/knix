@@ -1,4 +1,5 @@
 import application.guest_memory;
+import application.linux_calls;
 import application.page_requests;
 import domain.execution.address_space;
 import domain.execution.page_arena;
@@ -11,12 +12,13 @@ import platform.native;
 namespace knix_pages;
 
 fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
-         files: const knix_resources::VirtualFiles&, frame: const u64[:], deadline: i64, partition: bool) -> i64, i32 {
+         files: const knix_resources::VirtualFiles&, frame: const u64[:], deadline: i64,
+         machine: u16, partition: bool) -> i64, i32 {
     var proposed = knix_execution::GuestMemory {};
     let change, validation = plan_change(memory, table, frame, proposed);
     if validation < 0 || change.range.limit == 0 { return validation, 0; }
 
-    let result, status = apply_change(pid, files, change, deadline, partition);
+    let result, status = apply_change(pid, files, change, deadline, machine, partition);
     if status < 0 { return 0, status; }
     // A failed change can have affected some VMAs. Terminate the worker
     // instead of resuming it with a page table that may differ from ours.
@@ -26,7 +28,7 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
 }
 
 fn apply_change(pid: i32, files: const knix_resources::VirtualFiles&, change: PageChange,
-                deadline: i64, partition: bool) -> i64, i32 {
+                deadline: i64, machine: u16, partition: bool) -> i64, i32 {
     let length = change.range.limit - change.range.start;
     if partition {
         if knix_platform::knix_monotonic_ms() >= deadline { return 0, knix_abi::ERR_TIMEDOUT; }
@@ -45,7 +47,7 @@ fn apply_change(pid: i32, files: const knix_resources::VirtualFiles&, change: Pa
     let native_protection = (((change.permissions & 1) << 2) | (change.permissions & 2) |
                              ((change.permissions & 4) >> 2)) as u64;
     var result: i64 = 0;
-    let status = knix_platform::knix_native_pages(pid, change.action, change.range.start, length, native_protection,
-                                                 change.file, change.offset, change.replace, deadline, result);
+    let status = knix_linux_calls::pages(pid, machine, change.action, change.range.start, length, native_protection,
+                                        change.file, change.offset, change.replace, deadline, result);
     return result, status;
 }

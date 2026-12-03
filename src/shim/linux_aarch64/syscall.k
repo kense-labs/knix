@@ -50,6 +50,13 @@ fn operation(number: u64) -> u64 {
     return 0xffffffffffffffff;
 }
 
+fn number(operation: u64) -> u64 {
+    for call in CALLS {
+        if call.operation == operation { return call.number; }
+    }
+    return 0xffffffffffffffff;
+}
+
 fn decode(frame: u64[:]) {
     frame[0] = operation(frame[0]);
     if frame[0] == knix_abi::SYS_CLONE {

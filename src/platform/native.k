@@ -16,12 +16,7 @@ extern fn knix_native_next(group: i32, pid: i32, deadline: i64, frame: u64[:],
                            delivery: i32, quantum_ms: i32) -> i32;
 extern fn knix_native_reply(pid: i32, value: i64) -> i32;
 extern fn knix_native_set_fs(pid: i32, address: u64) -> i32;
-extern fn knix_native_pages(pid: i32, action: i32, address: u64, length: u64, protection: u64,
-                            file: i32, offset: u64, replace: i32, deadline: i64, out: i64&) -> i32;
 extern fn knix_native_stop(pid: i32);
-extern fn knix_native_clone(thread: i32, flags: u64, stack: u64, tls: u64, deadline: i64, result: i64&) -> i32;
-extern fn knix_native_exit_thread(thread: i32, code: i32, deadline: i64) -> i32;
-extern fn knix_native_signal_op(pid: i32, operation: i32, args: const u64[:], deadline: i64, result: i64&) -> i32;
 extern fn knix_native_get_mask(pid: i32, mask: u64&) -> i32;
 extern fn knix_native_set_mask(pid: i32, mask: u64) -> i32;
 extern fn knix_native_pending(thread: i32, shared: i32, pending: u64&) -> i32;

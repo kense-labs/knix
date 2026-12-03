@@ -2,6 +2,7 @@ import std;
 import os;
 import application.futex;
 import application.guest_io;
+import application.linux_calls;
 import application.file_calls;
 import application.page_calls;
 import application.partition_threads;
@@ -18,6 +19,7 @@ import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
 import platform.linux_startup;
+import platform.linux_syscall;
 import platform.linux_trace;
 import platform.native;
 import shim.elf64;
@@ -120,7 +122,7 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
         child = knix_platform::knix_partition_start(layout.ram, layout.ram.len + knix_partition::ARENA_BYTES,
                                                     registers[..], deadline);
     } else {
-        child = start_traced(program, image, stack, stack_pointer, files, deadline);
+        child = start_traced(program, image, stack, stack_pointer, files, deadline, machine);
     }
     if child < 0 {
         report_backend("cannot prepare guest process", child);
@@ -132,7 +134,7 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
 }
 
 fn start_traced(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
-                stack_pointer: u64, files: const knix_resources::VirtualFiles&, deadline: i64) -> i64 {
+                stack_pointer: u64, files: const knix_resources::VirtualFiles&, deadline: i64, machine: u16) -> i64 {
     let count = program.plan.segments.len;
     let file_count = knix_resources::snapshot_count(files);
     if count == 0 || count > knix_linux_startup::MAX_MAPPINGS || file_count > knix_linux_startup::MAX_BACKINGS {
@@ -162,7 +164,7 @@ fn start_traced(program: const knix_program::ProgramImage&, image: const u8[:], 
             length: knix_resources::file_size(files, id) as u64,
         };
     }
-    return knix_linux_startup::start(request, program.transfer.value, image, stack,
+    return knix_linux_startup::start(request, machine == knix_elf::AARCH64, program.transfer.value, image, stack,
                                      knix_resources::snapshot_bytes(files), deadline);
 }
 
@@ -234,7 +236,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 break;
             }
         } else if thread.reply_pending {
-            let reply = knix_platform::knix_native_reply(target, thread.reply);
+            let reply = knix_linux_calls::reply(target, machine, thread.reply);
             if reply < 0 {
                 report_backend("cannot wake guest thread", reply);
                 knix_execution::finish_process(process, 125);
@@ -306,7 +308,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             if threads.active > 1 { knix_robust::cleanup(threads, thread, memory); }
             knix_threads::clear_on_exit(threads, thread, memory);
             if threads.active > 1 && !partition {
-                let status = knix_platform::knix_native_exit_thread(target, code as i32, deadline);
+                let status = knix_linux_calls::exit_thread(target, machine, code as i32, deadline);
                 if status < 0 {
                     report_backend("cannot finish guest thread", status);
                     knix_execution::finish_process(process, 125);
@@ -319,7 +321,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             var backend_status: i32 = 0;
             var parked = false;
             if frame[0] == knix_abi::SYS_RT_SIGRETURN {
-                if !partition { backend_status = knix_signals::sigreturn(target, deadline); }
+                if !partition { backend_status = knix_signals::sigreturn(target, deadline, machine); }
             } else if knix_signals::is_signal_call(frame[0]) {
                 if partition {
                     result = knix_partition_threads::signal_call(target, contexts, threads, slot, actions, memory, frame[..]);
@@ -338,12 +340,12 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     result = response;
                     backend_status = status;
                 } else {
-                    let response, status = knix_threads::clone(threads, slot, request, deadline);
+                    let response, status = knix_threads::clone(threads, slot, request, deadline, machine);
                     result = response;
                     backend_status = status;
                 }
             } else if frame[0] == knix_abi::SYS_ARCH_PRCTL {
-                result = arch_prctl(target, memory, frame[1], frame[2]);
+                result = arch_prctl(target, memory, frame[1], frame[2], partition);
             } else if frame[0] == knix_abi::SYS_GETPID {
                 result = 1;
             } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
@@ -365,7 +367,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_futex::clock_gettime(target, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
-                let response, status = knix_pages::apply(target, memory, table, files, frame[..], deadline, partition);
+                let response, status = knix_pages::apply(target, memory, table, files, frame[..], deadline,
+                                                         machine, partition);
                 result = response;
                 backend_status = status;
             } else {
@@ -390,7 +393,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     knix_execution::finish_process(process, status);
                 }
             } else if !parked && frame[0] != knix_abi::SYS_RT_SIGRETURN {
-                let reply = knix_platform::knix_native_reply(target, result);
+                let reply = knix_linux_calls::reply(target, machine, result);
                 if reply < 0 {
                     report_backend("cannot reply to guest process", reply);
                     knix_execution::finish_process(process, 125);
@@ -401,11 +404,13 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     return process.status;
 }
 
-fn arch_prctl(pid: i32, memory: const knix_execution::GuestMemory&, operation: u64, address: u64) -> i64 {
+fn arch_prctl(pid: i32, memory: const knix_execution::GuestMemory&, operation: u64, address: u64,
+              partition: bool) -> i64 {
     if operation != knix_abi::ARCH_SET_FS { return knix_abi::ERR_INVAL; }
     if address != 0 &&
        knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) == 0 {
         return knix_abi::ERR_FAULT;
     }
-    return knix_platform::knix_native_set_fs(pid, address);
+    return if partition { knix_platform::knix_native_set_fs(pid, address) }
+           else { knix_linux_syscall::set_fs(pid, address) };
 }

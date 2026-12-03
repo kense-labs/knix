@@ -1,9 +1,9 @@
 import application.futex;
 import application.guest_memory;
+import application.linux_calls;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
-import platform.native;
 import shim.elf64;
 import shim.linux_x86_64.syscall;
 
@@ -67,13 +67,14 @@ fn decode_clone3(pid: i32, memory: const knix_execution::GuestMemory&, address: 
                           knix_elf::le64(args[..], 16), knix_elf::le64(args[..], 56) }, 0;
 }
 
-fn clone(group: knix_execution::ThreadGroup&, slot: i64, request: CloneRequest, deadline: i64) -> i64, i32 {
+fn clone(group: knix_execution::ThreadGroup&, slot: i64, request: CloneRequest, deadline: i64,
+         machine: u16) -> i64, i32 {
     let location = knix_execution::free_thread(group);
     if location < 0 { return knix_abi::ERR_AGAIN, 0; }
     let caller = group.entries[slot].kernel_id;
     var native: i64 = 0;
-    let status = knix_platform::knix_native_clone(caller, request.flags & (SHARED | SET_TLS),
-                                                   request.stack_pointer, request.tls, deadline, native);
+    let status = knix_linux_calls::clone(caller, machine, request.flags & (SHARED | SET_TLS),
+                                        request.stack_pointer, request.tls, deadline, native);
     if status < 0 { return 0, status; }
     if native < 0 { return native, 0; }
 

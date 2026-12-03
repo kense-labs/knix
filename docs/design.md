@@ -42,8 +42,13 @@ Serializing execution gives futex compare-and-park and guest memory
 validation a single ordering with respect to guest writes.
 On Linux, K interprets the selected task's `waitpid` status, requests a stop
 when the time slice expires, and sequences AArch64 syscall entry and exit
-stops. The C bindings perform the native ptrace and signal operations. Each
-wait retains its monotonic deadline and periodically rechecks the status after
+stops. For an approved memory, signal, or thread operation, K verifies the
+syscall instruction, prepares native arguments, and checks the kernel's entry
+and exit stops before updating or restoring the guest registers. K also
+initializes registers at startup and writes ordinary syscall results. The C
+bindings exchange register and event data with ptrace and check the native
+register layout at build time. Each wait retains its monotonic deadline and
+periodically rechecks the status after
 a SIGCHLD notification. The transport preserves the caller's SIGCHLD
 disposition and any inherited signal mask.
 

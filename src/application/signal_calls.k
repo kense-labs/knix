@@ -1,4 +1,5 @@
 import application.guest_memory;
+import application.linux_calls;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
@@ -9,10 +10,6 @@ import shim.linux_x86_64.syscall;
 
 namespace knix_signals;
 
-let ACTION: i32 = 0;
-let PENDING: i32 = 1;
-let ALT_STACK: i32 = 2;
-let RETURN: i32 = 3;
 let SA_RESTORER: u64 = 0x04000000;
 let SS_DISABLE: u32 = 2;
 
@@ -27,9 +24,9 @@ fn dispatch(group_pid: i32, pid: i32, threads: const knix_execution::ThreadGroup
         if frame[1] == 0 || !window(memory, frame[1], 8, knix_execution::CAN_WRITE) {
             return knix_abi::ERR_FAULT, 0;
         }
-        return worker_op(pid, PENDING, frame, deadline);
+        return worker_op(pid, machine, frame, deadline);
     }
-    if call == knix_abi::SYS_SIGALTSTACK { return alternate_stack(pid, memory, frame, deadline); }
+    if call == knix_abi::SYS_SIGALTSTACK { return alternate_stack(pid, memory, frame, deadline, machine); }
     return send(group_pid, threads, frame), 0;
 }
 
@@ -39,16 +36,16 @@ fn is_signal_call(number: u64) -> bool {
            number == knix_abi::SYS_KILL || number == knix_abi::SYS_TKILL || number == knix_abi::SYS_TGKILL;
 }
 
-fn worker_op(pid: i32, operation: i32, frame: const u64[:], deadline: i64) -> i64, i32 {
+fn worker_op(pid: i32, machine: u16, frame: const u64[:], deadline: i64) -> i64, i32 {
     var result: i64 = 0;
-    let status = knix_platform::knix_native_signal_op(pid, operation, frame[1..7], deadline, result);
+    let status = knix_linux_calls::run(pid, machine, frame[0], frame[1..7], deadline, result);
     return result, status;
 }
 
-fn sigreturn(pid: i32, deadline: i64) -> i32 {
+fn sigreturn(pid: i32, deadline: i64, machine: u16) -> i32 {
     let args: u64[6] = [0; 6];
     var ignored: i64 = 0;
-    return knix_platform::knix_native_signal_op(pid, RETURN, args[..], deadline, ignored);
+    return knix_linux_calls::run(pid, machine, knix_abi::SYS_RT_SIGRETURN, args[..], deadline, ignored);
 }
 
 fn window(memory: const knix_execution::GuestMemory&, address: u64, length: u64, access: u32) -> bool {
@@ -84,7 +81,7 @@ fn action(pid: i32, actions: knix_execution::SignalActions&,
             }
         }
     }
-    let response, status = worker_op(pid, ACTION, frame, deadline);
+    let response, status = worker_op(pid, machine, frame, deadline);
     if status == 0 && response == 0 && input != 0 {
         knix_execution::set_signal_action(actions, number, handler, flags);
     }
@@ -156,7 +153,7 @@ fn mask(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:
 }
 
 fn alternate_stack(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:],
-                   deadline: i64) -> i64, i32 {
+                   deadline: i64, machine: u16) -> i64, i32 {
     let input = frame[1];
     let output = frame[2];
     if !window(memory, input, 24, knix_execution::CAN_READ) ||
@@ -173,7 +170,7 @@ fn alternate_stack(pid: i32, memory: const knix_execution::GuestMemory&, frame: 
             }
         }
     }
-    return worker_op(pid, ALT_STACK, frame, deadline);
+    return worker_op(pid, machine, frame, deadline);
 }
 
 fn send(pid: i32, threads: const knix_execution::ThreadGroup&, frame: const u64[:]) -> i64 {
