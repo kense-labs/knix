@@ -60,7 +60,11 @@ at the supervisor entry and sends the Linux register arguments to the common
 K dispatcher. Replies restore user privilege. K walks the same page tables
 when copying from or to a stopped guest, checking user access and write
 permissions for each page. Host file snapshots stay in the controller and
-enter guest memory through the existing resource grants.
+enter guest memory through the existing resource grants. The shared page
+arena decides allocation and permission changes. K applies the result to
+the stopped partition's page tables, using a bounded backing region with a
+fixed physical slot per arena page. When permissions change, the supervisor
+reloads CR3 before returning to user mode with the syscall result.
 
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,

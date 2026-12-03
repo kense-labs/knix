@@ -38,6 +38,11 @@ long_mode:
     movl $0xc0000082, %ecx
     xorl %eax, %eax
     movl $0xffff8000, %edx
+    cmpq $0, 0x200010
+    je set_lstar
+    movl $syscall_update, %eax
+    xorl %edx, %edx
+set_lstar:
     wrmsr
     movl $0xc0000084, %ecx
     movl $0x47700, %eax
@@ -52,6 +57,21 @@ long_mode:
     pushq $0x23
     pushq 0(%rsi)
     iretq
+
+syscall_update:
+    movq 0x200010, %r11
+    testq %r11, %r11
+    jz ordinary_syscall
+    movq %r11, %rax
+    movq 0x200018, %r11
+    movq %r11, (%rax)
+    movq $0, 0x200010
+    movl $2, %r11d
+    movabsq $0xffff800000000004, %rax
+    jmp *%rax
+ordinary_syscall:
+    movabsq $0xffff800000000000, %r11
+    jmp *%r11
 
 .balign 8
 empty_idtr:

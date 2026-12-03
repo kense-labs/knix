@@ -27,6 +27,7 @@ namespace knix_run;
 let PARTITION_CALLS = [
     knix_abi::SYS_READ, knix_abi::SYS_WRITE, knix_abi::SYS_CLOSE, knix_abi::SYS_FSTAT,
     knix_abi::SYS_LSEEK, knix_abi::SYS_PREAD64, knix_abi::SYS_SCHED_YIELD, knix_abi::SYS_DUP,
+    knix_abi::SYS_MMAP, knix_abi::SYS_MPROTECT, knix_abi::SYS_MUNMAP,
     knix_abi::SYS_GETPID, knix_abi::SYS_EXIT, knix_abi::SYS_ARCH_PRCTL, knix_abi::SYS_GETTID,
     knix_abi::SYS_SET_TID_ADDRESS, knix_abi::SYS_CLOCK_GETTIME, knix_abi::SYS_EXIT_GROUP,
     knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT,
@@ -103,10 +104,12 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
             report("unsupported partition image layout");
             return 126;
         }
-        let registers: u64[7] = [knix_partition::PHYSICAL_BASE, knix_partition::SYSCALL_ENTRY,
+        let registers: u64[9] = [knix_partition::PHYSICAL_BASE, knix_partition::SYSCALL_ENTRY,
                                  knix_partition::GDT_ADDRESS, knix_partition::TSS_ADDRESS,
-                                 knix_partition::GDT_LIMIT, program.transfer.value, stack_pointer];
-        child = knix_platform::knix_partition_start(layout.ram, registers[..], deadline);
+                                 knix_partition::GDT_LIMIT, program.transfer.value, stack_pointer,
+                                 knix_partition::FLUSH_ENTRY, layout.reply_offset];
+        child = knix_platform::knix_partition_start(layout.ram, layout.ram.len + knix_partition::ARENA_BYTES,
+                                                    registers[..], deadline);
     } else {
         child = start_traced(program, image, stack, stack_pointer, files, deadline);
     }
@@ -279,7 +282,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_futex::clock_gettime(target, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
-                let response, status = knix_pages::apply(target, memory, table, frame[..], deadline);
+                let response, status = knix_pages::apply(target, memory, table, files, frame[..], deadline, partition);
                 result = response;
                 backend_status = status;
             } else {

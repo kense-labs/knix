@@ -9,7 +9,9 @@ extern fn knix_native_partition() -> i32;
 extern fn knix_monotonic_ms() -> i64;
 extern fn knix_native_start(image: const u8[:], plan: const u64[:], stack: const u8[:],
                             files: const u8[:], file_layout: const u64[:], deadline: i64) -> i64;
-extern fn knix_partition_start(ram: const u8[:], registers: const u64[:], deadline: i64) -> i64;
+extern fn knix_partition_start(ram: const u8[:], ram_size: i64, registers: const u64[:], deadline: i64) -> i64;
+extern fn knix_partition_pages(pid: i32, action: i32, address: u64, length: i64, permissions: u32,
+                               file: i32, contents: const u8[:], deadline: i64) -> i32;
 extern fn knix_native_next(group: i32, pid: i32, deadline: i64, frame: u64[:],
                            delivery: i32, quantum_ms: i32) -> i32;
 extern fn knix_native_reply(pid: i32, value: i64) -> i32;

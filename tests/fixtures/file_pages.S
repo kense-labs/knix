@@ -14,7 +14,11 @@ _start:
 
     movl $9, %eax
     xorl %edi, %edi
+#if defined(READ_BEYOND_EOF)
+    movl $8192, %esi
+#else
     movl $4096, %esi
+#endif
     movl $3, %edx
     movl $2, %r10d
     movl %r13d, %r8d
@@ -25,6 +29,10 @@ _start:
     movq %rax, %r12
     cmpw $0x6261, (%r12)
     jne fail
+#if defined(READ_BEYOND_EOF)
+    movb 4096(%r12), %al
+    jmp fail
+#endif
     movb $'z', (%r12)
 
     movl $17, %eax

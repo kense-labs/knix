@@ -116,14 +116,20 @@ ELF inspector as `build/windows/knix.exe`. The `windows-x64` target builds
 single-threaded Linux x86-64 ELF programs. The profile includes guest exit
 status, read-only files and standard streams. A `PT_INTERP` loader supplied
 through an explicit read-only grant can transfer control to the application.
-Runtime mapping changes, glibc shared-library loading, signals and threads
-remain pending.
+The runtime address arena supports anonymous and private snapshot-backed
+pages, fixed replacement, permission changes and unmapping. K denies
+simultaneous write and execute permissions and supports sealing writable ELF
+pages as read-only. glibc shared-library startup, signals and threads remain
+pending.
 
 The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
 K-generated partition image, including user arguments, BSS, the syscall
 entry, and interpreter handoff to the application's first system call. It
 also verifies rejection of user port I/O, supervisor reads, text writes and
-stack execution. The Windows platform APIs still need native qualification.
+stack execution. A runtime permission test warms a writable translation,
+revokes write access and verifies a user-mode fault after the supervisor
+reloads CR3. Its control case skips the reload and detects the stale write
+permission. The Windows platform APIs still need native qualification.
 
 ```sh
 make windows-x64 K="$(sh scripts/toolchain.sh)"
@@ -132,7 +138,8 @@ python3 tests/partition/run.py "$(sh scripts/toolchain.sh)"
 
 Run `py -3 tests/partition/windows.py build/windows-x64/knix.exe` on an x64
 Windows host with the Windows Hypervisor Platform enabled to exercise the
-native syscall, file, policy, interpreter handoff and deadline fixtures.
+native syscall, file, policy, interpreter handoff, page changes and deadline
+fixtures.
 
 ## OP-TEE secure-world admission and execution
 

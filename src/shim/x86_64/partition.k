@@ -1,26 +1,34 @@
 import domain.execution.address_space;
+import domain.execution.page_arena;
 import shim.elf64;
 
 namespace knix_partition;
 
 let PHYSICAL_BASE: u64 = 0x1000000;
 let SYSCALL_ENTRY: u64 = 0xffff800000000000;
+let FLUSH_ENTRY: u64 = SYSCALL_ENTRY + 4;
+let REPLY_SLOT: i64 = 32;
 let GDT_ADDRESS: u64 = SYSCALL_ENTRY + knix_execution::PAGE_SIZE;
 let TSS_ADDRESS: u64 = GDT_ADDRESS + knix_execution::PAGE_SIZE;
 let PRESENT: u64 = 1;
 let WRITE: u64 = 2;
 let USER: u64 = 4;
 let LARGE_PAGE: u64 = 128;
+let FILE_HOLE: u64 = 512;
+let HOST_READ: u64 = 1024;
 let NX: u64 = 0x8000000000000000;
 let PAGE_MASK: u64 = knix_execution::PAGE_SIZE - 1;
 let ADDRESS_MASK: u64 = 0x000ffffffffff000;
 let PAGE: i64 = knix_execution::PAGE_SIZE as i64;
 let ERR_FAULT: i64 = -14;
+let ARENA_BYTES = (knix_execution::ARENA_END - knix_execution::ARENA_START) as i64;
+let LEAF_COVERAGE: u64 = 512 * knix_execution::PAGE_SIZE;
 let GDT: u64[7] = [0, 0x00af9b000000ffff, 0x00cf93000000ffff, 0x00cff3000000ffff,
                    0x00affb000000ffff, 0x00008b0020000067, TSS_ADDRESS >> 32];
 let GDT_LIMIT: u64 = (8 * GDT.len - 1) as u64;
 
 struct PartitionImage {
+    reply_offset: u64 = 0,
     ram: u8[>..] = [],
 }
 
@@ -61,7 +69,8 @@ fn copy_guest(ram: u8[:], address: u64, out: u8[:], input: const u8[:], write: b
         let slot = leaf_slot(ram, current, required);
         if slot < 0 { break; }
         let entry = knix_elf::le64(ram, slot);
-        if (entry & required) != required { break; }
+        let access = if write { required } else { required | HOST_READ };
+        if (entry & access) != access { break; }
         let backing = backing_offset(ram, entry);
         if backing < 0 { break; }
         let offset = (current & PAGE_MASK) as i64;
@@ -77,7 +86,7 @@ fn copy_guest(ram: u8[:], address: u64, out: u8[:], input: const u8[:], write: b
     return count;
 }
 
-fn map_page(image: PartitionImage&, address: u64, physical: u64, attributes: u64) -> bool {
+fn allocate_leaf_slot(image: PartitionImage&, address: u64) -> i64 {
     var table: i64 = 0;
     for level in 3 {
         let slot = table + 8 * page_index(address, 39 - 9 * level);
@@ -89,7 +98,11 @@ fn map_page(image: PartitionImage&, address: u64, physical: u64, attributes: u64
         }
         table = ((entry & ADDRESS_MASK) - PHYSICAL_BASE) as i64;
     }
-    let slot = table + 8 * page_index(address, 12);
+    return table + 8 * page_index(address, 12);
+}
+
+fn map_page(image: PartitionImage&, address: u64, physical: u64, attributes: u64) -> bool {
+    let slot = allocate_leaf_slot(image, address);
     if knix_elf::le64(image.ram, slot) != 0 { return false; }
     store_word(image.ram[..], slot, physical | PRESENT | attributes);
     return true;
@@ -112,13 +125,85 @@ fn map_region(image: PartitionImage&, range: knix_execution::PageRange,
     return true;
 }
 
+fn page_flags(permissions: u32) -> u64 {
+    if permissions == 0 { return 0; }
+    var flags = PRESENT | USER;
+    if (permissions & knix_execution::CAN_READ) != 0 { flags |= HOST_READ; }
+    if (permissions & knix_execution::CAN_WRITE) != 0 { flags |= WRITE; }
+    if (permissions & knix_execution::CAN_EXEC) == 0 { flags |= NX; }
+    return flags;
+}
+
+fn file_hole(ram: const u8[:], address: u64, writing: bool, executing: bool) -> bool {
+    if address < knix_execution::ARENA_START || address >= knix_execution::ARENA_END { return false; }
+    let slot = leaf_slot(ram, address, USER | PRESENT);
+    if slot < 0 { return false; }
+    let entry = knix_elf::le64(ram, slot);
+    return (entry & (FILE_HOLE | USER)) == (FILE_HOLE | USER) &&
+           (!writing || (entry & WRITE) != 0) && (!executing || (entry & NX) == 0);
+}
+
+// The controller calls this with a domain-validated range while the only vCPU is stopped.
+fn change_pages(ram: u8[:], action: i32, start: u64, length: i64, permissions: u32,
+                file: bool, contents: const u8[:]) -> bool {
+    let arena = ram.len - ARENA_BYTES;
+    if arena < PAGE || length <= 0 || length % PAGE != 0 || start >= knix_execution::USER_END ||
+       start % knix_execution::PAGE_SIZE != 0 || length as u64 > knix_execution::USER_END - start ||
+       !knix_execution::valid_permissions(permissions) || contents.len > length ||
+       action < knix_execution::MAP_PAGES || action > knix_execution::UNMAP_PAGES { return false; }
+    let range = knix_execution::PageRange { start, start + length as u64 };
+    let runtime = knix_execution::inside_arena(range);
+    if !runtime && (action != knix_execution::PROTECT_PAGES || permissions != knix_execution::CAN_READ) {
+        return false;
+    }
+    let flags = page_flags(permissions);
+    for i in length / PAGE {
+        let offset = i * PAGE;
+        let address = start + offset as u64;
+        let slot = leaf_slot(ram[..arena], address, USER | PRESENT);
+        if slot < 0 { return false; }
+        if !runtime {
+            let old = knix_elf::le64(ram, slot);
+            if (old & (USER | PRESENT | NX)) != (USER | PRESENT | NX) { return false; }
+            store_word(ram, slot, (old & ADDRESS_MASK) | flags);
+            continue;
+        }
+        let backing = arena + ((address - knix_execution::ARENA_START) as i64);
+        let physical = PHYSICAL_BASE + backing as u64;
+        if action == knix_execution::MAP_PAGES {
+            if file && offset >= contents.len {
+                store_word(ram, slot, physical | FILE_HOLE | (flags & ~PRESENT));
+            } else {
+                let remaining = contents.len - offset;
+                for j in PAGE {
+                    ram[backing + j] = if j < remaining { contents[offset + j] } else { 0 };
+                }
+                store_word(ram, slot, physical | flags);
+            }
+        } else if action == knix_execution::UNMAP_PAGES {
+            store_word(ram, slot, 0);
+        } else {
+            let old = knix_elf::le64(ram, slot);
+            if (old & ADDRESS_MASK) != physical { return false; }
+            let marker = old & FILE_HOLE;
+            let access = if marker != 0 { flags & ~PRESENT } else { flags };
+            store_word(ram, slot, physical | marker | access);
+        }
+    }
+    return true;
+}
+
 fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: const u8[:],
          stack: const u8[:]) -> bool {
     image.ram.clear();
     image.ram.resize(PAGE, 0);
 
-    // OUT 0xf4, AL exits the vCPU at the syscall entry. UD2 terminates any fallthrough.
-    let gateway: u8[4] = [0xe6, 0xf4, 0x0f, 0x0b];
+    // OUT exits the vCPU. On a mapping change, the adapter resumes at MOV CR3,
+    // loads the reply from the supervisor page and returns through SYSRETQ.
+    let gateway: u8[20] = [0xe6, 0xf4, 0x0f, 0x0b,
+                          0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8,
+                          0x48, 0x8b, 0x05, (REPLY_SLOT - 17) as u8, 0, 0, 0, 0x48, 0x0f, 0x07];
+    image.reply_offset = (image.ram.len + REPLY_SLOT) as u64;
     var descriptors: u8[56] = [0; 56];
     for i in GDT.len { store_word(descriptors[..], i * 8, GDT[i]); }
     var tss: u8[104] = [0; 104];
@@ -134,9 +219,7 @@ fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: con
         if segment.permissions == 0 { continue; }
         if (segment.permissions & knix_execution::CAN_READ) == 0 { return false; }
         let range = knix_execution::page_range(segment.address, segment.memory_size);
-        var flags = USER;
-        if (segment.permissions & knix_execution::CAN_WRITE) != 0 { flags |= WRITE; }
-        if (segment.permissions & knix_execution::CAN_EXEC) == 0 { flags |= NX; }
+        let flags = page_flags(segment.permissions) & ~PRESENT;
         let file = segment.file_offset as i64;
         let size = segment.file_size as i64;
         let prefix = if size == 0 { 0 } else { (segment.address.value - range.start) as i64 };
@@ -144,6 +227,10 @@ fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: con
             return false;
         }
     }
-    return map_region(image, knix_execution::PageRange { knix_execution::STACK_BASE, knix_execution::STACK_TOP },
-                      USER | WRITE | NX, stack, (knix_execution::STACK_SIZE as i64) - stack.len);
+    if !map_region(image, knix_execution::PageRange { knix_execution::STACK_BASE, knix_execution::STACK_TOP },
+                   USER | WRITE | NX | HOST_READ, stack, (knix_execution::STACK_SIZE as i64) - stack.len) { return false; }
+    for i in ((ARENA_BYTES as u64) / LEAF_COVERAGE) as i64 {
+        allocate_leaf_slot(image, knix_execution::ARENA_START + i as u64 * LEAF_COVERAGE);
+    }
+    return true;
 }

@@ -30,6 +30,27 @@ _start:
     movq $0x050f00000063b8, %rcx
     movq %rcx, (%rax)
     jmp *%rax
+#elif defined(ARENA_REVOKE) || defined(ARENA_REPLY)
+    movabsq $0x500000000000, %r12
+#if defined(ARENA_REVOKE)
+    movb $42, (%r12)
+#else
+    movb $0xc3, (%r12)
+#endif
+    movl $10, %eax
+    syscall
+    cmpq $1234, %rax
+    jne fail
+#if defined(ARENA_REVOKE)
+    cmpb $42, (%r12)
+    jne fail
+    movb $17, (%r12)
+#else
+    call *%r12
+#endif
+    movl $60, %eax
+    syscall
+    ud2
 #else
     movl $60, %eax
     movl $42, %edi

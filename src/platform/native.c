@@ -18,8 +18,15 @@
 #if !defined(KNIX_WINDOWS_PARTITION)
 int32_t knix_native_partition(void) { return 0; }
 
-int64_t knix_partition_start(struct knix_bytes ram, struct knix_words registers, int64_t deadline) {
-    (void)ram; (void)registers; (void)deadline;
+int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct knix_words registers, int64_t deadline) {
+    (void)ram; (void)ram_size; (void)registers; (void)deadline;
+    return -ENOSYS;
+}
+
+int32_t knix_partition_pages(int32_t pid, int32_t action, uint64_t address, int64_t length,
+                             uint32_t permissions, int32_t file, struct knix_bytes contents, int64_t deadline) {
+    (void)pid; (void)action; (void)address; (void)length; (void)permissions;
+    (void)file; (void)contents; (void)deadline;
     return -ENOSYS;
 }
 #endif

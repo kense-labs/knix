@@ -58,6 +58,7 @@ def compile_guest(out, arch, compiler, glibc_root):
 
     for fixture in ASSEMBLY:
         run(*cc, *raw, SOURCE / f"{fixture}.S", "-o", out / fixture)
+    run(*cc, *raw, "-DREAD_BEYOND_EOF", SOURCE / "file_pages.S", "-o", out / "file_eof")
 
     run(compiler, "-o", out / "knix-snp-report.c", "--standalone", "--offline", ROOT / "snp_report.k")
     run(*cc, *native, out / "knix-snp-report.c", ROOT / "src" / "platform" / "native.c",
@@ -66,7 +67,7 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(*cc, "-nostdlib", "-shared", "-Wl,-e,_start", SOURCE / "interpreter.S", "-o", interpreter)
     run(*cc, "-nostdlib", "-no-pie", "-Wl,-e,_start", "-Wl,--dynamic-linker,/interpreter",
         SOURCE / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", out / "dynamic-entry")
-    return ("static-c", "pthread-musl", "dynamic-entry", "knix-snp-report", *ASSEMBLY)
+    return ("static-c", "pthread-musl", "dynamic-entry", "knix-snp-report", "file_eof", *ASSEMBLY)
 
 
 def initramfs(out, arch, fixtures, glibc_root):

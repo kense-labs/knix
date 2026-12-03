@@ -2,6 +2,10 @@ import domain.execution.address_space;
 
 namespace knix_execution;
 
+let MAP_PAGES: i32 = 0;
+let PROTECT_PAGES: i32 = 1;
+let UNMAP_PAGES: i32 = 2;
+
 struct RuntimeRegion {
     pages: PageRange = PageRange {},
     permissions: u32 = 0,

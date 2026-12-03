@@ -1,17 +1,27 @@
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
+import domain.resources.virtual_files;
 import shim.linux_x86_64.syscall;
 import platform.native;
 
 namespace knix_pages;
 
-let MAP: i32 = 0;
-let PROTECT: i32 = 1;
-let UNMAP: i32 = 2;
+let MAP = knix_execution::MAP_PAGES;
+let PROTECT = knix_execution::PROTECT_PAGES;
+let UNMAP = knix_execution::UNMAP_PAGES;
+
+struct PageChange {
+    action: i32 = UNMAP,
+    range: knix_execution::PageRange = knix_execution::PageRange {},
+    permissions: u32 = 0,
+    file: i32 = -1,
+    offset: u64 = 0,
+    replace: i32 = 0,
+}
 
 fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
-         frame: const u64[:], deadline: i64) -> i64, i32 {
+         files: const knix_resources::VirtualFiles&, frame: const u64[:], deadline: i64, partition: bool) -> i64, i32 {
     let address = frame[1];
     let length = frame[2];
     var native_protection: u64 = 0;
@@ -76,7 +86,7 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
     } else {
         range = knix_execution::arena_range(address, length);
         if range.limit == 0 && action == PROTECT && native_protection == 1 {
-            return seal_image(pid, memory, address, length, deadline);
+            return seal_image(pid, memory, files, address, length, deadline, partition);
         }
         if range.limit == 0 { return knix_abi::ERR_INVAL, 0; }
         if action == PROTECT &&
@@ -88,9 +98,8 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
         }
     }
 
-    var result: i64 = 0;
-    let status = knix_platform::knix_native_pages(pid, action, range.start, range.limit - range.start,
-                                                  native_protection, file, offset, replace, deadline, result);
+    let change = PageChange { action, range, permissions, file, offset, replace };
+    let result, status = apply_change(pid, files, change, deadline, partition);
     if status < 0 { return 0, status; }
     // A failed change can have affected some VMAs. Terminate the worker
     // instead of resuming it with a page table that may differ from ours.
@@ -99,16 +108,37 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
     return result, 0;
 }
 
-fn seal_image(pid: i32, memory: knix_execution::GuestMemory&, address: u64,
-              length: u64, deadline: i64) -> i64, i32 {
+fn seal_image(pid: i32, memory: knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
+              address: u64, length: u64, deadline: i64, partition: bool) -> i64, i32 {
     var proposed = memory;
     let range = knix_execution::seal_image(proposed, address, length);
     if range.limit == 0 { return knix_abi::ERR_INVAL, 0; }
-    var result: i64 = 0;
-    let status = knix_platform::knix_native_pages(pid, PROTECT, range.start, range.limit - range.start,
-                                                 1, -1, 0, 0, deadline, result);
+    let change = PageChange { action: PROTECT, range: range, permissions: knix_execution::CAN_READ };
+    let result, status = apply_change(pid, files, change, deadline, partition);
     if status < 0 { return 0, status; }
     if result < 0 { return 0, result as i32; }
     memory = proposed;
     return 0, 0;
+}
+
+fn apply_change(pid: i32, files: const knix_resources::VirtualFiles&, change: PageChange,
+                deadline: i64, partition: bool) -> i64, i32 {
+    let length = change.range.limit - change.range.start;
+    if partition {
+        var empty: u8[0] = [];
+        let from_file = change.file >= 0;
+        let contents = if from_file {
+            knix_resources::file_bytes(files, knix_resources::FileId { change.file }, change.offset, length as i64)
+        } else { empty[..] };
+        let status = knix_platform::knix_partition_pages(pid, change.action, change.range.start, length as i64,
+                     change.permissions, if from_file { 1 } else { 0 }, contents, deadline);
+        if status < 0 { return 0, status; }
+        return if change.action == MAP { change.range.start as i64 } else { 0 }, 0;
+    }
+    let native_protection = (((change.permissions & 1) << 2) | (change.permissions & 2) |
+                             ((change.permissions & 4) >> 2)) as u64;
+    var result: i64 = 0;
+    let status = knix_platform::knix_native_pages(pid, change.action, change.range.start, length, native_protection,
+                                                 change.file, change.offset, change.replace, deadline, result);
+    return result, status;
 }

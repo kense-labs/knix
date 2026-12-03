@@ -7,7 +7,7 @@
 #include <winhvplatform.h>
 
 enum {
-    GUEST = 1, MAX_RAM = 68 * 1024 * 1024, PAGE_SIZE = 4096,
+    GUEST = 1, MAX_IMAGE_RAM = 68 * 1024 * 1024, MAX_RAM = 132 * 1024 * 1024, PAGE_SIZE = 4096,
     SYSCALL_PORT = 0xf4, LINUX_EIO = 5, LINUX_EBADF = 9, LINUX_ENOMEM = 12,
     LINUX_EFAULT = 14, LINUX_EINVAL = 22, LINUX_EPIPE = 32, LINUX_ETIMEDOUT = 110,
     LINUX_EPROTO = 71,
@@ -24,20 +24,28 @@ struct vcpu_layout {
     uint64_t gdt_limit;
     uint64_t entry;
     uint64_t stack;
+    uint64_t flush;
+    uint64_t reply_offset;
 };
 
-_Static_assert(sizeof(struct vcpu_layout) == 7 * sizeof(uint64_t), "vCPU layout");
+_Static_assert(sizeof(struct vcpu_layout) == 9 * sizeof(uint64_t), "vCPU layout");
 
 int64_t knix_partition_read(struct knix_bytes ram, uint64_t address, struct knix_bytes out);
 int64_t knix_partition_write(struct knix_bytes ram, uint64_t address, struct knix_bytes data);
+int32_t knix_partition_change_pages(struct knix_bytes ram, int32_t action, uint64_t address,
+                                    int64_t length, uint32_t permissions, int32_t file, struct knix_bytes contents);
+int32_t knix_partition_file_hole(struct knix_bytes ram, uint64_t address, uint32_t error_code);
 
 static struct {
     WHV_PARTITION_HANDLE partition;
     struct knix_bytes ram;
     uint64_t gateway;
+    uint64_t flush;
+    uint64_t reply_offset;
     uint64_t return_ip;
     uint64_t return_flags;
     bool awaiting_reply;
+    bool pages_changed;
 } guest;
 
 struct cancellation {
@@ -113,18 +121,20 @@ static HRESULT initialize_vcpu(const struct vcpu_layout *layout) {
     return WHvSetVirtualProcessorRegisters(guest.partition, 0, names, ARRAYSIZE(names), values);
 }
 
-int64_t knix_partition_start(struct knix_bytes ram, struct knix_words registers, int64_t deadline) {
-    if (guest.partition || guest.ram.data || !ram.data || ram.len <= 0 || ram.len > MAX_RAM ||
-        ram.len % PAGE_SIZE || !registers.data || registers.len != 7) return -LINUX_EINVAL;
+int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct knix_words registers, int64_t deadline) {
+    if (guest.partition || guest.ram.data || !ram.data || ram.len <= 0 || ram.len > MAX_IMAGE_RAM ||
+        ram.len % PAGE_SIZE || ram_size < ram.len || ram_size > MAX_RAM || ram_size % PAGE_SIZE ||
+        !registers.data || registers.len != 9) return -LINUX_EINVAL;
     if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
 
     struct vcpu_layout layout;
     memcpy(&layout, registers.data, sizeof(layout));
     if (layout.page_table % PAGE_SIZE || layout.page_table > UINT32_MAX || layout.gdt_limit > UINT16_MAX ||
-        layout.entry >= user_end || layout.stack >= user_end) return -LINUX_EINVAL;
-    guest.ram.data = VirtualAlloc(NULL, (size_t)ram.len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        layout.entry >= user_end || layout.stack >= user_end ||
+        layout.reply_offset > (uint64_t)ram.len - sizeof(uint64_t)) return -LINUX_EINVAL;
+    guest.ram.data = VirtualAlloc(NULL, (size_t)ram_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!guest.ram.data) return -LINUX_ENOMEM;
-    guest.ram.len = ram.len;
+    guest.ram.len = ram_size;
     memcpy(guest.ram.data, ram.data, (size_t)ram.len);
     const UINT32 processors = 1;
     const WHV_EXTENDED_VM_EXITS exits = {.ExceptionExit = 1};
@@ -137,13 +147,15 @@ int64_t knix_partition_start(struct knix_bytes ram, struct knix_words registers,
         FAILED(WHvSetPartitionProperty(guest.partition, WHvPartitionPropertyCodeExceptionExitBitmap,
                                        &exceptions, sizeof(exceptions))) ||
         FAILED(WHvSetupPartition(guest.partition)) ||
-        FAILED(WHvMapGpaRange(guest.partition, guest.ram.data, layout.page_table, (uint64_t)ram.len,
+        FAILED(WHvMapGpaRange(guest.partition, guest.ram.data, layout.page_table, (uint64_t)ram_size,
                              WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagWrite | WHvMapGpaRangeFlagExecute)) ||
         FAILED(WHvCreateVirtualProcessor(guest.partition, 0, 0)) || FAILED(initialize_vcpu(&layout))) {
         knix_native_stop(GUEST);
         return -LINUX_EIO;
     }
     guest.gateway = layout.syscall_entry;
+    guest.flush = layout.flush;
+    guest.reply_offset = layout.reply_offset;
     return GUEST;
 }
 
@@ -165,6 +177,9 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
     if (exit.ExitReason == WHvRunVpExitReasonException && privilege == 3) {
         const unsigned vector = exit.VpException.ExceptionType;
         frame.data[0] = vector == 6 ? 132 : vector == 0 ? 136 : vector == 3 ? 133 : 139;
+        if (vector == 14 && exit.VpException.ExceptionInfo.ErrorCodeValid && !(exit.VpException.ErrorCode & 1) &&
+            knix_partition_file_hole(guest.ram, exit.VpException.ExceptionParameter, exit.VpException.ErrorCode))
+            frame.data[0] = 135;
         return 3;
     }
     if (exit.ExitReason == WHvRunVpExitReasonMemoryAccess && privilege == 3) {
@@ -193,16 +208,39 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
 
 int32_t knix_native_reply(int32_t pid, int64_t result) {
     if (!guest.partition || !guest.awaiting_reply || pid != GUEST) return -LINUX_EPROTO;
+    const uint64_t user_flags = (guest.return_flags & 0x240fd5) | 2;
+    if (guest.pages_changed) {
+        // The supervisor trampoline reloads CR3 before SYSRETQ. CR4 disables PCID,
+        // and the K page tables have no global mappings.
+        static const WHV_REGISTER_NAME resume[] = {WHvX64RegisterRip, WHvX64RegisterRflags, WHvX64RegisterR11};
+        const WHV_REGISTER_VALUE values[] = {{.Reg64 = guest.flush}, {.Reg64 = 2}, {.Reg64 = user_flags}};
+        memcpy(guest.ram.data + guest.reply_offset, &result, sizeof(result));
+        if (FAILED(WHvSetVirtualProcessorRegisters(guest.partition, 0, resume, ARRAYSIZE(resume), values)))
+            return -LINUX_EIO;
+        guest.pages_changed = false;
+        guest.awaiting_reply = false;
+        return 0;
+    }
     static const WHV_REGISTER_NAME names[] = {
         WHvX64RegisterRax, WHvX64RegisterRip, WHvX64RegisterRflags, WHvX64RegisterCs, WHvX64RegisterSs,
     };
     const WHV_REGISTER_VALUE values[] = {
-        {.Reg64 = (uint64_t)result}, {.Reg64 = guest.return_ip}, {.Reg64 = (guest.return_flags & 0x240fd5) | 2},
+        {.Reg64 = (uint64_t)result}, {.Reg64 = guest.return_ip}, {.Reg64 = user_flags},
         {.Segment = user_code}, {.Segment = user_data},
     };
     if (FAILED(WHvSetVirtualProcessorRegisters(guest.partition, 0, names, ARRAYSIZE(names), values))) return -LINUX_EIO;
     guest.awaiting_reply = false;
     return 0;
+}
+
+int32_t knix_partition_pages(int32_t pid, int32_t action, uint64_t address, int64_t length,
+                             uint32_t permissions, int32_t file, struct knix_bytes contents, int64_t deadline) {
+    if (!guest.awaiting_reply || pid != GUEST) return -LINUX_EPROTO;
+    if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
+    const int32_t status = knix_partition_change_pages(guest.ram, action, address, length, permissions, file, contents);
+    if (status < 0) return status;
+    guest.pages_changed = true;
+    return knix_monotonic_ms() < deadline ? 0 : -LINUX_ETIMEDOUT;
 }
 
 int32_t knix_native_set_fs(int32_t pid, uint64_t address) {

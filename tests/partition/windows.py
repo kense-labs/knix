@@ -27,12 +27,14 @@ def main():
 
     with TemporaryDirectory(prefix="knix-") as directory:
         work = Path(directory)
-        for name in ("hello", "files", "policy", "fault", "loop", "quota"):
+        fixtures = ROOT / "tests" / "fixtures"
+        linux = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-Wl,-e,_start"]
+        static = [*linux, "-static", "-no-pie"]
+        for name in ("hello", "files", "policy", "fault", "loop", "quota", "pages", "file_pages", "protected_page"):
             subprocess.run(
-                [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-static", "-no-pie",
-                 "-Wl,-e,_start", ROOT / "tests" / "fixtures" / f"{name}.S", "-o", work / name],
-                check=True,
+                [*static, fixtures / f"{name}.S", "-o", work / name], check=True,
             )
+        subprocess.run([*static, "-DREAD_BEYOND_EOF", fixtures / "file_pages.S", "-o", work / "file_eof"], check=True)
         contents = work / "data"
         contents.write_bytes(b"abcdef")
         grants = ["--ro", "/input", contents]
@@ -40,11 +42,14 @@ def main():
         check("syscall and return", ["run", "--", work / "hello", "x"], 42, b"hello from knix\n")
         check("read-only file", ["run", *grants, "--", work / "files", "/input"], 0, b"file contracts passed\n")
         check("policy", ["run", *grants, "--", work / "policy"], 0, b"")
+        check("anonymous pages", ["run", "--", work / "pages"], 0, b"ok")
+        check("private file pages", ["run", *grants, "--", work / "file_pages", "/input"],
+              0, b"private file mapping passed\n")
+        check("private page beyond EOF", ["run", *grants, "--", work / "file_eof", "/input"], 135)
+        check("revoked page write permission", ["run", "--", work / "protected_page"], 139)
         check("guest exception", ["run", "--", work / "fault"], 132)
         check("CPU deadline", ["run", "--", work / "loop"], 124)
 
-        linux = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-Wl,-e,_start"]
-        fixtures = ROOT / "tests" / "fixtures"
         interpreter = work / "interpreter.so"
         program = work / "dynamic-entry"
         guest_path = "/knix-test-interpreter.so"
