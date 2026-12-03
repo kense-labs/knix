@@ -232,7 +232,9 @@ handler, which checks the hardware counter and unwinds the expired guest.
 Interrupts during S-EL1 leave the kernel stack intact. Teardown disarms the
 timer before foreign interrupts and the caller's mappings are restored.
 
-The SEV-SNP collector binds the caller's challenge to the requested report.
+The K SEV-SNP collector encodes the caller's challenge in the kernel request,
+checks the device descriptor, and validates the challenge in the returned
+report. A Linux ABI binding issues the report ioctl.
 The K verifier calls OpenSSL 3 through its native ABI for certificate and CRL
 parsing, chain verification, and signature verification. K checks the pinned
 root and revocation policy and returns typed VCEK claims to the admission

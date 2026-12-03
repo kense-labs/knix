@@ -18,7 +18,7 @@ fn run() -> i64 {
         return 2;
     }
     var response: u8[knix_snp_report::RESPONSE_SIZE] = [0; knix_snp_report::RESPONSE_SIZE];
-    let status = knix_snp_platform::knix_snp_request(challenge, response[..]);
+    let status = knix_snp_platform::request_report(challenge, response[..]);
     if status != 0 {
         write_stderr(str("knix-snp-report: device request failed (errno ", -status, ")\n"));
         return 125;

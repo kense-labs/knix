@@ -7,6 +7,7 @@ import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.virtual_files;
 import knix_core.platform.linux_signal;
+import knix_core.platform.snp;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import knix_core.shim.sev_snp.report;
@@ -209,6 +210,13 @@ fn check_signal_queue() {
 fn check_snp_report() {
     var response: u8[1216] = [0; 1216];
     let challenge: u8[64] = [87; 64];
+    var requests: knix_snp_platform::ReportRequest[1] = [knix_snp_platform::ReportRequest { vmpl: 3 }];
+    assert(!knix_snp_platform::prepare_request(challenge[..63], requests[0]));
+    assert(knix_snp_platform::prepare_request(challenge[..], requests[0]));
+    let request = bytes_of(requests);
+    assert(request.len == 96 && request[..64] == challenge[..]);
+    for byte in request[64..] { assert(byte == 0); }
+
     put_at(response[..], 4, 0x4a0, 4);
     put_at(response[..], 0x20, 3, 4);
     put_at(response[..], 0x20 + 0x34, 1, 4);
