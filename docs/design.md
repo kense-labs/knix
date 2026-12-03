@@ -56,6 +56,12 @@ at the supervisor entry and sends the Linux register arguments to the common
 K dispatcher. Replies restore user privilege. Host file snapshots stay in
 the controller and enter guest memory through the existing resource grants.
 
+The OP-TEE admission service treats normal-world memory references as input.
+It bounds the input size, copies the image into trusted-application memory,
+and applies the same K ELF invariants there. Only the resulting entry address
+leaves the service. The execution milestone requires a separate secure user
+address space and a system-call path that is bound to the Knix controller.
+
 | Planned environment | First platform-specific qualification |
 | --- | --- |
 | Windows | Start an isolated Linux ELF workload, deliver a guest syscall request to the controller, and verify teardown of the full guest after host controller exit. |

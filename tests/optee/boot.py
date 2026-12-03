@@ -1,0 +1,65 @@
+"""Build a non-secure probe and check the OP-TEE ABI over the QEMU secure monitor."""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE.parents[1] / "build" / "optee"
+FIP_OFFSET = 256 * 1024
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("firmware", type=Path, nargs="?", help="TF-A output with bl1.bin and fip.bin")
+    cli.add_argument("--zig", default="zig", help="Zig compiler for the BL33 probe")
+    cli.add_argument("--admission", action="store_true", help="include or verify the trusted ELF admission test")
+    args = cli.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    if args.firmware is None:
+        probe = "admission" if args.admission else "probe"
+        sources = [HERE / "probe.S"]
+        if args.admission:
+            fixture = OUT / "hello-arm64"
+            subprocess.run([args.zig, "cc", "-target", "aarch64-linux-musl", "-nostdlib", "-static", "-no-pie",
+                            "-Wl,-e,_start", HERE.parent / "fixtures" / "hello_arm64.S", "-o", fixture], check=True)
+            sources.extend([f'-DKNIX_FIXTURE="{fixture}"', "-DKNIX_ADMISSION", HERE / "admission_probe.c"])
+        elf = OUT / f"{probe}.elf"
+        binary = OUT / f"{probe}.bin"
+        subprocess.run([args.zig, "cc", "-target", "aarch64-freestanding-none", "-nostdlib", "-static", "-O2",
+                        "-ffreestanding", "-mgeneral-regs-only", "-mstrict-align", "-Wl,--build-id=none",
+                        f"-Wl,-T,{HERE / 'probe.ld'}",
+                        *sources, "-o", elf], check=True)
+        subprocess.run([args.zig, "objcopy", "-O", "binary", "-j", ".text", elf, binary], check=True)
+        print(binary)
+        return
+
+    bl1 = (args.firmware / "bl1.bin").read_bytes()
+    fip = (args.firmware / "fip.bin").read_bytes()
+    if not bl1 or not fip or len(bl1) > FIP_OFFSET:
+        cli.error("firmware images do not fit the QEMU flash layout")
+    flash = OUT / "flash.bin"
+    flash.write_bytes(bl1.ljust(FIP_OFFSET, b"\0") + fip)
+    normal_log = OUT / "console.log"
+    secure_log = OUT / "secure.log"
+    try:
+        with normal_log.open("w") as log:
+            result = subprocess.run(
+                ["qemu-system-aarch64", "-machine", "virt,secure=on,gic-version=3,accel=tcg",
+                 "-cpu", "cortex-a57", "-smp", "2", "-m", "1024", "-nic", "none", "-display", "none",
+                 "-monitor", "none", "-serial", "stdio", "-serial", f"file:{secure_log}", "-bios", flash,
+                 "-no-reboot"],
+                stdout=log, stderr=subprocess.STDOUT, timeout=30,
+            )
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"OP-TEE boot timed out. Console logs are in {OUT}") from None
+    output = normal_log.read_text(errors="replace")
+    print(output, end="")
+    expected = "KNIX_OPTEE_ADMISSION_PASS" if args.admission else "KNIX_OPTEE_ABI_PASS"
+    if result.returncode != 0 or expected not in output or re.search(r"KNIX_OPTEE_[A-Z]+_FAIL", output):
+        raise SystemExit(f"OP-TEE ABI check failed. Console logs are in {OUT}")
+
+
+if __name__ == "__main__":
+    main()

@@ -2,7 +2,7 @@ K ?= k
 KFLAGS ?= --offline
 ZIG ?= zig
 
-.PHONY: build check windows-inspect windows-x64
+.PHONY: build check windows-inspect windows-x64 optee-ta-source
 
 build:
 	mkdir -p build
@@ -31,3 +31,14 @@ windows-x64:
 	$(ZIG) cc -target x86_64-windows-gnu -O2 -DKNIX_WINDOWS_PARTITION build/windows-x64/knix.c \
 		src/platform/native.c src/platform/windows_x64.c -lwinhvplatform -lws2_32 -lbcrypt \
 		-o build/windows-x64/knix.exe
+
+optee-ta-source:
+	mkdir -p build/optee/ta
+	$(K) -o build/optee/ta/admission.c --header build/optee/ta/admission.h $(KFLAGS) optee.k
+	sed -n 's/^#define K_RUNTIME_VERSION /#define KNIX_K_RUNTIME_VERSION /p' \
+		build/optee/ta/admission.c > build/optee/ta/runtime_version.h
+	$(ZIG) cc -target aarch64-linux-musl -O2 -ffreestanding -fPIC -ffunction-sections -fdata-sections \
+		-c build/optee/ta/admission.c -o build/optee/ta/admission.o
+	$(ZIG) ar rcs build/optee/ta/libadmission.a build/optee/ta/admission.o
+	cp src/platform/optee/Makefile src/platform/optee/sub.mk src/platform/optee/*.c \
+		src/platform/optee/user_ta_header_defines.h build/optee/ta/

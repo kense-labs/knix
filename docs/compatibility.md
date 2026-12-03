@@ -106,3 +106,26 @@ python3 tests/partition/run.py "$(sh scripts/toolchain.sh)"
 Run `py -3 tests/partition/windows.py build/windows-x64/knix.exe` on an x64
 Windows host with the Windows Hypervisor Platform enabled to exercise the
 native syscall, file, policy, execution and output deadline fixtures.
+
+## OP-TEE secure-world admission
+
+The OP-TEE trusted application copies an AArch64 ELF image of up to 1 MiB
+from an input memory reference into TA-owned memory. It invokes the shared K
+ELF validator on that copy and returns the entry address of an admitted image.
+The OP-TEE 4.6 and TF-A 2.12 QEMU test exercises a valid image, a truncated
+image, a mismatched architecture, an invalid parameter type and an unsupported
+command in one session. It closes the session after successful admission.
+Secure-world guest execution and hardware qualification remain pending.
+
+Generate the TA materials and the normal-world probe with K and Zig. Assemble
+the firmware on Linux with the AArch64 GNU toolchain, `dtc`, OpenSSL development
+headers, and Python 3 with `cryptography` and `pyelftools`.
+
+```sh
+make optee-ta-source K="$(sh scripts/toolchain.sh)"
+python3 tests/optee/boot.py --admission
+sh tests/optee/firmware.sh /path/to/optee_os-4.6.0 /path/to/trusted-firmware-a-2.12 build/optee
+python3 tests/optee/boot.py --admission build/optee/tfa/qemu/release
+```
+
+QEMU writes normal and secure console logs under `build/optee`.

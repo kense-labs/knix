@@ -1,0 +1,95 @@
+.section .text.entry,"ax"
+.global _start
+_start:
+    ldr w0, =0xbf00ff01
+    smc #0
+    ldr w8, =0x384fb3e0
+    cmp w0, w8
+    b.ne failed
+    ldr w8, =0xe7f811e3
+    cmp w1, w8
+    b.ne failed
+    ldr w8, =0xaf630002
+    cmp w2, w8
+    b.ne failed
+    ldr w8, =0xa5d5c51b
+    cmp w3, w8
+    b.ne failed
+
+    ldr w0, =0xbf00ff03
+    smc #0
+    cmp w0, #2
+    b.ne failed
+#if defined(KNIX_ADMISSION)
+    adr x9, _start
+    add x9, x9, #16, lsl #12
+    mov sp, x9
+    bl verify_admission
+    cbnz w0, admission_failed
+    adr x10, admission_passed_message
+#else
+    adr x10, passed_message
+#endif
+    b log
+#if defined(KNIX_ADMISSION)
+admission_failed:
+    mov x9, #0x09000000
+    add w11, w0, #'0'
+    str w11, [x9]
+    adr x10, admission_failed_message
+    b log
+#endif
+failed:
+    adr x10, failed_message
+log:
+    mov x9, #0x09000000
+next:
+    ldrb w11, [x10], #1
+    cbz w11, power_off
+wait_uart:
+    ldr w12, [x9, #0x18]
+    tbnz w12, #5, wait_uart
+    str w11, [x9]
+    b next
+power_off:
+    ldr w0, =0x84000008
+    smc #0
+1:
+    wfi
+    b 1b
+.ltorg
+passed_message:
+    .asciz "KNIX_OPTEE_ABI_PASS\n"
+failed_message:
+    .asciz "KNIX_OPTEE_ABI_FAIL\n"
+
+#if defined(KNIX_ADMISSION)
+admission_passed_message:
+    .asciz "KNIX_OPTEE_ADMISSION_PASS\n"
+admission_failed_message:
+    .asciz "KNIX_OPTEE_ADMISSION_FAIL\n"
+
+.section .text
+.balign 4
+.global call_monitor
+call_monitor:
+    stp x19, x30, [sp, #-16]!
+    mov x19, x3
+    mov x3, xzr
+    mov x4, xzr
+    mov x5, xzr
+    mov x6, xzr
+    mov x7, xzr
+    smc #0
+    stp x0, x1, [x19]
+    stp x2, x3, [x19, #16]
+    ldp x19, x30, [sp], #16
+    ret
+
+.section .rodata,"a"
+.balign 8
+.global fixture_start, fixture_end
+fixture_start:
+    .incbin KNIX_FIXTURE
+fixture_end:
+#endif
