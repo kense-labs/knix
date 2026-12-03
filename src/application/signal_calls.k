@@ -4,8 +4,8 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
+import platform.linux_ptrace;
 import platform.linux_signal;
-import platform.native;
 import shim.elf64;
 import shim.linux_x86_64.syscall;
 
@@ -136,14 +136,14 @@ fn mask(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:
     if !window(memory, input, 8, knix_execution::CAN_READ) ||
        !window(memory, output, 8, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT, 0; }
     var current: u64 = 0;
-    let queried = knix_platform::knix_native_get_mask(pid, current);
+    let queried = knix_ptrace::get_mask(pid, current);
     if queried < 0 { return 0, queried; }
     var value: u8[8] = [0; 8];
     if input != 0 {
         if knix_memory::read(pid, input, value[..]) != 8 { return knix_abi::ERR_FAULT, 0; }
         let requested = knix_elf::le64(value[..], 0);
         let selected = knix_execution::signal_mask_after(current, requested, operation);
-        let changed = knix_platform::knix_native_set_mask(pid, selected);
+        let changed = knix_ptrace::set_mask(pid, selected);
         if changed < 0 { return 0, changed; }
     }
     if output != 0 {

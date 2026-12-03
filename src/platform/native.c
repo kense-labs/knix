@@ -84,6 +84,7 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_QEMU_TEST_TRANSPORT)
 #define KNIX_LINUX_TRACER 1
 
+#include <elf.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
@@ -99,17 +100,25 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
 
 #if defined(__x86_64__)
 #include <sys/user.h>
-_Static_assert(PTRACE_SYSEMU == 31, "K syscall emulation request");
+_Static_assert(PTRACE_GETREGS == 12 && PTRACE_SETREGS == 13 && PTRACE_SYSEMU == 31,
+               "K x86-64 ptrace requests");
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
-#include <elf.h>
 typedef struct user_pt_regs guest_registers;
 #endif
 
 _Static_assert((PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT) == 0x00100049,
                "K ptrace options");
-_Static_assert(PTRACE_CONT == 7 && PTRACE_SYSCALL == 24, "K ptrace resume requests");
+_Static_assert(PTRACE_CONT == 7 && PTRACE_SYSCALL == 24 && PTRACE_SETOPTIONS == 0x4200 &&
+               PTRACE_GETEVENTMSG == 0x4201 && PTRACE_GETSIGINFO == 0x4202 && PTRACE_SETSIGINFO == 0x4203 &&
+               PTRACE_GETREGSET == 0x4204 && PTRACE_SETREGSET == 0x4205 && PTRACE_PEEKSIGINFO == 0x4209 &&
+               PTRACE_GETSIGMASK == 0x420a && PTRACE_SETSIGMASK == 0x420b && PTRACE_GET_SYSCALL_INFO == 0x420e,
+               "K ptrace requests");
+_Static_assert(sizeof(unsigned long) == 8 && NT_PRSTATUS == 1 && NT_ARM_TLS == 0x401 && NT_ARM_SYSTEM_CALL == 0x404,
+               "K ptrace event word and register set types");
+_Static_assert(sizeof(struct iovec) == 16 && offsetof(struct iovec, iov_base) == 0 &&
+               offsetof(struct iovec, iov_len) == 8, "K ptrace iovec layout");
 
 // Register array indices used by the K Linux syscall transport.
 enum { TRACE_REGISTER_WORDS = 34 };
@@ -149,6 +158,11 @@ int64_t knix_monotonic_ms(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -errno;
     return now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
+}
+
+int64_t knix_linux_ptrace(uint32_t operation, int32_t pid, uint64_t address, uint64_t data) {
+    long result = ptrace(operation, pid, (void *)(uintptr_t)address, (void *)(uintptr_t)data);
+    return result == -1 ? -errno : result;
 }
 
 static int sigchld_set(sigset_t *signals) {
@@ -237,76 +251,6 @@ void knix_linux_worker_exec(struct knix_bytes path) {
     execve(argv[0], argv, env);
 }
 
-static int read_registers(pid_t pid, guest_registers *regs) {
-#if defined(__x86_64__)
-    return ptrace(PTRACE_GETREGS, pid, 0, regs) < 0 ? -errno : 0;
-#else
-    struct iovec layout = {regs, sizeof(*regs)};
-    if (ptrace(PTRACE_GETREGSET, pid, NT_PRSTATUS, &layout) < 0) return -errno;
-    return layout.iov_len == sizeof(*regs) ? 0 : -EPROTO;
-#endif
-}
-
-static int write_registers(pid_t pid, guest_registers *regs) {
-#if defined(__x86_64__)
-    return ptrace(PTRACE_SETREGS, pid, 0, regs) < 0 ? -errno : 0;
-#else
-    struct iovec layout = {regs, sizeof(*regs)};
-    return ptrace(PTRACE_SETREGSET, pid, NT_PRSTATUS, &layout) < 0 ? -errno : 0;
-#endif
-}
-
-int32_t knix_trace_read_registers(int32_t pid, struct knix_words registers) {
-    if (registers.len != TRACE_REGISTER_WORDS) return -EINVAL;
-    guest_registers native;
-    int status = read_registers(pid, &native);
-    if (status == 0) memcpy(registers.data, &native, sizeof(native));
-    return status;
-}
-
-int32_t knix_trace_write_registers(int32_t pid, struct knix_words registers) {
-    if (registers.len != TRACE_REGISTER_WORDS) return -EINVAL;
-    guest_registers native;
-    memcpy(&native, registers.data, sizeof(native));
-    return write_registers(pid, &native);
-}
-
-int32_t knix_trace_set_syscall_number(int32_t pid, int32_t number) {
-#if defined(__aarch64__)
-    struct iovec layout = {&number, sizeof(number)};
-    return ptrace(PTRACE_SETREGSET, pid, NT_ARM_SYSTEM_CALL, &layout) < 0 ? -errno : 0;
-#else
-    (void)pid; (void)number;
-    return -ENOSYS;
-#endif
-}
-
-int32_t knix_trace_clear_tls(int32_t pid) {
-#if defined(__aarch64__)
-    uint64_t tls[2] = {0, 0};
-    struct iovec format = {tls, sizeof(tls)};
-    return ptrace(PTRACE_SETREGSET, pid, NT_ARM_TLS, &format) < 0 ? -errno : 0;
-#else
-    (void)pid;
-    return -ENOSYS;
-#endif
-}
-
-int32_t knix_trace_set_options(int32_t pid, uint64_t options) {
-    return ptrace(PTRACE_SETOPTIONS, pid, 0, (void *)(uintptr_t)options) < 0 ? -errno : 0;
-}
-
-int32_t knix_trace_event_message(int32_t pid, uint64_t *message) {
-    unsigned long native;
-    if (ptrace(PTRACE_GETEVENTMSG, pid, 0, &native) < 0) return -errno;
-    *message = native;
-    return 0;
-}
-
-int32_t knix_trace_resume(int32_t pid, int32_t operation, int32_t delivery) {
-    return ptrace(operation, pid, NULL, (void *)(uintptr_t)delivery) < 0 ? -errno : 0;
-}
-
 // The K signal adapter reads and updates only the verified siginfo_t fields.
 _Static_assert(sizeof(siginfo_t) == 128 && offsetof(siginfo_t, si_signo) == 0 &&
                offsetof(siginfo_t, si_errno) == 4 && offsetof(siginfo_t, si_code) == 8 &&
@@ -319,19 +263,6 @@ _Static_assert(sizeof(struct ptrace_peeksiginfo_args) == 16 &&
                offsetof(struct ptrace_peeksiginfo_args, flags) == 8 &&
                offsetof(struct ptrace_peeksiginfo_args, nr) == 12 && PTRACE_PEEKSIGINFO_SHARED == 1,
                "K pending signal request layout");
-
-int32_t knix_trace_read_signal(int32_t pid, void *out) {
-    return ptrace(PTRACE_GETSIGINFO, pid, 0, out) < 0 ? -errno : 0;
-}
-
-int32_t knix_trace_write_signal(int32_t pid, const void *record) {
-    return ptrace(PTRACE_SETSIGINFO, pid, 0, (void *)record) < 0 ? -errno : 0;
-}
-
-int64_t knix_trace_peek_signals(int32_t pid, const void *request, void *records) {
-    long count = ptrace(PTRACE_PEEKSIGINFO, pid, (void *)request, records);
-    return count < 0 ? -errno : count;
-}
 
 int32_t knix_host_signal_process(int32_t pid, int32_t number) {
     return kill(pid, number) < 0 ? -errno : 0;
@@ -353,19 +284,6 @@ _Static_assert(offsetof(struct ptrace_syscall_info, op) == 0 &&
                sizeof(((struct ptrace_syscall_info *)0)->exit.rval) == 8 &&
                PTRACE_SYSCALL_INFO_ENTRY == 1 && PTRACE_SYSCALL_INFO_EXIT == 2,
                "K syscall information layout");
-
-int64_t knix_trace_read_syscall(int32_t pid, void *record) {
-    long received = ptrace(PTRACE_GET_SYSCALL_INFO, pid, (size_t)SYSCALL_RECORD_BYTES, record);
-    return received < 0 ? -errno : received;
-}
-
-int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
-    return ptrace(PTRACE_GETSIGMASK, pid, sizeof(*mask), mask) < 0 ? -errno : 0;
-}
-
-int32_t knix_native_set_mask(int32_t pid, uint64_t mask) {
-    return ptrace(PTRACE_SETSIGMASK, pid, sizeof(mask), &mask) < 0 ? -errno : 0;
-}
 
 int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
     if (out.len == 0) return 0;
@@ -469,16 +387,6 @@ int32_t knix_linux_worker_limit_cores(uint64_t limit) {
 
 void knix_linux_worker_exec(struct knix_bytes path) { (void)path; }
 
-int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
-    (void)pid; (void)mask;
-    return -ENOSYS;
-}
-
-int32_t knix_native_set_mask(int32_t pid, uint64_t mask) {
-    (void)pid; (void)mask;
-    return -ENOSYS;
-}
-
 int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
     (void)pid; (void)address; (void)out;
     return -ENOSYS;
@@ -526,8 +434,8 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
 #endif
 
 #if !defined(KNIX_LINUX_TRACER)
-int32_t knix_trace_resume(int32_t pid, int32_t operation, int32_t delivery) {
-    (void)pid; (void)operation; (void)delivery;
+int64_t knix_linux_ptrace(uint32_t operation, int32_t pid, uint64_t address, uint64_t data) {
+    (void)operation; (void)pid; (void)address; (void)data;
     return -ENOSYS;
 }
 
@@ -544,41 +452,6 @@ int32_t knix_trace_pause(int32_t notifications, int64_t nanoseconds) {
     return -ENOSYS;
 }
 
-int32_t knix_trace_event_message(int32_t pid, uint64_t *message) {
-    (void)pid; (void)message;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_set_options(int32_t pid, uint64_t options) {
-    (void)pid; (void)options;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_read_registers(int32_t pid, struct knix_words registers) {
-    (void)pid; (void)registers;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_write_registers(int32_t pid, struct knix_words registers) {
-    (void)pid; (void)registers;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_read_signal(int32_t pid, void *out) {
-    (void)pid; (void)out;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_write_signal(int32_t pid, const void *info) {
-    (void)pid; (void)info;
-    return -ENOSYS;
-}
-
-int64_t knix_trace_peek_signals(int32_t pid, const void *request, void *records) {
-    (void)pid; (void)request; (void)records;
-    return -ENOSYS;
-}
-
 int32_t knix_host_signal_process(int32_t pid, int32_t number) {
     (void)pid; (void)number;
     return -ENOSYS;
@@ -589,20 +462,6 @@ int32_t knix_host_signal_thread(int32_t group, int32_t thread, int32_t number) {
     return -ENOSYS;
 }
 
-int64_t knix_trace_read_syscall(int32_t pid, void *record) {
-    (void)pid; (void)record;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_set_syscall_number(int32_t pid, int32_t number) {
-    (void)pid; (void)number;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_clear_tls(int32_t pid) {
-    (void)pid;
-    return -ENOSYS;
-}
 
 #endif
 

@@ -1,17 +1,14 @@
 import platform.linux_audit;
+import platform.linux_ptrace;
 import platform.linux_signal;
 import platform.native;
 
 namespace knix_linux_trace;
 
-extern fn knix_trace_resume(pid: i32, operation: i32, delivery: i32) -> i32;
 extern fn knix_trace_observe(pid: i32, blocking: i32, status: i32&) -> i32;
 extern fn knix_trace_begin_wait() -> i32;
 extern fn knix_trace_end_wait() -> i32;
 extern fn knix_trace_pause(notifications: i32, nanoseconds: i64) -> i32;
-extern fn knix_trace_event_message(pid: i32, message: u64&) -> i32;
-extern fn knix_trace_set_syscall_number(pid: i32, number: i32) -> i32;
-extern fn knix_trace_read_syscall(pid: i32, record: PtraceSyscallRecord&) -> i64;
 
 // Linux ptrace_syscall_info through the final syscall entry argument.
 struct PtraceSyscallRecord {
@@ -36,9 +33,6 @@ let ERR_INTR: i32 = -4;
 let ERR_AGAIN: i32 = -11;
 let ERR_PROTO: i32 = -71;
 let ERR_TIMEDOUT: i32 = -110;
-let PTRACE_CONT: i32 = 7;
-let PTRACE_SYSCALL: i32 = 24;
-let PTRACE_SYSEMU: i32 = 31;
 let SYSCALL_STOP: i32 = 5 | 0x80;
 let SYSCALL_ENTRY: i32 = 1;
 let SYSCALL_EXIT: i32 = 2;
@@ -57,9 +51,9 @@ fn terminated(status: i32) -> bool { return (status & 127) != 127; }
 
 fn is_syscall_stop(status: i32) -> bool { return stopped(status) && stop_signal(status) == SYSCALL_STOP; }
 
-fn continue_task(pid: i32) -> i32 { return knix_trace_resume(pid, PTRACE_CONT, 0); }
+fn continue_task(pid: i32) -> i32 { return knix_ptrace::resume(pid, knix_ptrace::CONT, 0); }
 
-fn resume_syscall(pid: i32) -> i32 { return knix_trace_resume(pid, PTRACE_SYSCALL, 0); }
+fn resume_syscall(pid: i32) -> i32 { return knix_ptrace::resume(pid, knix_ptrace::SYSCALL, 0); }
 
 fn decode_syscall(size: i64, architecture: u32, record: const PtraceSyscallRecord&, info: SyscallInfo&) -> i32 {
     if size < 0 { return size as i32; }
@@ -77,10 +71,11 @@ fn decode_syscall(size: i64, architecture: u32, record: const PtraceSyscallRecor
 }
 
 fn read_syscall(pid: i32, arm64: bool, info: SyscallInfo&) -> i32 {
-    var record = PtraceSyscallRecord {};
-    let size = knix_trace_read_syscall(pid, record);
+    var record: PtraceSyscallRecord[1] = [PtraceSyscallRecord {}];
+    let data = bytes_of(record);
+    let size = knix_ptrace::with_data(knix_ptrace::GET_SYSCALL_INFO, pid, data.len as u64, data);
     let architecture = if arm64 { knix_linux_audit::AARCH64 } else { knix_linux_audit::X86_64 };
-    return decode_syscall(size, architecture, record, info);
+    return decode_syscall(size, architecture, record[0], info);
 }
 
 fn wait(pid: i32, deadline: i64, status: i32&) -> i32 {
@@ -139,7 +134,7 @@ fn stop(pid: i32) {
 
 fn reap_exit(pid: i32, status: i32&) -> i32 {
     var message: u64 = 0;
-    let result = knix_trace_event_message(pid, message);
+    let result = knix_ptrace::event_message(pid, message);
     if result < 0 { return result; }
     status = message as! i32;
     return continue_task(pid);
@@ -160,8 +155,8 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     let now = knix_platform::knix_monotonic_ms();
     if now < 0 { return now as i32; }
     if now >= deadline { return ERR_TIMEDOUT; }
-    let operation = if arm64 { PTRACE_SYSCALL } else { PTRACE_SYSEMU };
-    let resumed = knix_trace_resume(pid, operation, delivery);
+    let operation = if arm64 { knix_ptrace::SYSCALL } else { knix_ptrace::SYSEMU };
+    let resumed = knix_ptrace::resume(pid, operation, delivery as u64);
     if resumed < 0 { return resumed; }
 
     var status: i32 = 0;
@@ -207,7 +202,7 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     if !arm64 { return 1; }
 
     // AArch64 suppresses the kernel call at entry and reports the frame after its exit stop.
-    result = knix_trace_set_syscall_number(pid, -1);
+    result = knix_ptrace::set_syscall_number(pid, -1);
     if result < 0 { return result; }
     result = resume_syscall(pid);
     if result < 0 { return result; }

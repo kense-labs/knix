@@ -1,3 +1,4 @@
+import platform.linux_ptrace;
 import platform.linux_signal;
 import platform.linux_trace;
 import platform.native;
@@ -5,7 +6,7 @@ import platform.native;
 namespace knix_linux_syscall;
 
 // Word indices in Linux NT_PRSTATUS, checked by the C ABI bindings.
-let REGISTER_WORDS: i64 = 34;
+let REGISTER_WORDS: i64 = knix_ptrace::REGISTER_WORDS;
 let X86_INSTRUCTION: i64 = 16;
 let X86_STACK: i64 = 19;
 let X86_RETURN: i64 = 10;
@@ -15,8 +16,6 @@ let X86_FS_BASE: i64 = 21;
 let X86_GS_BASE: i64 = 22;
 let X86_INITIAL_FLAGS: u64 = 0x202;
 let NO_SYSCALL: u64 = 0xffffffffffffffff;
-// PTRACE_O_EXITKILL, PTRACE_O_TRACESYSGOOD, PTRACE_O_TRACECLONE, PTRACE_O_TRACEEXIT.
-let TRACE_OPTIONS: u64 = 0x00100049;
 let X86_ARGUMENTS: i64[6] = [14, 13, 12, 7, 9, 8];
 let ARM_INSTRUCTION: i64 = 32;
 let ARM_STACK: i64 = 31;
@@ -24,20 +23,15 @@ let ARM_CALL: i64 = 8;
 let X86_SYSCALL: u8[2] = [0x0f, 0x05];
 let ARM_SYSCALL: u8[4] = [0x01, 0x00, 0x00, 0xd4];
 
-extern fn knix_trace_read_registers(pid: i32, registers: u64[:]) -> i32;
-extern fn knix_trace_write_registers(pid: i32, registers: const u64[:]) -> i32;
-extern fn knix_trace_set_options(pid: i32, options: u64) -> i32;
-extern fn knix_trace_clear_tls(pid: i32) -> i32;
-
 fn start(pid: i32, arm64: bool, entry: u64, stack: u64) -> i32 {
-    let options = knix_trace_set_options(pid, TRACE_OPTIONS);
+    let options = knix_ptrace::set_options(pid);
     if options < 0 { return options; }
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
     if arm64 {
         registers[ARM_INSTRUCTION] = entry;
         registers[ARM_STACK] = stack;
     } else {
-        let read = knix_trace_read_registers(pid, registers[..]);
+        let read = knix_ptrace::read_registers(pid, arm64, registers);
         if read < 0 { return read; }
         for i in X86_ORIGINAL_CALL { registers[i] = 0; }
         registers[X86_INSTRUCTION] = entry;
@@ -47,31 +41,31 @@ fn start(pid: i32, arm64: bool, entry: u64, stack: u64) -> i32 {
         registers[X86_FS_BASE] = 0;
         registers[X86_GS_BASE] = 0;
     }
-    let written = knix_trace_write_registers(pid, registers[..]);
+    let written = knix_ptrace::write_registers(pid, arm64, registers);
     if written < 0 { return written; }
-    return if arm64 { knix_trace_clear_tls(pid) } else { 0 };
+    return if arm64 { knix_ptrace::clear_tls(pid) } else { 0 };
 }
 
 fn reply(pid: i32, arm64: bool, value: i64, restart: i32) -> i32 {
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
-    let read = knix_trace_read_registers(pid, registers[..]);
+    let read = knix_ptrace::read_registers(pid, arm64, registers);
     if read < 0 { return read; }
     if restart >= 0 {
         // A skipped AArch64 call needs its syscall identity restored for restart.
         if (registers[ARM_CALL] as! u32) != (restart as u32) { return knix_linux_trace::ERR_PROTO; }
-        let status = knix_linux_trace::knix_trace_set_syscall_number(pid, restart);
+        let status = knix_ptrace::set_syscall_number(pid, restart);
         if status < 0 { return status; }
     }
     registers[if arm64 { 0 } else { X86_RETURN }] = value as! u64;
-    return knix_trace_write_registers(pid, registers[..]);
+    return knix_ptrace::write_registers(pid, arm64, registers);
 }
 
 fn set_fs(pid: i32, address: u64) -> i32 {
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
-    let read = knix_trace_read_registers(pid, registers[..]);
+    let read = knix_ptrace::read_registers(pid, false, registers);
     if read < 0 { return read; }
     registers[X86_FS_BASE] = address;
-    return knix_trace_write_registers(pid, registers[..]);
+    return knix_ptrace::write_registers(pid, false, registers);
 }
 
 fn advance(pid: i32, deadline: i64, status: i32&) -> i32 {
@@ -98,7 +92,7 @@ fn syscall_stop(pid: i32, arm64: bool, deadline: i64, info: knix_linux_trace::Sy
 fn enter(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
          saved: u64[REGISTER_WORDS]&) -> i32 {
     if args.len != 6 { return knix_linux_trace::ERR_INVAL; }
-    let read = knix_trace_read_registers(pid, saved[..]);
+    let read = knix_ptrace::read_registers(pid, arm64, saved);
     if read < 0 { return read; }
     let ip = if arm64 { ARM_INSTRUCTION } else { X86_INSTRUCTION };
     let instruction = saved[ip];
@@ -121,7 +115,7 @@ fn enter(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
         registers[X86_ORIGINAL_CALL] = NO_SYSCALL;
         for i in args.len { registers[X86_ARGUMENTS[i]] = args[i]; }
     }
-    let written = knix_trace_write_registers(pid, registers[..]);
+    let written = knix_ptrace::write_registers(pid, arm64, registers);
     if written < 0 { return written; }
 
     var info = knix_linux_trace::SyscallInfo {};
@@ -144,7 +138,7 @@ fn run(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
     if result != knix_linux_trace::SYSCALL_EXIT { return knix_linux_trace::ERR_PROTO; }
     out = info.value;
     // The kernel restores registers from the signal frame on rt_sigreturn.
-    return if restore { knix_trace_write_registers(pid, saved[..]) } else { 0 };
+    return if restore { knix_ptrace::write_registers(pid, arm64, saved) } else { 0 };
 }
 
 fn prepare_child(child: i32, arm64: bool, stack: u64, saved: const u64[:], deadline: i64) -> i32 {
@@ -154,10 +148,10 @@ fn prepare_child(child: i32, arm64: bool, stack: u64, saved: const u64[:], deadl
     if !knix_linux_trace::stopped(status) || knix_linux_trace::stop_signal(status) != knix_linux_signal::STOP {
         return knix_linux_trace::ERR_PROTO;
     }
-    let options = knix_trace_set_options(child, TRACE_OPTIONS);
+    let options = knix_ptrace::set_options(child);
     if options < 0 { return options; }
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
-    let read = knix_trace_read_registers(child, registers[..]);
+    let read = knix_ptrace::read_registers(child, arm64, registers);
     if read < 0 { return read; }
     let ip = if arm64 { ARM_INSTRUCTION } else { X86_INSTRUCTION };
     let sp = if arm64 { ARM_STACK } else { X86_STACK };
@@ -171,7 +165,7 @@ fn prepare_child(child: i32, arm64: bool, stack: u64, saved: const u64[:], deadl
     } else {
         for index in X86_ARGUMENTS { registers[index] = saved[index]; }
     }
-    return knix_trace_write_registers(child, registers[..]);
+    return knix_ptrace::write_registers(child, arm64, registers);
 }
 
 fn clone(pid: i32, arm64: bool, call: u64, args: const u64[:], stack: u64, deadline: i64, out: i64&) -> i32 {
@@ -185,7 +179,7 @@ fn clone(pid: i32, arm64: bool, call: u64, args: const u64[:], stack: u64, deadl
     var info = knix_linux_trace::SyscallInfo {};
     var result: i32 = 0;
     if knix_linux_trace::stopped(status) && knix_linux_trace::trace_event(status) == knix_linux_trace::CLONE_STOP {
-        let message = knix_linux_trace::knix_trace_event_message(pid, child);
+        let message = knix_ptrace::event_message(pid, child);
         if message < 0 { return message; }
         if child == 0 || child > 0x7fffffff { return knix_linux_trace::ERR_PROTO; }
         let prepared = prepare_child(child as i32, arm64, stack, saved[..], deadline);
@@ -201,7 +195,7 @@ fn clone(pid: i32, arm64: bool, call: u64, args: const u64[:], stack: u64, deadl
         return knix_linux_trace::ERR_PROTO;
     }
     out = info.value;
-    return knix_trace_write_registers(pid, saved[..]);
+    return knix_ptrace::write_registers(pid, arm64, saved);
 }
 
 fn exit_thread(pid: i32, arm64: bool, call: u64, code: i32, deadline: i64) -> i32 {

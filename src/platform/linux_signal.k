@@ -1,5 +1,6 @@
 import os;
-import platform.native;
+import platform.host_file;
+import platform.linux_ptrace;
 
 namespace knix_linux_signal;
 
@@ -36,9 +37,6 @@ struct PeekRequest {
 
 enum Delivery { Ordinary, SchedulingStop, Projected }
 
-extern fn knix_trace_read_signal(pid: i32, info: Info&) -> i32;
-extern fn knix_trace_write_signal(pid: i32, info: const Info&) -> i32;
-extern fn knix_trace_peek_signals(pid: i32, request: const PeekRequest&, signals: Info[PENDING_BATCH]&) -> i64;
 extern fn knix_host_signal_process(pid: i32, number: i32) -> i32;
 extern fn knix_host_signal_thread(group: i32, thread: i32, number: i32) -> i32;
 
@@ -57,34 +55,38 @@ fn project_delivery(info: Info&, controller: i32) -> Delivery {
 }
 
 fn prepare_delivery(pid: i32) -> i32 {
-    var info = Info {};
-    let status = knix_trace_read_signal(pid, info);
-    if status < 0 { return status; }
-    let delivery = project_delivery(info, getpid());
+    var info: Info[1] = [Info {}];
+    let status = knix_ptrace::with_data(knix_ptrace::GETSIGINFO, pid, 0, bytes_of(info));
+    if status < 0 { return status as i32; }
+    let delivery = project_delivery(info[0], getpid());
     if delivery == .SchedulingStop { return 1; }
-    return if delivery == .Projected { knix_trace_write_signal(pid, info) } else { 0 };
+    return if delivery == .Projected {
+        knix_ptrace::with_data(knix_ptrace::SETSIGINFO, pid, 0, bytes_of(info)) as i32
+    } else { 0 };
 }
 
 fn is_interrupt(pid: i32) -> bool {
-    var info = Info {};
-    return knix_trace_read_signal(pid, info) == 0 && scheduling_stop(info, getpid());
+    var info: Info[1] = [Info {}];
+    return knix_ptrace::with_data(knix_ptrace::GETSIGINFO, pid, 0, bytes_of(info)) == 0 &&
+           scheduling_stop(info[0], getpid());
 }
 
 fn pending(thread: i32, shared: i32, out: u64&) -> i32 {
     var blocked: u64 = 0;
-    let status = knix_platform::knix_native_get_mask(thread, blocked);
+    let status = knix_ptrace::get_mask(thread, blocked);
     if status < 0 { return status; }
     let controller = getpid();
     var signals: Info[PENDING_BATCH] = [Info {}; PENDING_BATCH];
     out = 0;
     // Bound the scan across the combined standard and realtime queue.
     for batch in PENDING_BATCHES {
-        let request = PeekRequest {
+        let request: PeekRequest[1] = [PeekRequest {
             offset: (batch * PENDING_BATCH) as u64,
             flags: if shared != 0 { PEEK_SHARED } else { 0 },
             count: PENDING_BATCH as i32,
-        };
-        let count = knix_trace_peek_signals(thread, request, signals);
+        }];
+        let address = knix_host_file::knix_host_buffer_address(bytes_of(request));
+        let count = knix_ptrace::with_data(knix_ptrace::PEEKSIGINFO, thread, address, bytes_of(signals));
         if count < 0 { return count as i32; }
         if count > PENDING_BATCH { return ERR_PROTO; }
         for info in signals[..count] {

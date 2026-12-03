@@ -54,11 +54,11 @@ sequences syscall entry and exit stops on AArch64. For an approved memory,
 signal, or thread operation, K verifies the
 syscall instruction, prepares native arguments, and checks the kernel's entry
 and exit stops before updating or restoring the guest registers. K also
-initializes registers at startup and writes ordinary syscall results. The C
-bindings exchange register and event data with ptrace and check the native
-register layout at build time. K enforces each wait's monotonic deadline,
-rechecks status after SIGCHLD notifications or a short pause, and drains the
-traced process group during teardown. The signal bindings preserve the caller's
+initializes registers at startup, writes ordinary syscall results and constructs
+the ptrace requests for registers, events and signal state. The native binding
+invokes ptrace and checks the Linux ABI at build time. K enforces each wait's
+monotonic deadline, rechecks status after SIGCHLD notifications or a short
+pause, and drains the traced process group during teardown. The signal bindings preserve the caller's
 SIGCHLD disposition and any inherited signal mask.
 
 K distinguishes scheduler stops from deliverable Linux signals, projects sender
