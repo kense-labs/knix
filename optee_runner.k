@@ -1,27 +1,20 @@
 import knix_core from "./src";
 import knix_core.application.optee_guest;
+import knix_core.application.optee_invocation;
 import knix_core.application.optee_io;
 import knix_core.shim.linux_aarch64.syscall;
 import knix_core.shim.linux_x86_64.syscall;
+import knix_core.shim.optee;
 
-export fn knix_tee_image_limit() -> i64 { return knix_tee_guest::MAX_IMAGE_BYTES; }
-
-export fn knix_tee_command_shape(command: u32, types: u32, fixtures: u32, secure_caller: bool,
-                                 result_index: u32&) -> u32 {
-    return knix_tee_guest::command_shape(command, types, fixtures, secure_caller, result_index);
+export fn knix_tee_prepare(command: u32, types: u32, fixtures: u32, secure_caller: bool,
+                          params: const knix_tee_abi::Parameters&, call: knix_tee_invocation::Invocation&) -> u32 {
+    return knix_tee_invocation::prepare(command, types, fixtures, secure_caller, params, call);
 }
 
-export fn knix_tee_accepts_io(input_size: u64, input_present: bool,
-                              output_size: u64, output_present: bool) -> bool {
-    return knix_optee_io::accepts_buffer(input_size, input_present) &&
-           knix_optee_io::accepts_buffer(output_size, output_present);
+export fn knix_tee_complete(call: const knix_tee_invocation::Invocation&, params: knix_tee_abi::Parameters&,
+                           result: u32, status: u32) -> u32 {
+    return knix_tee_invocation::complete(call, params, result, status);
 }
-
-export fn knix_tee_configure_io(input: bool, output: bool) {
-    knix_optee_io::configure(input, output);
-}
-
-export fn knix_tee_output_size() -> i64 { return knix_optee_io::output_size(); }
 
 export fn knix_tee_load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:],
                         entry: u64&, stack_pointer: u64&, deadline_pc: u64&) -> u32 {

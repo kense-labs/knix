@@ -313,8 +313,9 @@ The probe checks malformed images, the input size boundary, successful
 execution, and recovery after a caller-supplied CPU-only loop times out.
 
 Command `0x101` on the same pseudo TA adds explicit I/O grants.
-K validates the command, caller, parameter types, and I/O capacity before
-the platform snapshots descriptor 0 data or allocates a standard output buffer.
+K validates the command, caller, parameter types and grants. It owns the
+private snapshots, the output buffer and their cleanup. OP-TEE bindings
+provide secure allocation and the transition to the guest's user context.
 
 | Parameter | Type | Use |
 | --- | --- | --- |
@@ -334,7 +335,8 @@ length after a normal guest exit. Guest faults and timeouts leave the caller's
 output bytes untouched.
 
 The QEMU probe checks grants, file and cursor behavior, invalid guest
-addresses, quota handling, and output isolation across runs and failures.
+addresses, quota handling, and output isolation across runs and failures. It
+also retries rejected I/O requests at the image size limit before a valid run.
 Broader Linux ABI coverage and hardware qualification remain pending.
 
 ## SEV-SNP report collection

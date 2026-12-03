@@ -10,6 +10,8 @@ Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch6
 
 ELF 与 ABI 适配层生成加载计划和初始栈，并转换 Linux 系统调用。K 控制器协调三个限界上下文。来宾执行管理线程、信号、futex 和内存映射。虚拟资源管理文件描述符、快照目录和共享游标。隔离策略管理启动授权和资源限制。
 
+K 编译器在构建时生成 C 代码。Linux 和固件模式仍使用手写 C 绑定接入原生内核接口。
+
 Linux 上，K 写入并密封启动快照、启动隔离工作进程并调度来宾线程。K 也管理来宾寄存器，并核对获准的内存、信号和线程操作的系统调用停止事件。独立的 K 引导程序校验密封快照、生成映射计划和 seccomp 过滤器，再通过 Linux ABI 绑定应用映射与限制。**Windows x64** 上，K 代理启动由 Job Object 管理的 AppContainer 工作进程，并传入 ELF 和已授权文件的只读快照。原生线程从只读可执行页运行已校验的代码。Windows 异常将尚未准备的代码、系统调用、来宾内存访问和需要校验的跳转交给 K 处理。K 在发布指令前完成校验，并保留原始 ELF 字节供来宾读取。来宾线程暂停时，K 分派器可批量处理有限数量的已校验陷阱。K 单独维护 Linux 来宾栈和线程局部存储，Windows 线程继续使用自己的栈和段寄存器。
 
 工作进程先清理来宾线程，再通过本地 IPC 发送回复。代理校验并转发来宾输出。解释器、来宾文件访问和私有文件映射使用同一张虚拟文件表。Windows x64 运行器使用 Win32 API，无需虚拟机监控程序或硬件虚拟化。运行时的可执行映射须来自通过校验的授权 ELF 代码段。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
@@ -26,5 +28,7 @@ make check K="$(sh scripts/toolchain.sh)"
 ```
 
 macOS 和 Linux 均支持 ELF 检查。已验证的 Linux 来宾执行要求宿主与来宾架构一致，使用 4 KiB 内存页，并将构建产物 `knix-bootstrap` 与 `knix` 放在同一目录下。请在专用虚拟机中验证来宾程序。两个 Linux 执行后端均覆盖只读虚拟文件系统、静态 musl、显式授权的 glibc 解释器交接、来宾信号及 pthread 同步。
+
+QEMU TCG 用于启动可选的 OP-TEE 固件模式和运行 Linux 虚拟机测试。Linux 宿主集成测试直接使用宿主内核。
 
 使用 `make windows-x64 K="$(sh scripts/toolchain.sh)"` 构建 Windows 用户态可执行文件。在 Windows 上，`knix.exe admit ELF` 校验静态映像布局，`knix.exe run -- ELF [ARG ...]` 运行通过准入的代码。在 `--` 前使用 `--ro GUEST_PATH HOST_FILE` 提供文件快照，包括 `PT_INTERP` 指定的映像。加载器、ABI 分派器、代理和 Win32 接口均使用 K 编写。构建时编译 K 工具链生成的 C 代码。[兼容性与验证](docs/compatibility.md#windows-user-mode-target)

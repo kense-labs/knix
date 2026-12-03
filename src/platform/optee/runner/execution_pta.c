@@ -6,6 +6,7 @@
 #include <mm/core_mmu.h>
 #include <mm/mobj.h>
 #include <mm/vm.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,13 +25,17 @@ enum {
 };
 
 _Static_assert(SMALL_PAGE_SIZE == 4096, "Knix requires 4 KiB guest pages");
+_Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_t) == 8 &&
+               offsetof(TEE_Param, memref.buffer) == 0 && offsetof(TEE_Param, memref.size) == 8 &&
+               offsetof(TEE_Param, value.a) == 0 && offsetof(TEE_Param, value.b) == 4 &&
+               sizeof(knix_tee_abi_Parameters_g12) == 4 * sizeof(TEE_Param) &&
+               __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "K execution parameter layout");
 
 struct execution {
     struct user_ta_ctx user;
     struct tee_ta_session session;
     struct guest_deadline deadline;
-    sl_u8 input;
-    sl_u8 output;
+    const knix_tee_invocation_Invocation_g19 *call;
     uint8_t path[4096];
 };
 
@@ -59,6 +64,39 @@ int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes);
 TEE_Result knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes);
 TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size);
 TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t flags);
+uint64_t knix_tee_new_execution(void);
+uint64_t knix_tee_allocate(uint64_t size);
+void knix_tee_release(uint64_t address);
+void knix_tee_copy_memory(uint64_t target, uint64_t source, uint64_t size);
+TEE_Result knix_tee_get_fixture(uint32_t command, r_u64 address, r_u64 size, r_u64 argument);
+
+uint64_t knix_tee_new_execution(void) {
+    return (uintptr_t)calloc(1, sizeof(struct execution));
+}
+
+uint64_t knix_tee_allocate(uint64_t size) { return (uintptr_t)malloc(size); }
+
+void knix_tee_release(uint64_t address) { free((void *)(uintptr_t)address); }
+
+void knix_tee_copy_memory(uint64_t target, uint64_t source, uint64_t size) {
+    memcpy((void *)(uintptr_t)target, (const void *)(uintptr_t)source, size);
+}
+
+TEE_Result knix_tee_get_fixture(uint32_t command, r_u64 address, r_u64 size, r_u64 argument) {
+    if (command >= ARRAY_SIZE(fixtures))
+        return TEE_ERROR_NOT_SUPPORTED;
+    if (command == NORMAL_SHARED_READ) {
+        vaddr_t start = 0, end = 0;
+
+        core_mmu_get_mem_by_type(MEM_AREA_NSEC_SHM, &start, &end);
+        if (!start || end <= start)
+            return TEE_ERROR_NOT_SUPPORTED;
+        *argument = start;
+    }
+    *address = (uintptr_t)fixtures[command].start;
+    *size = (uintptr_t)fixtures[command].end - *address;
+    return TEE_SUCCESS;
+}
 
 int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes) {
     if (bytes.len < 0 || (uint64_t)bytes.len > UINT64_MAX - address)
@@ -72,11 +110,16 @@ TEE_Result knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes) {
     return copy_to_user_private((void *)address, bytes.data, bytes.len);
 }
 
+static sl_u8 memory_slice(const knix_tee_abi_MemoryReference_g12 *memory) {
+    return (sl_u8){ (uint8_t *)(uintptr_t)memory->address_g, memory->size_g };
+}
+
 static bool guest_syscall(struct thread_scall_regs *regs) {
     struct execution *run = ts_get_current_session()->user_ctx;
     uint64_t frame[] = { regs->x8, regs->x0, regs->x1, regs->x2, regs->x3 };
     uint64_t reply = 0;
-    bool resume = knix_tee_syscall((sl_u64){ frame, ARRAY_SIZE(frame) }, run->input, run->output,
+    bool resume = knix_tee_syscall((sl_u64){ frame, ARRAY_SIZE(frame) },
+                                   memory_slice(&run->call->input_g), memory_slice(&run->call->output_g),
                                    (sl_u8){ run->path, sizeof(run->path) }, (sl_u64){ &reply, 1 },
                                    guest_deadline_counter(), run->deadline.end);
 
@@ -118,8 +161,8 @@ TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size) {
     return clear_user((void *)address, size);
 }
 
-static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_t image_size,
-                              vaddr_t argument, uint32_t *status) {
+static TEE_Result enter_guest(const knix_tee_invocation_Invocation_g19 *call, uint32_t *status) {
+    struct execution *run = (void *)(uintptr_t)call->execution_g;
     struct user_mode_ctx *ctx = &run->user.uctx;
     struct ts_ctx *service = &run->user.ta_ctx.ts_ctx;
     struct ts_session *session = &run->session.ts_sess;
@@ -140,12 +183,13 @@ static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_
     session->ctx = service;
     session->handle_scall = guest_syscall;
     session->user_ctx = run;
+    run->call = call;
     res = vm_info_init(ctx, service);
     if (res)
         return res;
 
     ts_push_current_session(session);
-    res = knix_tee_load((sl_u8){ (uint8_t *)image, image_size }, base, size,
+    res = knix_tee_load(memory_slice(&call->image_g), base, size,
                         (sl_u8){ entropy, sizeof(entropy) }, &entry, &stack_pointer, &deadline_pc);
     if (res)
         goto cleanup;
@@ -153,7 +197,8 @@ static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_
     res = guest_deadline_start(&run->deadline, deadline_pc);
     if (res)
         goto cleanup;
-    *status = thread_enter_user_mode(argument, 0, 0, 0, stack_pointer, entry, false, &fault, &panic_code);
+    *status = thread_enter_user_mode(call->argument_g, 0, 0, 0, stack_pointer, entry,
+                                     false, &fault, &panic_code);
     counter = guest_deadline_stop(&run->deadline);
     thread_user_clear_vfp(ctx);
     res = knix_tee_finish(counter, run->deadline.end, fault != 0);
@@ -164,117 +209,23 @@ cleanup:
     return res;
 }
 
-static TEE_Result prepare_io(struct execution *run, TEE_Param params[4], bool input, bool output) {
-    const size_t input_size = input ? params[1].memref.size : 0;
-    const size_t output_size = output ? params[2].memref.size : 0;
-
-    if (!knix_tee_accepts_io(input_size, input_size && params[1].memref.buffer,
-                            output_size, output_size && params[2].memref.buffer))
-        return TEE_ERROR_BAD_PARAMETERS;
-    if (input_size) {
-        run->input.data = malloc(input_size);
-        if (!run->input.data)
-            return TEE_ERROR_OUT_OF_MEMORY;
-        memcpy(run->input.data, params[1].memref.buffer, input_size);
-        run->input.len = input_size;
-    }
-    if (output_size) {
-        run->output.data = malloc(output_size);
-        if (!run->output.data)
-            return TEE_ERROR_OUT_OF_MEMORY;
-        run->output.len = output_size;
-    }
-    knix_tee_configure_io(input, output);
-    return TEE_SUCCESS;
-}
-
 static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
-    const bool supplied = TEE_PARAM_TYPE_GET(types, 0) == TEE_PARAM_TYPE_MEMREF_INPUT;
-    const bool input = TEE_PARAM_TYPE_GET(types, 1) == TEE_PARAM_TYPE_MEMREF_INPUT;
-    const bool output = TEE_PARAM_TYPE_GET(types, 2) == TEE_PARAM_TYPE_MEMREF_OUTPUT;
-    const bool io = TEE_PARAM_TYPE_GET(types, 3) == TEE_PARAM_TYPE_VALUE_OUTPUT;
-    uint32_t result_index = 0;
-    const uint8_t *image = NULL;
-    size_t image_size = 0;
-    uint8_t *snapshot = NULL;
-    struct execution *run = NULL;
+    knix_tee_abi_Parameters_g12 arguments;
+    knix_tee_invocation_Invocation_g19 call;
     TEE_Result res = TEE_SUCCESS;
     uint32_t status = 0;
-    vaddr_t argument = 0;
 
     /* The pseudo TA uses OP-TEE's serialized invocation mode. */
+    memcpy(&arguments, params, sizeof(arguments));
     k_init(0, NULL);
-    res = knix_tee_command_shape(command, types, ARRAY_SIZE(fixtures),
-                                 ts_get_calling_session() != NULL, &result_index);
-    if (res)
-        goto finish;
-    if (supplied) {
-        if (!params[0].memref.buffer || !params[0].memref.size) {
-            res = TEE_ERROR_BAD_PARAMETERS;
-            goto finish;
-        }
-    } else {
-        image = fixtures[command].start;
-        image_size = (uintptr_t)fixtures[command].end - (uintptr_t)image;
-    }
-    if (command == NORMAL_SHARED_READ) {
-        vaddr_t end = 0;
-
-        core_mmu_get_mem_by_type(MEM_AREA_NSEC_SHM, &argument, &end);
-        if (!argument || end <= argument) {
-            res = TEE_ERROR_NOT_SUPPORTED;
-            goto finish;
-        }
-    }
-    run = calloc(1, sizeof(*run));
-    if (!run) {
-        res = TEE_ERROR_OUT_OF_MEMORY;
-        goto finish;
-    }
-    if (supplied) {
-        image_size = params[0].memref.size;
-        if (image_size > (size_t)knix_tee_image_limit()) {
-            res = TEE_ERROR_BAD_PARAMETERS;
-            goto cleanup;
-        }
-        snapshot = malloc(image_size);
-        if (!snapshot) {
-            res = TEE_ERROR_OUT_OF_MEMORY;
-            goto cleanup;
-        }
-        memcpy(snapshot, params[0].memref.buffer, image_size);
-        image = snapshot;
-    }
-    if (io) {
-        res = prepare_io(run, params, input, output);
-        if (res)
-            goto cleanup;
-    }
-    res = enter_guest(run, image, image_size, argument, &status);
-
-cleanup:
-    if (output) {
-        const int64_t written = knix_tee_output_size();
-
-        params[2].memref.size = 0;
-        if (!res && (written < 0 || written > run->output.len))
-            res = TEE_ERROR_BAD_STATE;
-        if (!res && written > 0) {
-            memcpy(params[2].memref.buffer, run->output.data, written);
-            params[2].memref.size = written;
-        }
-    }
-    free(snapshot);
-    free(run->input.data);
-    free(run->output.data);
-    free(run);
-    if (!res) {
-        params[result_index].value.a = status;
-        params[result_index].value.b = 0;
-    }
-
-finish:
+    res = knix_tee_prepare(command, types, ARRAY_SIZE(fixtures), ts_get_calling_session() != NULL,
+                           &arguments, &call);
+    /* A guest SVC can call back into K only after the preparation export returns. */
+    if (!res)
+        res = enter_guest(&call, &status);
+    res = knix_tee_complete(&call, &arguments, res, status);
     k_exit();
+    memcpy(params, &arguments, sizeof(arguments));
     return res;
 }
 

@@ -58,7 +58,7 @@ def main():
         elf = OUT / f"{probe}.elf"
         binary = OUT / f"{probe}.bin"
         subprocess.run([args.zig, "cc", "-target", "aarch64-freestanding-none", "-nostdlib", "-static", "-O2",
-                        "-ffreestanding", "-mgeneral-regs-only", "-mstrict-align", "-Wl,--build-id=none",
+                        "-ffreestanding", "-mcpu=generic-neon-fp_armv8", "-mstrict-align", "-Wl,--build-id=none",
                         f"-Wl,-T,{HERE / 'probe.ld'}",
                         *sources, "-o", elf], check=True)
         subprocess.run([args.zig, "objcopy", "-O", "binary", "-j", ".text", elf, binary], check=True)

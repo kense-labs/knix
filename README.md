@@ -18,6 +18,9 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
+The K compiler emits C during the build. Linux and firmware profiles also
+include handwritten C bindings for native kernel interfaces.
+
 On Linux, K writes and seals the startup snapshot, starts the isolated worker,
 and schedules guest threads. K manages guest registers and verifies
 syscall stops for approved memory, signal, and thread operations. The separate K
@@ -61,6 +64,8 @@ matching Linux host with 4 KiB pages and a sibling `knix-bootstrap` binary
 from the build. Use a dedicated VM for guest validation. Both Linux profiles
 cover a read-only virtual filesystem, static musl and explicit glibc
 interpreter handoff, guest signals, and pthread synchronization.
+QEMU TCG boots the optional OP-TEE firmware profile and the Linux VM test
+suites. Linux host integration runs directly under the host kernel.
 
 Build the Windows user-mode executable with
 `make windows-x64 K="$(sh scripts/toolchain.sh)"`. On Windows,

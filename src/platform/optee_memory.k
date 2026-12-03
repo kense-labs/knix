@@ -4,3 +4,8 @@ extern fn knix_tee_map_guest(address: u64, size: u64) -> u32;
 extern fn knix_tee_protect_guest(address: u64, size: u64, permissions: u32) -> u32;
 extern fn knix_tee_copy_from_guest(address: u64, bytes: u8[:]) -> i32;
 extern fn knix_tee_copy_to_guest(address: u64, bytes: const u8[:]) -> u32;
+extern fn knix_tee_new_execution() -> u64;
+extern fn knix_tee_allocate(size: u64) -> u64;
+extern fn knix_tee_release(address: u64);
+extern fn knix_tee_copy_memory(target: u64, source: u64, size: u64);
+extern fn knix_tee_get_fixture(command: u32, address: u64&, size: u64&, argument: u64&) -> u32;

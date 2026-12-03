@@ -216,12 +216,29 @@ static int verify_resources(volatile struct request *request, uint32_t session,
         { VALUE_OUTPUT, { 0, 0, 0 } },
         { TMEM_OUTPUT, { (uintptr_t)output, 4, 0 } },
     };
-    if (run_with_resources(request, session, invalid) != error_bad_parameters) return 48;
+    for (size_t i = 0; i < OBSERVED_BYTES; ++i) output[i] = 0xa5;
+    if (run_with_resources(request, session, invalid) != error_bad_parameters ||
+        request->params[2].value[1] != 4) return 48;
     invalid[1] = (struct parameter){ TMEM_INPUT, { (uintptr_t)input, IO_BYTES + 1, 0 } };
-    if (run_with_resources(request, session, invalid) != error_bad_parameters) return 49;
+    invalid[0].value[1] = IMAGE_BYTES;
+    for (unsigned int attempt = 0; attempt < 4; ++attempt) {
+        if (run_with_resources(request, session, invalid) != error_bad_parameters ||
+            request->params[2].value[1] != 0) return 49;
+    }
+    invalid[0].value[1] = size;
     invalid[1].value[1] = 6;
     invalid[2].value[1] = IO_BYTES + 1;
-    if (run_with_resources(request, session, invalid) != error_bad_parameters) return 50;
+    if (run_with_resources(request, session, invalid) != error_bad_parameters ||
+        request->params[2].value[1] != 0) return 50;
+    for (size_t i = 0; i < OBSERVED_BYTES; ++i) {
+        if (output[i] != 0xa5) return 54;
+    }
+    invalid[2].value[1] = 4;
+    if (run_with_resources(request, session, invalid) != 0 || request->params[2].value[1] != 4 ||
+        request->params[3].value[0] != 42) return 55;
+    for (size_t i = 0; i < OBSERVED_BYTES; ++i) {
+        if (output[i] != (i < 4 ? contents[i] : 0xa5)) return 56;
+    }
     return 0;
 }
 
