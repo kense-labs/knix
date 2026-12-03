@@ -1,3 +1,4 @@
+import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
@@ -57,7 +58,7 @@ fn writable(memory: const knix_execution::GuestMemory&, address: u64, count: u64
 fn write_tid(pid: i32, address: u64, id: i32) -> bool {
     var data: u8[4] = [0; 4];
     for i in 4 { data[i] = (((id as u32) >> (i * 8)) & 255) as u8; }
-    return knix_platform::knix_native_write(pid, address, data[..]) == 4;
+    return knix_memory::write(pid, address, data[..]) == 4;
 }
 
 fn clear_on_exit(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,

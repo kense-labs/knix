@@ -119,8 +119,7 @@ through an explicit read-only grant can transfer control to the application.
 The runtime address arena supports anonymous and private snapshot-backed
 pages, fixed replacement, permission changes and unmapping. K denies
 simultaneous write and execute permissions and supports sealing writable ELF
-pages as read-only. glibc shared-library startup, signals and threads remain
-pending.
+pages as read-only. Guest signals and threads remain pending.
 
 The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
 K-generated partition image, including user arguments, BSS, the syscall
@@ -131,15 +130,22 @@ revokes write access and verifies a user-mode fault after the supervisor
 reloads CR3. Its control case skips the reload and detects the stale write
 permission. The Windows platform APIs still need native qualification.
 
+The end-to-end QEMU workload test boots the K-generated partition and runs
+the same K CLI and syscall dispatcher used by the Windows build. It exercises
+anonymous pages, private file pages and a single-threaded program linked
+against a real glibc shared library. The glibc case verifies TLS, output and
+exit status. Startup requires explicit grants for both the ELF loader and libc.
+
 ```sh
 make windows-x64 K="$(sh scripts/toolchain.sh)"
 python3 tests/partition/run.py "$(sh scripts/toolchain.sh)"
+python3 tests/partition/workloads.py "$(sh scripts/toolchain.sh)" --glibc-root /path/to/x86-64-linux-root
 ```
 
 Run `py -3 tests/partition/windows.py build/windows-x64/knix.exe` on an x64
 Windows host with the Windows Hypervisor Platform enabled to exercise the
 native syscall, file, policy, interpreter handoff, page changes and deadline
-fixtures.
+fixtures. Pass `--glibc-root` to also run the native glibc startup case.
 
 ## OP-TEE secure-world admission and execution
 

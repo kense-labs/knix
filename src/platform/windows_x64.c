@@ -9,7 +9,7 @@
 enum {
     GUEST = 1, MAX_IMAGE_RAM = 68 * 1024 * 1024, MAX_RAM = 132 * 1024 * 1024, PAGE_SIZE = 4096,
     SYSCALL_PORT = 0xf4, LINUX_EIO = 5, LINUX_EBADF = 9, LINUX_ENOMEM = 12,
-    LINUX_EFAULT = 14, LINUX_EINVAL = 22, LINUX_EPIPE = 32, LINUX_ETIMEDOUT = 110,
+    LINUX_EINVAL = 22, LINUX_EPIPE = 32, LINUX_ETIMEDOUT = 110,
     LINUX_EPROTO = 71,
 };
 static const uint64_t user_end = UINT64_C(0x800000000000);
@@ -30,12 +30,6 @@ struct vcpu_layout {
 
 _Static_assert(sizeof(struct vcpu_layout) == 9 * sizeof(uint64_t), "vCPU layout");
 
-int64_t knix_partition_read(struct knix_bytes ram, uint64_t address, struct knix_bytes out);
-int64_t knix_partition_write(struct knix_bytes ram, uint64_t address, struct knix_bytes data);
-int32_t knix_partition_change_pages(struct knix_bytes ram, int32_t action, uint64_t address,
-                                    int64_t length, uint32_t permissions, int32_t file, struct knix_bytes contents);
-int32_t knix_partition_file_hole(struct knix_bytes ram, uint64_t address, uint32_t error_code);
-
 static struct {
     WHV_PARTITION_HANDLE partition;
     struct knix_bytes ram;
@@ -45,6 +39,7 @@ static struct {
     uint64_t return_ip;
     uint64_t return_flags;
     bool awaiting_reply;
+    bool faulted;
     bool pages_changed;
 } guest;
 
@@ -161,7 +156,7 @@ int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct kni
 
 int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
                          int32_t delivery, int32_t quantum_ms) {
-    if (!guest.partition || guest.awaiting_reply || group != GUEST || pid != GUEST || !frame.data || frame.len != 7 ||
+    if (!guest.partition || guest.awaiting_reply || guest.faulted || group != GUEST || pid != GUEST || !frame.data || frame.len != 7 ||
         delivery != 0 || quantum_ms != 0) return -LINUX_EPROTO;
     const int64_t remaining = deadline - knix_monotonic_ms();
     if (remaining <= 0) return -LINUX_ETIMEDOUT;
@@ -177,13 +172,16 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
     if (exit.ExitReason == WHvRunVpExitReasonException && privilege == 3) {
         const unsigned vector = exit.VpException.ExceptionType;
         frame.data[0] = vector == 6 ? 132 : vector == 0 ? 136 : vector == 3 ? 133 : 139;
-        if (vector == 14 && exit.VpException.ExceptionInfo.ErrorCodeValid && !(exit.VpException.ErrorCode & 1) &&
-            knix_partition_file_hole(guest.ram, exit.VpException.ExceptionParameter, exit.VpException.ErrorCode))
-            frame.data[0] = 135;
+        frame.data[1] = exit.VpException.ExceptionParameter;
+        frame.data[2] = exit.VpException.ErrorCode;
+        frame.data[3] = vector == 14 && exit.VpException.ExceptionInfo.ErrorCodeValid && !(exit.VpException.ErrorCode & 1);
+        guest.faulted = true;
         return 3;
     }
     if (exit.ExitReason == WHvRunVpExitReasonMemoryAccess && privilege == 3) {
         frame.data[0] = 139;
+        frame.data[3] = 0;
+        guest.faulted = true;
         return 3;
     }
     if (exit.ExitReason != WHvRunVpExitReasonX64IoPortAccess || privilege != 0 ||
@@ -233,14 +231,23 @@ int32_t knix_native_reply(int32_t pid, int64_t result) {
     return 0;
 }
 
-int32_t knix_partition_pages(int32_t pid, int32_t action, uint64_t address, int64_t length,
-                             uint32_t permissions, int32_t file, struct knix_bytes contents, int64_t deadline) {
-    if (!guest.awaiting_reply || pid != GUEST) return -LINUX_EPROTO;
-    if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
-    const int32_t status = knix_partition_change_pages(guest.ram, action, address, length, permissions, file, contents);
-    if (status < 0) return status;
-    guest.pages_changed = true;
-    return knix_monotonic_ms() < deadline ? 0 : -LINUX_ETIMEDOUT;
+int64_t knix_partition_memory(int32_t pid, int32_t change_pages) {
+    if (pid != GUEST || (!guest.awaiting_reply && !guest.faulted) ||
+        (change_pages && !guest.awaiting_reply)) return -LINUX_EPROTO;
+    if (change_pages) guest.pages_changed = true;
+    return guest.ram.len;
+}
+
+int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes out,
+                                struct knix_bytes input, int32_t writing) {
+    if (pid != GUEST || (!guest.awaiting_reply && !guest.faulted) ||
+        (writing && !guest.awaiting_reply)) return -LINUX_EPROTO;
+    const struct knix_bytes bytes = writing ? input : out;
+    if (offset < 0 || offset > guest.ram.len || bytes.len < 0 || bytes.len > guest.ram.len - offset)
+        return -LINUX_EINVAL;
+    if (bytes.len && writing) memcpy(guest.ram.data + offset, bytes.data, (size_t)bytes.len);
+    if (bytes.len && !writing) memcpy(bytes.data, guest.ram.data + offset, (size_t)bytes.len);
+    return 0;
 }
 
 int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
@@ -249,16 +256,6 @@ int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
     WHV_REGISTER_VALUE value = {.Segment = user_data};
     value.Segment.Base = address;
     return SUCCEEDED(WHvSetVirtualProcessorRegisters(guest.partition, 0, &name, 1, &value)) ? 0 : -LINUX_EIO;
-}
-
-int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
-    if (!guest.awaiting_reply || pid != GUEST || out.len < 0) return -LINUX_EFAULT;
-    return knix_partition_read(guest.ram, address, out);
-}
-
-int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data) {
-    if (!guest.awaiting_reply || pid != GUEST || data.len < 0) return -LINUX_EFAULT;
-    return knix_partition_write(guest.ram, address, data);
 }
 
 int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {

@@ -1,0 +1,222 @@
+"""Run the Knix controller and real x86-64 partition code together under QEMU TCG."""
+
+import argparse
+from contextlib import ExitStack
+import mmap
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+OUT = ROOT / "build" / "partition-workloads"
+REQUEST = struct.Struct("<10Q")
+RESPONSE = struct.Struct("<q7Q")
+WORD = struct.Struct("<Q")
+MEMORY_MIB = 192
+CR3_RELOAD_SIZE = 6
+START, NEXT, REPLY, SET_FS = range(1, 5)
+
+
+class Debugger:
+    def __init__(self, connection):
+        self.connection = connection
+        self.incoming = connection.makefile("rb")
+
+    def command(self, request):
+        packet = request.encode("ascii")
+        self.connection.sendall(b"$" + packet + b"#" + f"{sum(packet) & 255:02x}".encode("ascii"))
+        if self.incoming.read(2) != b"+$":
+            raise RuntimeError(f"QEMU debugger did not answer {request!r}")
+        reply = bytearray()
+        while (byte := self.incoming.read(1)) != b"#":
+            if not byte:
+                raise EOFError("QEMU ended during a debugger response")
+            reply.extend(byte)
+        if int(self.incoming.read(2), 16) != sum(reply) & 255:
+            raise RuntimeError("QEMU debugger response failed its checksum")
+        self.connection.sendall(b"+")
+        return reply.decode("ascii")
+
+    def expect(self, request, value="OK"):
+        reply = self.command(request)
+        if not reply.startswith(value):
+            raise RuntimeError(f"QEMU debugger request {request!r} returned {reply!r}")
+
+    def register(self, number, value, size=8):
+        self.expect(f"P{number:x}={value.to_bytes(size, 'little').hex()}")
+
+
+class Partition:
+    def __init__(self, resources, directory, memory, layout, log):
+        root, self.gateway, _, _, _, entry, stack, self.flush, result_offset = layout
+        self.memory = memory
+        self.result = root + result_offset
+        # The Multiboot loader needs three supervisor pages before entering the K image.
+        # Keep its temporary tables outside the controller's guest physical region.
+        next_table = 0x400000
+        for address, flags in ((0x100000, 1), (0x101000, 1 | 2 | 1 << 63), (0x200000, 1 | 1 << 63)):
+            table = root
+            for shift in (39, 30, 21):
+                slot = table + 8 * ((address >> shift) & 511)
+                pointer, = WORD.unpack_from(memory, slot)
+                if not pointer:
+                    pointer = next_table | 7
+                    next_table += 4096
+                    WORD.pack_into(memory, slot, pointer)
+                table = pointer & 0x000FFFFFFFFFF000
+            slot = table + 8 * ((address >> 12) & 511)
+            if WORD.unpack_from(memory, slot) != (0,):
+                raise RuntimeError("The workload overlaps the test's supervisor bootstrap")
+            WORD.pack_into(memory, slot, address | flags)
+        struct.pack_into("<4Q", memory, 0x200000, entry, stack, 0, 0)
+        debugger_path = directory / "gdb"
+        qemu = subprocess.Popen(
+            ["qemu-system-x86_64", "-machine", "q35,accel=tcg,memory-backend=ram", "-cpu", "max",
+             "-object", f"memory-backend-file,id=ram,size={MEMORY_MIB}M,mem-path={directory / 'ram'},share=on",
+             "-m", str(MEMORY_MIB), "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "none",
+             "-no-reboot", "-S", "-gdb", f"unix:{debugger_path},server=on,wait=off", "-kernel", OUT / "boot",
+             "-d", "int", "-D", log.with_suffix(".cpu.log")],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        resources.callback(stop, qemu)
+        ready = time.monotonic() + 2
+        while not debugger_path.exists():
+            if qemu.poll() is not None:
+                raise RuntimeError(qemu.stderr.read().decode())
+            if time.monotonic() >= ready:
+                raise TimeoutError("QEMU did not open its debug socket")
+            time.sleep(0.01)
+        connection = resources.enter_context(socket.socket(socket.AF_UNIX))
+        connection.settimeout(4)
+        connection.connect(str(debugger_path))
+        self.debug = Debugger(connection)
+        resources.callback(self.debug.incoming.close)
+        self.debug.expect("qXfer:features:read:target.xml:0,1000", "l<?xml")
+        self.debug.expect(f"Z1,{self.gateway:x},1")
+
+    def request(self, operation, value, pages_changed):
+        if operation == NEXT:
+            self.debug.expect("c", "T05")
+            regs = bytes.fromhex(self.debug.command("g"))
+            core = struct.unpack_from("<17QII", regs)
+            rax, _, rcx, rdx, rsi, rdi, _, _, r8, r9, r10, r11, *_, rip, _, cs = core
+            if rip != self.gateway or cs & 3 or rcx >= 0x800000000000:
+                raise RuntimeError(f"Unexpected partition syscall stop at RIP={rip:#x}, CS={cs:#x}, RCX={rcx:#x}")
+            self.flags = (r11 & 0x240FD5) | 2
+            return (1, rax & 0xFFFFFFFF, rdi, rsi, rdx, r10, r8, r9)
+        if operation == REPLY:
+            WORD.pack_into(self.memory, self.result, value)
+            self.debug.register(11, self.flags)
+            self.debug.register(17, 2, size=4)
+            # The same gateway has a return sequence immediately after the CR3 instructions.
+            self.debug.register(16, self.flush if pages_changed else self.flush + CR3_RELOAD_SIZE)
+        elif operation == SET_FS:
+            self.debug.register(24, value)  # FS base, following the six segment selectors.
+        else:
+            raise RuntimeError(f"Unknown test transport request {operation}")
+        return (0,) * 8
+
+
+def stop(process):
+    if process.poll() is None:
+        process.kill()
+    process.communicate(timeout=3)
+
+
+def read_request(connection):
+    request = bytearray()
+    while len(request) < REQUEST.size:
+        chunk = connection.recv(REQUEST.size - len(request))
+        if not chunk:
+            if request:
+                raise EOFError("Incomplete partition transport request")
+            return None
+        request.extend(chunk)
+    return REQUEST.unpack(request)
+
+
+def check(name, command, code, output, error=b""):
+    log = OUT / f"{name}.log"
+    with ExitStack() as resources:
+        # Use a short private socket path on macOS and Linux.
+        directory = Path(resources.enter_context(TemporaryDirectory(prefix="knix-qemu-", dir="/tmp")))
+        ram = resources.enter_context((directory / "ram").open("w+b"))
+        ram.truncate(MEMORY_MIB << 20)
+        memory = resources.enter_context(mmap.mmap(ram.fileno(), 0))
+        controller, worker = socket.socketpair()
+        resources.enter_context(controller)
+        resources.enter_context(worker)
+        context = os.environ | {"KNIX_TEST_RAM_FD": str(ram.fileno()), "KNIX_TEST_CONTROLLER_FD": str(worker.fileno())}
+        runner = subprocess.Popen(
+            [OUT / "knix", "run", *command], env=context, pass_fds=(ram.fileno(), worker.fileno()),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        resources.callback(stop, runner)
+        worker.close()
+        controller.settimeout(8)
+        partition = None
+        with log.open("w") as trace:
+            while (request := read_request(controller)) is not None:
+                operation, *layout = request
+                if operation == START and partition is None:
+                    partition = Partition(resources, directory, memory, layout, log)
+                    response = (0,) * 8
+                elif partition is not None:
+                    response = partition.request(operation, layout[0], layout[1])
+                else:
+                    raise RuntimeError("Transport did not start the partition first")
+                if operation == NEXT:
+                    print(f"syscall {response[1]} {response[2:]}", file=trace)
+                elif operation == REPLY:
+                    print(f"reply {layout[0]:#x} flush={bool(layout[1])}", file=trace)
+                controller.sendall(RESPONSE.pack(*response))
+        stdout, stderr = runner.communicate(timeout=3)
+        if (runner.returncode, stdout, stderr) != (code, output, error):
+            raise SystemExit(f"{name}: exit={runner.returncode} stdout={stdout!r} stderr={stderr!r}. See {log}")
+        print(f"partition workload {name}: pass")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("k", help="K compiler")
+    cli.add_argument("--zig", default="zig")
+    cli.add_argument("--glibc-root", type=Path, required=True)
+    args = cli.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+
+    def run(*command):
+        subprocess.run(command, cwd=ROOT, check=True)
+
+    run(args.k, "-o", OUT / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
+    run(args.zig, "cc", "-O2", "-DKNIX_PARTITION_TRANSPORT", OUT / "knix.c",
+        ROOT / "src" / "platform" / "native.c", HERE / "qemu_transport.c", "-o", OUT / "knix")
+    raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
+    run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", OUT / "boot")
+    fixtures = ROOT / "tests" / "fixtures"
+    for name in ("hello", "pages", "file_pages"):
+        run(*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start", fixtures / f"{name}.S", "-o", OUT / name)
+    data = OUT / "input"
+    data.write_bytes(b"abcdef")
+    check("hello", ["--", OUT / "hello", "x"], 42, b"hello from knix\n")
+    check("pages", ["--", OUT / "pages"], 0, b"ok")
+    check("file-pages", ["--ro", "/input", data, "--", OUT / "file_pages", "/input"],
+          0, b"private file mapping passed\n")
+    glibc = OUT / "dynamic-glibc"
+    run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", fixtures / "static_c.c", "-o", glibc)
+    loader = "/lib64/ld-linux-x86-64.so.2"
+    libc = "/lib/x86_64-linux-gnu/libc.so.6"
+    loader_grant = ["--ro", loader, args.glibc_root / loader.lstrip("/")]
+    libc_grant = ["--ro", libc, args.glibc_root / libc.lstrip("/")]
+    check("missing-loader", ["--", glibc], 126, b"", b"knix: guest interpreter requires a read-only file grant\n")
+    check("missing-libc", [*loader_grant, "--", glibc], 127, b"")
+    check("dynamic-glibc", [*loader_grant, *libc_grant, "--", glibc],
+          42, b"static C with TLS passed\n")
+
+
+if __name__ == "__main__":
+    main()

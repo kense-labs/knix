@@ -38,25 +38,39 @@ fn store_word(ram: u8[:], offset: i64, value: u64) {
 
 fn page_index(address: u64, shift: i64) -> i64 { return ((address >> shift) & 511) as i64; }
 
-fn backing_offset(ram: const u8[:], entry: u64) -> i64 {
+fn backing_offset(length: i64, entry: u64) -> i64 {
     let physical = entry & ADDRESS_MASK;
-    if physical < PHYSICAL_BASE || physical - PHYSICAL_BASE > (ram.len - PAGE) as u64 { return -1; }
+    if physical < PHYSICAL_BASE || physical - PHYSICAL_BASE > (length - PAGE) as u64 { return -1; }
     return (physical - PHYSICAL_BASE) as i64;
 }
 
-fn leaf_slot(ram: const u8[:], address: u64, required: u64) -> i64 {
-    if ram.len < PAGE { return -1; }
+fn load_entry<F>(transfer: F, offset: i64) -> u64 {
+    var bytes: u8[8] = [0; 8];
+    var empty: u8[0] = [];
+    if !transfer(offset, bytes[..], empty[..], false) { return 0; }
+    return knix_elf::le64(bytes[..], 0);
+}
+
+fn write_entry<F>(transfer: F, offset: i64, entry: u64) -> bool {
+    var bytes: u8[8] = [0; 8];
+    var empty: u8[0] = [];
+    store_word(bytes[..], 0, entry);
+    return transfer(offset, empty[..], bytes[..], true);
+}
+
+fn leaf_slot<F>(length: i64, transfer: F, address: u64, required: u64) -> i64 {
+    if length < PAGE { return -1; }
     var table: i64 = 0;
     for level in 3 {
-        let entry = knix_elf::le64(ram, table + 8 * page_index(address, 39 - 9 * level));
+        let entry = load_entry(transfer, table + 8 * page_index(address, 39 - 9 * level));
         if (entry & required) != required || (entry & LARGE_PAGE) != 0 { return -1; }
-        table = backing_offset(ram, entry);
+        table = backing_offset(length, entry);
         if table < 0 { return -1; }
     }
     return table + 8 * page_index(address, 12);
 }
 
-fn copy_guest(ram: u8[:], address: u64, out: u8[:], input: const u8[:], write: bool) -> i64 {
+fn copy_guest<F>(ram_length: i64, transfer: F, address: u64, out: u8[:], input: const u8[:], write: bool) -> i64 {
     let length = if write { input.len } else { out.len };
     if length < 0 || address >= knix_execution::USER_END ||
        !knix_execution::within(knix_execution::GuestAddress { address },
@@ -66,20 +80,19 @@ fn copy_guest(ram: u8[:], address: u64, out: u8[:], input: const u8[:], write: b
     var count: i64 = 0;
     while count < length {
         let current = address + count as u64;
-        let slot = leaf_slot(ram, current, required);
+        let slot = leaf_slot(ram_length, transfer, current, required);
         if slot < 0 { break; }
-        let entry = knix_elf::le64(ram, slot);
+        let entry = load_entry(transfer, slot);
         let access = if write { required } else { required | HOST_READ };
         if (entry & access) != access { break; }
-        let backing = backing_offset(ram, entry);
+        let backing = backing_offset(ram_length, entry);
         if backing < 0 { break; }
         let offset = (current & PAGE_MASK) as i64;
         var chunk = PAGE - offset;
         if chunk > length - count { chunk = length - count; }
-        for i in chunk {
-            if write { ram[backing + offset + i] = input[count + i]; }
-            else { out[count + i] = ram[backing + offset + i]; }
-        }
+        if write {
+            if !transfer(backing + offset, out, input[count..count + chunk], true) { break; }
+        } else if !transfer(backing + offset, out[count..count + chunk], input, false) { break; }
         count += chunk;
     }
     if count == 0 && length != 0 { return ERR_FAULT; }
@@ -134,19 +147,19 @@ fn page_flags(permissions: u32) -> u64 {
     return flags;
 }
 
-fn file_hole(ram: const u8[:], address: u64, writing: bool, executing: bool) -> bool {
+fn file_hole<F>(ram_length: i64, transfer: F, address: u64, writing: bool, executing: bool) -> bool {
     if address < knix_execution::ARENA_START || address >= knix_execution::ARENA_END { return false; }
-    let slot = leaf_slot(ram, address, USER | PRESENT);
+    let slot = leaf_slot(ram_length, transfer, address, USER | PRESENT);
     if slot < 0 { return false; }
-    let entry = knix_elf::le64(ram, slot);
+    let entry = load_entry(transfer, slot);
     return (entry & (FILE_HOLE | USER)) == (FILE_HOLE | USER) &&
            (!writing || (entry & WRITE) != 0) && (!executing || (entry & NX) == 0);
 }
 
 // The controller calls this with a domain-validated range while the only vCPU is stopped.
-fn change_pages(ram: u8[:], action: i32, start: u64, length: i64, permissions: u32,
-                file: bool, contents: const u8[:]) -> bool {
-    let arena = ram.len - ARENA_BYTES;
+fn change_pages<F>(ram_length: i64, transfer: F, action: i32, start: u64, length: i64, permissions: u32,
+                    file: bool, contents: const u8[:]) -> bool {
+    let arena = ram_length - ARENA_BYTES;
     if arena < PAGE || length <= 0 || length % PAGE != 0 || start >= knix_execution::USER_END ||
        start % knix_execution::PAGE_SIZE != 0 || length as u64 > knix_execution::USER_END - start ||
        !knix_execution::valid_permissions(permissions) || contents.len > length ||
@@ -157,38 +170,41 @@ fn change_pages(ram: u8[:], action: i32, start: u64, length: i64, permissions: u
         return false;
     }
     let flags = page_flags(permissions);
+    var page: u8[4096] = [0; 4096];
+    var empty: u8[0] = [];
     for i in length / PAGE {
         let offset = i * PAGE;
         let address = start + offset as u64;
-        let slot = leaf_slot(ram[..arena], address, USER | PRESENT);
+        let slot = leaf_slot(arena, transfer, address, USER | PRESENT);
         if slot < 0 { return false; }
         if !runtime {
-            let old = knix_elf::le64(ram, slot);
+            let old = load_entry(transfer, slot);
             if (old & (USER | PRESENT | NX)) != (USER | PRESENT | NX) { return false; }
-            store_word(ram, slot, (old & ADDRESS_MASK) | flags);
+            if !write_entry(transfer, slot, (old & ADDRESS_MASK) | flags) { return false; }
             continue;
         }
         let backing = arena + ((address - knix_execution::ARENA_START) as i64);
         let physical = PHYSICAL_BASE + backing as u64;
+        var entry: u64 = 0;
         if action == knix_execution::MAP_PAGES {
             if file && offset >= contents.len {
-                store_word(ram, slot, physical | FILE_HOLE | (flags & ~PRESENT));
+                entry = physical | FILE_HOLE | (flags & ~PRESENT);
             } else {
                 let remaining = contents.len - offset;
-                for j in PAGE {
-                    ram[backing + j] = if j < remaining { contents[offset + j] } else { 0 };
+                if file {
+                    for j in PAGE { page[j] = if j < remaining { contents[offset + j] } else { 0 }; }
                 }
-                store_word(ram, slot, physical | flags);
+                if !transfer(backing, empty[..], page[..], true) { return false; }
+                entry = physical | flags;
             }
-        } else if action == knix_execution::UNMAP_PAGES {
-            store_word(ram, slot, 0);
-        } else {
-            let old = knix_elf::le64(ram, slot);
+        } else if action == knix_execution::PROTECT_PAGES {
+            let old = load_entry(transfer, slot);
             if (old & ADDRESS_MASK) != physical { return false; }
             let marker = old & FILE_HOLE;
             let access = if marker != 0 { flags & ~PRESENT } else { flags };
-            store_word(ram, slot, physical | marker | access);
+            entry = physical | marker | access;
         }
+        if !write_entry(transfer, slot, entry) { return false; }
     }
     return true;
 }

@@ -1,5 +1,6 @@
 import std;
 import application.file_calls;
+import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
@@ -105,7 +106,7 @@ fn read_path(pid: i32, memory: const knix_execution::GuestMemory&, address: u64,
                                                      knix_execution::CAN_READ);
         let chunk = min(min(span, page_remaining), (buffer.len - length) as u64) as i64;
         if chunk == 0 { return knix_abi::ERR_FAULT; }
-        let copied = knix_platform::knix_native_read(pid, current, buffer[length..length + chunk]);
+        let copied = knix_memory::read(pid, current, buffer[length..length + chunk]);
         if copied <= 0 { return knix_abi::ERR_FAULT; }
         for i in copied {
             if buffer[length + i] == 0 { return length + i; }
@@ -158,7 +159,7 @@ fn write_memory(pid: i32, memory: const knix_execution::GuestMemory&, address: u
                                                  knix_execution::CAN_WRITE);
     if span == 0 { return knix_abi::ERR_FAULT; }
     let size = min(span, bytes.len as u64) as i64;
-    let count = knix_platform::knix_native_write(pid, address, bytes[..size]);
+    let count = knix_memory::write(pid, address, bytes[..size]);
     if count <= 0 { return knix_abi::ERR_FAULT; }
     return count;
 }
@@ -169,7 +170,7 @@ fn write_stream(pid: i32, memory: const knix_execution::GuestMemory&, fd: i32,
                                                  knix_execution::CAN_READ);
     let count = min(length, MAX_IO);
     if count > span { return knix_abi::ERR_FAULT; }
-    let transferred = knix_platform::knix_native_read(pid, address, buffer[..(count as i64)]);
+    let transferred = knix_memory::read(pid, address, buffer[..(count as i64)]);
     if transferred <= 0 { return knix_abi::ERR_FAULT; }
     return knix_platform::knix_native_stream(fd, buffer[..transferred], deadline);
 }

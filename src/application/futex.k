@@ -1,4 +1,5 @@
 import os;
+import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
@@ -47,7 +48,7 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_e
     if status < 0 { return status, false; }
 
     var word: u8[4] = [0; 4];
-    if knix_platform::knix_native_read(native, address, word[..]) != 4 { return knix_abi::ERR_FAULT, false; }
+    if knix_memory::read(native, address, word[..]) != 4 { return knix_abi::ERR_FAULT, false; }
     if knix_elf::le32(word[..], 0) != value { return knix_abi::ERR_AGAIN, false; }
     if expires >= 0 && expires <= knix_platform::knix_monotonic_ms() {
         return knix_abi::ERR_TIMEDOUT, false;
@@ -65,7 +66,7 @@ fn expiration(pid: i32, memory: const knix_execution::GuestMemory&, address: u64
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                   knix_execution::CAN_READ) < 16 { return -1, knix_abi::ERR_FAULT; }
     var data: u8[16] = [0; 16];
-    if knix_platform::knix_native_read(pid, address, data[..]) != 16 { return -1, knix_abi::ERR_FAULT; }
+    if knix_memory::read(pid, address, data[..]) != 16 { return -1, knix_abi::ERR_FAULT; }
     let sec = knix_elf::le64(data[..], 0);
     let ns = knix_elf::le64(data[..], 8);
     if sec > 0x7fffffffffffffff || ns >= 1000000000 { return -1, knix_abi::ERR_INVAL; }
@@ -102,6 +103,6 @@ fn clock_gettime(pid: i32, memory: const knix_execution::GuestMemory&, clock: u6
         data[i] = ((seconds >> (8 * i)) & 255) as u8;
         data[8 + i] = ((nanos >> (8 * i)) & 255) as u8;
     }
-    if knix_platform::knix_native_write(pid, address, data[..]) != 16 { return knix_abi::ERR_FAULT; }
+    if knix_memory::write(pid, address, data[..]) != 16 { return knix_abi::ERR_FAULT; }
     return 0;
 }

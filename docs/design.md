@@ -59,7 +59,9 @@ syscall entry use supervisor pages. The adapter accepts a system call only
 at the supervisor entry and sends the Linux register arguments to the common
 K dispatcher. Replies restore user privilege. K walks the same page tables
 when copying from or to a stopped guest, checking user access and write
-permissions for each page. Host file snapshots stay in the controller and
+permissions for each page. The native adapter only copies bounded physical
+RAM ranges on request, so the controller retains the virtual mapping rules.
+Host file snapshots stay in the controller and
 enter guest memory through the existing resource grants. The shared page
 arena decides allocation and permission changes. K applies the result to
 the stopped partition's page tables, using a bounded backing region with a

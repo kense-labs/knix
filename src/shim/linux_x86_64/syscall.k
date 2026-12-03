@@ -46,6 +46,7 @@ let ERR_SPIPE: i64 = -29;
 let ERR_ROFS: i64 = -30;
 let ERR_NAMETOOLONG: i64 = -36;
 let ERR_NOSYS: i64 = -38;
+let ERR_PROTO: i32 = -71;
 let ERR_OVERFLOW: i64 = -75;
 let ERR_TIMEDOUT: i32 = -110;
 let RESTART_SYSCALL: i64 = -512;

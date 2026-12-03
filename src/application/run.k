@@ -2,6 +2,7 @@ import std;
 import os;
 import application.futex;
 import application.guest_io;
+import application.guest_memory;
 import application.file_calls;
 import application.page_calls;
 import application.program_image;
@@ -231,7 +232,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 knix_execution::remove_thread(threads, slot, frame[0] as i64);
             }
         } else if event == 3 {
-            knix_execution::finish_process(process, frame[0] as i64);
+            let status = if partition { knix_memory::fault_status(target, frame[..]) } else { frame[0] as i64 };
+            knix_execution::finish_process(process, status);
         } else if event == 4 {
             threads.entries[slot].delivery = frame[0] as i32;
         } else if frame[0] == knix_abi::SYS_EXIT_GROUP {

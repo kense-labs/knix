@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("knix", type=Path, help="path to the Windows guest runner")
     parser.add_argument("--zig", default="zig")
+    parser.add_argument("--glibc-root", type=Path, help="root containing a matching Linux x86-64 loader and libc")
     args = parser.parse_args()
     if os.name != "nt":
         raise SystemExit("This test requires x64 Windows with the hypervisor platform enabled")
@@ -61,6 +62,18 @@ def main():
             raise SystemExit(f"interpreter grant: unexpected diagnostic {denied.stderr!r}")
         check("interpreter handoff", ["run", "--ro", guest_path, interpreter, "--", program],
               42, b"ELF interpreter handoff passed\n")
+
+        if args.glibc_root:
+            glibc = work / "dynamic-glibc"
+            subprocess.run([args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie",
+                            fixtures / "static_c.c", "-o", glibc], check=True)
+            loader = "/lib64/ld-linux-x86-64.so.2"
+            libc = "/lib/x86_64-linux-gnu/libc.so.6"
+            loader_grant = ["--ro", loader, args.glibc_root / loader.lstrip("/")]
+            libc_grant = ["--ro", libc, args.glibc_root / libc.lstrip("/")]
+            check("libc requires a grant", ["run", *loader_grant, "--", glibc], 127, b"")
+            check("dynamic glibc with TLS", ["run", *loader_grant, *libc_grant, "--", glibc],
+                  42, b"static C with TLS passed\n")
 
         with subprocess.Popen([knix, "run", "--", work / "quota"], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as runner:

@@ -1,3 +1,4 @@
+import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
@@ -69,7 +70,7 @@ fn action(pid: i32, actions: knix_execution::SignalActions&,
     var flags: u64 = 0;
     if input != 0 {
         var data: u8[32] = [0; 32];
-        if knix_platform::knix_native_read(pid, input, data[..]) != 32 { return knix_abi::ERR_FAULT, 0; }
+        if knix_memory::read(pid, input, data[..]) != 32 { return knix_abi::ERR_FAULT, 0; }
         handler = knix_elf::le64(data[..], 0);
         flags = knix_elf::le64(data[..], 8);
         if handler > 1 {
@@ -141,7 +142,7 @@ fn mask(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:
     if queried < 0 { return 0, queried; }
     var value: u8[8] = [0; 8];
     if input != 0 {
-        if knix_platform::knix_native_read(pid, input, value[..]) != 8 { return knix_abi::ERR_FAULT, 0; }
+        if knix_memory::read(pid, input, value[..]) != 8 { return knix_abi::ERR_FAULT, 0; }
         let requested = knix_elf::le64(value[..], 0);
         let selected = knix_execution::signal_mask_after(current, requested, operation);
         let changed = knix_platform::knix_native_set_mask(pid, selected);
@@ -149,7 +150,7 @@ fn mask(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:
     }
     if output != 0 {
         for i in 8 { value[i] = ((current >> (i * 8)) & 255) as u8; }
-        if knix_platform::knix_native_write(pid, output, value[..]) != 8 { return knix_abi::ERR_FAULT, 0; }
+        if knix_memory::write(pid, output, value[..]) != 8 { return knix_abi::ERR_FAULT, 0; }
     }
     return 0, 0;
 }
@@ -162,7 +163,7 @@ fn alternate_stack(pid: i32, memory: const knix_execution::GuestMemory&, frame: 
        !window(memory, output, 24, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT, 0; }
     if input != 0 {
         var data: u8[24] = [0; 24];
-        if knix_platform::knix_native_read(pid, input, data[..]) != 24 { return knix_abi::ERR_FAULT, 0; }
+        if knix_memory::read(pid, input, data[..]) != 24 { return knix_abi::ERR_FAULT, 0; }
         let flags = knix_elf::le32(data[..], 8);
         if (flags & SS_DISABLE) == 0 {
             let base = knix_elf::le64(data[..], 0);

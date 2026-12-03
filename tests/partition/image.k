@@ -10,26 +10,38 @@ import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import knix_core.shim.x86_64.partition;
 
+fn local_physical(ram: u8[:]) {
+    return fn[ram: u8[:]](offset: i64, out: u8[:], input: const u8[:], write: bool) -> bool {
+        if write {
+            for i in input.len { ram[offset + i] = input[i]; }
+        } else {
+            for i in out.len { out[i] = ram[offset + i]; }
+        }
+        return true;
+    };
+}
+
 fn check_guest_memory(ram: u8[:], plan: const knix_execution::LoadPlan&, elf: const u8[:]) {
     var out: u8[4] = [0; 4];
     var empty: u8[0] = [];
     let input: u8[4] = [12, 34, 56, 78];
     let boundary = knix_execution::STACK_BASE + knix_execution::PAGE_SIZE - 2;
     let entry = plan.entry.value;
-    assert(knix_partition::copy_guest(ram, boundary, empty[..], input[..], true) == 4);
-    assert(knix_partition::copy_guest(ram, boundary, out[..], empty[..], false) == 4);
+    let transfer = local_physical(ram);
+    assert(knix_partition::copy_guest(ram.len, transfer, boundary, empty[..], input[..], true) == 4);
+    assert(knix_partition::copy_guest(ram.len, transfer, boundary, out[..], empty[..], false) == 4);
     for i in input.len { assert(out[i] == input[i]); }
-    assert(knix_partition::copy_guest(ram, knix_execution::STACK_TOP - 2, out[..], empty[..], false) == 2);
-    assert(knix_partition::copy_guest(ram, entry, out[..], empty[..], false) == 4);
-    assert(knix_partition::copy_guest(ram, entry, empty[..], input[..], true) == -14);
-    assert(knix_partition::copy_guest(ram, knix_partition::SYSCALL_ENTRY, out[..], empty[..], false) == -14);
-    assert(knix_partition::copy_guest(ram, knix_execution::STACK_BASE - 1, out[..], empty[..], false) == -14);
+    assert(knix_partition::copy_guest(ram.len, transfer, knix_execution::STACK_TOP - 2, out[..], empty[..], false) == 2);
+    assert(knix_partition::copy_guest(ram.len, transfer, entry, out[..], empty[..], false) == 4);
+    assert(knix_partition::copy_guest(ram.len, transfer, entry, empty[..], input[..], true) == -14);
+    assert(knix_partition::copy_guest(ram.len, transfer, knix_partition::SYSCALL_ENTRY, out[..], empty[..], false) == -14);
+    assert(knix_partition::copy_guest(ram.len, transfer, knix_execution::STACK_BASE - 1, out[..], empty[..], false) == -14);
 
     for segment in plan.segments {
         let prefix = segment.address.value & knix_partition::PAGE_MASK;
         if prefix < out.len as u64 { continue; }
         let start = segment.address.value - prefix;
-        assert(knix_partition::copy_guest(ram, start, out[..], empty[..], false) == out.len);
+        assert(knix_partition::copy_guest(ram.len, transfer, start, out[..], empty[..], false) == out.len);
         if segment.file_size == 0 {
             for byte in out { assert(byte == 0); }
         } else {
@@ -40,6 +52,7 @@ fn check_guest_memory(ram: u8[:], plan: const knix_execution::LoadPlan&, elf: co
 }
 
 fn check_runtime_pages(ram: u8[:]) {
+    let transfer = local_physical(ram);
     let page = knix_partition::PAGE;
     let start = knix_execution::ARENA_START + knix_partition::LEAF_COVERAGE - (page as u64);
     let next = start + page as u64;
@@ -47,28 +60,28 @@ fn check_runtime_pages(ram: u8[:]) {
     let file: u8[2] = [12, 34];
     var out: u8[4] = [0; 4];
     var empty: u8[0] = [];
-    assert(knix_partition::change_pages(ram, knix_execution::MAP_PAGES, start, 2 * page, rw, true, file[..]));
-    assert(knix_partition::copy_guest(ram, start, out[..], empty[..], false) == out.len);
+    assert(knix_partition::change_pages(ram.len, transfer, knix_execution::MAP_PAGES, start, 2 * page, rw, true, file[..]));
+    assert(knix_partition::copy_guest(ram.len, transfer, start, out[..], empty[..], false) == out.len);
     assert(out[0] == 12 && out[1] == 34 && out[2] == 0 && out[3] == 0);
-    assert(knix_partition::file_hole(ram, next, false, false));
-    assert(knix_partition::file_hole(ram, next, true, false));
-    assert(!knix_partition::file_hole(ram, next, false, true));
-    assert(knix_partition::copy_guest(ram, next, out[..], empty[..], false) == -14);
-    assert(knix_partition::change_pages(ram, knix_execution::PROTECT_PAGES, start, 2 * page, 0, false, empty[..]));
-    assert(knix_partition::copy_guest(ram, start, out[..], empty[..], false) == -14);
-    assert(!knix_partition::file_hole(ram, next, false, false));
-    assert(knix_partition::change_pages(ram, knix_execution::PROTECT_PAGES, start, 2 * page,
+    assert(knix_partition::file_hole(ram.len, transfer, next, false, false));
+    assert(knix_partition::file_hole(ram.len, transfer, next, true, false));
+    assert(!knix_partition::file_hole(ram.len, transfer, next, false, true));
+    assert(knix_partition::copy_guest(ram.len, transfer, next, out[..], empty[..], false) == -14);
+    assert(knix_partition::change_pages(ram.len, transfer, knix_execution::PROTECT_PAGES, start, 2 * page, 0, false, empty[..]));
+    assert(knix_partition::copy_guest(ram.len, transfer, start, out[..], empty[..], false) == -14);
+    assert(!knix_partition::file_hole(ram.len, transfer, next, false, false));
+    assert(knix_partition::change_pages(ram.len, transfer, knix_execution::PROTECT_PAGES, start, 2 * page,
                                        knix_execution::CAN_READ, false, empty[..]));
-    assert(knix_partition::file_hole(ram, next, false, false));
-    assert(!knix_partition::file_hole(ram, next, true, false));
-    assert(knix_partition::copy_guest(ram, start, out[..], empty[..], false) == out.len);
+    assert(knix_partition::file_hole(ram.len, transfer, next, false, false));
+    assert(!knix_partition::file_hole(ram.len, transfer, next, true, false));
+    assert(knix_partition::copy_guest(ram.len, transfer, start, out[..], empty[..], false) == out.len);
     assert(out[0] == 12 && out[1] == 34);
-    assert(knix_partition::change_pages(ram, knix_execution::UNMAP_PAGES, start, 2 * page, 0, false, empty[..]));
-    assert(!knix_partition::file_hole(ram, next, false, false));
-    assert(knix_partition::copy_guest(ram, start, out[..], empty[..], false) == -14);
-    assert(knix_partition::change_pages(ram, knix_execution::MAP_PAGES, start, 2 * page, rw, false, empty[..]));
+    assert(knix_partition::change_pages(ram.len, transfer, knix_execution::UNMAP_PAGES, start, 2 * page, 0, false, empty[..]));
+    assert(!knix_partition::file_hole(ram.len, transfer, next, false, false));
+    assert(knix_partition::copy_guest(ram.len, transfer, start, out[..], empty[..], false) == -14);
+    assert(knix_partition::change_pages(ram.len, transfer, knix_execution::MAP_PAGES, start, 2 * page, rw, false, empty[..]));
     for address in [start, next] {
-        assert(knix_partition::copy_guest(ram, address, out[..], empty[..], false) == out.len);
+        assert(knix_partition::copy_guest(ram.len, transfer, address, out[..], empty[..], false) == out.len);
         for byte in out { assert(byte == 0); }
     }
 }
@@ -76,7 +89,8 @@ fn check_runtime_pages(ram: u8[:]) {
 fn prepare_flush_test(image: knix_partition::PartitionImage&, boot: u8[:], revoke: bool) {
     let address = knix_execution::ARENA_START;
     let page = knix_partition::PAGE;
-    let slot = knix_partition::leaf_slot(image.ram, address, knix_partition::USER | knix_partition::PRESENT);
+    let slot = knix_partition::leaf_slot(image.ram.len, local_physical(image.ram),
+                                         address, knix_partition::USER | knix_partition::PRESENT);
     assert(slot >= 0);
     let pte_page = knix_partition::PHYSICAL_BASE + ((slot / page * page) as u64);
     assert(knix_partition::map_page(image, 0x201000, pte_page, knix_partition::WRITE | knix_partition::NX));
@@ -84,12 +98,13 @@ fn prepare_flush_test(image: knix_partition::PartitionImage&, boot: u8[:], revok
     if revoke { check_runtime_pages(image.ram); }
 
     var empty: u8[0] = [];
+    let transfer = local_physical(image.ram);
     let read = knix_execution::CAN_READ;
     let rw = read | knix_execution::CAN_WRITE;
-    assert(knix_partition::change_pages(image.ram, knix_execution::MAP_PAGES, address, page, rw, false, empty[..]));
+    assert(knix_partition::change_pages(image.ram.len, transfer, knix_execution::MAP_PAGES, address, page, rw, false, empty[..]));
     let original = knix_elf::le64(image.ram, slot);
     let permissions = if revoke { read } else { read | knix_execution::CAN_EXEC };
-    assert(knix_partition::change_pages(image.ram, knix_execution::PROTECT_PAGES,
+    assert(knix_partition::change_pages(image.ram.len, transfer, knix_execution::PROTECT_PAGES,
                                        address, page, permissions, false, empty[..]));
     let updated = knix_elf::le64(image.ram, slot);
     knix_partition::store_word(image.ram, slot, original);
