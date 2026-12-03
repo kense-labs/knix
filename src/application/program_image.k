@@ -10,7 +10,7 @@ struct ProgramImage {
 }
 
 fn prepare_program(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
-                   machine: u16, interpreter: bool, program: ProgramImage&) -> const u8[:] {
+                   machine: u16, program: ProgramImage&) -> const u8[:] {
     var plan = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
     let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS);
@@ -19,7 +19,6 @@ fn prepare_program(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
 
     var transfer = plan.entry;
     if link.interpreter_length > 0 {
-        if !interpreter { return "this execution backend requires an ELF without an interpreter"; }
         let path = image[link.interpreter_start..link.interpreter_start + link.interpreter_length];
         var key: u8[>..] = [];
         if !knix_resources::path_key(path, key) { return "invalid guest interpreter path"; }

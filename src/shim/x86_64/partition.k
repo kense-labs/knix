@@ -139,7 +139,8 @@ fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: con
         if (segment.permissions & knix_execution::CAN_EXEC) == 0 { flags |= NX; }
         let file = segment.file_offset as i64;
         let size = segment.file_size as i64;
-        if !map_region(image, range, flags, elf[file..file + size], (segment.address.value - range.start) as i64) {
+        let prefix = if size == 0 { 0 } else { (segment.address.value - range.start) as i64 };
+        if !map_region(image, range, flags, elf[file - prefix..file + size], 0) {
             return false;
         }
     }

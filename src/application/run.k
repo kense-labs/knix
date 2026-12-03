@@ -72,7 +72,7 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
         return 126;
     }
     var program = knix_program::ProgramImage {};
-    let problem = knix_program::prepare_program(image, files, machine, !partition, program);
+    let problem = knix_program::prepare_program(image, files, machine, program);
     if problem.len != 0 {
         report(problem);
         return 126;

@@ -43,6 +43,20 @@ def main():
         check("guest exception", ["run", "--", work / "fault"], 132)
         check("CPU deadline", ["run", "--", work / "loop"], 124)
 
+        linux = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-Wl,-e,_start"]
+        fixtures = ROOT / "tests" / "fixtures"
+        interpreter = work / "interpreter.so"
+        program = work / "dynamic-entry"
+        guest_path = "/knix-test-interpreter.so"
+        subprocess.run([*linux, "-shared", fixtures / "interpreter.S", "-o", interpreter], check=True)
+        subprocess.run([*linux, "-no-pie", f"-Wl,--dynamic-linker,{guest_path}",
+                        fixtures / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", program], check=True)
+        denied = check("interpreter requires a grant", ["run", "--", program], 126, b"")
+        if b"requires a read-only file grant" not in denied.stderr:
+            raise SystemExit(f"interpreter grant: unexpected diagnostic {denied.stderr!r}")
+        check("interpreter handoff", ["run", "--ro", guest_path, interpreter, "--", program],
+              42, b"ELF interpreter handoff passed\n")
+
         with subprocess.Popen([knix, "run", "--", work / "quota"], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as runner:
             try:

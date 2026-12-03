@@ -25,17 +25,26 @@ def main():
     run(args.k, "build", HERE / "image.k", "--offline", "--debug", "-o", image)
     raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", boot)
+    linux = (args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-Wl,-e,_start")
+    fixtures = ROOT / "tests" / "fixtures"
+    interpreter = OUT / "interpreter.so"
+    run(*linux, "-shared", fixtures / "interpreter.S", "-o", interpreter)
 
     cases = {"SYSCALL": (121, None), "DIRECT_PORT": (0, "0d e=0000"),
              "SUPERVISOR_READ": (0, "0e e=0005"), "IMAGE_WRITE": (0, "0e e=0007"),
-             "STACK_EXECUTE": (0, "0e e=0015")}
+             "STACK_EXECUTE": (0, "0e e=0015"), "INTERPRETER": (3, None)}
     for name, (expected, exception) in cases.items():
         elf = OUT / name
         ram = OUT / f"{name}.ram"
         registers = OUT / f"{name}.registers"
         trace = OUT / f"{name}.log"
-        run(*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start", f"-D{name}", HERE / "guest.S", "-o", elf)
-        run(image, elf, ram, registers)
+        if name == "INTERPRETER":
+            run(*linux, "-no-pie", "-Wl,--dynamic-linker,/knix-test-interpreter.so",
+                fixtures / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", elf)
+            run(image, elf, ram, registers, interpreter)
+        else:
+            run(*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start", f"-D{name}", HERE / "guest.S", "-o", elf)
+            run(image, elf, ram, registers)
         result = subprocess.run(
             ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-m", "128",
              "-nic", "none", "-display", "none", "-monitor", "none", "-serial", "none", "-no-reboot",
@@ -49,7 +58,12 @@ def main():
             raise SystemExit(f"{name}: exit {result.returncode}, expected {expected}\n{result.stderr}")
         if exception and not re.search(rf"v={exception} .*cpl=3", trace.read_text()):
             raise SystemExit(f"{name}: expected user-mode exception {exception} in {trace}")
-        outcome = f"user exception {exception}" if exception else "syscall entry"
+        if exception:
+            outcome = f"user exception {exception}"
+        elif name == "INTERPRETER":
+            outcome = "interpreter reached the application write syscall"
+        else:
+            outcome = "syscall entry"
         print(f"partition {name}: {outcome}")
 
 
