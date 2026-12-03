@@ -107,18 +107,6 @@ void knix_native_stop(int32_t pid) {
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
 }
 
-static int write_all(int fd, const void *data, size_t length) {
-    const uint8_t *bytes = data;
-    while (length) {
-        ssize_t n = write(fd, bytes, length);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return n < 0 ? -errno : -EIO;
-        bytes += n;
-        length -= (size_t)n;
-    }
-    return 0;
-}
-
 static int get_helper(char *path, size_t size) {
     ssize_t length = readlink("/proc/self/exe", path, size - 1);
     if (length < 0) return -errno;
@@ -152,9 +140,12 @@ static pid_t launch_helper(const char *helper, int fd) {
 }
 
 int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
-                         struct knix_bytes stack, int64_t deadline) {
+                         struct knix_bytes stack, struct knix_bytes files,
+                         struct knix_words file_layout, int64_t deadline) {
     if (plan.len < 9 || plan.len > 4 + 5 * KNIX_MAX_SEGMENTS || (plan.len - 4) % 5 ||
-        image.len <= 0 || image.len > KNIX_MAX_IMAGE || stack.len <= 0) {
+        image.len <= 0 || image.len > KNIX_MAX_IMAGE || stack.len <= 0 ||
+        files.len < 0 || files.len > KNIX_MAX_FILE_BYTES || file_layout.len < 0 ||
+        file_layout.len > 2 * KNIX_MAX_FILES || file_layout.len % 2) {
         return -EINVAL;
     }
     char helper[PATH_MAX];
@@ -169,14 +160,20 @@ int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
         .stack_bytes = (uint64_t)stack.len,
         .image_bytes = (uint64_t)image.len,
         .count = (uint64_t)(plan.len - 4) / 5,
+        .file_bytes = (uint64_t)files.len,
+        .file_count = (uint64_t)file_layout.len / 2,
     };
     memcpy(request.mappings, plan.data + 4, request.count * sizeof(request.mappings[0]));
+    if (request.file_count) {
+        memcpy(request.files, file_layout.data, request.file_count * sizeof(request.files[0]));
+    }
 
     int input = memfd_create("knix-startup", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (input < 0) return -errno;
-    result = write_all(input, &request, sizeof(request));
-    if (result == 0) result = write_all(input, image.data, (size_t)image.len);
-    if (result == 0) result = write_all(input, stack.data, (size_t)stack.len);
+    result = knix_write_all(input, &request, sizeof(request));
+    if (result == 0) result = knix_write_all(input, image.data, (size_t)image.len);
+    if (result == 0) result = knix_write_all(input, stack.data, (size_t)stack.len);
+    if (result == 0) result = knix_write_all(input, files.data, (size_t)files.len);
     if (result == 0 && fcntl(input, F_ADD_SEALS,
                               F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
         result = -errno;
@@ -275,11 +272,14 @@ static int memory_syscall_stop(pid_t pid, int64_t deadline, struct ptrace_syscal
 }
 
 int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
-                         uint64_t protection, int64_t deadline, int64_t *out) {
+                         uint64_t protection, int32_t file, uint64_t offset, int32_t replace,
+                         int64_t deadline, int64_t *out) {
     const uint64_t limit = KNIX_ARENA_BASE + KNIX_ARENA_SIZE;
     if (address < KNIX_ARENA_BASE || address >= limit || length == 0 || length > limit - address ||
         ((address | length) & 4095) != 0 || protection > 7 || (protection & 6) == 6 ||
-        action < 0 || action > 2) return -EINVAL;
+        action < 0 || action > 2 || file < -1 || file >= KNIX_MAX_FILES ||
+        offset > INT64_MAX || (offset & 4095) != 0 || (replace != 0 && replace != 1) ||
+        (action != 0 && (file != -1 || offset != 0 || replace))) return -EINVAL;
 
     struct user_regs_struct stopped;
     if (ptrace(PTRACE_GETREGS, pid, 0, &stopped) < 0) return -errno;
@@ -302,9 +302,10 @@ int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_
     kernel.rdi = address;
     kernel.rsi = length;
     kernel.rdx = protection;
-    kernel.r10 = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
-    kernel.r8 = (uint64_t)-1;
-    kernel.r9 = 0;
+    kernel.r10 = MAP_PRIVATE | (replace ? MAP_FIXED : MAP_FIXED_NOREPLACE);
+    if (file < 0) kernel.r10 |= MAP_ANONYMOUS;
+    kernel.r8 = file < 0 ? UINT64_MAX : (uint64_t)(KNIX_BACKING_FD + file);
+    kernel.r9 = offset;
     if (ptrace(PTRACE_SETREGS, pid, 0, &kernel) < 0) return -errno;
 
     struct ptrace_syscall_info info;
@@ -404,8 +405,9 @@ int32_t knix_native_available(void) { return 0; }
 int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 
 int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
-                         struct knix_bytes stack, int64_t deadline) {
-    (void)image; (void)plan; (void)stack; (void)deadline;
+                         struct knix_bytes stack, struct knix_bytes files,
+                         struct knix_words file_layout, int64_t deadline) {
+    (void)image; (void)plan; (void)stack; (void)files; (void)file_layout; (void)deadline;
     return -ENOSYS;
 }
 
@@ -425,8 +427,10 @@ int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
 }
 
 int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
-                         uint64_t protection, int64_t deadline, int64_t *out) {
-    (void)pid; (void)action; (void)address; (void)length; (void)protection; (void)deadline; (void)out;
+                         uint64_t protection, int32_t file, uint64_t offset, int32_t replace,
+                         int64_t deadline, int64_t *out) {
+    (void)pid; (void)action; (void)address; (void)length; (void)protection;
+    (void)file; (void)offset; (void)replace; (void)deadline; (void)out;
     return -ENOSYS;
 }
 

@@ -67,6 +67,14 @@ fn remaining_bytes(files: const VirtualFiles&) -> i64 {
     return MAX_FILE_BYTES - files.storage.len;
 }
 
+fn snapshot_count(files: const VirtualFiles&) -> i64 { return files.records.len; }
+
+fn snapshot_offset(files: const VirtualFiles&, id: FileId) -> i64 {
+    return files.records[id.value].data_start;
+}
+
+fn snapshot_bytes(files: const VirtualFiles&) -> const u8[:] { return files.storage[..]; }
+
 fn file_bytes(files: const VirtualFiles&, id: FileId, offset: u64, count: i64) -> const u8[:] {
     let record = files.records[id.value];
     if offset >= (record.size as u64) { return files.storage[..0]; }

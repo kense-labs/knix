@@ -160,6 +160,12 @@ if __name__ == "__main__":
     guest_protected = invoke("run", "--", protected)
     assert native_protected.returncode == -signal.SIGSEGV, native_protected
     assert guest_protected.returncode == 128 + signal.SIGSEGV, guest_protected
+    file_pages = build_fixture("file_pages")
+    native_mapping = subprocess.run([file_pages, contents], capture_output=True, timeout=5)
+    guest_mapping = invoke("run", "--ro", "/input", contents, "--", file_pages, "/input")
+    assert native_mapping.returncode == guest_mapping.returncode == 0, (native_mapping, guest_mapping)
+    assert native_mapping.stdout == guest_mapping.stdout == b"private file mapping passed\n"
+    assert contents.read_bytes() == b"abcdef"
     policy = invoke("run", "--ro", "/input", contents, "--", build_fixture("policy"))
     assert policy.returncode == 0 and policy.stderr == b"", policy
     check_controller_exit(loop)

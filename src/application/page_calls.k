@@ -1,5 +1,6 @@
 import domain.execution.address_space;
 import domain.execution.page_arena;
+import domain.resources.descriptor_table;
 import shim.linux_x86_64.syscall;
 import platform.native;
 
@@ -9,7 +10,8 @@ let MAP: i32 = 0;
 let PROTECT: i32 = 1;
 let UNMAP: i32 = 2;
 
-fn apply(pid: i32, memory: knix_execution::GuestMemory&, frame: const u64[:], deadline: i64) -> i64, i32 {
+fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
+         frame: const u64[:], deadline: i64) -> i64, i32 {
     let address = frame[1];
     let length = frame[2];
     var native_protection: u64 = 0;
@@ -31,14 +33,44 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, frame: const u64[:], de
     }
     var next = knix_execution::PageArena {};
     var range = knix_execution::PageRange {};
+    var file: i32 = -1;
+    var offset: u64 = 0;
+    var replace: i32 = 0;
     if action == MAP {
-        // This service provides anonymous, private mappings. It chooses a
-        // free guest address even when libc supplies a hint.
-        if frame[4] != 0x22 || (frame[5] & 0xffffffff) != 0xffffffff || frame[6] != 0 {
+        let flags = frame[4];
+        let fixed = (flags & 0x10) != 0;
+        let exclusive = (flags & 0x100000) != 0;
+        if (flags & ~0x105832) != 0 || (flags & 0xf) != 2 || (fixed && exclusive) {
             return knix_abi::ERR_INVAL, 0;
         }
-        range = knix_execution::next_range(memory.arena, address, length);
-        if range.limit == 0 || !knix_execution::with_mapping(memory.arena, range, permissions, next) {
+        if (flags & 0x20) == 0 {
+            let id = knix_resources::GuestFd { (frame[5] & 0xffffffff) as i64 };
+            let description, found = knix_resources::describe(table, id);
+            if !found { return knix_abi::ERR_BADF, 0; }
+            if description.kind != .File { return knix_abi::ERR_ACCES, 0; }
+            file = description.resource as i32;
+            offset = frame[6];
+            if offset > 0x7fffffffffffffff || offset % knix_execution::PAGE_SIZE != 0 {
+                return knix_abi::ERR_INVAL, 0;
+            }
+        }
+        if fixed || exclusive {
+            range = knix_execution::arena_range(address, length);
+            if range.limit == 0 { return knix_abi::ERR_INVAL, 0; }
+            if exclusive && !knix_execution::free_range(memory.arena, range) { return knix_abi::ERR_EXIST, 0; }
+        } else {
+            range = knix_execution::next_range(memory.arena, address, length);
+            if range.limit == 0 { return knix_abi::ERR_NOMEM, 0; }
+        }
+        var available = memory.arena;
+        if fixed {
+            replace = 1;
+            available = knix_execution::PageArena {};
+            if !knix_execution::with_page_change(memory.arena, range, 0, true, available) {
+                return knix_abi::ERR_NOMEM, 0;
+            }
+        }
+        if !knix_execution::with_mapping(available, range, permissions, next) {
             return knix_abi::ERR_NOMEM, 0;
         }
     } else {
@@ -55,11 +87,11 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, frame: const u64[:], de
 
     var result: i64 = 0;
     let status = knix_platform::knix_native_pages(pid, action, range.start, range.limit - range.start,
-                                                  native_protection, deadline, result);
+                                                  native_protection, file, offset, replace, deadline, result);
     if status < 0 { return 0, status; }
     // A failed change can have affected some VMAs. Terminate the worker
     // instead of resuming it with a page table that may differ from ours.
-    if action != MAP && result < 0 { return 0, result as i32; }
+    if (action != MAP || replace != 0) && result < 0 { return 0, result as i32; }
     if result >= 0 { memory.arena = next; }
     return result, 0;
 }

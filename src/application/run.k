@@ -88,7 +88,14 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
         return 125;
     }
     let deadline = started + grants.timeout_ms;
-    let child = knix_platform::knix_native_start(image, words, stack, deadline);
+    var file_layout: u64[>..] = [];
+    for i in knix_resources::snapshot_count(files) {
+        let id = knix_resources::FileId { i };
+        file_layout.push(knix_resources::snapshot_offset(files, id) as u64);
+        file_layout.push(knix_resources::file_size(files, id) as u64);
+    }
+    let child = knix_platform::knix_native_start(image, words, stack, knix_resources::snapshot_bytes(files),
+                                                 file_layout, deadline);
     if child < 0 {
         report_backend("cannot prepare guest process", child);
         return 125;
@@ -130,7 +137,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = 1;
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
-                let response, status = knix_pages::apply(pid, memory, frame[..], deadline);
+                let response, status = knix_pages::apply(pid, memory, table, frame[..], deadline);
                 result = response;
                 backend_status = status;
             } else {

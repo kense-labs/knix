@@ -44,19 +44,41 @@ static int map_image(const struct knix_startup *startup, const uint8_t *image) {
     return 0;
 }
 
+static int prepare_backings(const struct knix_startup *startup, const uint8_t *bytes) {
+    for (uint64_t i = 0; i < startup->file_count; ++i) {
+        const struct knix_file *file = &startup->files[i];
+        if (file->offset > startup->file_bytes ||
+            file->length > startup->file_bytes - file->offset) return -1;
+        int fd = memfd_create("knix-backing", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+        if (fd < 0) return -1;
+        if (knix_write_all(fd, bytes + file->offset, (size_t)file->length) < 0 ||
+            fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
+            return -1;
+        }
+        int target = KNIX_BACKING_FD + (int)i;
+        if (fd != target) {
+            if (dup3(fd, target, O_CLOEXEC) < 0 || close(fd) < 0) return -1;
+        }
+    }
+    return 0;
+}
+
 static int prepare(void) {
     const int fd = 3;
     struct stat stat;
     if (fstat(fd, &stat) < 0 || stat.st_size < (off_t)sizeof(struct knix_startup) ||
-        stat.st_size > (off_t)(sizeof(struct knix_startup) + KNIX_MAX_IMAGE + 1024 * 1024)) return -1;
+        stat.st_size > (off_t)(sizeof(struct knix_startup) + KNIX_MAX_IMAGE +
+                             KNIX_MAX_FILE_BYTES + 1024 * 1024)) return -1;
     const size_t length = (size_t)stat.st_size;
     const struct knix_startup *startup = mmap(NULL, length, PROT_READ, MAP_PRIVATE, fd, 0);
     if (startup == MAP_FAILED) return -1;
     if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) < 0 ||
         (uint64_t)getppid() != startup->parent) return -1;
     if (startup->count == 0 || startup->count > KNIX_MAX_SEGMENTS ||
+        startup->file_count > KNIX_MAX_FILES ||
         startup->image_bytes > length - sizeof(*startup) ||
-        startup->stack_bytes != length - sizeof(*startup) - startup->image_bytes ||
+        startup->stack_bytes > length - sizeof(*startup) - startup->image_bytes ||
+        startup->file_bytes != length - sizeof(*startup) - startup->image_bytes - startup->stack_bytes ||
         startup->stack_bytes > startup->stack_size ||
         startup->stack_pointer != startup->stack_base + startup->stack_size - startup->stack_bytes) {
         return -1;
@@ -70,6 +92,7 @@ static int prepare(void) {
     if (stack == MAP_FAILED || (uintptr_t)stack != startup->stack_base) return -1;
     memcpy((void *)(uintptr_t)startup->stack_pointer, image + startup->image_bytes,
            (size_t)startup->stack_bytes);
+    if (prepare_backings(startup, image + startup->image_bytes + startup->stack_bytes) < 0) return -1;
     if (munmap((void *)startup, length) < 0 || close(fd) < 0) return -1;
     return 0;
 }

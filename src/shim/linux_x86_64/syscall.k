@@ -23,6 +23,7 @@ let ERR_BADF: i64 = -9;
 let ERR_NOMEM: i64 = -12;
 let ERR_ACCES: i64 = -13;
 let ERR_FAULT: i64 = -14;
+let ERR_EXIST: i64 = -17;
 let ERR_INVAL: i64 = -22;
 let ERR_MFILE: i64 = -24;
 let ERR_FBIG: i64 = -27;

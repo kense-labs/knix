@@ -80,6 +80,8 @@ int main(void) {
     char *pages_guest[] = {"/knix", "run", "--", "/pages", NULL};
     char *protected_native[] = {"/protected_page", NULL};
     char *protected_guest[] = {"/knix", "run", "--", "/protected_page", NULL};
+    char *file_pages_native[] = {"/file_pages", "/data", NULL};
+    char *file_pages_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/file_pages", "/input", NULL};
 
     setbuf(stdout, NULL);
     int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
@@ -116,6 +118,8 @@ int main(void) {
     ok &= check("page operations guest", pages_guest, 0, -1);
     ok &= check("page protection native", protected_native, 139, -1);
     ok &= check("page protection guest", protected_guest, 139, -1);
+    ok &= check("file mapping native", file_pages_native, 0, -1);
+    ok &= check("file mapping guest", file_pages_guest, 0, -1);
     puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
     reboot(RB_POWER_OFF);
     return 1;
