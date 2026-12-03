@@ -10,7 +10,7 @@ Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch6
 
 ELF 与 ABI 适配层生成加载计划和初始栈，并转换 Linux 系统调用。K 控制器协调三个限界上下文。来宾执行管理线程、信号、futex 和内存映射。虚拟资源管理文件描述符、快照目录和共享游标。隔离策略管理启动授权和资源限制。
 
-Linux 通过 ptrace 和 seccomp 控制来宾工作进程。**Windows x64** 上，K 代理启动由 Job Object 管理的 AppContainer 工作进程，并传入 ELF 和已授权文件的只读快照。工作进程将预处理后的代码映射为只读可执行页，再由原生线程执行。Windows 异常将系统调用、来宾内存访问和间接跳转交给 K 校验并处理。K 单独维护 Linux 来宾栈和线程局部存储，Windows 线程继续使用自己的栈和段寄存器。代理通过本地 IPC 校验并转发来宾输出。解释器和来宾文件访问通过同一张虚拟文件表解析。通用共享库的加载和映射仍在计划中。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
+Linux 通过 ptrace 和 seccomp 控制来宾工作进程。**Windows x64** 上，K 代理启动由 Job Object 管理的 AppContainer 工作进程，并传入 ELF 和已授权文件的只读快照。工作进程将预处理后的代码映射为只读可执行页，再由原生线程执行。Windows 异常将系统调用、来宾内存访问和间接跳转交给 K 校验并处理。K 单独维护 Linux 来宾栈和线程局部存储，Windows 线程继续使用自己的栈和段寄存器。代理通过本地 IPC 校验并转发来宾输出。解释器、来宾文件访问和私有文件映射使用同一张虚拟文件表。运行时的可执行映射须来自通过校验的授权 ELF 代码段。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
 
 可选模式各有独立入口。OP-TEE 在安全世界的私有页中运行 ELF 程序。SEV-SNP 离线验证器验证报告的真实性，并应用由 K 实现的准入策略，检查启动度量和可信计算基（TCB）。[领域模型](docs/design.md)
 

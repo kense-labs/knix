@@ -71,15 +71,23 @@ isolation policy. Image preparation supplies the Linux ABI handoff. Windows
 process isolation and independent grant checks in the broker establish the
 host resource boundary.
 
-The current execution profile indexes instructions in the admitted executable
+At launch, the execution profile indexes instructions in the admitted executable
 segments of the program and its interpreter. The K decoder checks instruction
-boundaries and direct branch targets across those regions. It
-replaces syscalls, memory accesses, stack operations, and indirect transfers
-with recorded traps before the worker seals the code read-execute. Register-only
+boundaries and direct branch targets across those regions. It replaces syscalls,
+memory accesses, stack operations, and indirect transfers with recorded traps
+before the worker seals the code read-execute. Register-only
 instructions and verified direct branches run on the native thread. A Windows
 vectored exception handler transfers trap contexts to the K dispatcher inside
-the same worker. K checks memory accesses against the guest load plan and stack
-and checks computed targets against recorded instruction starts.
+the same worker. K checks memory accesses against the guest load plan, stack and
+page arena, and checks computed targets against recorded instruction starts.
+
+The Windows and Linux adapters use the same page policy to plan a change before
+applying it. On Windows, private mappings copy from the granted snapshot into
+the reserved guest arena. The adapter leaves pages beyond EOF uncommitted and K
+models their fault behavior. For executable mappings, K verifies a complete ELF
+code segment and checks its direct branches within that segment. The guest stays
+stopped while the adapter changes pages and updates the instruction index. A
+native failure during a page change terminates the worker before it can resume.
 
 The dispatcher maintains a separate Linux stack pointer and models the FS base
 for the single guest thread. The native Windows thread retains its own stack for
@@ -88,8 +96,8 @@ length before relaying bytes to stdout or stderr. The AppContainer token, Job
 Object, and restricted inherited handles establish the process isolation boundary.
 
 Native Windows x64 tests cover static musl TLS, authorized interpreter
-handoff, and reads from authorized file snapshots. Release qualification also
-requires mapping general shared libraries, verifying program and library
+handoff, private snapshot-backed mappings and runtime execution from an authorized
+shared object. Release qualification also requires verifying program and library
 digests, executing glibc workloads, threads, signals, futexes and a native
 Windows run with hardware virtualization disabled. The negative cases cover
 rejected images, writes to executable pages, ungranted host files and network

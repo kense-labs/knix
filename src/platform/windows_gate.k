@@ -13,6 +13,8 @@ let RDX: i64 = 2;
 let RSP: i64 = 4;
 let RSI: i64 = 6;
 let RDI: i64 = 7;
+let R8: i64 = 8;
+let R9: i64 = 9;
 let R10: i64 = 10;
 let R11: i64 = 11;
 let RIP: i64 = 16;
@@ -70,7 +72,7 @@ fn movabs(bytes: u8[>..]&, reg: u8, value: u64) {
 }
 
 fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
-    if ranges.len == 0 || ranges.len > 64 || ranges.len % 2 != 0 { return false; }
+    if ranges.len == 0 || ranges.len > 66 || ranges.len % 2 != 0 { return false; }
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
     let kernel = knix_win::module_handle(kernel32[0]);
     if kernel == 0 { return false; }

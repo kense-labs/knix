@@ -49,6 +49,14 @@ windows-admission-test: windows-user-mode
 		tests/fixtures/hello.S -o build/windows-user-mode/hello-x86-64.elf
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/files.S -o build/windows-user-mode/files-x86-64.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		tests/fixtures/pages.S -o build/windows-user-mode/pages-x86-64.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		tests/fixtures/file_pages.S -o build/windows-user-mode/file-pages-x86-64.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start -DREAD_BEYOND_EOF \
+		tests/fixtures/file_pages.S -o build/windows-user-mode/file-bus-x86-64.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		tests/fixtures/protected_page.S -o build/windows-user-mode/protected-page-x86-64.elf
 	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie \
 		tests/fixtures/static_c.c -o build/windows-user-mode/static-musl-x86-64.elf
 	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \

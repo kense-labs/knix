@@ -9,6 +9,8 @@ import knix_core.domain.resources.virtual_files;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import knix_core.shim.sev_snp.report;
+import knix_core.shim.x86_64.code_map;
+import knix_core.shim.x86_64.user_mode;
 
 namespace knix_tests;
 
@@ -119,6 +121,7 @@ fn check_contracts() {
     check_descriptors();
     check_directories();
     check_page_arena();
+    check_executable_region_replacement();
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));
@@ -270,6 +273,32 @@ fn check_page_arena() {
     assert(knix_execution::accessible(memory, knix_execution::GuestAddress { sealed.start }, write) == 0);
     assert(knix_execution::seal_image(memory, sealed.start, 4096).limit == sealed.limit);
     assert(memory.readonly_image.len == 1);
+
+    memory.arena = mapping;
+    assert(knix_execution::with_mapping(empty, middle, 0, memory.file_holes));
+    assert(knix_execution::accessible(memory, knix_execution::GuestAddress { base }, read) == 4096);
+    assert(knix_execution::accessible(memory, knix_execution::GuestAddress { middle.start }, read) == 0);
+    assert(knix_execution::file_page_missing(memory, middle.start, read));
+    assert(!knix_execution::file_page_missing(memory, middle.start, knix_execution::CAN_EXEC));
+}
+
+fn check_executable_region_replacement() {
+    let base = knix_execution::ARENA_START;
+    let removed = knix_execution::arena_range(base + 4096, 4096);
+    let later = base + 8192;
+    var code = knix_x64_code::CodeMap {};
+    assert(knix_x64_code::index(code, base, "\xc3"));
+    assert(knix_x64_code::index(code, removed.start, "\x90\xc3"));
+    assert(knix_x64_code::index(code, later, "\x0f\x05\xc3"));
+    assert(knix_x64_code::seal(code));
+    let partial = knix_execution::PageRange { removed.start + 1, removed.limit };
+    assert(knix_x64_code::count_after_removal(code, partial) < 0);
+    let empty = knix_x64_code::CodeMap {};
+    knix_x64_code::replace(code, removed, empty);
+    assert(knix_x64_code::mark_at(code, removed.start) == 0);
+    let retained = knix_x64_code::region_at(code, later);
+    assert(retained.offset == 1 && code.prepared[1] == 0x0f && code.prepared[2] == 0x0b);
+    assert(knix_x64_code::instruction_at(code, later).flow == knix_x64_user::Flow.Syscall);
 }
 
 fn check_descriptors() {

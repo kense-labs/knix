@@ -86,7 +86,7 @@
       <rect x="686" y="272" width="260" height="104" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="816" y="298" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">受限来宾运行器</text>
       <text x="816" y="321" fill="#645F56" font-size="14" text-anchor="middle">异常转交 K 分派器</text>
-      <text x="816" y="342" fill="#645F56" font-size="14" text-anchor="middle">来宾栈 · 线程局部存储</text>
+      <text x="816" y="342" fill="#645F56" font-size="14" text-anchor="middle">来宾栈 · TLS · 页映射</text>
       <text x="816" y="363" fill="#645F56" font-size="14" text-anchor="middle">AppContainer · Job Object</text>
     </g>
     <g>

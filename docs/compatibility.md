@@ -140,8 +140,17 @@ image or interpreter on a native worker thread. Executable code must use the
 supported x86-64 instruction subset.
 
 Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`,
-`close`, `fstat`, and `newfstatat`. Files are served from launch snapshots. Other
-supported calls cover `write` to stdout or stderr, `getpid`, `gettid`, `exit`,
+`close`, `fstat`, and `newfstatat`. Files are served from launch snapshots.
+The 64 MiB guest page arena supports private anonymous and snapshot-backed
+`mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
+beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
+memory access. A runtime executable mapping must cover the pages of a complete,
+verified executable segment from a granted ELF shared object. The worker checks
+direct branches within that segment and updates the indirect target table when
+the segment is mapped or removed. Execute permission is established at mapping
+time. Removing it or unmapping code requires covering the complete segment.
+
+Other supported calls cover `write` to stdout or stderr, `getpid`, `gettid`, `exit`,
 `exit_group`, the single-thread `set_tid_address` return value, and `arch_prctl`
 for `ARCH_SET_FS` and `ARCH_GET_FS`. Unimplemented syscalls return `ENOSYS`.
 Output is buffered and capped at 4 MiB including record headers. The execution
@@ -151,15 +160,16 @@ deadline is four seconds.
 Native Windows x64 tests cover the argument stack, zero-initialized data,
 syscall errors, exact stdout bytes, and exit status. The static musl fixture
 initializes, reads and modifies TLS. The interpreter fixture checks `AT_BASE`
-and transfers control to `AT_ENTRY`. The file fixture checks positioned reads,
-shared cursors, metadata and denial when the file grant is absent. Further
-negative cases cover an absent or invalid interpreter, invalid branches,
-writes to executable code, guest faults and an execution deadline. General
-shared-library mapping, thread groups and native Windows qualification with
-hardware virtualization disabled remain milestones.
+and transfers control to `AT_ENTRY`. The file tests cover positioned reads,
+shared cursors, metadata, private writes and fixed replacement. A runtime fixture
+maps and calls code from a granted shared object and checks target revocation
+after unmapping. Negative cases also cover an absent or invalid interpreter,
+unsupported branches, access beyond EOF, writes to protected pages, and an
+execution deadline. General glibc workloads, thread groups and native Windows
+qualification with hardware virtualization disabled remain milestones.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
-runner and six ELF inputs. On Windows, run these commands from the directory
+runner and the ELF fixtures. On Windows, run these commands from the directory
 containing the built artifacts.
 
 ```powershell

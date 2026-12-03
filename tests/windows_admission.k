@@ -1,6 +1,7 @@
 import knix_core from "../src";
 import knix_core.domain.execution.address_space;
 import knix_core.shim.elf64;
+import knix_core.shim.linux_stat;
 import os;
 import std;
 
@@ -69,6 +70,99 @@ fn check_snapshot(knix: const u8[:], program: const u8[:]) -> bool {
            check(knix, "run", program, 99, "", "", "/input");
 }
 
+fn beside(path: const u8[:], name: const u8[:]) -> u8[>..] {
+    var split: i64 = 0;
+    for byte, index in path { if byte == 47 || byte == 92 { split = index + 1; } }
+    return str(path[..split], name);
+}
+
+fn check_pages(knix: const u8[:], fixture: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    if !temp_dir(directory) { return false; }
+    let path = str(directory[..], "/knix-pages-", getpid(), "-", random_seed(), ".input");
+    if !write_file(path, "abcdef") { return false; }
+    defer delete_file(path);
+    let grant = str("--ro\0/input\0", path, "\0");
+    return check_output(knix, beside(fixture, "pages-x86-64.elf"), "ok", 0) &&
+           check_output(knix, beside(fixture, "file-pages-x86-64.elf"), "private file mapping passed\n", 0, grant, "/input") &&
+           check(knix, "run", beside(fixture, "file-bus-x86-64.elf"), 135, "", grant, "/input") &&
+           check(knix, "run", beside(fixture, "protected-page-x86-64.elf"), 139);
+}
+
+fn entry_segment(image: const u8[:]) -> knix_execution::LoadSegment {
+    var plan = knix_execution::LoadPlan {};
+    var link = knix_elf::LinkInfo {};
+    if knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS) != 0 { return knix_execution::LoadSegment {}; }
+    for segment in plan.segments {
+        if (segment.permissions & knix_execution::CAN_EXEC) != 0 && segment.address.value == plan.entry.value { return segment; }
+    }
+    return knix_execution::LoadSegment {};
+}
+
+fn replace_text(image: u8[:], segment: knix_execution::LoadSegment, code: const u8[:]) -> bool {
+    if segment.file_size < ((code.len + 2) as u64) { return false; }
+    let start = segment.file_offset as i64;
+    let size = segment.file_size as i64;
+    for i in size { image[start + i] = 0x90; }
+    for byte, i in code { image[start + i] = byte; }
+    image[start + size - 2] = 0x0f;
+    image[start + size - 1] = 0x0b;
+    return true;
+}
+
+fn mapped_call(program: u8[>..]&, text_offset: u64, revoke: bool) {
+    program.clear();
+    // Open argv[1] and keep the descriptor in R8D for mmap.
+    program.append("\x48\x8b\x74\x24\x10\xb8\x01\x01\x00\x00\xbf\x9c\xff\xff\xff\x31\xd2\x0f\x05\x85\xc0\x78\x00");
+    let open_failed = program.len - 1;
+    // Map the executable file page using PROT_READ | PROT_EXEC and MAP_PRIVATE.
+    program.append("\x41\x89\xc0\xb8\x09\x00\x00\x00\x31\xff\xbe\x00\x10\x00\x00\xba\x05\x00\x00\x00\x41\xba\x02\x00\x00\x00\x41\xb9\x00\x00\x00\x00");
+    knix_stat::put_field(program[..], program.len - 4, text_offset & ~4095, 4);
+    program.append("\x0f\x05\x48\x85\xc0\x78\x00");
+    let map_failed = program.len - 1;
+    var unmap_failed: i64 = 0;
+    if revoke {
+        // Preserve the mapping address in R12 while munmap runs.
+        program.append("\x49\x89\xc4\x4c\x89\xe7\xb8\x0b\x00\x00\x00\xbe\x00\x10\x00\x00\x0f\x05\x85\xc0\x75\x00");
+        unmap_failed = program.len - 1;
+        program.append("\x4c\x89\xe0");
+    }
+    program.append("\x48\x05\x00\x00\x00\x00"); // Add the entry offset within the file page.
+    knix_stat::put_field(program[..], program.len - 4, text_offset & 4095, 4);
+    program.append("\xff\xd0\x89\xc7\xeb\x05"); // Call the library and use its result as the status.
+    let fail = program.len;
+    program.append("\xbf\x63\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b");
+    program[open_failed] = (fail - open_failed - 1) as u8;
+    program[map_failed] = (fail - map_failed - 1) as u8;
+    if revoke { program[unmap_failed] = (fail - unmap_failed - 1) as u8; }
+}
+
+fn check_mapped_library(knix: const u8[:], program_template: const u8[:], library_template: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    var program: u8[>..] = [];
+    var library: u8[>..] = [];
+    if !temp_dir(directory) || !read_file(program_template, program) || !read_file(library_template, library) { return false; }
+    let program_text = entry_segment(program[..]);
+    let library_text = entry_segment(library[..]);
+    if !replace_text(library[..], library_text, "\xb8\x2a\x00\x00\x00\xc3") { return false; }
+    let prefix = str(directory[..], "/knix-library-", getpid(), "-", random_seed());
+    let program_path = str(prefix, ".elf");
+    let library_path = str(prefix, ".so");
+    defer delete_file(program_path);
+    defer delete_file(library_path);
+    if !write_file(library_path, library[..]) { return false; }
+    let grant = str("--ro\0/library.so\0", library_path, "\0");
+    var code: u8[>..] = [];
+    mapped_call(code, library_text.file_offset, false);
+    if !replace_text(program[..], program_text, code[..]) || !write_file(program_path, program[..]) ||
+       !check(knix, "run", program_path, 42, "", grant, "/library.so") { return false; }
+    mapped_call(code, library_text.file_offset, true);
+    if !replace_text(program[..], program_text, code[..]) || !write_file(program_path, program[..]) ||
+       !check(knix, "run", program_path, 139, "", grant, "/library.so") { return false; }
+    return replace_text(library[..], library_text, "\xeb\xff") && write_file(library_path, library[..]) &&
+           check(knix, "run", program_path, 99, "", grant, "/library.so");
+}
+
 fn check_guest_stops(knix: const u8[:], input: const u8[:]) -> bool {
     var image: u8[>..] = [];
     var directory: u8[>..] = [];
@@ -122,6 +216,7 @@ fn main() {
        !check_output(knix, argv[2], "hello from knix\n") || !check_linking(knix, argv[4], argv[6], argv[3]) ||
        !check_output(knix, argv[5], "static C with TLS passed\n") ||
        !check_snapshot(knix, argv[7]) ||
+       !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

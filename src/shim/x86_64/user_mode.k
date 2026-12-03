@@ -146,7 +146,7 @@ fn decode(code: const u8[:]) -> Instruction {
     if offset >= code.len { return Instruction {}; }
     let opcode = code[offset];
     offset += 1;
-    if word && (opcode != 0x81 || (rex & 8) != 0) { return Instruction {}; }
+    if word && ((opcode != 0x81 && opcode != 0x83 && opcode != 0xc7) || (rex & 8) != 0) { return Instruction {}; }
     var width: u64 = if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
     var instruction = Instruction {};
 
@@ -250,10 +250,10 @@ fn decode(code: const u8[:]) -> Instruction {
         to_register = (opcode & 2) != 0;
     } else if (opcode == 0xc6 || opcode == 0xc7) && group == 0 {
         instruction.op = .Move;
-        size = if opcode == 0xc6 { 1 } else { 4 };
+        size = if opcode == 0xc6 { 1 } else if word { 2 } else { 4 };
     } else if opcode == 0x80 || opcode == 0x81 || opcode == 0x83 {
         instruction.op = arithmetic(group);
-        size = if word { 2 } else if opcode == 0x81 { 4 } else { 1 };
+        size = if opcode == 0x81 { if word { 2 } else { 4 } } else { 1 };
     } else if opcode == 0x84 || opcode == 0x85 || ((opcode == 0xf6 || opcode == 0xf7) && group == 0) {
         instruction.op = .Test;
         if opcode == 0xf6 { size = 1; }

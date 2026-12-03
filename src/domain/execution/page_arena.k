@@ -19,11 +19,20 @@ struct GuestMemory {
     image: LoadPlan = LoadPlan {},
     arena: PageArena = PageArena {},
     readonly_image: PageRange[..64] = [],
+    file_holes: PageArena = PageArena {},
 }
 
 fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {
     if address.value >= ARENA_START && address.value < ARENA_END {
-        return arena_access(memory.arena, address.value, permissions);
+        var available = arena_access(memory.arena, address.value, permissions);
+        for hole in memory.file_holes.regions {
+            if address.value >= hole.pages.limit { continue; }
+            if address.value >= hole.pages.start { return 0; }
+            let length = hole.pages.start - address.value;
+            if length < available { available = length; }
+            break;
+        }
+        return available;
     }
     var length = contiguous_access(memory.image, address, permissions);
     if (permissions & CAN_WRITE) != 0 {
@@ -35,6 +44,10 @@ fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u3
         }
     }
     return length;
+}
+
+fn file_page_missing(memory: const GuestMemory&, address: u64, permissions: u32) -> bool {
+    return arena_access(memory.arena, address, permissions) != 0 && arena_access(memory.file_holes, address, 0) != 0;
 }
 
 fn seal_image(memory: GuestMemory&, address: u64, length: u64) -> PageRange {

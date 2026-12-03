@@ -90,3 +90,39 @@ fn seal(map: CodeMap&) -> bool {
     }
     return true;
 }
+
+fn count_after_removal(map: const CodeMap&, pages: knix_execution::PageRange) -> i64 {
+    var count: i64 = 0;
+    for region in map.regions {
+        let end = region.address + (region.size as u64);
+        if region.address >= pages.limit || end <= pages.start { count += 1; }
+        else if region.address < pages.start || end > pages.limit { return -1; }
+    }
+    return count;
+}
+
+// The caller holds the guest stopped and has checked for partial removal.
+fn replace(map: CodeMap&, pages: knix_execution::PageRange, addition: const CodeMap&) {
+    var retained: Region[..32] = [];
+    var offset: i64 = 0;
+    for region in map.regions {
+        if region.address >= pages.start && region.address < pages.limit { continue; }
+        if offset != region.offset {
+            for i in region.size {
+                map.original[offset + i] = map.original[region.offset + i];
+                map.prepared[offset + i] = map.prepared[region.offset + i];
+                map.marks[offset + i] = map.marks[region.offset + i];
+            }
+        }
+        retained.push(Region { region.address, offset, region.size });
+        offset += region.size;
+    }
+    map.original.resize(offset, 0);
+    map.prepared.resize(offset, 0);
+    map.marks.resize(offset, 0);
+    map.original.append(addition.original[..]);
+    map.prepared.append(addition.prepared[..]);
+    map.marks.append(addition.marks[..]);
+    for region in addition.regions { retained.push(Region { region.address, offset + region.offset, region.size }); }
+    map.regions = retained;
+}

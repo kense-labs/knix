@@ -1,0 +1,108 @@
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.resources.descriptor_table;
+import shim.linux_x86_64.syscall;
+
+namespace knix_pages;
+
+let MAP = knix_execution::MAP_PAGES;
+let PROTECT = knix_execution::PROTECT_PAGES;
+let UNMAP = knix_execution::UNMAP_PAGES;
+
+struct PageChange {
+    action: i32 = UNMAP,
+    range: knix_execution::PageRange = knix_execution::PageRange {},
+    permissions: u32 = 0,
+    file: i32 = -1,
+    offset: u64 = 0,
+    replace: i32 = 0,
+}
+
+fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
+               frame: const u64[:], proposed: knix_execution::GuestMemory&) -> PageChange, i64 {
+    proposed = memory;
+    let address = frame[1];
+    let length = frame[2];
+    var native_protection: u64 = 0;
+    var action = UNMAP;
+    if frame[0] == knix_abi::SYS_MMAP { action = MAP; }
+    else if frame[0] == knix_abi::SYS_MPROTECT { action = PROTECT; }
+
+    if action != UNMAP {
+        native_protection = frame[3];
+        if native_protection > 7 { return PageChange {}, knix_abi::ERR_INVAL; }
+    }
+    let permissions = (((native_protection & 1) << 2) | (native_protection & 2) |
+                       ((native_protection & 4) >> 2)) as u32;
+    if !knix_execution::valid_permissions(permissions) { return PageChange {}, knix_abi::ERR_ACCES; }
+
+    if length == 0 {
+        if action == PROTECT && address % knix_execution::PAGE_SIZE == 0 { return PageChange {}, 0; }
+        return PageChange {}, knix_abi::ERR_INVAL;
+    }
+    var next = knix_execution::PageArena {};
+    var range = knix_execution::PageRange {};
+    var file: i32 = -1;
+    var offset: u64 = 0;
+    var replace: i32 = 0;
+    if action == MAP {
+        let flags = frame[4];
+        let fixed = (flags & 0x10) != 0;
+        let exclusive = (flags & 0x100000) != 0;
+        if (flags & ~0x125832) != 0 || (flags & 0xf) != 2 || (fixed && exclusive) {
+            return PageChange {}, knix_abi::ERR_INVAL;
+        }
+        if (flags & 0x20) == 0 {
+            let id = knix_resources::GuestFd { (frame[5] & 0xffffffff) as i64 };
+            let description, found = knix_resources::describe(table, id);
+            if !found { return PageChange {}, knix_abi::ERR_BADF; }
+            if description.kind != .File { return PageChange {}, knix_abi::ERR_ACCES; }
+            file = description.resource as i32;
+            offset = frame[6];
+            if offset > 0x7fffffffffffffff || offset % knix_execution::PAGE_SIZE != 0 {
+                return PageChange {}, knix_abi::ERR_INVAL;
+            }
+        }
+        if fixed || exclusive {
+            range = knix_execution::arena_range(address, length);
+            if range.limit == 0 { return PageChange {}, knix_abi::ERR_INVAL; }
+            if exclusive && !knix_execution::free_range(memory.arena, range) { return PageChange {}, knix_abi::ERR_EXIST; }
+        } else {
+            range = knix_execution::next_range(memory.arena, address, length);
+            if range.limit == 0 { return PageChange {}, knix_abi::ERR_NOMEM; }
+        }
+        var available = memory.arena;
+        if fixed {
+            replace = 1;
+            available = knix_execution::PageArena {};
+            if !knix_execution::with_page_change(memory.arena, range, 0, true, available) {
+                return PageChange {}, knix_abi::ERR_NOMEM;
+            }
+        }
+        if !knix_execution::with_mapping(available, range, permissions, next) {
+            return PageChange {}, knix_abi::ERR_NOMEM;
+        }
+    } else {
+        range = knix_execution::arena_range(address, length);
+        if range.limit == 0 && action == PROTECT && native_protection == 1 {
+            let sealed = knix_execution::seal_image(proposed, address, length);
+            if sealed.limit == 0 { return PageChange {}, knix_abi::ERR_INVAL; }
+            return PageChange { action: PROTECT, range: sealed, permissions: knix_execution::CAN_READ }, 0;
+        }
+        if range.limit == 0 { return PageChange {}, knix_abi::ERR_INVAL; }
+        if action == PROTECT &&
+           knix_execution::arena_access(memory.arena, range.start, 0) < range.limit - range.start {
+            return PageChange {}, knix_abi::ERR_NOMEM;
+        }
+        if !knix_execution::with_page_change(memory.arena, range, permissions, action == UNMAP, next) {
+            return PageChange {}, knix_abi::ERR_NOMEM;
+        }
+    }
+
+    proposed.arena = next;
+    return PageChange { action, range, permissions, file, offset, replace }, 0;
+}
+
+fn is_page_call(operation: u64) -> bool {
+    return operation == knix_abi::SYS_MMAP || operation == knix_abi::SYS_MPROTECT || operation == knix_abi::SYS_MUNMAP;
+}

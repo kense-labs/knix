@@ -24,9 +24,9 @@ The worker maps prepared code read-execute and runs it on a native thread.
 Windows exceptions transfer syscalls, guest memory accesses and indirect
 branches to K for validation and execution. K keeps the Linux stack and TLS
 state separate from the Windows thread's stack and segment registers. The
-broker validates and relays guest output over local IPC. K resolves the
-interpreter and guest file opens against the same virtual file table. Loading
-and mapping general shared libraries remains planned.
+broker validates and relays guest output over local IPC. The same virtual file
+table supplies the interpreter, guest file opens and private file mappings.
+Executable mappings require a verified ELF code segment from a granted file.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional profiles have independent entry points. OP-TEE runs ELF workloads on
