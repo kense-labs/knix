@@ -29,10 +29,10 @@ Each context exposes operations that preserve its own invariants.
 On Linux, the application translates the load plan and granted file snapshots
 into a fixed-layout K startup header. The K adapter resolves the sibling worker
 path, supplies the parent PID and byte lengths, then writes and seals the
-startup memfd. K coordinates the process group, inherited descriptors, signal
-state, and privilege settings through Linux bindings before starting the
-separate K bootstrap. The child uses fixed-size values and direct native calls
-between `fork` and `execve`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
+startup memfd. After `fork`, K prepares the process group, inherited descriptors,
+signal state, and privilege settings for the child. It builds the `execve`
+argument and environment vectors with fixed-size values and invokes the separate
+K bootstrap through the shared Linux syscall binding. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
 
 The K bootstrap validates the sealed snapshot length, derives its file offsets,
 and reads the image and stack bytes into their final mappings before setting

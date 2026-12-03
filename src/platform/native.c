@@ -104,11 +104,15 @@ _Static_assert(PTRACE_GETREGS == 12 && PTRACE_SETREGS == 13 && PTRACE_SYSEMU == 
                "K x86-64 ptrace requests");
 _Static_assert(SYS_ptrace == 101 && SYS_wait4 == 61 && SYS_kill == 62 && SYS_tgkill == 234 &&
                SYS_process_vm_readv == 310 && SYS_process_vm_writev == 311, "K x86-64 trace syscall numbers");
+_Static_assert(SYS_readlinkat == 267 && SYS_setpgid == 109 && SYS_fcntl == 72 && SYS_dup3 == 292 && SYS_close == 3 &&
+               SYS_rt_sigaction == 13 && SYS_rt_sigprocmask == 14 && SYS_execve == 59, "K x86-64 child syscall numbers");
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
 _Static_assert(SYS_ptrace == 117 && SYS_wait4 == 260 && SYS_kill == 129 && SYS_tgkill == 131 &&
                SYS_process_vm_readv == 270 && SYS_process_vm_writev == 271, "K AArch64 trace syscall numbers");
+_Static_assert(SYS_readlinkat == 78 && SYS_setpgid == 154 && SYS_fcntl == 25 && SYS_dup3 == 24 && SYS_close == 57 &&
+               SYS_rt_sigaction == 134 && SYS_rt_sigprocmask == 135 && SYS_execve == 221, "K AArch64 child syscall numbers");
 typedef struct user_pt_regs guest_registers;
 #endif
 
@@ -124,6 +128,8 @@ _Static_assert(sizeof(unsigned long) == 8 && NT_PRSTATUS == 1 && NT_ARM_TLS == 0
 _Static_assert(sizeof(struct iovec) == 16 && offsetof(struct iovec, iov_base) == 0 &&
                offsetof(struct iovec, iov_len) == 8, "K Linux iovec layout");
 _Static_assert(__WALL == 0x40000000 && WNOHANG == 1, "K wait4 options");
+_Static_assert(SYS_close_range == 436 && AT_FDCWD == -100 && F_SETFD == 2 && SIG_SETMASK == 2 && RLIMIT_CORE == 4 &&
+               PR_SET_NO_NEW_PRIVS == 38, "K child startup constants");
 
 // Register array indices used by the K Linux syscall transport.
 enum { TRACE_REGISTER_WORDS = 34 };
@@ -194,56 +200,9 @@ int32_t knix_trace_pause(int32_t notifications, int64_t nanoseconds) {
     return sigtimedwait(&signals, NULL, &pause) < 0 ? -errno : 0;
 }
 
-int32_t knix_linux_worker_executable(struct knix_bytes path) {
-    ssize_t length = readlink("/proc/self/exe", (char *)path.data, (size_t)path.len);
-    return length < 0 ? -errno : (int32_t)length;
-}
-
 int32_t knix_linux_worker_fork(void) {
     pid_t pid = fork();
     return pid < 0 ? -errno : pid;
-}
-
-int32_t knix_linux_worker_set_group(void) {
-    return setpgid(0, 0) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_worker_keep_input(int32_t fd) {
-    return fcntl(fd, F_SETFD, 0) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_worker_dup_input(int32_t fd, int32_t target) {
-    return dup2(fd, target) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_worker_close_from(int32_t first) {
-    return syscall(SYS_close_range, (unsigned int)first, UINT_MAX, 0U) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_worker_unmask_signals(void) {
-    sigset_t unblocked;
-    if (sigemptyset(&unblocked) < 0) return -errno;
-    return sigprocmask(SIG_SETMASK, &unblocked, NULL) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_worker_reset_signal(int32_t number) {
-    const struct sigaction defaults = {.sa_handler = SIG_DFL};
-    return sigaction(number, &defaults, NULL) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_worker_limit_cores(uint64_t limit) {
-    const struct rlimit cores = {limit, limit};
-    return setrlimit(RLIMIT_CORE, &cores) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_worker_lock_privileges(void) {
-    return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 ? -errno : 0;
-}
-
-void knix_linux_worker_exec(struct knix_bytes path) {
-    char *const argv[] = {(char *)path.data, NULL};
-    char *const env[] = {NULL};
-    execve(argv[0], argv, env);
 }
 
 // The K signal adapter reads and updates only the verified siginfo_t fields.
@@ -321,43 +280,7 @@ int32_t knix_native_machine(void) { return 0; }
 int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 #endif
 
-int32_t knix_linux_worker_executable(struct knix_bytes path) {
-    (void)path;
-    return -ENOSYS;
-}
-
 int32_t knix_linux_worker_fork(void) { return -ENOSYS; }
-int32_t knix_linux_worker_set_group(void) { return -ENOSYS; }
-int32_t knix_linux_worker_unmask_signals(void) { return -ENOSYS; }
-int32_t knix_linux_worker_lock_privileges(void) { return -ENOSYS; }
-
-int32_t knix_linux_worker_keep_input(int32_t fd) {
-    (void)fd;
-    return -ENOSYS;
-}
-
-int32_t knix_linux_worker_dup_input(int32_t fd, int32_t target) {
-    (void)fd; (void)target;
-    return -ENOSYS;
-}
-
-int32_t knix_linux_worker_close_from(int32_t first) {
-    (void)first;
-    return -ENOSYS;
-}
-
-int32_t knix_linux_worker_reset_signal(int32_t number) {
-    (void)number;
-    return -ENOSYS;
-}
-
-int32_t knix_linux_worker_limit_cores(uint64_t limit) {
-    (void)limit;
-    return -ENOSYS;
-}
-
-void knix_linux_worker_exec(struct knix_bytes path) { (void)path; }
-
 int32_t knix_stream_pipe(int32_t *read_end, int32_t *write_end) {
     (void)read_end; (void)write_end;
     return -ENOSYS;

@@ -17,7 +17,6 @@ let CPU_SECONDS: u64 = 6;
 let RLIMIT_CPU: u64 = 0;
 let RLIMIT_NOFILE: u64 = 7;
 let RLIMIT_AS: u64 = 9;
-let CLOSE_ON_EXEC: i32 = 0x80000;
 let READ: u32 = 1;
 let WRITE: u32 = 2;
 let MAP_FLAGS: u64 = 2 | 0x20 | 0x100000; // MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE.
@@ -35,7 +34,6 @@ struct BootstrapAbi {
 var launch_filter: knix_seccomp::Instruction[..knix_seccomp::FILTER_CAPACITY] = [];
 
 extern fn get_parent_pid() -> i32 = "getppid";
-extern fn dup3(fd: i32, target: i32, flags: i32) -> i32;
 extern fn knix_worker_restrict(filter: const knix_seccomp::Instruction[:]);
 
 fn bootstrap_abi(machine: i32) -> BootstrapAbi {
@@ -52,12 +50,6 @@ fn bootstrap_abi(machine: i32) -> BootstrapAbi {
     return BootstrapAbi {};
 }
 
-fn set_limit(number: u32, resource: u64, limit: u64) -> bool {
-    let limits: u64[2] = [limit, limit];
-    let address = knix_host_file::knix_host_buffer_address(bytes_of(limits));
-    return knix_linux_kernel::invoke(number, 0, resource, address) == 0;
-}
-
 fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u64) -> bool {
     var fd = knix_linux_file::knix_linux_memfd("knix-backing\x00");
     if fd < 0 { return false; }
@@ -71,7 +63,7 @@ fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u
     if !knix_host_file::transfer_all(length, copy) { return false; }
     if knix_linux_file::knix_linux_add_seals(fd, knix_linux_file::SNAPSHOT_SEALS) < 0 { return false; }
     if fd == target { fd = -1; return true; }
-    if dup3(fd, target, CLOSE_ON_EXEC) < 0 { return false; }
+    if knix_linux_kernel::duplicate(fd, target, knix_linux_kernel::CLOSE_ON_EXEC) < 0 { return false; }
     let source_fd = fd;
     fd = -1;
     return knix_platform::knix_host_close(source_fd) == 0;
@@ -173,8 +165,8 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
        knix_platform::knix_host_close(input) < 0 { return; }
 
     knix_seccomp::build(abi.filter, arena, arena_size, windows[..], launch_filter);
-    if !set_limit(abi.prlimit, RLIMIT_AS, ADDRESS_SPACE_LIMIT) ||
-       !set_limit(abi.prlimit, RLIMIT_CPU, CPU_SECONDS) ||
-       !set_limit(abi.prlimit, RLIMIT_NOFILE, 0) { return; }
+    if !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_AS, ADDRESS_SPACE_LIMIT) ||
+       !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_CPU, CPU_SECONDS) ||
+       !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_NOFILE, 0) { return; }
     knix_worker_restrict(launch_filter[..]);
 }
