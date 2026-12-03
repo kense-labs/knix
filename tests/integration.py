@@ -1,5 +1,6 @@
 """Exercise the Linux runner with original ELF fixtures."""
 
+import errno
 import os
 from pathlib import Path
 import platform
@@ -37,6 +38,15 @@ def build_fixture(name, source=None, flags=()):
 
 def invoke(*args):
     return subprocess.run([BUILD / "knix", *args], capture_output=True, timeout=12)
+
+
+def check_missing_bootstrap(hello):
+    with TemporaryDirectory() as directory:
+        controller = Path(directory) / "knix"
+        shutil.copy2(BUILD / "knix", controller)
+        result = subprocess.run([controller, "run", "--", hello], capture_output=True, timeout=8)
+        assert result.returncode == 125 and not result.stdout, result
+        assert f"cannot prepare guest process (errno {errno.ENOEXEC})".encode() in result.stderr, result
 
 
 def check_controller_exit(*args, minimum_threads=1):
@@ -175,6 +185,7 @@ def check_dynamic_glibc():
 
 def check_x86_64():
     hello = build_fixture("hello")
+    check_missing_bootstrap(hello)
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0, inspected
     assert b"segments=" in inspected.stdout, inspected
@@ -258,6 +269,7 @@ def check_x86_64():
 
 def check_aarch64():
     hello = build_fixture("hello-arm64", "hello_arm64")
+    check_missing_bootstrap(hello)
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0 and b"machine=aarch64" in inspected.stdout, inspected
 

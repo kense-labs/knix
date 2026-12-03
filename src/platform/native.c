@@ -318,38 +318,15 @@ static int initialize_guest_registers(pid_t pid, uint64_t entry, uint64_t stack)
 #endif
 }
 
-int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
-                         struct knix_bytes stack, struct knix_bytes files,
-                         struct knix_words file_layout, int64_t deadline) {
-    if (plan.len < 9 || plan.len > 4 + 5 * KNIX_MAX_SEGMENTS || (plan.len - 4) % 5 ||
-        image.len <= 0 || image.len > KNIX_MAX_IMAGE || stack.len <= 0 ||
-        files.len < 0 || files.len > KNIX_MAX_FILE_BYTES || file_layout.len < 0 ||
-        file_layout.len > 2 * KNIX_MAX_FILES || file_layout.len % 2) {
-        return -EINVAL;
-    }
+int32_t knix_linux_worker_spawn(const struct knix_startup *request, struct knix_bytes image,
+                                struct knix_bytes stack, struct knix_bytes files) {
     char helper[PATH_MAX];
     int result = get_helper(helper, sizeof(helper));
     if (result < 0) return result;
 
-    struct knix_startup request = {
-        .parent = (uint64_t)getpid(),
-        .stack_base = plan.data[1],
-        .stack_size = plan.data[2],
-        .stack_pointer = plan.data[3],
-        .stack_bytes = (uint64_t)stack.len,
-        .image_bytes = (uint64_t)image.len,
-        .count = (uint64_t)(plan.len - 4) / 5,
-        .file_bytes = (uint64_t)files.len,
-        .file_count = (uint64_t)file_layout.len / 2,
-    };
-    memcpy(request.mappings, plan.data + 4, request.count * sizeof(request.mappings[0]));
-    if (request.file_count) {
-        memcpy(request.files, file_layout.data, request.file_count * sizeof(request.files[0]));
-    }
-
     int input = memfd_create("knix-startup", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (input < 0) return -errno;
-    result = knix_write_all(input, &request, sizeof(request));
+    result = knix_write_all(input, request, sizeof(*request));
     if (result == 0) result = knix_write_all(input, image.data, (size_t)image.len);
     if (result == 0) result = knix_write_all(input, stack.data, (size_t)stack.len);
     if (result == 0) result = knix_write_all(input, files.data, (size_t)files.len);
@@ -363,20 +340,12 @@ int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
         if (pid < 0) result = -errno;
     }
     (void)close(input);
-    if (result < 0) return result;
+    return result < 0 ? result : pid;
+}
 
-    int status;
-    result = wait_before(pid, &status, deadline);
-    if (result == 0 && (WIFEXITED(status) || WIFSIGNALED(status))) return -ENOEXEC;
-    if (result == 0 && (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)) result = -ENOEXEC;
-    if (result == 0 && ptrace(PTRACE_SETOPTIONS, pid, 0, KNIX_PTRACE_OPTIONS) < 0) result = -errno;
-
-    if (result == 0) result = initialize_guest_registers(pid, plan.data[0], request.stack_pointer);
-    if (result < 0) {
-        knix_native_stop(pid);
-        return result;
-    }
-    return pid;
+int32_t knix_linux_worker_enter(int32_t pid, uint64_t entry, uint64_t stack) {
+    if (ptrace(PTRACE_SETOPTIONS, pid, 0, KNIX_PTRACE_OPTIONS) < 0) return -errno;
+    return initialize_guest_registers(pid, entry, stack);
 }
 
 static int finish_exit_stop(pid_t pid, unsigned long *status) {
@@ -785,10 +754,16 @@ int32_t knix_native_machine(void) { return 0; }
 int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 #endif
 
-int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
-                         struct knix_bytes stack, struct knix_bytes files,
-                         struct knix_words file_layout, int64_t deadline) {
-    (void)image; (void)plan; (void)stack; (void)files; (void)file_layout; (void)deadline;
+struct knix_startup;
+
+int32_t knix_linux_worker_spawn(const struct knix_startup *request, struct knix_bytes image,
+                                struct knix_bytes stack, struct knix_bytes files) {
+    (void)request; (void)image; (void)stack; (void)files;
+    return -ENOSYS;
+}
+
+int32_t knix_linux_worker_enter(int32_t pid, uint64_t entry, uint64_t stack) {
+    (void)pid; (void)entry; (void)stack;
     return -ENOSYS;
 }
 

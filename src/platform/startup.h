@@ -31,6 +31,7 @@ struct knix_file {
     uint64_t length;
 };
 
+// Matches knix_linux_startup::Startup, followed by the image, stack, and backings.
 struct knix_startup {
     uint64_t parent;
     uint64_t stack_base;

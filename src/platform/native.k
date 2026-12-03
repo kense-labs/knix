@@ -7,8 +7,6 @@ extern fn knix_image_close(fd: i32);
 extern fn knix_native_machine() -> i32;
 extern fn knix_native_partition() -> i32;
 extern fn knix_monotonic_ms() -> i64;
-extern fn knix_native_start(image: const u8[:], plan: const u64[:], stack: const u8[:],
-                            files: const u8[:], file_layout: const u64[:], deadline: i64) -> i64;
 extern fn knix_partition_start(ram: const u8[:], ram_size: i64, registers: const u64[:], deadline: i64) -> i64;
 extern fn knix_partition_memory(pid: i32, change_pages: i32) -> i64;
 extern fn knix_partition_transfer(pid: i32, offset: i64, out: u8[:], input: const u8[:], writing: i32) -> i32;

@@ -17,6 +17,7 @@ import domain.execution.thread_group;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
+import platform.linux_startup;
 import platform.linux_trace;
 import platform.native;
 import shim.elf64;
@@ -132,26 +133,37 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
 
 fn start_traced(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
                 stack_pointer: u64, files: const knix_resources::VirtualFiles&, deadline: i64) -> i64 {
-    var words: u64[>..] = [];
-    words.push(program.transfer.value);
-    words.push(knix_execution::STACK_BASE);
-    words.push(knix_execution::STACK_SIZE);
-    words.push(stack_pointer);
-    for segment in program.plan.segments {
-        words.push(segment.address.value);
-        words.push(segment.memory_size);
-        words.push(segment.file_offset);
-        words.push(segment.file_size);
-        words.push(segment.permissions);
+    let count = program.plan.segments.len;
+    let file_count = knix_resources::snapshot_count(files);
+    if count == 0 || count > knix_linux_startup::MAX_MAPPINGS || file_count > knix_linux_startup::MAX_BACKINGS {
+        return knix_linux_trace::ERR_INVAL;
     }
-    var file_layout: u64[>..] = [];
-    for i in knix_resources::snapshot_count(files) {
+    var request = knix_linux_startup::Startup {
+        stack_base: knix_execution::STACK_BASE,
+        stack_size: knix_execution::STACK_SIZE,
+        stack_pointer: stack_pointer,
+        count: count as u64,
+        file_count: file_count as u64,
+    };
+    for i in count {
+        let segment = program.plan.segments[i];
+        request.mappings[i] = knix_linux_startup::Mapping {
+            address: segment.address.value,
+            memory_size: segment.memory_size,
+            file_offset: segment.file_offset,
+            file_size: segment.file_size,
+            flags: segment.permissions,
+        };
+    }
+    for i in file_count {
         let id = knix_resources::FileId { i };
-        file_layout.push(knix_resources::snapshot_offset(files, id) as u64);
-        file_layout.push(knix_resources::file_size(files, id) as u64);
+        request.files[i] = knix_linux_startup::Backing {
+            offset: knix_resources::snapshot_offset(files, id) as u64,
+            length: knix_resources::file_size(files, id) as u64,
+        };
     }
-    return knix_platform::knix_native_start(image, words, stack, knix_resources::snapshot_bytes(files),
-                                            file_layout, deadline);
+    return knix_linux_startup::start(request, program.transfer.value, image, stack,
+                                     knix_resources::snapshot_bytes(files), deadline);
 }
 
 fn partition_supports(call: u64) -> bool {
