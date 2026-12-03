@@ -9,13 +9,15 @@ build:
 	mkdir -p build
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		$(CC) -Wall -Wextra -Werror -c tests/abi/linux_bootstrap.c -o build/bootstrap-abi-check.o && \
+		$(CC) -Wall -Wextra -Werror -DKNIX_LINUX_NATIVE_BUILD -c src/platform/native.c -o build/linux-host-abi-check.o && \
+		$(CC) -Wall -Wextra -Werror -DKNIX_LINUX_NATIVE_BUILD -c src/platform/linux_file.c -o build/linux-file-abi-check.o && \
 		$(K) run scripts/linux_abi.k $(KFLAGS) > build/knix-linux-abi.S && \
 		$(K) -o build/knix-bootstrap.c --standalone --stack-reserve 64K $(KFLAGS) knix_bootstrap.k && \
 		$(CC) -O2 -fPIE -pie -pthread -DKNIX_BUILD_BOOTSTRAP build/knix-bootstrap.c build/knix-linux-abi.S \
 			-lm -o build/knix-bootstrap && \
 		$(K) -o build/knix.c --standalone $(KFLAGS) knix_linux.k && \
 		$(CC) -O2 -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD build/knix.c build/knix-linux-abi.S \
-			src/platform/native.c src/platform/linux_file.c -lm -o build/knix ;; \
+			-lm -o build/knix ;; \
 	*) $(K) build knix.k $(KFLAGS) -o build/knix ;; \
 	esac
 

@@ -53,7 +53,8 @@ fn report_backend(message: const u8[:], result: i64) {
     write_stderr(str("knix: ", message, " (errno ", -result, ")\n"));
 }
 
-fn run_with_standard_streams<Read>(argv: u8[:][:], inputs: u8[:][:], machine: i32, read: Read) -> i64 {
+fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], machine: i32,
+                                         read: Read, fork: Fork) -> i64 {
     if machine == 0 {
         report("no supported guest execution backend is available");
         return 125;
@@ -70,11 +71,11 @@ fn run_with_standard_streams<Read>(argv: u8[:][:], inputs: u8[:][:], machine: i3
             return 126;
         }
     }
-    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16, read);
+    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16, read, fork);
 }
 
-fn launch<Read>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
-                machine: u16, read: Read) -> i64 {
+fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
+                      machine: u16, read: Read, fork: Fork) -> i64 {
     let partition = knix_platform::knix_native_partition() != 0;
     var image: u8[>..] = [];
     if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
@@ -121,7 +122,7 @@ fn launch<Read>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix
         child = knix_platform::knix_partition_start(layout.ram, layout.ram.len + knix_partition::ARENA_BYTES,
                                                     registers[..], deadline);
     } else {
-        child = start_traced(program, image, stack, stack_pointer, files, deadline, machine);
+        child = start_traced(program, image, stack, stack_pointer, files, deadline, machine, fork);
     }
     if child < 0 {
         report_backend("cannot prepare guest process", child);
@@ -135,8 +136,9 @@ fn launch<Read>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix
     return execute(pid, deadline, plan, grants, files, machine, partition);
 }
 
-fn start_traced(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
-                stack_pointer: u64, files: const knix_resources::VirtualFiles&, deadline: i64, machine: u16) -> i64 {
+fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
+                      stack_pointer: u64, files: const knix_resources::VirtualFiles&, deadline: i64,
+                      machine: u16, fork: Fork) -> i64 {
     let count = program.plan.segments.len;
     let file_count = knix_resources::snapshot_count(files);
     if count == 0 || count > knix_linux_startup::MAX_MAPPINGS || file_count > knix_linux_startup::MAX_BACKINGS {
@@ -167,7 +169,7 @@ fn start_traced(program: const knix_program::ProgramImage&, image: const u8[:], 
         };
     }
     return knix_linux_startup::start(request, machine == knix_elf::AARCH64, program.transfer.value, image, stack,
-                                     knix_resources::snapshot_bytes(files), deadline);
+                                     knix_resources::snapshot_bytes(files), deadline, fork);
 }
 
 fn partition_supports(call: u64) -> bool {

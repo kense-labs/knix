@@ -11,7 +11,7 @@
 
 #include "slices.h"
 
-#if !defined(KNIX_QEMU_TEST_TRANSPORT)
+#if !defined(KNIX_QEMU_TEST_TRANSPORT) && !defined(KNIX_LINUX_NATIVE_BUILD)
 int32_t knix_native_partition(void) { return 0; }
 int64_t knix_partition_monotonic_ms(void) { return -ENOSYS; }
 
@@ -223,12 +223,14 @@ int32_t knix_linux_machine(void);
 int32_t knix_native_machine(void) {
     return sysconf(_SC_PAGESIZE) == 4096 ? knix_linux_machine() : 0;
 }
-#endif
 
 int32_t knix_linux_worker_fork(void) {
     pid_t pid = fork();
     return pid < 0 ? -errno : pid;
 }
+#endif
+
+_Static_assert(sizeof(pid_t) == 4 && sizeof(errno) == 4 && ENOSYS == 38, "K Linux process creation ABI");
 
 // The K signal adapter reads and updates only the verified siginfo_t fields.
 _Static_assert(sizeof(siginfo_t) == 128 && offsetof(siginfo_t, si_signo) == 0 &&
@@ -265,7 +267,7 @@ int32_t knix_native_machine(void) { return 0; }
 int32_t knix_linux_worker_fork(void) { return -ENOSYS; }
 #endif
 
-#if !defined(KNIX_QEMU_TEST_TRANSPORT)
+#if !defined(KNIX_QEMU_TEST_TRANSPORT) && !defined(KNIX_LINUX_NATIVE_BUILD)
 int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
                          int32_t delivery, int32_t quantum_ms) {
     (void)group; (void)pid; (void)deadline; (void)frame; (void)delivery; (void)quantum_ms;

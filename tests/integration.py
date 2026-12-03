@@ -54,6 +54,21 @@ def check_bootstrap_location(expected_stdout, *args):
         assert result.returncode == 42 and result.stdout == expected_stdout and not result.stderr, result
 
 
+def check_fork_failure(guest):
+    # CAP_SYS_ADMIN and CAP_SYS_RESOURCE bypass RLIMIT_NPROC.
+    capabilities = int(process_status(Path("/proc/self"))["CapEff"], 16)
+    if os.getuid() == 0 or capabilities & ((1 << 21) | (1 << 24)):
+        return
+
+    def deny_fork():
+        resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+
+    result = subprocess.run([BUILD / "knix", "run", "--", guest], preexec_fn=deny_fork,
+                            capture_output=True, timeout=5)
+    expected = f"knix: cannot prepare guest process (errno {errno.EAGAIN})\n".encode()
+    assert result.returncode == 125 and not result.stdout and result.stderr == expected, result
+
+
 def process_status(process):
     fields = {}
     for line in (process / "status").read_text().splitlines():
@@ -243,6 +258,7 @@ def check_dynamic_glibc():
 
 def check_x86_64():
     hello = build_fixture("hello")
+    check_fork_failure(hello)
     check_nonregular_grant(hello)
     check_bootstrap_location(b"hello from knix\n", "--", hello, "x")
     inspected = invoke("inspect", hello)
@@ -329,6 +345,7 @@ def check_x86_64():
 
 def check_aarch64():
     hello = build_fixture("hello-arm64", "hello_arm64")
+    check_fork_failure(hello)
     check_nonregular_grant(hello)
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0 and b"machine=aarch64" in inspected.stdout, inspected

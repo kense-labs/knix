@@ -99,8 +99,8 @@ fn exec_child(path: const u8[:], input: i32) {
     knix_linux_kernel::invoke(knix_linux_kernel::number(59, 221), executable, argv, envp);
 }
 
-fn spawn(path: const u8[:], request: const Startup&, image: const u8[:], stack: const u8[:],
-         files: const u8[:]) -> i32 {
+fn spawn<Fork>(path: const u8[:], request: const Startup&, image: const u8[:], stack: const u8[:],
+                files: const u8[:], fork: Fork) -> i32 {
     let input = knix_linux_file::memfd("knix-startup\x00");
     if input < 0 { return input; }
     defer knix_host_file::close(input);
@@ -112,7 +112,7 @@ fn spawn(path: const u8[:], request: const Startup&, image: const u8[:], stack: 
     }
     let sealed = knix_linux_file::add_seals(input, knix_linux_file::SNAPSHOT_SEALS);
     if sealed < 0 { return sealed; }
-    let pid = knix_linux_worker_fork();
+    let pid = fork();
     if pid == 0 {
         exec_child(path, input);
         exit_child(WORKER_ERROR);
@@ -120,8 +120,8 @@ fn spawn(path: const u8[:], request: const Startup&, image: const u8[:], stack: 
     return pid;
 }
 
-fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: const u8[:],
-         files: const u8[:], deadline: i64) -> i64 {
+fn start<Fork>(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: const u8[:],
+                files: const u8[:], deadline: i64, fork: Fork) -> i64 {
     if image.len == 0 || image.len > MAX_IMAGE || files.len > MAX_FILE_BYTES || stack.len == 0 {
         return knix_linux_trace::ERR_INVAL;
     }
@@ -133,7 +133,7 @@ fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: 
     var path: u8[PATH_BYTES] = [0; PATH_BYTES];
     let length = worker_path(path[..]);
     if length < 0 { return length; }
-    let pid = spawn(path[..length], request, image, stack, files);
+    let pid = spawn(path[..length], request, image, stack, files, fork);
     if pid < 0 { return pid; }
 
     var status: i32 = 0;

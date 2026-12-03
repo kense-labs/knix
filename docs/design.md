@@ -32,9 +32,10 @@ the type and length of each opened file before making its snapshot. The
 application translates the load plan and granted file snapshots into a
 fixed-layout K startup header. The K adapter resolves the sibling worker
 path, supplies the parent PID and byte lengths, then creates, writes, and seals
-the startup memfd using the shared Linux syscall binding. After `fork`, K
+the startup memfd using the shared Linux syscall binding. The native entry
+calls libc `fork` and returns its error to the controller. In the child, K
 prepares the process group, inherited descriptors, signal state, and privilege
-settings for the child. It builds the `execve`
+settings. It builds the `execve`
 argument and environment vectors with fixed-size values and invokes the separate
 K bootstrap through the shared Linux syscall binding. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
 

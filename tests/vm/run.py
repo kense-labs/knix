@@ -27,6 +27,8 @@ def run(*args, stdout=None):
 
 def compile_runner(out, cc, native, compiler):
     run(*cc, "-c", ROOT / "tests" / "abi" / "linux_bootstrap.c", "-o", out / "bootstrap-abi-check.o")
+    run(*cc, "-DKNIX_LINUX_NATIVE_BUILD", "-c", PLATFORM / "native.c", "-o", out / "linux-host-abi-check.o")
+    run(*cc, "-DKNIX_LINUX_NATIVE_BUILD", "-c", PLATFORM / "linux_file.c", "-o", out / "linux-file-abi-check.o")
     abi = out / "knix-linux-abi.S"
     with abi.open("wb") as assembly:
         run(compiler, "run", ROOT / "scripts" / "linux_abi.k", "--offline", stdout=assembly)
@@ -35,8 +37,7 @@ def compile_runner(out, cc, native, compiler):
     run(*cc, *native, "-fPIE", "-pie", "-DKNIX_BUILD_BOOTSTRAP", out / "knix-bootstrap.c", abi,
         "-pthread", "-lm", "-o", out / "knix-bootstrap")
     run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix_linux.k")
-    run(*cc, *native, "-DKNIX_LINUX_NATIVE_BUILD", out / "knix.c", abi, PLATFORM / "native.c",
-        PLATFORM / "linux_file.c", "-pthread", "-lm", "-o", out / "knix")
+    run(*cc, *native, "-DKNIX_LINUX_NATIVE_BUILD", out / "knix.c", abi, "-pthread", "-lm", "-o", out / "knix")
 
 
 def compile_guest(out, arch, compiler, glibc_root):

@@ -7,7 +7,7 @@ namespace knix_cli;
 
 let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG...]\n";
 
-fn main_cli<Read>(machine: i32, read: Read) -> i64 {
+fn main_cli<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
     let argv = args();
     if argv.len == 2 && (argv[1] == "--help" || argv[1] == "-h") {
         write_stdout(USAGE);
@@ -23,7 +23,7 @@ fn main_cli<Read>(machine: i32, read: Read) -> i64 {
             i += 3;
         }
         if i + 1 < argv.len && argv[i] == "--" {
-            return knix_run::run_with_standard_streams(argv[i + 1..], inputs, machine, read);
+            return knix_run::run_with_standard_streams(argv[i + 1..], inputs, machine, read, fork);
         }
     }
     write_stderr(USAGE);
