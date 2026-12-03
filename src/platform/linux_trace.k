@@ -4,15 +4,13 @@ import platform.native;
 
 namespace knix_linux_trace;
 
-extern fn knix_trace_resume(pid: i32, delivery: i32) -> i32;
-extern fn knix_trace_continue(pid: i32) -> i32;
+extern fn knix_trace_resume(pid: i32, operation: i32, delivery: i32) -> i32;
 extern fn knix_trace_observe(pid: i32, blocking: i32, status: i32&) -> i32;
 extern fn knix_trace_begin_wait() -> i32;
 extern fn knix_trace_end_wait() -> i32;
 extern fn knix_trace_pause(notifications: i32, nanoseconds: i64) -> i32;
 extern fn knix_trace_event_message(pid: i32, message: u64&) -> i32;
 extern fn knix_trace_set_syscall_number(pid: i32, number: i32) -> i32;
-extern fn knix_trace_resume_syscall(pid: i32) -> i32;
 extern fn knix_trace_read_syscall(pid: i32, record: PtraceSyscallRecord&) -> i64;
 
 // Linux ptrace_syscall_info through the final syscall entry argument.
@@ -38,6 +36,9 @@ let ERR_INTR: i32 = -4;
 let ERR_AGAIN: i32 = -11;
 let ERR_PROTO: i32 = -71;
 let ERR_TIMEDOUT: i32 = -110;
+let PTRACE_CONT: i32 = 7;
+let PTRACE_SYSCALL: i32 = 24;
+let PTRACE_SYSEMU: i32 = 31;
 let SYSCALL_STOP: i32 = 5 | 0x80;
 let SYSCALL_ENTRY: i32 = 1;
 let SYSCALL_EXIT: i32 = 2;
@@ -55,6 +56,10 @@ fn trace_event(status: i32) -> u32 { return (status as! u32) >> 16; }
 fn terminated(status: i32) -> bool { return (status & 127) != 127; }
 
 fn is_syscall_stop(status: i32) -> bool { return stopped(status) && stop_signal(status) == SYSCALL_STOP; }
+
+fn continue_task(pid: i32) -> i32 { return knix_trace_resume(pid, PTRACE_CONT, 0); }
+
+fn resume_syscall(pid: i32) -> i32 { return knix_trace_resume(pid, PTRACE_SYSCALL, 0); }
 
 fn decode_syscall(size: i64, architecture: u32, record: const PtraceSyscallRecord&, info: SyscallInfo&) -> i32 {
     if size < 0 { return size as i32; }
@@ -115,7 +120,7 @@ fn drain(pid: i32) {
     var status: i32 = 0;
     var observed = observe_retry(pid, 1, status);
     while observed > 0 {
-        if stopped(status) { knix_trace_continue(observed); }
+        if stopped(status) { continue_task(observed); }
         observed = observe_retry(pid, 1, status);
     }
 }
@@ -126,7 +131,7 @@ fn stop(pid: i32) {
     let observed = observe_retry(pid, 0, status);
     if observed == 0 || (observed == pid && stopped(status)) {
         knix_linux_signal::send(pid, 0, knix_linux_signal::KILL);
-        if observed == pid { knix_trace_continue(pid); }
+        if observed == pid { continue_task(pid); }
     }
     drain(-pid);
     drain(pid);
@@ -137,7 +142,7 @@ fn reap_exit(pid: i32, status: i32&) -> i32 {
     let result = knix_trace_event_message(pid, message);
     if result < 0 { return result; }
     status = message as! i32;
-    return knix_trace_continue(pid);
+    return continue_task(pid);
 }
 
 fn exit_status(status: i32, frame: u64[:]) -> i32 {
@@ -155,7 +160,8 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     let now = knix_platform::knix_monotonic_ms();
     if now < 0 { return now as i32; }
     if now >= deadline { return ERR_TIMEDOUT; }
-    let resumed = knix_trace_resume(pid, delivery);
+    let operation = if arm64 { PTRACE_SYSCALL } else { PTRACE_SYSEMU };
+    let resumed = knix_trace_resume(pid, operation, delivery);
     if resumed < 0 { return resumed; }
 
     var status: i32 = 0;
@@ -203,7 +209,7 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     // AArch64 suppresses the kernel call at entry and reports the frame after its exit stop.
     result = knix_trace_set_syscall_number(pid, -1);
     if result < 0 { return result; }
-    result = knix_trace_resume_syscall(pid);
+    result = resume_syscall(pid);
     if result < 0 { return result; }
     result = wait(pid, deadline, status);
     if result < 0 { return result; }

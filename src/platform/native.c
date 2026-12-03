@@ -14,13 +14,6 @@
 
 #include "slices.h"
 
-struct knix_signal_entries {
-    void *data;
-    int64_t len;
-};
-
-_Static_assert(sizeof(struct knix_signal_entries) == 16, "K signal slice layout");
-
 #if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int32_t knix_native_partition(void) { return 0; }
 
@@ -107,17 +100,18 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
 #if defined(__x86_64__)
 #include <sys/user.h>
 #define KNIX_MACHINE 62
-#define KNIX_RESUME PTRACE_SYSEMU
+_Static_assert(PTRACE_SYSEMU == 31, "K syscall emulation request");
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
 #include <elf.h>
 #define KNIX_MACHINE 183
-#define KNIX_RESUME PTRACE_SYSCALL
 typedef struct user_pt_regs guest_registers;
 #endif
 
-#define KNIX_PTRACE_OPTIONS (PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT)
+_Static_assert((PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT) == 0x00100049,
+               "K ptrace options");
+_Static_assert(PTRACE_CONT == 7 && PTRACE_SYSCALL == 24, "K ptrace resume requests");
 
 // Register array indices used by the K Linux syscall transport.
 enum { TRACE_REGISTER_WORDS = 34 };
@@ -298,8 +292,8 @@ int32_t knix_trace_clear_tls(int32_t pid) {
 #endif
 }
 
-int32_t knix_trace_set_options(int32_t pid) {
-    return ptrace(PTRACE_SETOPTIONS, pid, 0, KNIX_PTRACE_OPTIONS) < 0 ? -errno : 0;
+int32_t knix_trace_set_options(int32_t pid, uint64_t options) {
+    return ptrace(PTRACE_SETOPTIONS, pid, 0, (void *)(uintptr_t)options) < 0 ? -errno : 0;
 }
 
 int32_t knix_trace_event_message(int32_t pid, uint64_t *message) {
@@ -309,53 +303,34 @@ int32_t knix_trace_event_message(int32_t pid, uint64_t *message) {
     return 0;
 }
 
-int32_t knix_trace_continue(int32_t pid) {
-    return ptrace(PTRACE_CONT, pid, 0, 0) < 0 ? -errno : 0;
-}
-
-int32_t knix_trace_resume(int32_t pid, int32_t delivery) {
-    return ptrace(KNIX_RESUME, pid, 0, (uintptr_t)delivery) < 0 ? -errno : 0;
-}
-
-int32_t knix_trace_resume_syscall(int32_t pid) {
-    return ptrace(PTRACE_SYSCALL, pid, 0, 0) < 0 ? -errno : 0;
+int32_t knix_trace_resume(int32_t pid, int32_t operation, int32_t delivery) {
+    return ptrace(operation, pid, NULL, (void *)(uintptr_t)delivery) < 0 ? -errno : 0;
 }
 
 // The K signal adapter reads and updates only the verified siginfo_t fields.
-enum { SIGNAL_BATCH = 32 };
 _Static_assert(sizeof(siginfo_t) == 128 && offsetof(siginfo_t, si_signo) == 0 &&
                offsetof(siginfo_t, si_errno) == 4 && offsetof(siginfo_t, si_code) == 8 &&
                offsetof(siginfo_t, si_pid) == 16 && offsetof(siginfo_t, si_uid) == 20 &&
                offsetof(siginfo_t, si_value) == 24, "K signal information layout");
 _Static_assert(SI_USER == 0 && SI_QUEUE == -1 && SI_TKILL == -6 && SIGSTOP == 19 && SIGKILL == 9,
                "Linux signal constants used by K");
+_Static_assert(sizeof(struct ptrace_peeksiginfo_args) == 16 &&
+               offsetof(struct ptrace_peeksiginfo_args, off) == 0 &&
+               offsetof(struct ptrace_peeksiginfo_args, flags) == 8 &&
+               offsetof(struct ptrace_peeksiginfo_args, nr) == 12 && PTRACE_PEEKSIGINFO_SHARED == 1,
+               "K pending signal request layout");
 
 int32_t knix_trace_read_signal(int32_t pid, void *out) {
-    siginfo_t info;
-    if (ptrace(PTRACE_GETSIGINFO, pid, 0, &info) < 0) return -errno;
-    memcpy(out, &info, sizeof(info));
-    return 0;
+    return ptrace(PTRACE_GETSIGINFO, pid, 0, out) < 0 ? -errno : 0;
 }
 
 int32_t knix_trace_write_signal(int32_t pid, const void *record) {
-    siginfo_t info;
-    memcpy(&info, record, sizeof(info));
-    return ptrace(PTRACE_SETSIGINFO, pid, 0, &info) < 0 ? -errno : 0;
+    return ptrace(PTRACE_SETSIGINFO, pid, 0, (void *)record) < 0 ? -errno : 0;
 }
 
-int32_t knix_trace_peek_signals(int32_t pid, int32_t shared, uint64_t offset, struct knix_signal_entries entries) {
-    if (entries.len <= 0 || entries.len > SIGNAL_BATCH) return -EINVAL;
-    const struct ptrace_peeksiginfo_args request = {
-        .off = offset,
-        .flags = shared ? PTRACE_PEEKSIGINFO_SHARED : 0,
-        .nr = (int32_t)entries.len,
-    };
-    siginfo_t signals[SIGNAL_BATCH];
-    long count = ptrace(PTRACE_PEEKSIGINFO, pid, &request, signals);
-    if (count < 0) return -errno;
-    if (count > entries.len) return -EPROTO;
-    memcpy(entries.data, signals, (size_t)count * sizeof(signals[0]));
-    return (int32_t)count;
+int64_t knix_trace_peek_signals(int32_t pid, const void *request, void *records) {
+    long count = ptrace(PTRACE_PEEKSIGINFO, pid, (void *)request, records);
+    return count < 0 ? -errno : count;
 }
 
 int32_t knix_host_signal_process(int32_t pid, int32_t number) {
@@ -551,8 +526,8 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
 #endif
 
 #if !defined(KNIX_LINUX_TRACER)
-int32_t knix_trace_resume(int32_t pid, int32_t delivery) {
-    (void)pid; (void)delivery;
+int32_t knix_trace_resume(int32_t pid, int32_t operation, int32_t delivery) {
+    (void)pid; (void)operation; (void)delivery;
     return -ENOSYS;
 }
 
@@ -574,18 +549,8 @@ int32_t knix_trace_event_message(int32_t pid, uint64_t *message) {
     return -ENOSYS;
 }
 
-int32_t knix_trace_continue(int32_t pid) {
-    (void)pid;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_resume_syscall(int32_t pid) {
-    (void)pid;
-    return -ENOSYS;
-}
-
-int32_t knix_trace_set_options(int32_t pid) {
-    (void)pid;
+int32_t knix_trace_set_options(int32_t pid, uint64_t options) {
+    (void)pid; (void)options;
     return -ENOSYS;
 }
 
@@ -609,8 +574,8 @@ int32_t knix_trace_write_signal(int32_t pid, const void *info) {
     return -ENOSYS;
 }
 
-int32_t knix_trace_peek_signals(int32_t pid, int32_t shared, uint64_t offset, struct knix_signal_entries entries) {
-    (void)pid; (void)shared; (void)offset; (void)entries;
+int64_t knix_trace_peek_signals(int32_t pid, const void *request, void *records) {
+    (void)pid; (void)request; (void)records;
     return -ENOSYS;
 }
 

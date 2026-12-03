@@ -49,8 +49,9 @@ Serializing execution gives futex compare-and-park and guest memory
 validation a single ordering with respect to guest writes.
 On Linux, K interprets the selected task's `waitpid` status, requests a stop
 when the time slice expires, and decodes ptrace syscall records after checking
-their byte counts and architecture. It sequences AArch64 entry and exit
-stops. For an approved memory, signal, or thread operation, K verifies the
+their byte counts and architecture. K selects syscall emulation on x86-64 and
+sequences syscall entry and exit stops on AArch64. For an approved memory,
+signal, or thread operation, K verifies the
 syscall instruction, prepares native arguments, and checks the kernel's entry
 and exit stops before updating or restoring the guest registers. K also
 initializes registers at startup and writes ordinary syscall results. The C
@@ -62,8 +63,8 @@ SIGCHLD disposition and any inherited signal mask.
 
 K distinguishes scheduler stops from deliverable Linux signals, projects sender
 credentials into the guest's identity, and clears external queued-signal payloads.
-It scans pending signals in bounded batches and applies the guest thread's mask
-before deciding whether a parked futex wait should wake.
+It constructs bounded ptrace requests for pending signals, checks each returned
+count and applies the guest thread's mask before waking a parked futex wait.
 
 The Linux bindings open files with nonblocking flags and return descriptor
 metadata. K checks the open descriptor's type and size before reading a file

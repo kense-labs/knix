@@ -15,6 +15,8 @@ let X86_FS_BASE: i64 = 21;
 let X86_GS_BASE: i64 = 22;
 let X86_INITIAL_FLAGS: u64 = 0x202;
 let NO_SYSCALL: u64 = 0xffffffffffffffff;
+// PTRACE_O_EXITKILL, PTRACE_O_TRACESYSGOOD, PTRACE_O_TRACECLONE, PTRACE_O_TRACEEXIT.
+let TRACE_OPTIONS: u64 = 0x00100049;
 let X86_ARGUMENTS: i64[6] = [14, 13, 12, 7, 9, 8];
 let ARM_INSTRUCTION: i64 = 32;
 let ARM_STACK: i64 = 31;
@@ -24,11 +26,11 @@ let ARM_SYSCALL: u8[4] = [0x01, 0x00, 0x00, 0xd4];
 
 extern fn knix_trace_read_registers(pid: i32, registers: u64[:]) -> i32;
 extern fn knix_trace_write_registers(pid: i32, registers: const u64[:]) -> i32;
-extern fn knix_trace_set_options(pid: i32) -> i32;
+extern fn knix_trace_set_options(pid: i32, options: u64) -> i32;
 extern fn knix_trace_clear_tls(pid: i32) -> i32;
 
 fn start(pid: i32, arm64: bool, entry: u64, stack: u64) -> i32 {
-    let options = knix_trace_set_options(pid);
+    let options = knix_trace_set_options(pid, TRACE_OPTIONS);
     if options < 0 { return options; }
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
     if arm64 {
@@ -74,7 +76,7 @@ fn set_fs(pid: i32, address: u64) -> i32 {
 
 fn advance(pid: i32, deadline: i64, status: i32&) -> i32 {
     loop {
-        let resumed = knix_linux_trace::knix_trace_resume_syscall(pid);
+        let resumed = knix_linux_trace::resume_syscall(pid);
         if resumed < 0 { return resumed; }
         let waited = knix_linux_trace::wait(pid, deadline, status);
         if waited < 0 { return waited; }
@@ -152,7 +154,7 @@ fn prepare_child(child: i32, arm64: bool, stack: u64, saved: const u64[:], deadl
     if !knix_linux_trace::stopped(status) || knix_linux_trace::stop_signal(status) != knix_linux_signal::STOP {
         return knix_linux_trace::ERR_PROTO;
     }
-    let options = knix_trace_set_options(child);
+    let options = knix_trace_set_options(child, TRACE_OPTIONS);
     if options < 0 { return options; }
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
     let read = knix_trace_read_registers(child, registers[..]);

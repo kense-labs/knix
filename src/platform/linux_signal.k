@@ -11,7 +11,9 @@ let SI_TKILL: i32 = -6;
 let SIGNALS: i32 = 64;
 let PENDING_BATCH: i64 = 32;
 let PENDING_BATCHES: i64 = 8;
+let PEEK_SHARED: u32 = 1;
 let ERR_INVAL: i32 = -22;
+let ERR_PROTO: i32 = -71;
 
 // Linux siginfo_t layout for x86-64 and AArch64, checked by the native bindings.
 // The union words are interpreted as sender data only for sender-origin codes.
@@ -26,11 +28,17 @@ struct Info {
     tail: u64[12] = [0; 12],
 }
 
+struct PeekRequest {
+    offset: u64 = 0,
+    flags: u32 = 0,
+    count: i32 = 0,
+}
+
 enum Delivery { Ordinary, SchedulingStop, Projected }
 
 extern fn knix_trace_read_signal(pid: i32, info: Info&) -> i32;
 extern fn knix_trace_write_signal(pid: i32, info: const Info&) -> i32;
-extern fn knix_trace_peek_signals(pid: i32, shared: i32, offset: u64, signals: Info[:]) -> i32;
+extern fn knix_trace_peek_signals(pid: i32, request: const PeekRequest&, signals: Info[PENDING_BATCH]&) -> i64;
 extern fn knix_host_signal_process(pid: i32, number: i32) -> i32;
 extern fn knix_host_signal_thread(group: i32, thread: i32, number: i32) -> i32;
 
@@ -71,8 +79,14 @@ fn pending(thread: i32, shared: i32, out: u64&) -> i32 {
     out = 0;
     // Bound the scan across the combined standard and realtime queue.
     for batch in PENDING_BATCHES {
-        let count = knix_trace_peek_signals(thread, shared, (batch * PENDING_BATCH) as u64, signals[..]);
-        if count < 0 { return count; }
+        let request = PeekRequest {
+            offset: (batch * PENDING_BATCH) as u64,
+            flags: if shared != 0 { PEEK_SHARED } else { 0 },
+            count: PENDING_BATCH as i32,
+        };
+        let count = knix_trace_peek_signals(thread, request, signals);
+        if count < 0 { return count as i32; }
+        if count > PENDING_BATCH { return ERR_PROTO; }
         for info in signals[..count] {
             let number = info.number;
             if number >= 1 && number <= SIGNALS && !scheduling_stop(info, controller) {

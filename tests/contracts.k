@@ -142,6 +142,8 @@ fn check_stack() {
 }
 
 fn check_linux_signal_projection() {
+    assert(bytes_of([knix_linux_signal::Info {}]).len == 128);
+    assert(bytes_of([knix_linux_signal::PeekRequest {}]).len == 16);
     let controller: i32 = 412;
     var external = knix_linux_signal::Info { number: 10, code: knix_linux_signal::SI_QUEUE,
                                              sender: 619, uid: 37, payload: 0x1234 };
