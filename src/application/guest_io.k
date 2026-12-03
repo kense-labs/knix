@@ -7,6 +7,7 @@ import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;
+import platform.linux_stream;
 import platform.native;
 
 namespace knix_io;
@@ -15,7 +16,7 @@ let MAX_IO: u64 = 65536;
 
 fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
             table: knix_resources::DescriptorTable&, frame: const u64[:], buffer: u8[:],
-            output_left: u64&, deadline: i64, machine: u16) -> i64 {
+            output_left: u64&, deadline: i64, machine: u16, partition: bool) -> i64 {
     let fd = knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 };
     if frame[0] == knix_abi::SYS_OPEN {
         return open_at(pid, memory, files, table, AT_FDCWD, frame[1], frame[2] & 0xffffffff, buffer, machine);
@@ -44,7 +45,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if frame[3] == 0 { return 0; }
         if output_left == 0 { return knix_abi::ERR_FBIG; }
         let count = min(frame[3], output_left);
-        let result = write_stream(pid, memory, description.resource as i32, frame[2], count, buffer, deadline);
+        let result = write_stream(pid, memory, description.resource as i32, frame[2], count, buffer, deadline, partition);
         if result > 0 { output_left -= result as u64; }
         return result;
     }
@@ -188,12 +189,13 @@ fn write_memory(pid: i32, memory: const knix_execution::GuestMemory&, address: u
 }
 
 fn write_stream(pid: i32, memory: const knix_execution::GuestMemory&, fd: i32,
-                address: u64, length: u64, buffer: u8[:], deadline: i64) -> i64 {
+                address: u64, length: u64, buffer: u8[:], deadline: i64, partition: bool) -> i64 {
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                                  knix_execution::CAN_READ);
     let count = min(length, MAX_IO);
     if count > span { return knix_abi::ERR_FAULT; }
     let transferred = knix_memory::read(pid, address, buffer[..(count as i64)]);
     if transferred <= 0 { return knix_abi::ERR_FAULT; }
-    return knix_platform::knix_native_stream(fd, buffer[..transferred], deadline);
+    return if partition { knix_platform::knix_native_stream(fd, buffer[..transferred], deadline) }
+           else { knix_linux_stream::relay(fd, buffer[..transferred], deadline) };
 }

@@ -46,13 +46,7 @@ int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct
 #endif
 
 int32_t knix_image_open(struct knix_bytes path) {
-    char terminated[4096];
-    if (path.len <= 0 || path.len >= (int64_t)sizeof(terminated) ||
-        memchr(path.data, 0, (size_t)path.len)) {
-        return -EINVAL;
-    }
-    memcpy(terminated, path.data, (size_t)path.len);
-    terminated[path.len] = 0;
+    const char *terminated = (const char *)path.data;
 #if defined(_WIN32)
     HANDLE file = CreateFileA(terminated, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
                               NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -90,30 +84,18 @@ int64_t knix_image_size(int32_t fd) {
     return stat.st_size;
 }
 
-int64_t knix_image_read(int32_t fd, struct knix_bytes bytes) {
-    size_t consumed = 0;
+int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) {
 #if defined(_WIN32)
     if (bytes.len < 0 || bytes.len > INT_MAX) return -EINVAL;
-    if (_lseeki64(fd, 0, SEEK_SET) < 0) return -errno;
-#endif
-    while (consumed < (size_t)bytes.len) {
-#if defined(_WIN32)
-        int n = _read(fd, bytes.data + consumed, (unsigned int)((size_t)bytes.len - consumed));
+    if (_lseeki64(fd, offset, SEEK_SET) < 0) return -errno;
+    int count = _read(fd, bytes.data, (unsigned int)bytes.len);
 #else
-        ssize_t n = pread(fd, bytes.data + consumed, (size_t)bytes.len - consumed,
-                          (off_t)consumed);
+    ssize_t count = pread(fd, bytes.data, (size_t)bytes.len, (off_t)offset);
 #endif
-        if (n == 0) break;
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return -errno;
-        }
-        consumed += (size_t)n;
-    }
-    return (int64_t)consumed;
+    return count < 0 ? -errno : count;
 }
 
-void knix_image_close(int32_t fd) {
+void knix_host_close(int32_t fd) {
 #if defined(_WIN32)
     (void)_close(fd);
 #else
@@ -476,60 +458,61 @@ int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data)
     return count < 0 ? -errno : count;
 }
 
-int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
+// Descriptor kinds and SIGPIPE storage shared with the K stream relay.
+enum { STREAM_PIPE = 1, STREAM_SOCKET = 2, SIGNAL_ACTION_BYTES = 256 };
+_Static_assert(sizeof(struct sigaction) <= SIGNAL_ACTION_BYTES, "SIGPIPE snapshot size");
+
+int32_t knix_stream_kind(int32_t fd) {
     struct stat target;
     if (fstat(fd, &target) < 0) return -errno;
+    if (S_ISFIFO(target.st_mode)) return STREAM_PIPE;
+    if (S_ISSOCK(target.st_mode)) return STREAM_SOCKET;
+    return 0;
+}
 
-    int staging[2] = {-1, -1};
-    size_t length = (size_t)data.len;
-    if (S_ISFIFO(target.st_mode)) {
-        if (pipe2(staging, O_NONBLOCK | O_CLOEXEC) < 0) return -errno;
-        ssize_t queued = write(staging[1], data.data, length);
-        int saved = errno;
-        (void)close(staging[1]);
-        if (queued < 0) {
-            (void)close(staging[0]);
-            return -saved;
-        }
-        length = (size_t)queued;
-    }
+int32_t knix_stream_pipe(int32_t *read_end, int32_t *write_end) {
+    int ends[2];
+    if (pipe2(ends, O_NONBLOCK | O_CLOEXEC) < 0) return -errno;
+    *read_end = ends[0];
+    *write_end = ends[1];
+    return 0;
+}
+
+int32_t knix_stream_ignore_sigpipe(struct knix_bytes snapshot) {
     const struct sigaction ignore = {.sa_handler = SIG_IGN};
-    struct sigaction previous;
-    if (sigaction(SIGPIPE, &ignore, &previous) < 0) {
-        int saved = errno;
-        if (staging[0] >= 0) (void)close(staging[0]);
-        return -saved;
-    }
+    struct sigaction previous = {0};
+    if (snapshot.len < (int64_t)sizeof(previous)) return -EINVAL;
+    if (sigaction(SIGPIPE, &ignore, &previous) < 0) return -errno;
+    memcpy(snapshot.data, &previous, sizeof(previous));
+    return 0;
+}
 
-    ssize_t result;
-    for (;;) {
-        int64_t now = knix_monotonic_ms();
-        if (now < 0 || now >= deadline) {
-            result = now < 0 ? now : -ETIMEDOUT;
-            break;
-        }
-        int64_t remaining = deadline - now;
-        struct pollfd ready = {fd, POLLOUT, 0};
-        int polled = poll(&ready, 1, remaining <= INT_MAX ? (int)remaining : INT_MAX);
-        if (polled == 0 || (polled < 0 && errno == EINTR)) continue;
-        if (polled < 0) {
-            result = -errno;
-            break;
-        }
-        if (staging[0] >= 0) {
-            result = splice(staging[0], NULL, fd, NULL, length, SPLICE_F_NONBLOCK);
-        } else if (S_ISSOCK(target.st_mode)) {
-            result = send(fd, data.data, length, MSG_DONTWAIT | MSG_NOSIGNAL);
-        } else {
-            result = write(fd, data.data, length);
-        }
-        if (result < 0 && (errno == EAGAIN || errno == EINTR)) continue;
-        if (result < 0) result = -errno;
-        break;
-    }
+void knix_stream_restore_sigpipe(struct knix_bytes snapshot) {
+    struct sigaction previous;
+    if (snapshot.len < (int64_t)sizeof(previous)) return;
+    memcpy(&previous, snapshot.data, sizeof(previous));
     (void)sigaction(SIGPIPE, &previous, NULL);
-    if (staging[0] >= 0) (void)close(staging[0]);
-    return result;
+}
+
+int32_t knix_stream_poll(int32_t fd, int32_t remaining_ms) {
+    struct pollfd ready = {fd, POLLOUT, 0};
+    int status = poll(&ready, 1, remaining_ms);
+    return status < 0 ? -errno : status;
+}
+
+int64_t knix_stream_write(int32_t fd, struct knix_bytes data) {
+    ssize_t count = write(fd, data.data, (size_t)data.len);
+    return count < 0 ? -errno : count;
+}
+
+int64_t knix_stream_send(int32_t fd, struct knix_bytes data) {
+    ssize_t count = send(fd, data.data, (size_t)data.len, MSG_DONTWAIT | MSG_NOSIGNAL);
+    return count < 0 ? -errno : count;
+}
+
+int64_t knix_stream_splice(int32_t input, int32_t output, int64_t length) {
+    ssize_t count = splice(input, NULL, output, NULL, (size_t)length, SPLICE_F_NONBLOCK);
+    return count < 0 ? -errno : count;
 }
 
 #else
@@ -581,12 +564,42 @@ int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data)
     return -ENOSYS;
 }
 
-#if !defined(KNIX_PARTITION_TRANSPORT)
-int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
-    (void)fd; (void)data; (void)deadline;
+int32_t knix_stream_kind(int32_t fd) {
+    (void)fd;
     return -ENOSYS;
 }
-#endif
+
+int32_t knix_stream_pipe(int32_t *read_end, int32_t *write_end) {
+    (void)read_end; (void)write_end;
+    return -ENOSYS;
+}
+
+int32_t knix_stream_ignore_sigpipe(struct knix_bytes snapshot) {
+    (void)snapshot;
+    return -ENOSYS;
+}
+
+void knix_stream_restore_sigpipe(struct knix_bytes snapshot) { (void)snapshot; }
+
+int32_t knix_stream_poll(int32_t fd, int32_t remaining_ms) {
+    (void)fd; (void)remaining_ms;
+    return -ENOSYS;
+}
+
+int64_t knix_stream_write(int32_t fd, struct knix_bytes data) {
+    (void)fd; (void)data;
+    return -ENOSYS;
+}
+
+int64_t knix_stream_send(int32_t fd, struct knix_bytes data) {
+    (void)fd; (void)data;
+    return -ENOSYS;
+}
+
+int64_t knix_stream_splice(int32_t input, int32_t output, int64_t length) {
+    (void)input; (void)output; (void)length;
+    return -ENOSYS;
+}
 #endif
 
 #if !defined(KNIX_PARTITION_TRANSPORT)
@@ -681,6 +694,11 @@ int32_t knix_trace_clear_tls(int32_t pid) {
 #endif
 
 #if !defined(KNIX_PARTITION_TRANSPORT)
+int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
+    (void)fd; (void)data; (void)deadline;
+    return -ENOSYS;
+}
+
 void knix_native_stop(int32_t pid) { (void)pid; }
 
 int32_t knix_native_reply(int32_t pid, int64_t value) {

@@ -9,6 +9,7 @@ import select
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -97,6 +98,25 @@ def check_output_limits():
             if runner.poll() is None:
                 runner.kill()
                 runner.wait(timeout=3)
+
+
+def check_stream_outputs(expected_stdout, *args):
+    command = [BUILD / "knix", "run", *args]
+
+    reader, writer = socket.socketpair()
+    with reader:
+        reader.settimeout(5)
+        with writer:
+            result = subprocess.run(command, stdout=writer, stderr=subprocess.PIPE, timeout=12)
+        assert result.returncode == 42 and not result.stderr, result
+        with reader.makefile("rb") as received:
+            assert received.read() == expected_stdout, result
+
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    with os.fdopen(write_end, "wb") as closed_pipe:
+        result = subprocess.run(command, stdout=closed_pipe, stderr=subprocess.PIPE, timeout=12)
+    assert result.returncode == 99 and not result.stderr, result
 
 
 def check_static_musl():
@@ -196,6 +216,7 @@ def check_x86_64():
     completed = invoke("run", "--", hello, "x")
     assert completed.returncode == 42, completed
     assert completed.stdout == b"hello from knix\n" and not completed.stderr, completed
+    check_stream_outputs(b"hello from knix\n", "--", hello, "x")
 
     malformed = FIXTURES / "malformed"
     malformed.write_bytes(b"\x7fELF")
@@ -283,6 +304,7 @@ def check_aarch64():
     guest = invoke("run", "--ro", "/input", contents, "--", hello, "/input")
     assert native.returncode == guest.returncode == 42, (native, guest)
     assert native.stdout == guest.stdout == b"hello from knix on aarch64\n", (native, guest)
+    check_stream_outputs(b"hello from knix on aarch64\n", "--ro", "/input", contents, "--", hello, "/input")
     denied = invoke("run", "--", hello, contents)
     assert denied.returncode == 98, denied
     network = build_fixture("network-arm64", "hello_arm64", ("-DNETWORK=1",))

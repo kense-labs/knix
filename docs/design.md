@@ -52,6 +52,13 @@ rechecks status after SIGCHLD notifications or a short pause, and drains the
 traced process group during teardown. The signal bindings preserve the caller's
 SIGCHLD disposition and any inherited signal mask.
 
+The K platform adapter validates host paths and reads snapshots up to their
+authorized size. The Linux bindings open files without blocking on FIFOs and
+check the open descriptor before K reads it. K forwards guest streams using
+the host descriptor type and the guest deadline. Pipe output uses nonblocking
+staging, and the relay restores the caller's SIGPIPE disposition after each
+write.
+
 ## Validation sequence
 
 1. **Toolchain and transport.** Reproduce the build on Linux x86-64. Verify
