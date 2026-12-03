@@ -1,9 +1,11 @@
-# Linux x86-64 compatibility
+# Linux compatibility
 
 Knix verifies each claim with an original fixture. The Linux runner suite
 compares exit codes and output against native Linux where the capability
 contract permits the same operation. It separately verifies denied host
 filesystem and network operations.
+
+## x86-64
 
 | Surface | Profile covered by fixtures |
 | --- | --- |
@@ -16,7 +18,7 @@ filesystem and network operations.
 | Runtime pages | Anonymous and sealed file-backed private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
 | Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, and worker termination after controller death |
 
-Guest execution requires Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
+Guest execution requires 4 KiB-page Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
 seccomp and procfs. Use a dedicated Linux VM for guest validation. The worker
 begins with an independent address space, an empty environment and only the
 sealed backing files for explicit read grants. Kernel calls from the worker are
@@ -29,6 +31,16 @@ inheritance futexes, robust mutex recovery and signal restart of timed
 futex waits are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
+
+## AArch64
+
+The 4 KiB-page AArch64 backend starts little-endian static ELF programs. The
+verified profile covers initial arguments and BSS, read-only file grants,
+standard output, fault status, and deadline and controller crash cleanup.
+The worker suppresses guest syscalls at the Linux entry stop and awaits the
+matching exit stop before the K controller supplies a result. The worker's
+seccomp filter allows the skipped-syscall marker only. Dynamic loading,
+runtime page operations and multithreading require further validation.
 
 ## Run verification
 
@@ -50,3 +62,11 @@ The root must contain `lib64/ld-linux-x86-64.so.2` and
 
 The VM log lands in `build/vm/console.log`. Performance measurements require
 a native x86-64 host.
+
+For AArch64, supply a 4 KiB-page Linux `Image` with initramfs and procfs
+support. The log lands in `build/vm-aarch64/console.log`. Apple silicon hosts
+can add `--accel hvf`.
+
+```sh
+python3 tests/vm/run.py /path/to/linux-arm64-Image --arch aarch64
+```

@@ -1,7 +1,8 @@
 # Knix domain and execution model
 
-Knix is a K library OS for explicitly authorized guest programs. The first
-compatibility profile targets little-endian Linux x86-64 ELF executables.
+Knix is a K library OS for explicitly authorized guest programs. Its Linux
+profiles share ELF parsing, initial stack construction, guest resources and
+policy across x86-64 and AArch64.
 Linux ABI behavior and Knix policy are separate contracts.
 The ELF ABI and Linux manual pages define observable behavior for the
 original test programs in this project.

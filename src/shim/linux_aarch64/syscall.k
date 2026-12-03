@@ -1,0 +1,33 @@
+import shim.linux_x86_64.syscall;
+
+namespace knix_arm64;
+
+struct Syscall {
+    number: u64,
+    operation: u64,
+}
+
+let CALLS = [
+    Syscall { 23, knix_abi::SYS_DUP },
+    Syscall { 56, knix_abi::SYS_OPENAT },
+    Syscall { 57, knix_abi::SYS_CLOSE },
+    Syscall { 62, knix_abi::SYS_LSEEK },
+    Syscall { 63, knix_abi::SYS_READ },
+    Syscall { 64, knix_abi::SYS_WRITE },
+    Syscall { 67, knix_abi::SYS_PREAD64 },
+    Syscall { 93, knix_abi::SYS_EXIT },
+    Syscall { 94, knix_abi::SYS_EXIT_GROUP },
+    Syscall { 96, knix_abi::SYS_SET_TID_ADDRESS },
+    Syscall { 98, knix_abi::SYS_FUTEX },
+    Syscall { 113, knix_abi::SYS_CLOCK_GETTIME },
+    Syscall { 124, knix_abi::SYS_SCHED_YIELD },
+    Syscall { 172, knix_abi::SYS_GETPID },
+    Syscall { 178, knix_abi::SYS_GETTID },
+];
+
+fn operation(number: u64) -> u64 {
+    for call in CALLS {
+        if call.number == number { return call.operation; }
+    }
+    return 0xffffffffffffffff;
+}

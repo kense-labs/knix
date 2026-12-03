@@ -121,6 +121,20 @@ static int limit_worker(void) {
 }
 
 static int restrict_worker(const struct protection_window *windows, size_t window_count) {
+#if defined(__aarch64__)
+    (void)windows;
+    (void)window_count;
+    struct sock_filter instructions[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, UINT32_MAX, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+    };
+    struct sock_fprog program = {sizeof(instructions) / sizeof(instructions[0]), instructions};
+#else
     enum { IMAGE_BRANCH = 25, WINDOW_RULE_LENGTH = 10 };
     static const struct sock_filter arena_filter[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
@@ -214,6 +228,7 @@ static int restrict_worker(const struct protection_window *windows, size_t windo
     }
     filter[count++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
     struct sock_fprog program = {(unsigned short)count, filter};
+#endif
     return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program, 0, 0);
 }
 
@@ -224,6 +239,10 @@ int main(void) {
         ptrace(PTRACE_TRACEME, 0, 0, 0) < 0 ||
         prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 ||
         restrict_worker(windows, window_count) < 0) return 125;
+#if defined(__aarch64__)
+    __asm__ volatile("brk #0\n\tudf #0");
+#else
     __asm__ volatile("int3\n\tud2");
+#endif
     __builtin_unreachable();
 }

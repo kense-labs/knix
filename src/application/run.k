@@ -15,7 +15,9 @@ import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
 import platform.native;
-import shim.linux_x86_64.initial_stack;
+import shim.elf64;
+import shim.initial_stack;
+import shim.linux_aarch64.syscall;
 import shim.linux_x86_64.syscall;
 
 namespace knix_run;
@@ -31,8 +33,9 @@ fn report_backend(message: const u8[:], result: i64) {
 }
 
 fn run_with_standard_streams(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
-    if knix_platform::knix_native_available() == 0 {
-        report("run requires Linux x86-64");
+    let machine = knix_platform::knix_native_machine();
+    if machine == 0 {
+        report("run requires a Linux x86-64 or 4 KiB-page AArch64 backend");
         return 125;
     }
     var files = knix_resources::VirtualFiles {};
@@ -47,17 +50,18 @@ fn run_with_standard_streams(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
             return 126;
         }
     }
-    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files);
+    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16);
 }
 
-fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&) -> i64 {
+fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
+          machine: u16) -> i64 {
     var image: u8[>..] = [];
     if !knix_platform::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
         return 126;
     }
     var program = knix_program::ProgramImage {};
-    let problem = knix_program::prepare_program(image, files, program);
+    let problem = knix_program::prepare_program(image, files, machine, program);
     if problem.len != 0 {
         report(problem);
         return 126;
@@ -107,11 +111,11 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
     }
     let pid = child as i32;
     defer knix_platform::knix_native_stop(pid);
-    return execute(pid, deadline, plan, grants, files);
+    return execute(pid, deadline, plan, grants, files, machine);
 }
 
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
-           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&) -> i64 {
+           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&, machine: u16) -> i64 {
     var process = knix_execution::GuestProcess {};
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
@@ -167,6 +171,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         if thread.delivery != 0 { knix_execution::deliver_signal(actions, thread.delivery); }
         let event = knix_platform::knix_native_next(pid, target, deadline, frame[..], thread.delivery, quantum);
         threads.entries[slot].delivery = 0;
+        if event == 1 && machine == knix_elf::AARCH64 {
+            frame[0] = knix_arm64::operation(frame[0]);
+        }
         if event == 5 { continue; }
         if event == knix_abi::ERR_TIMEDOUT {
             report("guest timed out");

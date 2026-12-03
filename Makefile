@@ -6,9 +6,9 @@ KFLAGS ?= --offline
 build:
 	mkdir -p build
 	$(K) build knix.k $(KFLAGS) -o build/knix
-	@if [ "$$(uname -s)/$$(uname -m)" = Linux/x86_64 ]; then \
-		$(CC) -O2 -Wall -Wextra -Werror -fPIE -pie src/platform/bootstrap.c -o build/knix-bootstrap; \
-	fi
+	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
+		$(CC) -O2 -Wall -Wextra -Werror -fPIE -pie src/platform/bootstrap.c -o build/knix-bootstrap ;; \
+	esac
 
 check: build
 	$(K) build check.k $(KFLAGS) --debug -o build/contracts

@@ -3,7 +3,7 @@ import domain.execution.page_arena;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import platform.native;
-import shim.linux_x86_64.elf;
+import shim.elf64;
 import shim.linux_x86_64.syscall;
 
 namespace knix_signals;

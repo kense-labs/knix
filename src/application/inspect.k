@@ -2,7 +2,7 @@ import std;
 import os;
 import domain.execution.address_space;
 import platform.native;
-import shim.linux_x86_64.elf;
+import shim.elf64;
 
 namespace knix_inspect;
 
@@ -14,7 +14,8 @@ fn inspect_image(path: const u8[:]) -> i64 {
     }
 
     var plan = knix_execution::LoadPlan {};
-    let result = knix_elf::plan_load(image, plan);
+    var link = knix_elf::LinkInfo {};
+    let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS);
     if result != 0 {
         write_stderr("knix: ");
         write_stderr(knix_elf::reason(result));
@@ -22,6 +23,8 @@ fn inspect_image(path: const u8[:]) -> i64 {
         return 2;
     }
     write_stdout(str("entry=", plan.entry.value, " segments=", plan.segments.len,
-                     " mapped_bytes=", plan.mapped_bytes, "\n"));
+                     " mapped_bytes=", plan.mapped_bytes));
+    if link.machine == knix_elf::AARCH64 { write_stdout(" machine=aarch64"); }
+    write_stdout("\n");
     return 0;
 }

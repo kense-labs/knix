@@ -57,7 +57,7 @@ void knix_image_close(int32_t fd) {
     (void)close(fd);
 }
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include "startup.h"
 
 #include <limits.h>
@@ -71,15 +71,29 @@ void knix_image_close(int32_t fd) {
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
-#include <sys/user.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <linux/audit.h>
 #include <linux/ptrace.h>
 
+#if defined(__x86_64__)
+#include <sys/user.h>
+#define KNIX_MACHINE 62
+#define KNIX_AUDIT_ARCH AUDIT_ARCH_X86_64
+#define KNIX_RESUME PTRACE_SYSEMU
+#else
+#include <asm/ptrace.h>
+#include <elf.h>
+#define KNIX_MACHINE 183
+#define KNIX_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#define KNIX_RESUME PTRACE_SYSCALL
+#endif
+
 #define KNIX_PTRACE_OPTIONS (PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT)
 
-int32_t knix_native_available(void) { return 1; }
+int32_t knix_native_machine(void) {
+    return sysconf(_SC_PAGESIZE) == 4096 ? KNIX_MACHINE : 0;
+}
 
 int64_t knix_monotonic_ms(void) {
     struct timespec now;
@@ -161,6 +175,29 @@ static pid_t launch_helper(const char *helper, int fd) {
     _exit(125);
 }
 
+static int initialize_guest_registers(pid_t pid, uint64_t entry, uint64_t stack) {
+#if defined(__x86_64__)
+    struct user_regs_struct regs;
+    if (ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) return -errno;
+    regs.rip = entry;
+    regs.rsp = stack;
+    regs.rax = regs.rbx = regs.rcx = regs.rdx = 0;
+    regs.rsi = regs.rdi = regs.rbp = 0;
+    regs.r8 = regs.r9 = regs.r10 = regs.r11 = regs.r12 = regs.r13 = regs.r14 = regs.r15 = 0;
+    regs.fs_base = regs.gs_base = 0;
+    regs.orig_rax = (uint64_t)-1;
+    regs.eflags = 0x202;
+    return ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0 ? -errno : 0;
+#else
+    struct user_pt_regs regs = {.sp = stack, .pc = entry};
+    struct iovec layout = {&regs, sizeof(regs)};
+    if (ptrace(PTRACE_SETREGSET, pid, NT_PRSTATUS, &layout) < 0) return -errno;
+    uint64_t tls[2] = {0, 0};
+    struct iovec format = {tls, sizeof(tls)};
+    return ptrace(PTRACE_SETREGSET, pid, NT_ARM_TLS, &format) < 0 ? -errno : 0;
+#endif
+}
+
 int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
                          struct knix_bytes stack, struct knix_bytes files,
                          struct knix_words file_layout, int64_t deadline) {
@@ -214,19 +251,7 @@ int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
     if (result == 0 && (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)) result = -ENOEXEC;
     if (result == 0 && ptrace(PTRACE_SETOPTIONS, pid, 0, KNIX_PTRACE_OPTIONS) < 0) result = -errno;
 
-    struct user_regs_struct regs;
-    if (result == 0 && ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) result = -errno;
-    if (result == 0) {
-        regs.rip = plan.data[0];
-        regs.rsp = request.stack_pointer;
-        regs.rax = regs.rbx = regs.rcx = regs.rdx = 0;
-        regs.rsi = regs.rdi = regs.rbp = 0;
-        regs.r8 = regs.r9 = regs.r10 = regs.r11 = regs.r12 = regs.r13 = regs.r14 = regs.r15 = 0;
-        regs.fs_base = regs.gs_base = 0;
-        regs.orig_rax = (uint64_t)-1;
-        regs.eflags = 0x202;
-        if (ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0) result = -errno;
-    }
+    if (result == 0) result = initialize_guest_registers(pid, plan.data[0], request.stack_pointer);
     if (result < 0) {
         knix_native_stop(pid);
         return result;
@@ -258,7 +283,7 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
     int64_t now = knix_monotonic_ms();
     if (now < 0) return (int32_t)now;
     if (now >= deadline) return -ETIMEDOUT;
-    if (ptrace(PTRACE_SYSEMU, pid, 0, (uintptr_t)delivery) < 0) return -errno;
+    if (ptrace(KNIX_RESUME, pid, 0, (uintptr_t)delivery) < 0) return -errno;
 
     int status;
     int64_t stop_at = deadline;
@@ -300,22 +325,47 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
     long received = ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(info), &info);
     if (received < 0) return -errno;
     if ((size_t)received < offsetof(struct ptrace_syscall_info, entry) + sizeof(info.entry) ||
-        info.op != PTRACE_SYSCALL_INFO_ENTRY || info.arch != AUDIT_ARCH_X86_64) {
+        info.op != PTRACE_SYSCALL_INFO_ENTRY || info.arch != KNIX_AUDIT_ARCH) {
         frame.data[0] = 128U + SIGSYS;
         return 3;
     }
     frame.data[0] = info.entry.nr;
     memcpy(frame.data + 1, info.entry.args, sizeof(info.entry.args));
+#if defined(__aarch64__)
+    // The AArch64 tracer suppresses the call by changing the kernel syscall
+    // register at entry. The guest stays stopped through the matching exit.
+    int skipped = -1;
+    struct iovec skip = {&skipped, sizeof(skipped)};
+    if (ptrace(PTRACE_SETREGSET, pid, NT_ARM_SYSTEM_CALL, &skip) < 0 ||
+        ptrace(PTRACE_SYSCALL, pid, 0, 0) < 0) return -errno;
+    result = wait_before(pid, &status, deadline);
+    if (result < 0) return result;
+    if (WIFEXITED(status) || WIFSIGNALED(status)) return record_exit(status, frame);
+    if (!WIFSTOPPED(status) || WSTOPSIG(status) != (SIGTRAP | 0x80)) return -EPROTO;
+    memset(&info, 0, sizeof(info));
+    if (ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(info), &info) < 0) return -errno;
+    if (info.op != PTRACE_SYSCALL_INFO_EXIT || info.arch != KNIX_AUDIT_ARCH) return -EPROTO;
+#endif
     return 1;
 }
 
 int32_t knix_native_reply(int32_t pid, int64_t value) {
+#if defined(__x86_64__)
     struct user_regs_struct regs;
     if (ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) return -errno;
     regs.rax = (uint64_t)value;
     return ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0 ? -errno : 0;
+#else
+    struct user_pt_regs regs;
+    struct iovec layout = {&regs, sizeof(regs)};
+    if (ptrace(PTRACE_GETREGSET, pid, NT_PRSTATUS, &layout) < 0) return -errno;
+    if (layout.iov_len != sizeof(regs)) return -EPROTO;
+    regs.regs[0] = (uint64_t)value;
+    return ptrace(PTRACE_SETREGSET, pid, NT_PRSTATUS, &layout) < 0 ? -errno : 0;
+#endif
 }
 
+#if defined(__x86_64__)
 int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
     struct user_regs_struct regs;
     if (ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) return -errno;
@@ -483,6 +533,7 @@ int32_t knix_native_signal_op(int32_t pid, int32_t operation, struct knix_words 
         words.len != 6) return -EINVAL;
     return run_worker_syscall(pid, numbers[operation], words.data, deadline, out);
 }
+#endif
 
 int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
     return ptrace(PTRACE_GETSIGMASK, pid, sizeof(*mask), mask) < 0 ? -errno : 0;
@@ -599,7 +650,7 @@ int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline)
 }
 
 #else
-int32_t knix_native_available(void) { return 0; }
+int32_t knix_native_machine(void) { return 0; }
 int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 
 int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
@@ -620,37 +671,7 @@ int32_t knix_native_reply(int32_t pid, int64_t value) {
     return -ENOSYS;
 }
 
-int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
-    (void)pid; (void)address;
-    return -ENOSYS;
-}
-
-int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
-                         uint64_t protection, int32_t file, uint64_t offset, int32_t replace,
-                         int64_t deadline, int64_t *out) {
-    (void)pid; (void)action; (void)address; (void)length; (void)protection;
-    (void)file; (void)offset; (void)replace; (void)deadline; (void)out;
-    return -ENOSYS;
-}
-
 void knix_native_stop(int32_t pid) { (void)pid; }
-
-int32_t knix_native_clone(int32_t thread, uint64_t flags, uint64_t stack, uint64_t tls,
-                         int64_t deadline, int64_t *out) {
-    (void)thread; (void)flags; (void)stack; (void)tls; (void)deadline; (void)out;
-    return -ENOSYS;
-}
-
-int32_t knix_native_exit_thread(int32_t thread, int32_t code, int64_t deadline) {
-    (void)thread; (void)code; (void)deadline;
-    return -ENOSYS;
-}
-
-int32_t knix_native_signal_op(int32_t pid, int32_t operation, struct knix_words words,
-                             int64_t deadline, int64_t *out) {
-    (void)pid; (void)operation; (void)words; (void)deadline; (void)out;
-    return -ENOSYS;
-}
 
 int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
     (void)pid; (void)mask;
@@ -684,6 +705,38 @@ int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data)
 
 int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
     (void)fd; (void)data; (void)deadline;
+    return -ENOSYS;
+}
+#endif
+
+#if !defined(__linux__) || !defined(__x86_64__)
+int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
+    (void)pid; (void)address;
+    return -ENOSYS;
+}
+
+int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
+                         uint64_t protection, int32_t file, uint64_t offset, int32_t replace,
+                         int64_t deadline, int64_t *out) {
+    (void)pid; (void)action; (void)address; (void)length; (void)protection;
+    (void)file; (void)offset; (void)replace; (void)deadline; (void)out;
+    return -ENOSYS;
+}
+
+int32_t knix_native_clone(int32_t thread, uint64_t flags, uint64_t stack, uint64_t tls,
+                         int64_t deadline, int64_t *out) {
+    (void)thread; (void)flags; (void)stack; (void)tls; (void)deadline; (void)out;
+    return -ENOSYS;
+}
+
+int32_t knix_native_exit_thread(int32_t thread, int32_t code, int64_t deadline) {
+    (void)thread; (void)code; (void)deadline;
+    return -ENOSYS;
+}
+
+int32_t knix_native_signal_op(int32_t pid, int32_t operation, struct knix_words words,
+                             int64_t deadline, int64_t *out) {
+    (void)pid; (void)operation; (void)words; (void)deadline; (void)out;
     return -ENOSYS;
 }
 #endif

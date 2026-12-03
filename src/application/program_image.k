@@ -1,6 +1,6 @@
 import domain.execution.address_space;
 import domain.resources.virtual_files;
-import shim.linux_x86_64.elf;
+import shim.elf64;
 
 namespace knix_program;
 
@@ -10,14 +10,16 @@ struct ProgramImage {
 }
 
 fn prepare_program(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
-                   program: ProgramImage&) -> const u8[:] {
+                   machine: u16, program: ProgramImage&) -> const u8[:] {
     var plan = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
     let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS);
     if result != 0 { return knix_elf::reason(result); }
+    if link.machine != machine { return "guest ELF machine does not match the host backend"; }
 
     var transfer = plan.entry;
     if link.interpreter_length > 0 {
+        if machine == knix_elf::AARCH64 { return "AArch64 execution requires a static ELF"; }
         let path = image[link.interpreter_start..link.interpreter_start + link.interpreter_length];
         var key: u8[>..] = [];
         if !knix_resources::path_key(path, key) { return "invalid guest interpreter path"; }
@@ -27,7 +29,8 @@ fn prepare_program(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
         var loader = knix_execution::LoadPlan {};
         var loader_link = knix_elf::LinkInfo {};
         let loader_result = knix_elf::plan_elf(file, loader, loader_link, knix_elf::INTERPRETER_BIAS);
-        if loader_result != 0 || loader_link.interpreter_length != 0 || loader_link.load_bias == 0 {
+        if loader_result != 0 || loader_link.machine != machine ||
+           loader_link.interpreter_length != 0 || loader_link.load_bias == 0 {
             return "unsupported guest interpreter image";
         }
 

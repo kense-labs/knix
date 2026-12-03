@@ -76,7 +76,24 @@ static int check_cleanup(char *const argv[], int expected_threads) {
     return exited && found;
 }
 
-int main(void) {
+static int check_profile(void) {
+#if defined(__aarch64__)
+    char *inspect[] = {"/knix", "inspect", "/hello-arm64", NULL};
+    char *native[] = {"/hello-arm64", "/data", NULL};
+    char *guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/hello-arm64", "/input", NULL};
+    char *denied[] = {"/knix", "run", "--", "/hello-arm64", "/data", NULL};
+    char *other[] = {"/knix", "run", "--", "/hello-x86", NULL};
+    char *fault[] = {"/knix", "run", "--", "/fault-arm64", NULL};
+    char *loop[] = {"/knix", "run", "--", "/loop-arm64", NULL};
+    int ok = check("AArch64 inspect", inspect, 0, -1);
+    ok &= check("AArch64 native", native, 42, -1);
+    ok &= check("AArch64 guest", guest, 42, -1);
+    ok &= check("AArch64 file without grant", denied, 98, -1);
+    ok &= check("AArch64 architecture mismatch", other, 126, -1);
+    ok &= check("AArch64 fault", fault, 132, -1);
+    ok &= check("AArch64 deadline", loop, 124, -1);
+    ok &= check_cleanup(loop, 1);
+#else
     char *inspect[] = {"/knix", "inspect", "/hello", NULL};
     char *hello[] = {"/knix", "run", "--", "/hello", "x", NULL};
     char *fault[] = {"/knix", "run", "--", "/fault", NULL};
@@ -116,13 +133,9 @@ int main(void) {
     char *pthread_native[] = {"/pthread-musl", NULL};
     char *pthread_guest[] = {"/knix", "run", "--", "/pthread-musl", NULL};
 
-    setbuf(stdout, NULL);
-    int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
-    const struct rlimit no_core = {0, 0};
-    ok &= setrlimit(RLIMIT_CORE, &no_core) == 0;
     int discard = open("/dev/null", O_WRONLY | O_CLOEXEC);
     int pipe_fd[2];
-    ok &= check("inspect", inspect, 0, -1);
+    int ok = check("inspect", inspect, 0, -1);
     ok &= check("hello", hello, 42, -1);
     ok &= check("fault", fault, 132, -1);
     ok &= check("deadline", loop, 124, -1);
@@ -185,6 +198,16 @@ int main(void) {
         ok &= check("glibc pthread native", dynamic_native, 42, -1);
         ok &= check("glibc pthread guest", dynamic_guest, 42, -1);
     }
+#endif
+    return ok;
+}
+
+int main(void) {
+    setbuf(stdout, NULL);
+    int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
+    const struct rlimit no_core = {0, 0};
+    ok &= setrlimit(RLIMIT_CORE, &no_core) == 0;
+    ok &= check_profile();
     puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
     reboot(RB_POWER_OFF);
     return 1;

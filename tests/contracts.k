@@ -4,8 +4,8 @@ import knix_core.domain.execution.page_arena;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
-import knix_core.shim.linux_x86_64.elf;
-import knix_core.shim.linux_x86_64.initial_stack;
+import knix_core.shim.elf64;
+import knix_core.shim.initial_stack;
 
 namespace knix_tests;
 
@@ -49,6 +49,11 @@ fn check_elf() {
     assert(knix_execution::permits(plan, plan.entry, 8, knix_execution::CAN_READ));
     assert(!knix_execution::permits(plan, plan.entry, 8, knix_execution::CAN_WRITE));
     assert(!knix_execution::permits(plan, plan.entry, 0xffffffffffffffff, knix_execution::CAN_READ));
+    var link = knix_elf::LinkInfo {};
+    put_at(bytes[..], 18, knix_elf::AARCH64, 2);
+    assert(knix_elf::plan_elf(bytes[..], plan, link, knix_elf::EXECUTABLE_BIAS) == 0);
+    assert(link.machine == knix_elf::AARCH64);
+    put_at(bytes[..], 18, knix_elf::X86_64, 2);
     assert(knix_elf::plan_load(bytes[..119], plan) == knix_elf::INVALID_ELF);
     assert(plan.segments.len == 0);
     put_at(bytes[..], 64, 3, 4);

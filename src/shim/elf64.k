@@ -9,11 +9,14 @@ let ELF_HEADER_SIZE: i64 = 64;
 let PROGRAM_HEADER_SIZE: i64 = 56;
 let EXECUTABLE_BIAS: u64 = 0x400000000000;
 let INTERPRETER_BIAS: u64 = 0x600000000000;
+let X86_64: u16 = 62;
+let AARCH64: u16 = 183;
 
 struct LinkInfo {
     interpreter_start: i64 = 0,
     interpreter_length: i64 = 0,
     load_bias: u64 = 0,
+    machine: u16 = 0,
 }
 
 fn le16(src: const u8[:], offset: i64) -> u16 {
@@ -42,7 +45,9 @@ fn plan_elf(image: const u8[:], plan: knix_execution::LoadPlan&, link: LinkInfo&
     link = LinkInfo {};
     if image.len < ELF_HEADER_SIZE || image[..4] != "\x7fELF" { return INVALID_ELF; }
     let image_type = le16(image, 16);
-    if image[4] != 2 || image[5] != 1 || (image_type != 2 && image_type != 3) || le16(image, 18) != 62 {
+    let machine = le16(image, 18);
+    if image[4] != 2 || image[5] != 1 || (image_type != 2 && image_type != 3) ||
+       (machine != X86_64 && machine != AARCH64) {
         return UNSUPPORTED_ELF;
     }
     if image[6] != 1 || le32(image, 20) != 1 || le16(image, 52) != ELF_HEADER_SIZE ||
@@ -60,7 +65,7 @@ fn plan_elf(image: const u8[:], plan: knix_execution::LoadPlan&, link: LinkInfo&
     if phnum > 128 || image.len > knix_execution::MAX_IMAGE_BYTES { return UNSUPPORTED_LAYOUT; }
 
     var candidate = knix_execution::LoadPlan {};
-    var links = LinkInfo {};
+    var links = LinkInfo { machine: machine };
     if image_type == 3 { links.load_bias = dynamic_bias; }
     let entry = le64(image, 24);
     if entry >= knix_execution::USER_END - links.load_bias { return UNSUPPORTED_LAYOUT; }
