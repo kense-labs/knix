@@ -123,6 +123,13 @@ fn patch_trap(bytes: u8[:], start: i64, length: i64) {
     }
 }
 
+fn verified_local_target(map: const CodeMap&, region: Region, next: i64, displacement: i64) -> bool {
+    let target = next + displacement;
+    if target < region.offset || target >= region.offset + region.size { return false; }
+    let mark = map.marks[target];
+    return mark == knix_x64_user::INSTRUCTION || mark == knix_x64_user::TRAP;
+}
+
 fn prepare_block(map: CodeMap&, address: u64) -> i64 {
     let region = region_at(map, address);
     if !region.deferred { return 0; }
@@ -138,8 +145,9 @@ fn prepare_block(map: CodeMap&, address: u64) -> i64 {
         for j in insn.length {
             if map.marks[offset + j] != 0 { return offset - begin; }
         }
-        // Branches from a deferred block must check the current target index.
-        let trap = insn.intercept || insn.flow == .Branch || insn.flow == .Jump;
+        // A validated target in the same segment stays valid until the whole segment is removed.
+        let direct = insn.flow == .Branch || insn.flow == .Jump;
+        let trap = insn.intercept || (direct && !verified_local_target(map, region, offset + insn.length, insn.displacement));
         for j in insn.length {
             map.marks[offset + j] = INTERIOR;
             map.prepared[offset + j] = map.original[offset + j];

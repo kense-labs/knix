@@ -210,7 +210,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
         } else {
             let native_sp = regs[knix_windows_gate::RSP];
             regs[knix_windows_gate::RSP] = state.stack_pointer;
-            let fault = knix_windows_instructions::step(memory, state, insn, regs[..], ip, context, flags, code_map);
+            let fault = knix_windows_instructions::batch(memory, state, insn, regs[..], ip, context, flags, code_map);
             state.stack_pointer = regs[knix_windows_gate::RSP];
             regs[knix_windows_gate::RSP] = native_sp;
             if fault != 0 { return exit_guest(gate, context, fault as u32); }

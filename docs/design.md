@@ -78,14 +78,18 @@ transfers with recorded traps. A segment with undecoded bytes starts as a
 breakpoint-filled mapping. On first entry into an unprepared block, K validates
 a bounded sequence of instructions and checks it for overlaps with known
 instructions. K parks the guest while publishing the block, restores execute
-permissions, and flushes the instruction cache before resuming. K also traps
-direct branches in these blocks to check their selected targets. An unprepared
-target enters the same validation path at its breakpoint.
+permissions, and flushes the instruction cache before resuming. A direct branch
+with an already validated target in the same segment can run on the native
+thread. Other branches go through the dispatcher. An unprepared target enters
+the same validation path at its breakpoint.
 
 A Windows vectored exception handler transfers contexts to the K dispatcher
 within the worker. Register-only instructions and prevalidated direct branches
 run on the native thread. K checks memory accesses against the guest load plan,
 stack, and page arena, and rejects transfers into a known instruction interior.
+While the guest is parked, K can handle a bounded sequence of already prepared
+traps before returning to native execution. Read-modify-write instructions on
+private guest pages execute while the sole guest thread is parked.
 Guest data reads from code segments use the original bytes. After the dispatcher
 sets an exit status, the exception handler resumes at the native thread's return
 path. That path restores Windows nonvolatile registers before returning to the

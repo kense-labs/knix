@@ -170,8 +170,9 @@ maps and calls code from a granted shared object and checks target revocation
 after unmapping. A deferred-code fixture covers skipping an unsupported
 instruction, reading its original ELF bytes, and rejecting transfers to an
 unsupported instruction or a known instruction interior. Native fixtures also
-exercise checked indirect transfers with the `NOTRACK` prefix and SSE2 memory
-operations, including an unaligned eight-byte store. Negative cases also
+exercise checked indirect transfers with the `NOTRACK` prefix, SSE2 memory
+operations, and single-thread `CMPXCHG` and `XCHG` on writable guest memory.
+Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
 pages, and an execution deadline. General glibc workloads, thread groups, and
 native Windows qualification with hardware virtualization disabled remain

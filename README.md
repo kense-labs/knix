@@ -23,7 +23,8 @@ ELF and the files granted at launch.
 The worker runs verified code from read-execute pages on a native thread.
 Windows exceptions transfer unprepared code, syscalls, guest memory accesses
 and checked branches to K. K validates reached instructions before publishing
-them and keeps the original ELF bytes available for guest reads. K keeps the
+them and keeps the original ELF bytes available for guest reads. The dispatcher
+can handle a bounded batch of traps while the guest thread is paused. K keeps the
 Linux stack and TLS state separate from the Windows thread's stack and segment
 registers. The worker tears down the guest thread before sending its reply.
 The broker validates and relays guest output over local IPC. The

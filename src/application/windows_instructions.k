@@ -10,6 +10,8 @@ import shim.x86_64.user_mode;
 
 namespace knix_windows_instructions;
 
+let MAX_TRAP_BATCH: i64 = 32;
+
 struct State {
     stack_pointer: u64,
     fs_base: u64 = 0,
@@ -189,12 +191,34 @@ fn string_step(memory: const knix_execution::GuestMemory&, state: State&, code: 
     return 0;
 }
 
+fn exchange(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&,
+            insn: knix_x64_user::Instruction, regs: u64[:], next_ip: u64, flags: u64&) -> bool {
+    // The sole guest thread is parked. Private guest pages cannot change during the operation.
+    let width = insn.dst.width;
+    let address = knix_x64_user::effective_address(insn.dst, regs, next_ip, state.fs_base);
+    if !check_access(memory, state, address, width, knix_execution::CAN_WRITE) { return false; }
+    let old, ok = read(memory, state, code, insn.dst, regs, next_ip);
+    if !ok { return false; }
+    let value, found = read(memory, state, code, insn.src, regs, next_ip);
+    if !found { return false; }
+    if insn.op == .CompareExchange {
+        let accumulator = knix_x64_user::register(0, width, true);
+        let expected = regs[knix_windows_gate::RAX] & knix_x64_user::mask(width);
+        knix_x64_user::evaluate(.Compare, width, expected, old, flags);
+        if expected != old { return move_to(memory, state, accumulator, regs, next_ip, old); }
+        return move_to(memory, state, insn.dst, regs, next_ip, value);
+    }
+    return move_to(memory, state, insn.dst, regs, next_ip, value) &&
+           move_to(memory, state, insn.src, regs, next_ip, old);
+}
+
 fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&, insn: knix_x64_user::Instruction,
              regs: u64[:], next_ip: u64, context: u64, flags: u64&) -> bool {
     if insn.op == .CpuId { cpu_id(regs); return true; }
     // Guest shadow stacks are disabled, so RDSSP leaves the guest registers and flags intact.
     if insn.op == .ReadShadowStack { return true; }
     if insn.op == .StringDirection { state.backward = insn.store; return true; }
+    if insn.op == .Exchange || insn.op == .CompareExchange { return exchange(memory, state, code, insn, regs, next_ip, flags); }
     if insn.op == .ReadClock {
         let cycle = knix_win::tick_count() * 1000000;
         regs[knix_windows_gate::RAX] = cycle & 0xffffffff;
@@ -263,5 +287,19 @@ fn step(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_x6
     }
     if !operation(memory, state, code, insn, regs, next_ip, context, flags) { return state.fault; }
     regs[knix_windows_gate::RIP] = next_ip;
+    return 0;
+}
+
+fn batch(memory: const knix_execution::GuestMemory&, state: State&, first: knix_x64_user::Instruction,
+         regs: u64[:], ip: u64, context: u64, flags: u64&, code: const knix_x64_code::CodeMap&) -> i64 {
+    var instruction = first;
+    var address = ip;
+    for i in MAX_TRAP_BATCH {
+        let fault = step(memory, state, instruction, regs, address, context, flags, code);
+        if fault != 0 { return fault; }
+        address = regs[knix_windows_gate::RIP];
+        instruction = knix_x64_code::instruction_at(code, address);
+        if !instruction.intercept || instruction.flow == .Syscall { break; }
+    }
     return 0;
 }

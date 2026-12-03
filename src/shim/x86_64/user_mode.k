@@ -8,6 +8,7 @@ let RSP: i64 = 4;
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
 enum Op {
     None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate,
+    Exchange, CompareExchange,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, Push, Pop, Leave, LoadString, MoveString, StoreString,
     StringDirection, CpuId, ReadClock, ReadShadowStack
 }
@@ -150,9 +151,14 @@ fn decode(input: const u8[:]) -> Instruction {
 
     var fs = false;
     var word = false;
-    while offset < code.len && (code[offset] == 0x66 || code[offset] == 0x64) {
+    var locked = false;
+    while offset < code.len && (code[offset] == 0x66 || code[offset] == 0x64 || code[offset] == 0xf0) {
         if code[offset] == 0x66 { word = true; }
-        else { fs = true; }
+        else if code[offset] == 0x64 { fs = true; }
+        else {
+            if locked { return Instruction {}; }
+            locked = true;
+        }
         offset += 1;
     }
     var repeat: u8 = 0;
@@ -172,6 +178,11 @@ fn decode(input: const u8[:]) -> Instruction {
     let opcode = code[offset];
     offset += 1;
     if notrack && opcode != 0xff { return Instruction {}; }
+    let exchange = opcode == 0x86 || opcode == 0x87;
+    if locked && (repeat != 0 || (!exchange && (opcode != 0x0f || offset == code.len ||
+                                              (code[offset] != 0xb0 && code[offset] != 0xb1)))) {
+        return Instruction {};
+    }
     var width: u64 = if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
     var instruction = Instruction {};
 
@@ -262,13 +273,15 @@ fn decode(input: const u8[:]) -> Instruction {
     let compare_bytes = opcode == 0x0f && word && second == 0x74;
     if repeat != 0 && !vector && !qword_load { return Instruction {}; }
     let set_condition = opcode == 0x0f && second >= 0x90 && second <= 0x9f;
+    let compare_exchange = opcode == 0x0f && (second == 0xb0 || second == 0xb1);
     let stack_push = opcode == 0xff && group == 6;
     let transfer = opcode == 0xff && (group == 2 || group == 4);
     let byte_shift = opcode == 0xc0 || opcode == 0xd0 || opcode == 0xd2;
     if notrack && !transfer { return Instruction {}; }
     if vector || compare_bytes { width = 16; }
     else if transfer || stack_push || qword_load || qword_store || lane { width = 8; }
-    else if set_condition || byte_shift || opcode == 0x80 || opcode == 0x84 || opcode == 0x88 || opcode == 0x8a || opcode == 0xc6 || opcode == 0xf6 ||
+    else if set_condition || byte_shift || opcode == 0x80 || opcode == 0x84 || opcode == 0x86 || opcode == 0x88 ||
+            opcode == 0x8a || opcode == 0xc6 || opcode == 0xf6 || (compare_exchange && second == 0xb0) ||
             (opcode < 0x3c && (opcode & 7) <= 2 && (opcode & 1) == 0) {
         width = 1;
     }
@@ -286,6 +299,12 @@ fn decode(input: const u8[:]) -> Instruction {
     if set_condition {
         return Instruction { length: offset, op: .SetCondition, dst: rm, condition: second & 15, intercept: memory_or_stack(rm) };
     }
+    if exchange || compare_exchange {
+        let memory = rm.location == .Memory;
+        if (locked && !memory) || touches_stack(rm) || touches_stack(reg) { return Instruction {}; }
+        let op = if exchange { Op.Exchange } else { Op.CompareExchange };
+        return Instruction { length: offset, op: op, dst: rm, src: reg, intercept: memory };
+    }
     if (opcode == 0xf6 || opcode == 0xf7) && (group == 2 || group == 3) {
         let op = if group == 2 { Op.Not } else { Op.Negate };
         return Instruction { length: offset, op: op, dst: rm, src: rm, intercept: memory_or_stack(rm) };
@@ -293,9 +312,15 @@ fn decode(input: const u8[:]) -> Instruction {
     if (opcode == 0xf6 || opcode == 0xf7) && group >= 4 && !memory_or_stack(rm) {
         return Instruction { length: offset };
     }
-    if !fs && opcode == 0x87 && !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
     if !fs && opcode == 0x0f && (second == 0xbc || second == 0xbd) &&
        !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
+    if !fs && opcode == 0x0f && (second == 0xa3 || second == 0xab || second == 0xb3 || second == 0xbb) &&
+       !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
+    if !fs && (opcode == 0x69 || opcode == 0x6b || (opcode == 0x0f && second == 0xaf)) {
+        if memory_or_stack(rm) || touches_stack(reg) { return Instruction {}; }
+        let size: i64 = if opcode == 0x6b { 1 } else if opcode == 0x69 { if width == 2 { 2 } else { 4 } } else { 0 };
+        return if code.len - offset >= size { Instruction { length: offset + size } } else { Instruction {} };
+    }
     let shift_group = group == 0 || group == 1 || group == 4 || group == 5 || group == 7;
     if (!fs && opcode == 0xff && group <= 1) ||
        (!fs && (byte_shift || opcode == 0xc1 || opcode == 0xd1 || opcode == 0xd3) && shift_group) {
