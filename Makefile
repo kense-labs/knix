@@ -18,6 +18,11 @@ build:
 		$(K) -o build/knix.c --standalone $(KFLAGS) knix_linux.k && \
 		$(CC) -O2 -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD build/knix.c build/knix-linux-abi.S \
 			-lm -o build/knix ;; \
+	Darwin/arm64|Darwin/x86_64) \
+		$(CC) -Wall -Wextra -Werror -c tests/abi/darwin_file.c -o build/darwin-file-abi-check.o && \
+		$(K) run scripts/darwin_abi.k $(KFLAGS) > build/knix-darwin-abi.S && \
+		$(K) -o build/knix.c --standalone $(KFLAGS) knix_darwin.k && \
+		$(CC) -O2 build/knix.c build/knix-darwin-abi.S -o build/knix ;; \
 	*) $(K) build knix.k $(KFLAGS) -o build/knix ;; \
 	esac
 
@@ -26,7 +31,7 @@ check: build
 	./build/contracts
 	python3 tests/architecture.py
 	$(K) build tests/portable_files.k $(KFLAGS) --debug -o build/portable-file-test
-	python3 tests/portable_files.py ./build/portable-file-test
+	python3 tests/portable_files.py ./build/portable-file-test ./build/knix
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		CC="$(CC)" python3 tests/integration.py ;; \
 	esac

@@ -26,6 +26,10 @@ resource acquisition and process or virtual processor mechanics. Domain
 modules use K values and functions.
 Each context exposes operations that preserve its own invariants.
 
+On macOS, the inspection entry point supplies the Darwin file reader. It opens
+the path with libSystem, checks the type and size on that descriptor, and
+fills a bounded snapshot with positional reads before inspecting the ELF.
+
 The Linux entry point checks the system page size and supplies the Linux file
 reader to the shared ELF inspection and execution use cases. The reader checks
 the type and length of each opened file before making its snapshot. The

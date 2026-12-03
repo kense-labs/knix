@@ -1,3 +1,4 @@
+import platform.host_file;
 import platform.linux_file;
 import platform.linux_kernel;
 import platform.portable_file;
@@ -19,8 +20,6 @@ extern fn knix_native_set_fs(pid: i32, address: u64) -> i32;
 extern fn knix_native_stop(pid: i32);
 extern fn knix_native_stream(fd: i32, data: const u8[:], deadline: i64) -> i64;
 
-let HOST_PATH_BYTES: i64 = 4096;
-
 fn knix_monotonic_ms() -> i64 {
     let call = knix_linux_kernel::number(228, 113);
     if call == 0 { return knix_partition_monotonic_ms(); }
@@ -31,27 +30,17 @@ fn knix_monotonic_ms() -> i64 {
     return timespec[0] * 1000 + timespec[1] / 1000000;
 }
 
-fn read_image_path<Read>(path: const u8[:], limit: i64, image: u8[>..]&, read: Read) -> bool {
-    if path.len == 0 || path.len >= HOST_PATH_BYTES { return false; }
-    var terminated: u8[HOST_PATH_BYTES] = [0; HOST_PATH_BYTES];
-    for i in path.len {
-        if path[i] == 0 { return false; }
-        terminated[i] = path[i];
-    }
-    return read(terminated[..path.len + 1], limit, image);
-}
-
 fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     let read = fn(name: const u8[:], size: i64, result: u8[>..]&) -> bool {
         if knix_linux_kernel::machine() == 0 { return knix_portable_file::read_image(name, size, result); }
         return knix_linux_file::read_image(name, size, result);
     };
-    return read_image_path(path, limit, image, read);
+    return knix_host_file::read_image_path(path, limit, image, read);
 }
 
 fn read_linux_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     let read = fn(name: const u8[:], size: i64, result: u8[>..]&) -> bool {
         return knix_linux_file::read_image(name, size, result);
     };
-    return read_image_path(path, limit, image, read);
+    return knix_host_file::read_image_path(path, limit, image, read);
 }

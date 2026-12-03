@@ -8,6 +8,7 @@ let CHARACTER_DEVICE: i32 = 0x2000;
 let REGULAR: i32 = 0x8000;
 let SOCKET: i32 = 0xc000;
 let ERR_INTR: i64 = -4;
+let HOST_PATH_BYTES: i64 = 4096;
 
 // The two Linux fstat layouts share the size offset. The buffer fits the larger layout.
 struct LinuxStat {
@@ -46,6 +47,16 @@ fn descriptor_type(fd: i32) -> i32 {
     var size: i64 = 0;
     let result = fstat(fd, mode, size);
     return if result < 0 { result } else { file_type(mode) };
+}
+
+fn read_image_path<Read>(path: const u8[:], limit: i64, image: u8[>..]&, read: Read) -> bool {
+    if path.len == 0 || path.len >= HOST_PATH_BYTES { return false; }
+    var terminated: u8[HOST_PATH_BYTES] = [0; HOST_PATH_BYTES];
+    for i in path.len {
+        if path[i] == 0 { return false; }
+        terminated[i] = path[i];
+    }
+    return read(terminated[..path.len + 1], limit, image);
 }
 
 fn transfer_all<Transfer>(length: u64, transfer: Transfer) -> bool {

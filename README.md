@@ -18,11 +18,12 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
-The Windows x64 runner, native Linux controller, and Linux bootstrap are written
-in K. The controller calls libc to create worker processes and shares a
-K-generated syscall entry with the bootstrap. The build checks the Linux ABI
-against C headers. The portable CLI and OP-TEE firmware still have handwritten C
-bindings. The K compiler emits C as a build artifact.
+The Windows x64 runner, native Linux controller and bootstrap, and macOS ELF
+inspector are written in K. Linux uses libc to create worker processes and a
+K-generated syscall entry for the controller and bootstrap. The macOS inspector
+uses K-generated adapters to call libSystem. The builds check the host ABI
+against C headers. The portable fallback and OP-TEE firmware still have
+handwritten C bindings. The K compiler emits C as a build artifact.
 
 On Linux, the controller checks the host page size and reads ELF images and file
 grants through the Linux kernel. K writes and seals the startup snapshot,

@@ -53,12 +53,14 @@ fn report_backend(message: const u8[:], result: i64) {
     write_stderr(str("knix: ", message, " (errno ", -result, ")\n"));
 }
 
+fn unavailable() -> i64 {
+    report("no supported guest execution backend is available");
+    return 125;
+}
+
 fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], machine: i32,
                                          read: Read, fork: Fork) -> i64 {
-    if machine == 0 {
-        report("no supported guest execution backend is available");
-        return 125;
-    }
+    if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
     for i in inputs.len / 2 {
