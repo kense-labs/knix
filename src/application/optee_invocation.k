@@ -14,6 +14,7 @@ struct Invocation {
     result_index: u32 = 0,
     image_owned: bool = false,
     output_requested: bool = false,
+    context_open: bool = false,
 }
 
 fn allocate(size: u64) -> knix_tee_abi::MemoryReference {
@@ -75,6 +76,7 @@ fn prepare(command: u32, types: u32, fixtures: u32, secure_caller: bool,
 }
 
 fn complete(call: const Invocation&, params: knix_tee_abi::Parameters&, result: u32, status: u32) -> u32 {
+    if call.context_open { knix_tee_platform::knix_tee_close_context(call.execution); }
     var outcome = result;
     if call.output_requested {
         params.slots[2].size = 0;

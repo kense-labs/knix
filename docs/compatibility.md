@@ -279,12 +279,13 @@ QEMU writes normal and secure console logs under `build/optee`.
 
 The execution profile adds an opt-in service to OP-TEE core. It runs
 single-threaded AArch64 ELFs without an interpreter in private S-EL0 contexts.
-K validates the ELF against the private address range, installs its segments
-and final page permissions, and builds the Linux entry stack and deadline
-continuation. The platform bindings map private pages and enter S-EL0. The
-dedicated SVC handler translates `getpid`, `gettid`, `exit` and `exit_group`. Unsupported
-calls return `ENOSYS`, including the number assigned to the TA return call in
-OP-TEE's ABI. The test checks normal exit, guard faults for unmapped memory,
+K validates the ELF against the private address range, manages the guest context
+lifetime, installs its segments and final page permissions, and builds the Linux
+entry stack and deadline continuation. The platform bindings expose OP-TEE
+context and mapping primitives and enter S-EL0. The dedicated SVC handler
+translates `getpid`, `gettid`, `exit` and `exit_group`. Unsupported calls return
+`ENOSYS`, including the number assigned to the TA return call in OP-TEE's ABI.
+The test checks normal exit, guard faults for unmapped memory,
 normal-world shared memory, writes to code and execution from the stack.
 It runs the positive fixture after each fault and repeats the independent
 ELF admission request after closing the execution session.

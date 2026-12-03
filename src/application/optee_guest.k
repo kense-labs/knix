@@ -14,6 +14,12 @@ let DEADLINE_MS: u64 = 50;
 let EXECUTE_IMAGE: u32 = 0x100;
 let EXECUTE_WITH_IO: u32 = 0x101;
 
+struct GuestEntry {
+    program_counter: u64 = 0,
+    stack_pointer: u64 = 0,
+    deadline_pc: u64 = 0,
+}
+
 fn command_shape(command: u32, types: u32, fixtures: u32, secure_caller: bool, result_index: u32&) -> u32 {
     let supplied = command == EXECUTE_IMAGE || command == EXECUTE_WITH_IO;
     if !supplied && command >= fixtures { return knix_tee_abi::NOT_SUPPORTED; }
@@ -64,8 +70,14 @@ fn map_zeroed(address: u64, size: u64) -> u32 {
     return knix_tee_platform::knix_tee_clear_guest(address, size);
 }
 
-fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:],
-        entry: u64&, stack_pointer: u64&, deadline_pc: u64&) -> u32 {
+fn stage(execution: u64, image: const u8[:], context_open: bool&, entry: GuestEntry&) -> u32 {
+    var entropy: u8[16] = [0; 16];
+    var status = knix_tee_platform::knix_tee_get_entropy(entropy[..]);
+    if status != 0 { return status; }
+    var user_base: u64 = 0;
+    var user_size: u64 = 0;
+    knix_tee_platform::knix_tee_get_user_range(user_base, user_size);
+
     let page = knix_execution::PAGE_SIZE;
     if image.len > MAX_IMAGE_BYTES || user_base >= knix_execution::USER_END ||
        user_size > knix_execution::USER_END - user_base || (user_base | user_size) % page != 0 ||
@@ -87,13 +99,17 @@ fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:]
     var stack: u8[512] = [0; 512];
     var name: u8[4] = [107, 110, 105, 120];
     var argv: u8[:][1] = [name[..]];
-    let pointer = knix_stack::build_into(argv[..], plan, entropy, stack_top, stack[..]);
+    let pointer = knix_stack::build_into(argv[..], plan, entropy[..], stack_top, stack[..]);
     if pointer < stack_base { return knix_tee_abi::BAD_FORMAT; }
+
+    status = knix_tee_platform::knix_tee_open_context(execution);
+    if status != 0 { return status; }
+    context_open = true;
 
     for segment in plan.segments {
         let range = knix_execution::page_range(segment.address, segment.memory_size);
         let size = range.limit - range.start;
-        var status = map_zeroed(range.start, size);
+        status = map_zeroed(range.start, size);
         if status != 0 { return status; }
         if segment.file_size != 0 {
             let start = segment.file_offset as i64;
@@ -106,7 +122,7 @@ fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:]
         if status != 0 { return status; }
     }
 
-    var status = map_zeroed(stack_base, stack_top - stack_base);
+    status = map_zeroed(stack_base, stack_top - stack_base);
     if status != 0 { return status; }
     status = knix_tee_platform::knix_tee_copy_to_guest(pointer, stack[..(stack_top - pointer) as i64]);
     if status != 0 { return status; }
@@ -121,8 +137,6 @@ fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:]
     status = knix_tee_platform::knix_tee_protect_guest(continuation, page, executable);
     if status != 0 { return status; }
 
-    entry = plan.entry.value;
-    stack_pointer = pointer;
-    deadline_pc = continuation;
+    entry = GuestEntry { program_counter: plan.entry.value, stack_pointer: pointer, deadline_pc: continuation };
     return 0;
 }

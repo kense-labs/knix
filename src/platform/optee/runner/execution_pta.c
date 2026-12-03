@@ -67,6 +67,10 @@ void knix_tee_put_mapping(uint64_t mapping);
 TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size, uint32_t attributes, uint64_t mapping);
 TEE_Result knix_tee_clear_guest(uint64_t address, uint64_t size);
 TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t attributes);
+TEE_Result knix_tee_get_entropy(sl_u8 bytes);
+void knix_tee_get_user_range(r_u64 base, r_u64 size);
+TEE_Result knix_tee_open_context(uint64_t execution);
+void knix_tee_close_context(uint64_t execution);
 uint64_t knix_tee_new_execution(void);
 uint64_t knix_tee_allocate(uint64_t size);
 void knix_tee_release(uint64_t address);
@@ -163,57 +167,66 @@ TEE_Result knix_tee_clear_guest(uint64_t address, uint64_t size) {
     return clear_user((void *)address, size);
 }
 
-static TEE_Result enter_guest(const knix_tee_invocation_Invocation_g19 *call, uint32_t *status) {
-    struct execution *run = (void *)(uintptr_t)call->execution_g;
+TEE_Result knix_tee_get_entropy(sl_u8 bytes) {
+    return crypto_rng_read(bytes.data, bytes.len);
+}
+
+void knix_tee_get_user_range(r_u64 base, r_u64 size) {
+    vaddr_t start = 0;
+    size_t length = 0;
+
+    core_mmu_get_user_va_range(&start, &length);
+    *base = start;
+    *size = length;
+}
+
+TEE_Result knix_tee_open_context(uint64_t execution) {
+    struct execution *run = (void *)(uintptr_t)execution;
     struct user_mode_ctx *ctx = &run->user.uctx;
     struct ts_ctx *service = &run->user.ta_ctx.ts_ctx;
     struct ts_session *session = &run->session.ts_sess;
-    vaddr_t base = 0;
-    uint64_t entry = 0, stack_pointer = 0, deadline_pc = 0;
-    size_t size = 0;
-    uint8_t entropy[16] = { 0 };
-    uint32_t fault = 0, panic_code = 0;
-    uint64_t counter = 0;
-    TEE_Result res = crypto_rng_read(entropy, sizeof(entropy));
+    TEE_Result res = TEE_SUCCESS;
 
-    if (res)
-        return res;
-    core_mmu_get_user_va_range(&base, &size);
     /* Use OP-TEE's private user-context storage and install Knix's handler on the only guest session. */
     service->ops = &user_ta_ops;
     service->uuid = (TEE_UUID)RUNNER_UUID;
     session->ctx = service;
     session->handle_scall = guest_syscall;
     session->user_ctx = run;
-    run->call = call;
     res = vm_info_init(ctx, service);
+    if (!res)
+        ts_push_current_session(session);
+    return res;
+}
+
+void knix_tee_close_context(uint64_t execution) {
+    struct execution *run = (void *)(uintptr_t)execution;
+
+    ts_pop_current_session();
+    vm_info_final(&run->user.uctx);
+}
+
+static TEE_Result enter_guest(const knix_tee_invocation_Invocation_g19 *call,
+                              const knix_tee_guest_GuestEntry_g14 *entry, uint32_t *status) {
+    struct execution *run = (void *)(uintptr_t)call->execution_g;
+    uint32_t fault = 0, panic_code = 0;
+    uint64_t counter = 0;
+    TEE_Result res = guest_deadline_start(&run->deadline, entry->deadline_pc_g);
+
     if (res)
         return res;
-
-    ts_push_current_session(session);
-    res = knix_tee_load(memory_slice(&call->image_g), base, size,
-                        (sl_u8){ entropy, sizeof(entropy) }, &entry, &stack_pointer, &deadline_pc);
-    if (res)
-        goto cleanup;
-
-    res = guest_deadline_start(&run->deadline, deadline_pc);
-    if (res)
-        goto cleanup;
-    *status = thread_enter_user_mode(call->argument_g, 0, 0, 0, stack_pointer, entry,
-                                     false, &fault, &panic_code);
+    run->call = call;
+    *status = thread_enter_user_mode(call->argument_g, 0, 0, 0, entry->stack_pointer_g,
+                                     entry->program_counter_g, false, &fault, &panic_code);
     counter = guest_deadline_stop(&run->deadline);
-    thread_user_clear_vfp(ctx);
-    res = knix_tee_finish(counter, run->deadline.end, fault != 0);
-
-cleanup:
-    ts_pop_current_session();
-    vm_info_final(ctx);
-    return res;
+    thread_user_clear_vfp(&run->user.uctx);
+    return knix_tee_finish(counter, run->deadline.end, fault != 0);
 }
 
 static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
     knix_tee_abi_Parameters_g12 arguments;
     knix_tee_invocation_Invocation_g19 call;
+    knix_tee_guest_GuestEntry_g14 entry;
     TEE_Result res = TEE_SUCCESS;
     uint32_t status = 0;
 
@@ -222,9 +235,11 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
     k_init(0, NULL);
     res = knix_tee_prepare(command, types, ARRAY_SIZE(fixtures), ts_get_calling_session() != NULL,
                            &arguments, &call);
-    /* A guest SVC can call back into K only after the preparation export returns. */
     if (!res)
-        res = enter_guest(&call, &status);
+        res = knix_tee_stage(&call, memory_slice(&call.image_g), &entry);
+    /* Enter S-EL0 between K exports so the guest SVC handler can call back into K. */
+    if (!res)
+        res = enter_guest(&call, &entry, &status);
     res = knix_tee_complete(&call, &arguments, res, status);
     k_exit();
     memcpy(params, &arguments, sizeof(arguments));

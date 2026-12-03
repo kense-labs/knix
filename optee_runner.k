@@ -16,9 +16,9 @@ export fn knix_tee_complete(call: const knix_tee_invocation::Invocation&, params
     return knix_tee_invocation::complete(call, params, result, status);
 }
 
-export fn knix_tee_load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:],
-                        entry: u64&, stack_pointer: u64&, deadline_pc: u64&) -> u32 {
-    return knix_tee_guest::load(image, user_base, user_size, entropy, entry, stack_pointer, deadline_pc);
+export fn knix_tee_stage(call: knix_tee_invocation::Invocation&, image: const u8[:],
+                        entry: knix_tee_guest::GuestEntry&) -> u32 {
+    return knix_tee_guest::stage(call.execution, image, call.context_open, entry);
 }
 
 export fn knix_tee_timer_ticks(frequency: u32, retry: u32&) -> u64 {

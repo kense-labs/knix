@@ -44,10 +44,11 @@ hardware virtualization. Executable mappings require a verified ELF code
 segment from a granted file.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
-Optional profiles have independent entry points. OP-TEE uses K for ELF
-admission and runs workloads on private secure-world pages. The K offline
-SEV-SNP verifier uses OpenSSL to authenticate reports and applies admission
-policy for launch measurements and the trusted computing base (TCB).
+Optional profiles have independent entry points. In the OP-TEE profile, K
+validates the ELF, controls the guest context lifetime, and sets permissions on
+private secure-world pages. The K offline SEV-SNP verifier uses OpenSSL to
+authenticate reports and applies admission policy for launch measurements and
+the trusted computing base (TCB).
 [Domain model](docs/design.md)
 
 ## Quick start
