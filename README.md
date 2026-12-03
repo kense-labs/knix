@@ -26,10 +26,11 @@ and schedules guest threads. K builds ptrace requests for guest registers and
 signal state and verifies syscall stops for approved memory, signal, and thread
 operations. The separate K bootstrap validates the sealed snapshot, selects the
 Linux syscalls for its mappings and resource limits, and builds the seccomp
-filter. On
-**Windows x64**, a K broker starts an
-AppContainer worker in a Job Object and supplies read-only snapshots of the
-ELF and the files granted at launch.
+filter. K prepares inherited descriptors and relays guest output through the
+shared Linux syscall binding.
+
+On **Windows x64**, a K broker starts an AppContainer worker in a Job Object and
+supplies read-only snapshots of the ELF and the files granted at launch.
 The worker runs verified code from read-execute pages on a native thread.
 Windows exceptions transfer unprepared code, syscalls, guest memory accesses
 and checked branches to K. K validates reached instructions before publishing

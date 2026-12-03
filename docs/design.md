@@ -71,9 +71,10 @@ count and applies the guest thread's mask before waking a parked futex wait.
 The Linux bindings open files with nonblocking flags and return descriptor
 metadata. K checks the open descriptor's type and size before reading a file
 snapshot, and uses the same metadata to select the stream relay or verify the
-SNP device. K enforces the guest output deadline. Pipe output uses nonblocking
-staging, and the relay restores the caller's SIGPIPE disposition after each
-write.
+SNP device. K constructs the relay's `pipe2`, `ppoll`, `splice`, and `sendto`
+requests through the shared Linux syscall binding. The relay enforces the output
+deadline, stages pipe output without changing inherited descriptor flags, and
+restores the caller's SIGPIPE disposition when it returns.
 
 ## Validation sequence
 

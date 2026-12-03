@@ -3,7 +3,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
-#include <string.h>
 #if defined(_WIN32)
 #include <io.h>
 #include <stdio.h>
@@ -106,6 +105,8 @@ _Static_assert(SYS_ptrace == 101 && SYS_wait4 == 61 && SYS_kill == 62 && SYS_tgk
                SYS_process_vm_readv == 310 && SYS_process_vm_writev == 311, "K x86-64 trace syscall numbers");
 _Static_assert(SYS_readlinkat == 267 && SYS_setpgid == 109 && SYS_fcntl == 72 && SYS_dup3 == 292 && SYS_close == 3 &&
                SYS_rt_sigaction == 13 && SYS_rt_sigprocmask == 14 && SYS_execve == 59, "K x86-64 child syscall numbers");
+_Static_assert(SYS_pipe2 == 293 && SYS_ppoll == 271 && SYS_sendto == 44 && SYS_splice == 275,
+               "K x86-64 output syscall numbers");
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
@@ -113,6 +114,8 @@ _Static_assert(SYS_ptrace == 117 && SYS_wait4 == 260 && SYS_kill == 129 && SYS_t
                SYS_process_vm_readv == 270 && SYS_process_vm_writev == 271, "K AArch64 trace syscall numbers");
 _Static_assert(SYS_readlinkat == 78 && SYS_setpgid == 154 && SYS_fcntl == 25 && SYS_dup3 == 24 && SYS_close == 57 &&
                SYS_rt_sigaction == 134 && SYS_rt_sigprocmask == 135 && SYS_execve == 221, "K AArch64 child syscall numbers");
+_Static_assert(SYS_pipe2 == 59 && SYS_ppoll == 73 && SYS_sendto == 206 && SYS_splice == 76,
+               "K AArch64 output syscall numbers");
 typedef struct user_pt_regs guest_registers;
 #endif
 
@@ -130,6 +133,11 @@ _Static_assert(sizeof(struct iovec) == 16 && offsetof(struct iovec, iov_base) ==
 _Static_assert(__WALL == 0x40000000 && WNOHANG == 1, "K wait4 options");
 _Static_assert(SYS_close_range == 436 && AT_FDCWD == -100 && F_SETFD == 2 && SIG_SETMASK == 2 && RLIMIT_CORE == 4 &&
                PR_SET_NO_NEW_PRIVS == 38, "K child startup constants");
+_Static_assert(O_NONBLOCK == 0x800 && O_CLOEXEC == 0x80000 && POLLOUT == 4 && MSG_DONTWAIT == 0x40 &&
+               MSG_NOSIGNAL == 0x4000 && SPLICE_F_NONBLOCK == 2 && SIGPIPE == 13, "K output syscall constants");
+_Static_assert(sizeof(struct pollfd) == 8 && offsetof(struct pollfd, events) == 4 &&
+               offsetof(struct pollfd, revents) == 6, "K pollfd layout");
+_Static_assert(sizeof(struct timespec) == 16 && offsetof(struct timespec, tv_nsec) == 8, "K timespec layout");
 
 // Register array indices used by the K Linux syscall transport.
 enum { TRACE_REGISTER_WORDS = 34 };
@@ -231,49 +239,6 @@ _Static_assert(offsetof(struct ptrace_syscall_info, op) == 0 &&
                PTRACE_SYSCALL_INFO_ENTRY == 1 && PTRACE_SYSCALL_INFO_EXIT == 2,
                "K syscall information layout");
 
-enum { SIGNAL_ACTION_BYTES = 256 };
-_Static_assert(sizeof(struct sigaction) <= SIGNAL_ACTION_BYTES, "SIGPIPE snapshot size");
-
-int32_t knix_stream_pipe(int32_t *read_end, int32_t *write_end) {
-    int ends[2];
-    if (pipe2(ends, O_NONBLOCK | O_CLOEXEC) < 0) return -errno;
-    *read_end = ends[0];
-    *write_end = ends[1];
-    return 0;
-}
-
-int32_t knix_stream_ignore_sigpipe(struct knix_bytes snapshot) {
-    const struct sigaction ignore = {.sa_handler = SIG_IGN};
-    struct sigaction previous = {0};
-    if (snapshot.len < (int64_t)sizeof(previous)) return -EINVAL;
-    if (sigaction(SIGPIPE, &ignore, &previous) < 0) return -errno;
-    memcpy(snapshot.data, &previous, sizeof(previous));
-    return 0;
-}
-
-void knix_stream_restore_sigpipe(struct knix_bytes snapshot) {
-    struct sigaction previous;
-    if (snapshot.len < (int64_t)sizeof(previous)) return;
-    memcpy(&previous, snapshot.data, sizeof(previous));
-    (void)sigaction(SIGPIPE, &previous, NULL);
-}
-
-int32_t knix_stream_poll(int32_t fd, int32_t remaining_ms) {
-    struct pollfd ready = {fd, POLLOUT, 0};
-    int status = poll(&ready, 1, remaining_ms);
-    return status < 0 ? -errno : status;
-}
-
-int64_t knix_stream_send(int32_t fd, struct knix_bytes data) {
-    ssize_t count = send(fd, data.data, (size_t)data.len, MSG_DONTWAIT | MSG_NOSIGNAL);
-    return count < 0 ? -errno : count;
-}
-
-int64_t knix_stream_splice(int32_t input, int32_t output, int64_t length) {
-    ssize_t count = splice(input, NULL, output, NULL, (size_t)length, SPLICE_F_NONBLOCK);
-    return count < 0 ? -errno : count;
-}
-
 #else
 #if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int32_t knix_native_machine(void) { return 0; }
@@ -281,32 +246,6 @@ int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 #endif
 
 int32_t knix_linux_worker_fork(void) { return -ENOSYS; }
-int32_t knix_stream_pipe(int32_t *read_end, int32_t *write_end) {
-    (void)read_end; (void)write_end;
-    return -ENOSYS;
-}
-
-int32_t knix_stream_ignore_sigpipe(struct knix_bytes snapshot) {
-    (void)snapshot;
-    return -ENOSYS;
-}
-
-void knix_stream_restore_sigpipe(struct knix_bytes snapshot) { (void)snapshot; }
-
-int32_t knix_stream_poll(int32_t fd, int32_t remaining_ms) {
-    (void)fd; (void)remaining_ms;
-    return -ENOSYS;
-}
-
-int64_t knix_stream_send(int32_t fd, struct knix_bytes data) {
-    (void)fd; (void)data;
-    return -ENOSYS;
-}
-
-int64_t knix_stream_splice(int32_t input, int32_t output, int64_t length) {
-    (void)input; (void)output; (void)length;
-    return -ENOSYS;
-}
 #endif
 
 #if !defined(KNIX_QEMU_TEST_TRANSPORT)
