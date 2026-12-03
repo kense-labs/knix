@@ -39,7 +39,13 @@ int32_t knix_host_fstat(int32_t fd, uint32_t *mode, int64_t *size) {
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
+
+int32_t knix_linux_ioctl(int32_t fd, uint64_t request, void *argument) {
+    int result = ioctl(fd, (unsigned long)request, argument);
+    return result < 0 ? -errno : result;
+}
 
 int32_t knix_linux_memfd(struct knix_bytes name) {
     int fd = memfd_create((const char *)name.data, MFD_CLOEXEC | MFD_ALLOW_SEALING);

@@ -14,6 +14,8 @@ _Static_assert(sizeof(struct snp_report_req) == 96 && offsetof(struct snp_report
                "K SNP request layout");
 _Static_assert(sizeof(struct snp_report_resp) == 4000, "K SNP response layout");
 
+int32_t knix_linux_ioctl(int32_t fd, uint64_t request, void *argument);
+
 int32_t knix_snp_open(struct knix_bytes path) {
     int fd = open((const char *)path.data, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
     return fd < 0 ? -errno : fd;
@@ -27,7 +29,8 @@ int32_t knix_snp_get_report(int32_t fd, uint8_t version, struct knix_bytes reque
         .req_data = (uintptr_t)request.data,
         .resp_data = (uintptr_t)response.data,
     };
-    return ioctl(fd, SNP_GET_REPORT, &io) < 0 ? -errno : 0;
+    int32_t status = knix_linux_ioctl(fd, SNP_GET_REPORT, &io);
+    return status < 0 ? status : 0;
 }
 #else
 int32_t knix_snp_open(struct knix_bytes path) {
