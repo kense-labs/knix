@@ -129,38 +129,43 @@ architecture being qualified.
 
 ## Windows user-mode target
 
-`make windows-user-mode K="$(sh scripts/toolchain.sh)"` builds
-`build/windows-user-mode/knix.exe` from K sources. On an x64 Windows host,
+`make windows-x64 K="$(sh scripts/toolchain.sh)"` builds the K user-mode
+executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
+the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
 worker. `knix run -- ELF [ARG ...]` also requires one executable load segment
 using the supported x86-64 instruction subset. It maps the image, initializes
 the Linux argument stack, and executes it on a native worker thread. Supported
-syscalls are `write` to stdout or stderr, `getpid`, `gettid`, `exit`, and
-`exit_group`. Other syscalls return `ENOSYS`. Output is buffered and capped at
-4 MiB including record headers. Runs have a four-second execution deadline.
+syscalls are `write` to stdout or stderr, `getpid`, `gettid`, `exit`,
+`exit_group`, the single-thread `set_tid_address` return value, and `arch_prctl`
+for `ARCH_SET_FS` and `ARCH_GET_FS`. Other syscalls return `ENOSYS`. Output is
+buffered and capped at 4 MiB including record headers. The execution deadline
+is four seconds.
 [Execution design](design.md#windows-user-mode-execution-target)
 
-Native Windows x64 tests cover the fixture's argument stack, zero-initialized
-data, syscall errors, exact stdout bytes, and exit status. They also cover
-invalid images, a direct branch into an instruction's bytes, a guest fault,
-and an execution deadline. Static libc, a dynamic interpreter, and the run
-with hardware virtualization disabled remain qualification milestones.
+Native Windows x64 tests cover the argument stack, zero-initialized data,
+syscall errors, exact stdout bytes, and exit status. The static musl fixture
+also initializes, reads and modifies TLS. Negative cases cover invalid images,
+direct and indirect branches into an instruction, a write to executable code,
+a guest fault, and a CPU loop that reaches its deadline. Dynamic linking,
+thread groups, and the run with hardware virtualization disabled remain
+qualification milestones.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
-runner and three ELF inputs. On Windows, run this command from the directory
+runner and four ELF inputs. On Windows, run these commands from the directory
 containing the built artifacts.
 
 ```powershell
-.\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf
+.\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf
 .\knix.exe run -- .\hello-x86-64.elf x
+.\knix.exe run -- .\static-musl-x86-64.elf
 ```
 
 ## Windows partition preview
 
-With Zig and K, `make windows-inspect K="$(sh scripts/toolchain.sh)"` builds the
-ELF inspector as `build/windows/knix.exe`. For migration comparison,
-`windows-x64` builds `build/windows-x64/knix.exe` with a Windows Hypervisor Platform transport for
-Linux x86-64 ELF programs. The profile includes guest exit
+For migration comparison, `make windows-partition-preview` builds
+`build/windows-partition-preview/knix.exe` with the Windows Hypervisor Platform
+transport for Linux x86-64 ELF programs. The profile includes guest exit
 status, read-only files, snapshot directories and standard streams. A
 `PT_INTERP` loader supplied through an explicit read-only grant can transfer
 control to the application.
@@ -190,7 +195,7 @@ reloads CR3. Its control case skips the reload and detects the stale write
 permission. The Windows platform APIs still need native qualification.
 
 The end-to-end QEMU workload test boots the K-generated partition and runs
-the same K CLI and syscall dispatcher used by the Windows build. It exercises
+the same K CLI and syscall dispatcher used by the partition preview. It exercises
 anonymous and private file pages. It captures CPU exception vectors and error
 codes for divide-by-zero, debug traps, invalid instructions, denied access
 and file pages beyond EOF, then checks the exit statuses returned by K. With
@@ -210,12 +215,12 @@ pthread fixtures exercise mutexes, condition variables, joins and robust
 mutex recovery.
 
 ```sh
-make windows-x64 K="$(sh scripts/toolchain.sh)"
+make windows-partition-preview K="$(sh scripts/toolchain.sh)"
 python3 tests/partition/run.py "$(sh scripts/toolchain.sh)"
 python3 tests/partition/workloads.py "$(sh scripts/toolchain.sh)" --glibc-root /path/to/x86-64-linux-root
 ```
 
-Run `py -3 tests/partition/windows.py build/windows-x64/knix.exe` on an x64
+Run `py -3 tests/partition/windows.py build/windows-partition-preview/knix.exe` on an x64
 Windows host with the Windows Hypervisor Platform enabled to exercise the
 native syscall, file, policy, interpreter handoff, page changes, CPU exception
 and deadline fixtures. The SIMD floating-point exception still requires a

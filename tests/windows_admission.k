@@ -32,14 +32,14 @@ fn check(knix: const u8[:], operation: const u8[:], input: const u8[:], expected
     return true;
 }
 
-fn check_output(knix: const u8[:], input: const u8[:]) -> bool {
+fn check_output(knix: const u8[:], input: const u8[:], expected: const u8[:]) -> bool {
     var directory: u8[>..] = [];
     if !temp_dir(directory) { return false; }
     let output = str(directory[..], "/knix-guest-", getpid(), "-", random_seed(), ".stdout");
     defer delete_file(output);
     var observed: u8[>..] = [];
-    if !check(knix, "run", input, 42, output) || !read_file(output, observed) || observed[..] != "hello from knix\n" {
-        write_stderr("unexpected Windows guest output\n");
+    if !check(knix, "run", input, 42, output) || !read_file(output, observed) || observed[..] != expected {
+        write_stderr(str("unexpected Windows guest output from ", input, "\n"));
         return false;
     }
     return true;
@@ -54,7 +54,7 @@ fn check_guest_stops(knix: const u8[:], input: const u8[:]) -> bool {
     if knix_elf::plan_elf(image[..], plan, link, knix_elf::EXECUTABLE_BIAS) != 0 { return false; }
     for segment in plan.segments {
         if (segment.permissions & knix_execution::CAN_EXEC) == 0 { continue; }
-        if segment.file_size < 4 || plan.entry.value != segment.address.value { return false; }
+        if segment.file_size < 12 || plan.entry.value != segment.address.value { return false; }
         let begin = segment.file_offset as i64;
         let end = begin + (segment.file_size as i64);
         for i in end - begin { image[begin + i] = 0x90; }
@@ -62,30 +62,41 @@ fn check_guest_stops(knix: const u8[:], input: const u8[:]) -> bool {
         image[end - 1] = 0x0b;
         let path = str(directory[..], "/knix-guest-", getpid(), "-", random_seed(), ".elf");
         defer delete_file(path);
-        image[begin] = 0xeb;
-        image[begin + 1] = 0xff; // Short jump into its own displacement.
-        if !write_file(path, image[..]) || !check(knix, "run", path, 126) { return false; }
-        image[begin] = 0x0f;
-        image[begin + 1] = 0x0b; // An original UD2 is a guest fault.
-        if !write_file(path, image[..]) || !check(knix, "run", path, 132) { return false; }
-        image[begin] = 0xeb;
-        image[begin + 1] = 0xfe; // A direct self-loop tests the job deadline.
-        return write_file(path, image[..]) && check(knix, "run", path, 124);
+        // A short jump into an operand, an original UD2, and a native self-loop.
+        let direct = ["\xeb\xff", "\x0f\x0b", "\xeb\xfe"];
+        let statuses: i32[3] = [126, 132, 124];
+        for i in direct.len {
+            image[begin] = direct[i][0];
+            image[begin + 1] = direct[i][1];
+            if !write_file(path, image[..]) || !check(knix, "run", path, statuses[i]) { return false; }
+        }
+        // LEA RAX,[RIP+1]; JMP RAX. The computed target falls inside the JMP.
+        let indirect: const u8[:] = "\x48\x8d\x05\x01\x00\x00\x00\xff\xe0";
+        for byte, i in indirect { image[begin + i] = byte; }
+        if !write_file(path, image[..]) || !check(knix, "run", path, 139) { return false; }
+        // MOV byte ptr [RIP-7],0x90. The first byte of text is read-execute.
+        let text_write: const u8[:] = "\xc6\x05\xf9\xff\xff\xff\x90";
+        for byte, i in text_write { image[begin + i] = byte; }
+        // Remove the indirect jump after this test instruction.
+        image[begin + 7] = 0x90;
+        image[begin + 8] = 0x90;
+        return write_file(path, image[..]) && check(knix, "run", path, 139);
     }
     return false;
 }
 
 fn main() {
     let argv = args();
-    if argv.len != 5 {
-        write_stderr("Usage: windows-admission-test KNIX STATIC_X86_64 STATIC_AARCH64 DYNAMIC_X86_64\n");
+    if argv.len != 6 {
+        write_stderr("Usage: windows-admission-test KNIX STATIC_X86_64 STATIC_AARCH64 DYNAMIC_X86_64 MUSL_X86_64\n");
         exit(2);
     }
     let knix = argv[1];
     if !check(knix, "inspect", argv[2], 0) || !check(knix, "admit", argv[2], 0) ||
        !check(knix, "admit", argv[3], 126) || !check(knix, "admit", argv[4], 126) ||
        !check(knix, "admit", knix, 126) || !check(knix, "--admission-worker", "", 125) ||
-       !check_output(knix, argv[2]) || !check(knix, "run", argv[4], 126) ||
+       !check_output(knix, argv[2], "hello from knix\n") || !check(knix, "run", argv[4], 126) ||
+       !check_output(knix, argv[5], "static C with TLS passed\n") ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

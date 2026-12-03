@@ -3,7 +3,7 @@ KFLAGS ?= --offline
 ZIG ?= zig
 BENCH_CC ?= musl-gcc
 
-.PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test optee-ta-source optee-runner-source snp-report snp-verify
+.PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test windows-partition-preview optee-ta-source optee-runner-source snp-report snp-verify
 
 build:
 	mkdir -p build
@@ -24,24 +24,22 @@ benchmark: build
 	$(K) build tests/benchmark/runner.k $(KFLAGS) -o build/knix-benchmark
 	$(BENCH_CC) -O2 -Wall -Wextra -Werror -static -no-pie tests/benchmark/workload.c -o build/benchmark-workload
 
-windows-inspect:
+windows-inspect: windows-x64
 	mkdir -p build/windows
-	$(K) -o build/windows/knix.c --standalone $(KFLAGS) knix.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows/knix.c src/platform/native.c \
-		-lws2_32 -lbcrypt -o build/windows/knix.exe
+	cp build/windows-x64/knix.exe build/windows/knix.exe
 
-windows-x64:
-	mkdir -p build/windows-x64
-	$(K) -o build/windows-x64/knix.c --standalone $(KFLAGS) knix.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 -DKNIX_PARTITION_TRANSPORT build/windows-x64/knix.c \
+windows-partition-preview:
+	mkdir -p build/$@
+	$(K) -o build/$@/knix.c --standalone $(KFLAGS) knix.k
+	$(ZIG) cc -target x86_64-windows-gnu -O2 -DKNIX_PARTITION_TRANSPORT build/$@/knix.c \
 		src/platform/native.c src/platform/windows_x64.c -lwinhvplatform -lws2_32 -lbcrypt \
-		-o build/windows-x64/knix.exe
+		-o build/$@/knix.exe
 
-windows-user-mode:
-	mkdir -p build/windows-user-mode
-	$(K) -o build/windows-user-mode/knix.c --standalone $(KFLAGS) windows_user_mode.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows-user-mode/knix.c -lws2_32 -lbcrypt \
-		-o build/windows-user-mode/knix.exe
+windows-x64 windows-user-mode:
+	mkdir -p build/$@
+	$(K) -o build/$@/knix.c --standalone $(KFLAGS) windows_user_mode.k
+	$(ZIG) cc -target x86_64-windows-gnu -O2 build/$@/knix.c -lws2_32 -lbcrypt \
+		-o build/$@/knix.exe
 
 windows-admission-test: windows-user-mode
 	$(K) -o build/windows-user-mode/admission-test.c --standalone $(KFLAGS) tests/windows_admission.k
@@ -49,6 +47,8 @@ windows-admission-test: windows-user-mode
 		-o build/windows-user-mode/windows-admission-test.exe
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello.S -o build/windows-user-mode/hello-x86-64.elf
+	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie \
+		tests/fixtures/static_c.c -o build/windows-user-mode/static-musl-x86-64.elf
 	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello_arm64.S -o build/windows-user-mode/hello-aarch64.elf
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -shared -Wl,-e,_start \

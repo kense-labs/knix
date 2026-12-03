@@ -128,7 +128,6 @@ extern "kernel32.dll" {
                      flags: u32, tid: u64) -> u64 = "CreateThread";
     fn terminate_thread(thread: u64, code: u32) -> i32 = "TerminateThread";
     fn exit_process(code: u32) = "ExitProcess";
-    fn thread_context(thread: u64, context: u64) -> i32 = "GetThreadContext";
     fn thread_exit_code(thread: u64, result: u32&) -> i32 = "GetExitCodeThread";
     fn create_event(security: u64, manual_reset: i32, signaled: i32, name: u64) -> u64 = "CreateEventW";
     fn signal_event(event: u64) -> i32 = "SetEvent";

@@ -71,22 +71,27 @@ isolation policy. Image preparation supplies the Linux ABI handoff. Windows
 process isolation and independent grant checks in the broker establish the
 host resource boundary.
 
-The first execution profile accepts one static x86-64 executable segment.
-The K instruction decoder checks instruction boundaries and direct branch
-targets, then replaces recorded `syscall` sites with `UD2` before the worker
-maps the segment read-execute. A Windows vectored exception handler transfers
-the guest context to the K dispatcher on a second thread in the same worker.
-The dispatcher checks guest buffers against the ELF load plan and initialized
-stack. The host broker checks the output record descriptor and length before
-relaying bytes to stdout or stderr. The AppContainer token, Job Object, and
-restricted inherited handles establish the process isolation boundary.
+The current execution profile accepts one static x86-64 executable segment.
+The K decoder checks instruction boundaries and direct branch targets. It
+replaces syscalls, memory accesses, stack operations, and indirect transfers
+with recorded traps before the worker seals the code read-execute. Register-only
+instructions and verified direct branches run on the native thread. A Windows
+vectored exception handler transfers trap contexts to the K dispatcher inside
+the same worker. K checks memory accesses against the guest load plan and stack
+and checks computed targets against recorded instruction starts.
 
-Release qualification starts with static musl, then exercises explicitly
-granted glibc images, TLS, threads, signals and futexes. The native Windows x64
-run must pass with hardware virtualization disabled. The negative cases cover
-rejected images, writes to executable pages, ungranted host files and network
-access, and worker cleanup after a broker crash. File grants and interpreter
-and library admission remain implementation targets.
+The dispatcher maintains a separate Linux stack pointer and models the FS base
+for the single guest thread. The native Windows thread retains its own stack for
+exception delivery. The host broker checks the output record descriptor and
+length before relaying bytes to stdout or stderr. The AppContainer token, Job
+Object, and restricted inherited handles establish the process isolation boundary.
+
+The static musl TLS fixture passes on native Windows x64. Release qualification
+also requires explicitly granted glibc images, threads, signals, futexes and a
+native Windows run with hardware virtualization disabled. The negative cases
+cover rejected images, writes to executable pages, ungranted host files and
+network access, and worker cleanup after a broker crash. File grants and
+interpreter and library admission remain implementation targets.
 
 ## Platform qualification
 

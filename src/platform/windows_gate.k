@@ -2,14 +2,10 @@ import platform.windows_api;
 
 namespace knix_windows_gate;
 
-let GUEST_STACK_BYTES: u64 = 1024 * 1024;
-let GUEST_STACK_HEADROOM: u64 = 64 * 1024;
-let GUEST_STACK_WINDOW: u64 = 64 * 1024;
 let TRAP_OFFSET: u64 = 64;
 let CONTEXT_REGISTER_OFFSET: u64 = 120;
-let CONTEXT_FLAGS_OFFSET: u64 = 48;
 let CONTEXT_EFLAGS_OFFSET: u64 = 68;
-let CONTEXT_X64_INTEGER_AND_CONTROL: u64 = 0x100003;
+let CONTEXT_XMM_OFFSET: u64 = 416;
 let REGISTER_WORDS: i64 = 17;
 let RAX: i64 = 0;
 let RCX: i64 = 1;
@@ -20,7 +16,7 @@ let RDI: i64 = 7;
 let R11: i64 = 11;
 let RIP: i64 = 16;
 
-enum OpenError { None, Resources, Thread, Context, Stack }
+enum OpenError { None, Resources, Thread }
 
 struct Gate {
     code: u64 = 0,
@@ -29,7 +25,6 @@ struct Gate {
     resume: u64 = 0,
     thread: u64 = 0,
     handler: u64 = 0,
-    stack_top: u64 = 0,
     exit_thread: u64 = 0,
 }
 
@@ -48,21 +43,8 @@ fn open(gate: Gate&) -> OpenError {
     gate.resume = knix_win::create_event(0, 0, 0, 0);
     if gate.exit_thread == 0 || gate.code == 0 || gate.mailbox == 0 || gate.ready == 0 || gate.resume == 0 { return .Resources; }
     // The thread starts at the generated gate after the code page has been sealed.
-    gate.thread = knix_win::create_thread(0, GUEST_STACK_BYTES, gate.code, 0, 4, 0);
+    gate.thread = knix_win::create_thread(0, 0, gate.code, 0, 4, 0);
     if gate.thread == 0 { return .Thread; }
-    let context = knix_win::virtual_alloc(0, 4096, 0x3000, 4);
-    if context == 0 { return .Context; }
-    defer knix_win::virtual_free(context, 0, 0x8000);
-    knix_win::copy_native_words(context + CONTEXT_FLAGS_OFFSET, CONTEXT_X64_INTEGER_AND_CONTROL, 8);
-    if knix_win::thread_context(gate.thread, context) == 0 { return .Context; }
-    var native_rsp: u64 = 0;
-    knix_win::read_native_words(native_rsp, context + CONTEXT_REGISTER_OFFSET + (RSP as u64) * 8, 8);
-    if native_rsp < GUEST_STACK_HEADROOM + GUEST_STACK_WINDOW { return .Stack; }
-    gate.stack_top = (native_rsp - GUEST_STACK_HEADROOM) & ~15;
-    let bottom = gate.stack_top - GUEST_STACK_WINDOW;
-    var stack = knix_win::MemoryInfo {};
-    if knix_win::query_memory(bottom, stack, 48) == 0 || stack.state != 0x1000 || stack.protection != 4 ||
-       stack.base > bottom || stack.size < gate.stack_top - stack.base { return .Stack; }
     return .None;
 }
 
@@ -86,7 +68,7 @@ fn movabs(bytes: u8[>..]&, reg: u8, value: u64) {
     for i in 8 { bytes.push(((value >> (i * 8)) & 255) as u8); }
 }
 
-fn start(gate: Gate&, entry: u64, stack: u64, lower: u64, upper: u64) -> bool {
+fn start(gate: Gate&, entry: u64, lower: u64, upper: u64) -> bool {
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
     let kernel = knix_win::module_handle(kernel32[0]);
     if kernel == 0 { return false; }
@@ -95,10 +77,11 @@ fn start(gate: Gate&, entry: u64, stack: u64, lower: u64, upper: u64) -> bool {
     if set_event == 0 || wait_event == 0 { return false; }
 
     var bytes: u8[>..] = [];
-    movabs(bytes, 4, stack); // Set the Linux initial RSP inside the native thread's stack.
-    bytes.append("\x31\xc0\x31\xd2\x31\xed"); // Clear EAX, the ELF finalizer in EDX, and EBP.
-    movabs(bytes, 11, entry);
-    bytes.append("\x41\xff\xe3"); // JMP R11 into the admitted ELF.
+    // Keep native RSP for exception delivery. The K dispatcher owns Linux RSP.
+    bytes.append("\x31\xc0\x31\xc9\x31\xd2\x31\xdb\x31\xed\x31\xf6\x31\xff");
+    for reg in 8 { bytes.append([0x45, 0x31, (0xc0 + reg * 9) as u8]); }
+    bytes.append("\xff\x25\x00\x00\x00\x00"); // JMP through an immutable RIP-relative entry literal.
+    for i in 8 { bytes.push(((entry >> (i * 8)) & 255) as u8); }
     bytes.resize(TRAP_OFFSET as i64, 0xcc);
 
     // Win64 VEH receives EXCEPTION_POINTERS in RCX. Forward only guest addresses.

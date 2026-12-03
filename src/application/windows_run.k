@@ -1,6 +1,7 @@
 import std;
 import os;
 import application.windows_admission;
+import application.windows_instructions;
 import domain.execution.address_space;
 import platform.windows_admission;
 import platform.windows_api;
@@ -17,8 +18,7 @@ let FAILED_IMAGE_MAPPING: u64 = 1;
 let FAILED_STREAM_MAPPING: u64 = 2;
 let FAILED_GATE_RESOURCES: u64 = 3;
 let FAILED_GUEST_THREAD: u64 = 4;
-let FAILED_THREAD_CONTEXT: u64 = 5;
-let FAILED_NATIVE_STACK: u64 = 6;
+let FAILED_GUEST_STACK: u64 = 6;
 let FAILED_INITIAL_STACK: u64 = 7;
 let FAILED_GUEST_START: u64 = 8;
 let FAILED_GUEST_DISPATCH: u64 = 9;
@@ -28,8 +28,7 @@ fn failure_reason(code: u64) -> const u8[:] {
     if code == FAILED_STREAM_MAPPING { return "mapping guest streams"; }
     if code == FAILED_GATE_RESOURCES { return "creating native thread resources"; }
     if code == FAILED_GUEST_THREAD { return "creating native guest thread"; }
-    if code == FAILED_THREAD_CONTEXT { return "reading native thread context"; }
-    if code == FAILED_NATIVE_STACK { return "checking native thread stack"; }
+    if code == FAILED_GUEST_STACK { return "mapping guest stack"; }
     if code == FAILED_INITIAL_STACK { return "building Linux initial stack"; }
     if code == FAILED_GUEST_START { return "entering native guest"; }
     return "dispatching native guest";
@@ -38,7 +37,6 @@ fn failure_reason(code: u64) -> const u8[:] {
 fn exit_guest(gate: const knix_windows_gate::Gate&, context: u64, regs: u64[:], status: u32) -> i64 {
     regs[knix_windows_gate::RCX] = status;
     regs[knix_windows_gate::RIP] = gate.exit_thread;
-    regs[knix_windows_gate::RSP] = gate.stack_top - 40;
     knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET, regs[0], (regs.len * 8) as u64);
     if knix_win::signal_event(gate.resume) == 0 || knix_win::wait(gate.thread, 1000) != 0 { return -1; }
     var actual: u32 = 0;
@@ -46,16 +44,15 @@ fn exit_guest(gate: const knix_windows_gate::Gate&, context: u64, regs: u64[:], 
     return status;
 }
 
-fn write_guest_stream(plan: const knix_execution::LoadPlan&, stack: knix_execution::PageRange,
-                      output: u64, used: u64&, fd: u64, address: u64, length: u64) -> i64 {
+fn write_guest_stream(plan: const knix_execution::LoadPlan&, output: u64, used: u64&,
+                      fd: u64, address: u64, length: u64) -> i64 {
     if fd != 1 && fd != 2 { return knix_abi::ERR_BADF; }
     if length == 0 { return 0; }
     let room = knix_windows_admission::OUTPUT_LIMIT - used;
     let overhead = knix_windows_admission::OUTPUT_HEADER_SIZE;
     if room <= overhead { return knix_abi::ERR_FBIG; }
     let size = min(length, room - overhead);
-    let readable = knix_execution::access_with_stack(plan, knix_execution::GuestAddress { address },
-                                                       knix_execution::CAN_READ, stack);
+    let readable = knix_execution::contiguous_access(plan, knix_execution::GuestAddress { address }, knix_execution::CAN_READ);
     let copied = min(size, readable);
     if copied == 0 { return knix_abi::ERR_FAULT; }
     knix_windows_admission::worker_write(output, used, fd, address, copied);
@@ -63,9 +60,10 @@ fn write_guest_stream(plan: const knix_execution::LoadPlan&, stack: knix_executi
 }
 
 fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::LoadPlan&,
-             stack: knix_execution::PageRange, code_start: u64, marks: const u8[:], output: u64, used: u64&) -> i64 {
+             sp: u64, code_start: u64, original: const u8[:], marks: const u8[:], output: u64, used: u64&) -> i64 {
     let handles: u64[2] = [gate.ready, gate.thread];
     let deadline = knix_win::tick_count() + 4000;
+    var state = knix_windows_instructions::State { stack_pointer: sp };
     while true {
         let now = knix_win::tick_count();
         if now >= deadline { return 124; }
@@ -81,35 +79,51 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
         if context == 0 || exception_pointers[0] == 0 { return -1; }
         var exception: u64 = 0;
         knix_win::read_native_words(exception, exception_pointers[0], 8);
+        var ip: u64 = 0;
+        knix_win::read_native_words(ip, exception_pointers[0] + 16, 8); // EXCEPTION_RECORD.ExceptionAddress.
         var regs: u64[knix_windows_gate::REGISTER_WORDS] = [0; knix_windows_gate::REGISTER_WORDS];
         let register_address = context + knix_windows_gate::CONTEXT_REGISTER_OFFSET;
         let register_bytes = (regs.len * 8) as u64;
         knix_win::read_native_words(regs[0], register_address, register_bytes);
-        let ip = regs[knix_windows_gate::RIP];
         let code = exception & 0xffffffff;
-        if code != 0xc000001d || ip < code_start || ip - code_start >= (marks.len as u64) ||
-           marks[(ip - code_start) as i64] != knix_x64_user::SYSCALL {
-            let status: u32 = if code == 0xc0000005 { 139 } else if code == 0xc0000094 { 136 } else { 132 };
+        if (code != 0xc000001d && code != 0x80000003) || ip < code_start || ip - code_start >= (marks.len as u64) ||
+           marks[(ip - code_start) as i64] != knix_x64_user::TRAP {
+            let status: u32 = if code == 0xc0000005 || code == 0xc0000096 { 139 }
+                              else if code == 0xc0000094 { 136 } else if code == 0x80000003 { 133 } else { 132 };
             return exit_guest(gate, context, regs[..], status);
         }
-
-        let operation = regs[knix_windows_gate::RAX] & 0xffffffff;
-        if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
-            return exit_guest(gate, context, regs[..], knix_abi::exit_status(regs[knix_windows_gate::RDI]) as u32);
-        }
-        var result = knix_abi::ERR_NOSYS;
-        if operation == knix_abi::SYS_WRITE {
-            result = write_guest_stream(plan, stack, output, used, regs[knix_windows_gate::RDI] & 0xffffffff,
-                                       regs[knix_windows_gate::RSI], regs[knix_windows_gate::RDX]);
-        } else if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID {
-            result = 1;
-        }
+        let insn = knix_x64_user::decode(original[((ip - code_start) as i64)..]);
+        if !insn.intercept || (insn.length == 1) != (code == 0x80000003) { return -1; }
         var flags: u64 = 0;
         knix_win::read_native_words(flags, context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
-        regs[knix_windows_gate::RAX] = result as u64;
-        regs[knix_windows_gate::RIP] = ip + 2;
-        regs[knix_windows_gate::RCX] = ip + 2;
-        regs[knix_windows_gate::R11] = flags;
+        if insn.flow == .Syscall {
+            let operation = regs[knix_windows_gate::RAX] & 0xffffffff;
+            let arg0 = regs[knix_windows_gate::RDI];
+            let arg1 = regs[knix_windows_gate::RSI];
+            if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
+                return exit_guest(gate, context, regs[..], knix_abi::exit_status(arg0) as u32);
+            }
+            var result = knix_abi::ERR_NOSYS;
+            if operation == knix_abi::SYS_WRITE {
+                result = write_guest_stream(plan, output, used, arg0 & 0xffffffff, arg1, regs[knix_windows_gate::RDX]);
+            } else if operation == knix_abi::SYS_ARCH_PRCTL {
+                result = knix_windows_instructions::arch_prctl(plan, state, arg0 & 0xffffffff, arg1);
+            } else if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID || operation == knix_abi::SYS_SET_TID_ADDRESS {
+                result = 1;
+            }
+            regs[knix_windows_gate::RAX] = result as u64;
+            regs[knix_windows_gate::RIP] = ip + 2;
+            regs[knix_windows_gate::RCX] = ip + 2;
+            regs[knix_windows_gate::R11] = flags;
+        } else {
+            let native_sp = regs[knix_windows_gate::RSP];
+            regs[knix_windows_gate::RSP] = state.stack_pointer;
+            let fault = knix_windows_instructions::step(plan, state, insn, regs[..], ip, context, flags, code_start, marks);
+            state.stack_pointer = regs[knix_windows_gate::RSP];
+            regs[knix_windows_gate::RSP] = native_sp;
+            if fault != 0 { return exit_guest(gate, context, regs[..], fault as u32); }
+            knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
+        }
         knix_win::copy_native_words(register_address, regs[0], register_bytes);
         if knix_win::signal_event(gate.resume) == 0 { return -1; }
     }
@@ -161,10 +175,15 @@ fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
         code = candidate;
     }
     var marks: u8[>..] = [];
+    var original: u8[>..] = [];
     let start = code.file_offset as i64;
     let end = start + (code.file_size as i64);
-    if code.file_size == 0 || code.file_size != code.memory_size || plan.entry.value < code.address.value ||
-       !knix_x64_user::prepare(image[start..end], (plan.entry.value - code.address.value) as i64, marks) {
+    if code.file_size == 0 || code.file_size != code.memory_size || plan.entry.value < code.address.value {
+        reply[0] = UNSUPPORTED_CODE;
+        return;
+    }
+    original.append(image[start..end]);
+    if !knix_x64_user::prepare(original[..], image[start..end], (plan.entry.value - code.address.value) as i64, marks) {
         reply[0] = UNSUPPORTED_CODE;
         return;
     }
@@ -178,7 +197,7 @@ fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
         begin = i + 1;
     }
     let stack_size = knix_stack::stack_size(argv);
-    if begin != packed_args.len || stack_size == 0 || (stack_size as u64) > knix_windows_gate::GUEST_STACK_WINDOW {
+    if begin != packed_args.len || stack_size == 0 || (stack_size as u64) > knix_execution::STACK_SIZE {
         reply[0] = INVALID_ARGUMENTS;
         return;
     }
@@ -188,6 +207,11 @@ fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
     let mapped = map_image(image, plan);
     if mapped == 0 { return; }
     defer knix_win::virtual_free(mapped, 0, 0x8000);
+    reply[3] = FAILED_GUEST_STACK;
+    let stack = knix_win::virtual_alloc(knix_execution::STACK_BASE, knix_execution::STACK_SIZE, 0x3000, 4);
+    if stack == 0 { return; }
+    defer knix_win::virtual_free(stack, 0, 0x8000);
+    if stack != knix_execution::STACK_BASE { return; }
     reply[3] = FAILED_STREAM_MAPPING;
     let output = knix_windows_admission::worker_output();
     if output == 0 { return; }
@@ -196,10 +220,7 @@ fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
     defer knix_windows_gate::close(gate);
     let gate_error = knix_windows_gate::open(gate);
     if gate_error != .None {
-        reply[3] = if gate_error == .Resources { FAILED_GATE_RESOURCES }
-                   else if gate_error == .Thread { FAILED_GUEST_THREAD }
-                   else if gate_error == .Context { FAILED_THREAD_CONTEXT }
-                   else { FAILED_NATIVE_STACK };
+        reply[3] = if gate_error == .Resources { FAILED_GATE_RESOURCES } else { FAILED_GUEST_THREAD };
         return;
     }
 
@@ -208,15 +229,14 @@ fn execute(image: u8[:], packed_args: u8[:], reply: u64[:]) {
     data.resize(stack_size, 0);
     var entropy: u8[16] = [0; 16];
     if !random_bytes(entropy[..]) { return; }
-    let sp = knix_stack::build_into(argv[..], plan, entropy[..], gate.stack_top, data[..]);
-    if sp == 0 || sp < gate.stack_top - knix_windows_gate::GUEST_STACK_WINDOW { return; }
+    let sp = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP, data[..]);
+    if sp == 0 || sp < knix_execution::STACK_BASE { return; }
     knix_win::copy_native_bytes(sp, data[0], data.len as u64);
     let base = code.address.value;
     reply[3] = FAILED_GUEST_START;
-    if !knix_windows_gate::start(gate, plan.entry.value, sp, base, base + code.file_size) { return; }
+    if !knix_windows_gate::start(gate, plan.entry.value, base, base + code.file_size) { return; }
     var used: u64 = 0;
-    let stack = knix_execution::PageRange { sp, gate.stack_top };
-    let status = dispatch(gate, plan, stack, base, marks[..], output, used);
+    let status = dispatch(gate, plan, sp, base, original[..], marks[..], output, used);
     if status < 0 { reply[3] = FAILED_GUEST_DISPATCH; return; }
     reply[1] = status as u64;
     reply[2] = used;

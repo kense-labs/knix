@@ -19,10 +19,12 @@ launch grants and limits.
 
 Linux uses a ptrace and seccomp worker. On **Windows x64**, a K broker starts an
 AppContainer worker in a Job Object and supplies a read-only ELF snapshot.
-The worker prepares syscall sites, maps the code read-execute, and runs it on
-a native thread. Windows exceptions transfer control to the worker's K Linux
-ABI dispatcher. The broker validates and relays guest output records over local
-IPC. Interpreter and shared-library admission and file grants are planned.
+The worker maps prepared code read-execute and runs it on a native thread.
+Windows exceptions transfer syscalls, guest memory accesses and indirect
+branches to K for validation and execution. K keeps the Linux stack and TLS
+state separate from the Windows thread's stack and segment registers. The
+broker validates and relays guest output over local IPC. Interpreter and
+shared-library admission and file grants are planned.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional profiles have independent entry points. OP-TEE runs ELF workloads on
@@ -46,8 +48,9 @@ cover a read-only virtual filesystem, static musl and explicit glibc
 interpreter handoff, guest signals, and pthread synchronization.
 
 Build the Windows user-mode executable with
-`make windows-user-mode K="$(sh scripts/toolchain.sh)"`. On Windows,
+`make windows-x64 K="$(sh scripts/toolchain.sh)"`. On Windows,
 `knix.exe admit ELF` validates the layout and `knix.exe run -- ELF [ARG ...]`
-runs admitted code from the supported instruction subset. The loader, ABI
-dispatcher, broker, and Win32 bindings are written in K.
+runs admitted code from the supported instruction subset, including the static
+musl TLS fixture. The loader, ABI dispatcher, broker, and Win32 bindings are
+written in K.
 [Compatibility and verification](docs/compatibility.md#windows-user-mode-target)

@@ -10,7 +10,7 @@ Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch6
 
 ELF 与 ABI 适配层生成加载计划和初始栈，并转换 Linux 系统调用。K 控制器协调三个限界上下文。来宾执行管理线程、信号、futex 和内存映射。虚拟资源管理文件描述符、快照目录和共享游标。隔离策略管理启动授权和资源限制。
 
-Linux 通过 ptrace 和 seccomp 控制来宾工作进程。**Windows x64** 上，K 代理启动由 Job Object 管理的 AppContainer 工作进程，并传入只读 ELF 快照。工作进程预处理系统调用位置，将来宾代码映射为只读可执行页，再由原生线程执行。Windows 异常将控制权交给进程内的 K Linux ABI 分派器。代理通过本地 IPC 校验并转发来宾输出。解释器和共享库准入、文件资源授权仍在计划中。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
+Linux 通过 ptrace 和 seccomp 控制来宾工作进程。**Windows x64** 上，K 代理启动由 Job Object 管理的 AppContainer 工作进程，并传入只读 ELF 快照。工作进程将预处理后的代码映射为只读可执行页，再由原生线程执行。Windows 异常将系统调用、来宾内存访问和间接跳转交给 K 校验并处理。K 单独维护 Linux 来宾栈和线程局部存储，Windows 线程继续使用自己的栈和段寄存器。代理通过本地 IPC 校验并转发来宾输出。解释器和共享库准入、文件资源授权仍在计划中。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
 
 可选模式各有独立入口。OP-TEE 在安全世界的私有页中运行 ELF 程序。SEV-SNP 离线验证器验证报告的真实性，并应用由 K 实现的准入策略，检查启动度量和可信计算基（TCB）。[领域模型](docs/design.md)
 
@@ -25,4 +25,4 @@ make check K="$(sh scripts/toolchain.sh)"
 
 macOS 和 Linux 均支持 ELF 检查。已验证的 Linux 来宾执行要求宿主与来宾架构一致，使用 4 KiB 内存页，并将构建产物 `knix-bootstrap` 与 `knix` 放在同一目录下。请在专用虚拟机中验证来宾程序。两个 Linux 执行后端均覆盖只读虚拟文件系统、静态 musl、显式授权的 glibc 解释器交接、来宾信号及 pthread 同步。
 
-使用 `make windows-user-mode K="$(sh scripts/toolchain.sh)"` 构建 Windows 用户态可执行文件。在 Windows 上，`knix.exe admit ELF` 校验映像布局，`knix.exe run -- ELF [ARG ...]` 运行符合当前指令子集的来宾代码。加载器、ABI 分派器、代理和 Win32 接口均使用 K 编写。[兼容性与验证](docs/compatibility.md#windows-user-mode-target)
+使用 `make windows-x64 K="$(sh scripts/toolchain.sh)"` 构建 Windows 用户态可执行文件。在 Windows 上，`knix.exe admit ELF` 校验映像布局，`knix.exe run -- ELF [ARG ...]` 运行符合当前指令子集的来宾代码，已覆盖静态 musl 的线程局部存储样例。加载器、ABI 分派器、代理和 Win32 接口均使用 K 编写。[兼容性与验证](docs/compatibility.md#windows-user-mode-target)

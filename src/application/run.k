@@ -385,7 +385,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
 }
 
 fn arch_prctl(pid: i32, memory: const knix_execution::GuestMemory&, operation: u64, address: u64) -> i64 {
-    if operation != 0x1002 { return knix_abi::ERR_INVAL; }
+    if operation != knix_abi::ARCH_SET_FS { return knix_abi::ERR_INVAL; }
     if address != 0 &&
        knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) == 0 {
         return knix_abi::ERR_FAULT;
