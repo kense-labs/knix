@@ -5,7 +5,17 @@ import knix_core.shim.linux_aarch64.syscall;
 import knix_core.shim.linux_x86_64.syscall;
 
 export fn knix_tee_image_limit() -> i64 { return knix_tee_guest::MAX_IMAGE_BYTES; }
-export fn knix_tee_io_limit() -> i64 { return knix_optee_io::IO_LIMIT; }
+
+export fn knix_tee_command_shape(command: u32, types: u32, fixtures: u32, secure_caller: bool,
+                                 result_index: u32&) -> u32 {
+    return knix_tee_guest::command_shape(command, types, fixtures, secure_caller, result_index);
+}
+
+export fn knix_tee_accepts_io(input_size: u64, input_present: bool,
+                              output_size: u64, output_present: bool) -> bool {
+    return knix_optee_io::accepts_buffer(input_size, input_present) &&
+           knix_optee_io::accepts_buffer(output_size, output_present);
+}
 
 export fn knix_tee_configure_io(input: bool, output: bool) {
     knix_optee_io::configure(input, output);

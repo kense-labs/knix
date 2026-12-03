@@ -317,6 +317,8 @@ The probe checks malformed images, the input size boundary, successful
 execution, and recovery after a caller-supplied CPU-only loop times out.
 
 Command `0x101` on the same pseudo TA adds explicit I/O grants.
+K validates the command, caller, parameter types, and I/O capacity before
+the platform snapshots descriptor 0 data or allocates a standard output buffer.
 
 | Parameter | Type | Use |
 | --- | --- | --- |

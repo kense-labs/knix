@@ -10,9 +10,40 @@ let MAX_IMAGE_BYTES: i64 = 64 * 1024;
 let MAX_MAPPED_BYTES: u64 = 1024 * 1024;
 let STACK_PAGES: u64 = 4;
 let DEADLINE_MS: u64 = 50;
+let ACCESS_DENIED: u32 = 0xffff0001;
 let BAD_FORMAT: u32 = 0xffff0005;
+let BAD_PARAMETERS: u32 = 0xffff0006;
 let CANCELLED: u32 = 0xffff0002;
+let NOT_SUPPORTED: u32 = 0xffff000a;
 let TARGET_DEAD: u32 = 0xffff3024;
+let EXECUTE_IMAGE: u32 = 0x100;
+let EXECUTE_WITH_IO: u32 = 0x101;
+let VALUE_OUTPUT: u32 = 2;
+let MEMREF_INPUT: u32 = 5;
+let MEMREF_OUTPUT: u32 = 6;
+
+fn command_shape(command: u32, types: u32, fixtures: u32, secure_caller: bool, result_index: u32&) -> u32 {
+    let supplied = command == EXECUTE_IMAGE || command == EXECUTE_WITH_IO;
+    if !supplied && command >= fixtures { return NOT_SUPPORTED; }
+    if supplied && secure_caller { return ACCESS_DENIED; }
+
+    if command == EXECUTE_WITH_IO {
+        // OP-TEE packs the four parameter types into successive four-bit fields.
+        let input = (types >> 4) & 15;
+        let output = (types >> 8) & 15;
+        let expected = MEMREF_INPUT | (input << 4) | (output << 8) | (VALUE_OUTPUT << 12);
+        if types != expected || (input != 0 && input != MEMREF_INPUT) ||
+           (output != 0 && output != MEMREF_OUTPUT) { return BAD_PARAMETERS; }
+        result_index = 3;
+    } else if supplied {
+        if types != (MEMREF_INPUT | (VALUE_OUTPUT << 4)) { return BAD_PARAMETERS; }
+        result_index = 1;
+    } else {
+        if types != VALUE_OUTPUT { return BAD_PARAMETERS; }
+        result_index = 0;
+    }
+    return 0;
+}
 
 fn timer_ticks(frequency: u32, retry: u32&) -> u64 {
     retry = frequency / 1000;

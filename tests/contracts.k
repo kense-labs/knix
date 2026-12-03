@@ -146,6 +146,7 @@ fn check_contracts() {
     check_stack();
     check_snp_report();
     check_tee_deadline();
+    check_tee_caller();
     check_descriptors();
     check_directories();
     check_page_arena();
@@ -176,6 +177,13 @@ fn check_tee_deadline() {
     assert(knix_tee_guest::finish(1, 2, false) == 0);
     assert(knix_tee_guest::finish(1, 2, true) == knix_tee_guest::TARGET_DEAD);
     assert(knix_tee_guest::finish(2, 2, true) == knix_tee_guest::CANCELLED);
+}
+
+fn check_tee_caller() {
+    var result_index: u32 = 0;
+    assert(knix_tee_guest::command_shape(0x100, 0x25, 7, true, result_index) == knix_tee_guest::ACCESS_DENIED);
+    assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, true, result_index) == knix_tee_guest::ACCESS_DENIED);
+    assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, false, result_index) == 0 && result_index == 3);
 }
 
 fn check_directories() {

@@ -13,6 +13,10 @@ namespace knix_optee_io;
 
 let IO_LIMIT: i64 = 16 * 1024;
 
+fn accepts_buffer(size: u64, present: bool) -> bool {
+    return size <= (IO_LIMIT as u64) && (size == 0 || present);
+}
+
 // The secure service serializes invocations. K initializes this state for each run.
 var table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {};
 var enabled = false;

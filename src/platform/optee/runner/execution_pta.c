@@ -20,8 +20,6 @@
 
 enum {
     NORMAL_SHARED_READ = 4,
-    EXECUTE_IMAGE = 0x100,
-    EXECUTE_WITH_IO = 0x101,
     READ = 4, WRITE = 2, EXECUTE = 1,
 };
 
@@ -169,10 +167,9 @@ cleanup:
 static TEE_Result prepare_io(struct execution *run, TEE_Param params[4], bool input, bool output) {
     const size_t input_size = input ? params[1].memref.size : 0;
     const size_t output_size = output ? params[2].memref.size : 0;
-    const size_t limit = knix_tee_io_limit();
 
-    if (input_size > limit || (input_size && !params[1].memref.buffer) ||
-        output_size > limit || (output_size && !params[2].memref.buffer))
+    if (!knix_tee_accepts_io(input_size, input_size && params[1].memref.buffer,
+                            output_size, output_size && params[2].memref.buffer))
         return TEE_ERROR_BAD_PARAMETERS;
     if (input_size) {
         run->input.data = malloc(input_size);
@@ -192,11 +189,11 @@ static TEE_Result prepare_io(struct execution *run, TEE_Param params[4], bool in
 }
 
 static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
-    const bool io = command == EXECUTE_WITH_IO;
-    const bool supplied = io || command == EXECUTE_IMAGE;
-    const bool input = io && TEE_PARAM_TYPE_GET(types, 1) == TEE_PARAM_TYPE_MEMREF_INPUT;
-    const bool output = io && TEE_PARAM_TYPE_GET(types, 2) == TEE_PARAM_TYPE_MEMREF_OUTPUT;
-    const unsigned int result_index = io ? 3 : supplied ? 1 : 0;
+    const bool supplied = TEE_PARAM_TYPE_GET(types, 0) == TEE_PARAM_TYPE_MEMREF_INPUT;
+    const bool input = TEE_PARAM_TYPE_GET(types, 1) == TEE_PARAM_TYPE_MEMREF_INPUT;
+    const bool output = TEE_PARAM_TYPE_GET(types, 2) == TEE_PARAM_TYPE_MEMREF_OUTPUT;
+    const bool io = TEE_PARAM_TYPE_GET(types, 3) == TEE_PARAM_TYPE_VALUE_OUTPUT;
+    uint32_t result_index = 0;
     const uint8_t *image = NULL;
     size_t image_size = 0;
     uint8_t *snapshot = NULL;
@@ -205,24 +202,18 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
     uint32_t status = 0;
     vaddr_t argument = 0;
 
-    if (!supplied && command >= ARRAY_SIZE(fixtures))
-        return TEE_ERROR_NOT_SUPPORTED;
+    /* The pseudo TA uses OP-TEE's serialized invocation mode. */
+    k_init(0, NULL);
+    res = knix_tee_command_shape(command, types, ARRAY_SIZE(fixtures),
+                                 ts_get_calling_session() != NULL, &result_index);
+    if (res)
+        goto finish;
     if (supplied) {
-        const uint32_t expected = io ? TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT,
-            input ? TEE_PARAM_TYPE_MEMREF_INPUT : TEE_PARAM_TYPE_NONE,
-            output ? TEE_PARAM_TYPE_MEMREF_OUTPUT : TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_VALUE_OUTPUT) :
-            TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_VALUE_OUTPUT,
-                            TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE);
-
-        if (ts_get_calling_session())
-            return TEE_ERROR_ACCESS_DENIED;
-        if (types != expected ||
-            !params[0].memref.buffer || !params[0].memref.size)
-            return TEE_ERROR_BAD_PARAMETERS;
+        if (!params[0].memref.buffer || !params[0].memref.size) {
+            res = TEE_ERROR_BAD_PARAMETERS;
+            goto finish;
+        }
     } else {
-        if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_OUTPUT, TEE_PARAM_TYPE_NONE,
-                                    TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE))
-            return TEE_ERROR_BAD_PARAMETERS;
         image = fixtures[command].start;
         image_size = (uintptr_t)fixtures[command].end - (uintptr_t)image;
     }
@@ -230,14 +221,16 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
         vaddr_t end = 0;
 
         core_mmu_get_mem_by_type(MEM_AREA_NSEC_SHM, &argument, &end);
-        if (!argument || end <= argument)
-            return TEE_ERROR_NOT_SUPPORTED;
+        if (!argument || end <= argument) {
+            res = TEE_ERROR_NOT_SUPPORTED;
+            goto finish;
+        }
     }
     run = calloc(1, sizeof(*run));
-    if (!run)
-        return TEE_ERROR_OUT_OF_MEMORY;
-    /* The pseudo TA uses OP-TEE's serialized invocation mode. */
-    k_init(0, NULL);
+    if (!run) {
+        res = TEE_ERROR_OUT_OF_MEMORY;
+        goto finish;
+    }
     if (supplied) {
         image_size = params[0].memref.size;
         if (image_size > (size_t)knix_tee_image_limit()) {
@@ -271,7 +264,6 @@ cleanup:
             params[2].memref.size = written;
         }
     }
-    k_exit();
     free(snapshot);
     free(run->input.data);
     free(run->output.data);
@@ -280,6 +272,9 @@ cleanup:
         params[result_index].value.a = status;
         params[result_index].value.b = 0;
     }
+
+finish:
+    k_exit();
     return res;
 }
 
