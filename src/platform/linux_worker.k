@@ -21,6 +21,9 @@ let READ: u32 = 1;
 let WRITE: u32 = 2;
 let MAP_FLAGS: u64 = 2 | 0x20 | 0x100000; // MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE.
 let SET_PARENT_DEATH_SIGNAL: u64 = 1;
+let SET_SECCOMP: u64 = 22;
+let SECCOMP_FILTER: u64 = 2;
+let STACK_DISABLED: i32 = 2;
 let MAX_FILTER_INSTRUCTIONS: i64 = 4096;
 
 struct BootstrapAbi {
@@ -38,12 +41,33 @@ struct FilterProgram {
     instructions: u64 = 0,
 }
 
-// Both buffers stay in program storage while the handoff releases K's data stacks.
+// Linux stack_t on both supported architectures.
+struct SignalStack {
+    base: u64 = 0,
+    flags: i32 = 0,
+    pad 4,
+    size: u64 = 0,
+}
+
+// These records stay in program storage while the handoff releases K's data stacks.
+let disabled_stack: SignalStack[1] = [SignalStack { flags: STACK_DISABLED }];
 var launch_filter: knix_seccomp::Instruction[..knix_seccomp::FILTER_CAPACITY] = [];
 var launch_program: FilterProgram[1] = [FilterProgram {}];
 
 extern fn get_parent_pid() -> i32 = "getppid";
-extern fn knix_worker_handoff(program: u64);
+extern fn stop_runtime() = "k_rt_stop";
+extern fn knix_worker_breakpoint();
+
+fn handoff(altstack: u32, stack: u64, prctl: u32, program: u64) {
+    // After teardown only scalar values and native calls may use the host stack.
+    stop_runtime();
+    if knix_linux_kernel::invoke(altstack, stack) < 0 ||
+       knix_linux_kernel::invoke(prctl, SET_SECCOMP, SECCOMP_FILTER, program) < 0 {
+        knix_linux_startup::exit_child(knix_linux_startup::WORKER_ERROR);
+    }
+    knix_worker_breakpoint();
+    knix_linux_startup::exit_child(knix_linux_startup::WORKER_ERROR);
+}
 
 fn bootstrap_abi(machine: i32) -> BootstrapAbi {
     if machine == knix_linux_kernel::X86_64 {
@@ -186,5 +210,5 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     if !knix_linux_kernel::set_no_new_privileges(abi.prctl) || knix_ptrace::call(knix_ptrace::TRACEME, 0, 0, 0) < 0 {
         return;
     }
-    knix_worker_handoff(program);
+    handoff(abi.filter.sigaltstack, knix_linux_kernel::buffer_address(bytes_of(disabled_stack)), abi.prctl, program);
 }

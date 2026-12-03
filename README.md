@@ -26,9 +26,10 @@ On Linux, K reads the image from a checked regular file, writes and seals the
 startup snapshot, starts the isolated worker, and schedules guest threads. K
 builds ptrace requests for guest registers and signal state and verifies syscall
 stops for approved memory, signal, and thread operations. The separate K
-bootstrap validates the sealed snapshot, selects the Linux syscalls for its
-mappings and resource limits, and builds the seccomp filter. The K controller
-checks the initial breakpoint before setting guest registers. K prepares
+bootstrap validates the sealed snapshot and configures the worker's mappings
+and resource limits. At handoff, K releases its runtime, disables the alternate
+signal stack and installs its seccomp filter. The controller checks the native
+breakpoint before setting guest registers. K prepares
 inherited descriptors, reads the host monotonic clock and relays guest output
 through the shared Linux syscall binding. The guest runs on the host CPU in
 the traced process.

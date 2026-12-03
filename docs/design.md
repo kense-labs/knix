@@ -40,9 +40,10 @@ and reads the image and stack bytes into their final mappings before setting
 page permissions. It copies granted file ranges into separate sealed backings
 and compiles the seccomp filter for the host syscall ABI. K sets the address
 space, CPU and descriptor limits, sets no-new-privileges and requests tracing.
-It places the filter descriptor and instructions in program storage. The native
-handoff releases the K data stacks and fault handlers, disables the alternate
-signal stack, installs seccomp, and raises the initial breakpoint. The K
+It places the filter descriptor, filter instructions, and alternate stack
+configuration in program storage. At handoff, K releases its data stacks and
+fault handlers, then uses Linux syscalls to disable the alternate signal stack
+and install seccomp. A native instruction raises the initial breakpoint. The K
 controller verifies the kernel's breakpoint code before setting guest registers
 and reaps failed launches.
 
