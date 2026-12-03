@@ -5,7 +5,6 @@ import platform.linux_kernel;
 import platform.linux_seccomp;
 import platform.linux_signal;
 import platform.linux_startup;
-import platform.native;
 
 namespace knix_linux_worker;
 
@@ -53,7 +52,7 @@ fn bootstrap_abi(machine: i32) -> BootstrapAbi {
 fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u64) -> bool {
     var fd = knix_linux_file::memfd("knix-backing\x00");
     if fd < 0 { return false; }
-    defer { if fd >= 0 { knix_platform::knix_host_close(fd); } }
+    defer { if fd >= 0 { knix_host_file::close(fd); } }
 
     let copy = fn[number: u32, fd: i32, source: i32, offset: u64](position: u64, size: u64) -> i64 {
         var position_in_source: u64[1] = [offset + position];
@@ -66,7 +65,7 @@ fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u
     if knix_linux_kernel::duplicate(fd, target, knix_linux_kernel::CLOSE_ON_EXEC) < 0 { return false; }
     let source_fd = fd;
     fd = -1;
-    return knix_platform::knix_host_close(source_fd) == 0;
+    return knix_host_file::close(source_fd) == 0;
 }
 
 fn map_pages(abi: const BootstrapAbi&, input: i32, address: u64, length: u64, protection: u32,
@@ -151,7 +150,7 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     let maximum_payload = (knix_linux_startup::MAX_IMAGE + knix_linux_startup::MAX_FILE_BYTES) as u64 + MAX_STACK_BYTES;
     var mode: u32 = 0;
     var source_size: i64 = 0;
-    if knix_host_file::knix_host_fstat(input, mode, source_size) < 0 || source_size < header_bytes { return; }
+    if knix_host_file::fstat(input, mode, source_size) < 0 || source_size < header_bytes { return; }
     let payload = (source_size - header_bytes) as u64;
     if payload > maximum_payload { return; }
     let header_address = knix_linux_kernel::buffer_address(bytes_of(header));
@@ -162,7 +161,7 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
 
     var windows: knix_seccomp::Window[..knix_linux_startup::MAX_MAPPINGS] = [];
     if !prepare(abi, header[0], input, header_bytes as u64, payload, user_limit, windows) ||
-       knix_platform::knix_host_close(input) < 0 { return; }
+       knix_host_file::close(input) < 0 { return; }
 
     knix_seccomp::build(abi.filter, arena, arena_size, windows[..], launch_filter);
     if !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_AS, ADDRESS_SPACE_LIMIT) ||

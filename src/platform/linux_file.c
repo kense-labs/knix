@@ -69,11 +69,14 @@ int64_t knix_linux_syscall(uint32_t number, uint64_t first, uint64_t second, uin
 
 _Static_assert(AT_FDCWD == -100 && F_ADD_SEALS == 1033 && F_GET_SEALS == 1034 &&
                MFD_CLOEXEC == 1 && MFD_ALLOW_SEALING == 2, "K Linux file syscall arguments");
+_Static_assert(O_NOCTTY == 0x100 && O_NONBLOCK == 0x800 && O_CLOEXEC == 0x80000, "K Linux image open flags");
 #if defined(__x86_64__)
 _Static_assert(SYS_openat == 257 && SYS_ioctl == 16 && SYS_memfd_create == 319 &&
-               SYS_fcntl == 72 && SYS_write == 1, "K x86-64 file syscall numbers");
+               SYS_fcntl == 72 && SYS_write == 1 && SYS_pread64 == 17 && SYS_fstat == 5 && SYS_close == 3,
+               "K x86-64 file syscall numbers");
 #else
 _Static_assert(SYS_openat == 56 && SYS_ioctl == 29 && SYS_memfd_create == 279 &&
-               SYS_fcntl == 25 && SYS_write == 64, "K AArch64 file syscall numbers");
+               SYS_fcntl == 25 && SYS_write == 64 && SYS_pread64 == 67 && SYS_fstat == 80 && SYS_close == 57,
+               "K AArch64 file syscall numbers");
 #endif
 #endif

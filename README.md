@@ -21,10 +21,11 @@ launch grants and limits.
 The K compiler emits C during the build. Linux and firmware profiles also
 include handwritten C bindings for native kernel interfaces.
 
-On Linux, K writes and seals the startup snapshot, starts the isolated worker,
-and schedules guest threads. K builds ptrace requests for guest registers and
-signal state and verifies syscall stops for approved memory, signal, and thread
-operations. The separate K bootstrap validates the sealed snapshot, selects the
+On Linux, K reads the image from a checked regular file, writes and seals the
+startup snapshot, starts the isolated worker, and schedules guest threads. K
+builds ptrace requests for guest registers and signal state and verifies syscall
+stops for approved memory, signal, and thread operations. The separate K
+bootstrap validates the sealed snapshot, selects the
 Linux syscalls for its mappings and resource limits, and builds the seccomp
 filter. K prepares inherited descriptors and relays guest output through the
 shared Linux syscall binding.

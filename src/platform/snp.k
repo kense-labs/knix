@@ -1,7 +1,6 @@
 import platform.host_file;
 import platform.linux_file;
 import platform.linux_kernel;
-import platform.native;
 
 namespace knix_snp_platform;
 
@@ -53,7 +52,7 @@ fn request_report(challenge: const u8[:], response: u8[:]) -> i32 {
     let path = "/dev/sev-guest\x00";
     let fd = knix_linux_file::open(path, OPEN_DEVICE);
     if fd < 0 { return fd; }
-    defer knix_platform::knix_host_close(fd);
+    defer knix_host_file::close(fd);
     let mode = knix_host_file::descriptor_type(fd);
     if mode < 0 { return mode; }
     if mode != knix_host_file::CHARACTER_DEVICE { return ERR_NODEV; }

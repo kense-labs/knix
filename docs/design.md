@@ -69,10 +69,11 @@ credentials into the guest's identity, and clears external queued-signal payload
 It constructs bounded ptrace requests for pending signals, checks each returned
 count and applies the guest thread's mask before waking a parked futex wait.
 
-The Linux bindings open files with nonblocking flags and return descriptor
-metadata. K checks the open descriptor's type and size before reading a file
-snapshot, and uses the same metadata to select the stream relay or verify the
-SNP device. K constructs the relay's `pipe2`, `ppoll`, `splice`, and `sendto`
+On Linux, K opens image files with nonblocking flags, reads their type and size
+from the kernel's descriptor metadata, and copies regular files with positioned
+reads. The relay and SNP collector use the same descriptor metadata. The portable
+entry points use native file bindings on macOS and Windows. K constructs the
+relay's `pipe2`, `ppoll`, `splice`, and `sendto`
 requests through the shared Linux syscall binding. The relay enforces the output
 deadline, stages pipe output without changing inherited descriptor flags, and
 restores the caller's SIGPIPE disposition when it returns.

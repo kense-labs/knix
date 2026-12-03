@@ -1,3 +1,4 @@
+import platform.host_file;
 import os;
 import platform.linux_file;
 import platform.linux_host_signal;
@@ -5,7 +6,6 @@ import platform.linux_kernel;
 import platform.linux_signal;
 import platform.linux_syscall;
 import platform.linux_trace;
-import platform.native;
 
 namespace knix_linux_startup;
 
@@ -21,7 +21,6 @@ let ERR_NAME_TOO_LONG: i32 = -36;
 let ERR_NOEXEC: i32 = -8;
 let SIGNAL_TRAP: i32 = 5;
 let WORKER_ERROR: i32 = 125;
-let AT_FDCWD: i32 = -100;
 let SET_FD_FLAGS: u64 = 2;
 let RLIMIT_CORE: u64 = 4;
 let SET_NO_NEW_PRIVS: u64 = 38;
@@ -59,8 +58,8 @@ extern fn exit_child(code: i32) = "_Exit";
 fn worker_path(path: u8[:]) -> i32 {
     let executable = knix_linux_kernel::buffer_address("/proc/self/exe\x00");
     let output = knix_linux_kernel::buffer_address(path);
-    let length = knix_linux_kernel::invoke(knix_linux_kernel::number(267, 78), AT_FDCWD as! u64,
-                                            executable, output, (path.len - 1) as u64);
+    let length = knix_linux_kernel::invoke(knix_linux_kernel::number(267, 78), knix_linux_file::AT_FDCWD as! u64,
+                                          executable, output, (path.len - 1) as u64);
     if length < 0 { return length as i32; }
     if length >= path.len - 1 { return ERR_NAME_TOO_LONG; }
     var directory = length;
@@ -106,7 +105,7 @@ fn spawn(path: const u8[:], request: const Startup&, image: const u8[:], stack: 
          files: const u8[:]) -> i32 {
     let input = knix_linux_file::memfd("knix-startup\x00");
     if input < 0 { return input; }
-    defer knix_platform::knix_host_close(input);
+    defer knix_host_file::close(input);
 
     let header: Startup[1] = [request];
     for data in [bytes_of(header), image, stack, files] {

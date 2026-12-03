@@ -8,6 +8,8 @@ let ERR_INTR: i64 = -4;
 let ERR_IO: i32 = -5;
 
 let AT_FDCWD: i32 = -100;
+let NO_CONTROLLING_TTY: u64 = 0x100;
+let NONBLOCK: u64 = 0x800;
 let MFD_CLOEXEC: u64 = 1;
 let MFD_ALLOW_SEALING: u64 = 2;
 let F_ADD_SEALS: u64 = 1033;
@@ -16,6 +18,16 @@ let F_GET_SEALS: u64 = 1034;
 fn open(path: const u8[:], flags: u64) -> i32 {
     let address = knix_linux_kernel::buffer_address(path);
     return knix_linux_kernel::invoke(knix_linux_kernel::number(257, 56), AT_FDCWD as! u64, address, flags) as i32;
+}
+
+fn open_image(path: const u8[:]) -> i32 {
+    return open(path, knix_linux_kernel::CLOSE_ON_EXEC | NONBLOCK | NO_CONTROLLING_TTY);
+}
+
+fn read_at(fd: i32, data: u8[:], offset: i64) -> i64 {
+    let address = knix_linux_kernel::buffer_address(data);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(17, 67), fd as! u64, address,
+                                     data.len as u64, offset as! u64);
 }
 
 fn ioctl(fd: i32, request: u64, argument: u8[:]) -> i32 {

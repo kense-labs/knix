@@ -12,7 +12,6 @@ let ERR_AGAIN: i64 = -11;
 let ERR_TIMEDOUT: i64 = -110;
 let SIGPIPE: i32 = 13;
 let IGNORE_SIGNAL: u64 = 1;
-let NONBLOCK: u64 = 0x800;
 let POLLOUT: u16 = 4;
 let SEND_FLAGS: u64 = 0x40 | 0x4000; // MSG_DONTWAIT | MSG_NOSIGNAL.
 let SPLICE_NONBLOCK: u64 = 2;
@@ -38,17 +37,17 @@ fn relay(fd: i32, data: const u8[:], deadline: i64) -> i64 {
     // Stage pipe writes so the relay can splice without changing the inherited descriptor flags.
     var staging: i32 = -1;
     var length = data.len;
-    defer { if staging >= 0 { knix_platform::knix_host_close(staging); } }
+    defer { if staging >= 0 { knix_host_file::close(staging); } }
     if kind == knix_host_file::FIFO {
         var pipe: i32[2] = [-1, -1];
         let created = knix_linux_kernel::invoke(knix_linux_kernel::number(293, 59),
                                                 knix_linux_kernel::buffer_address(bytes_of(pipe)),
-                                                NONBLOCK | knix_linux_kernel::CLOSE_ON_EXEC);
+                                                knix_linux_file::NONBLOCK | knix_linux_kernel::CLOSE_ON_EXEC);
         if created < 0 { return created; }
         staging = pipe[0];
         let sink = pipe[1];
         let queued = knix_linux_file::write(sink, data);
-        knix_platform::knix_host_close(sink);
+        knix_host_file::close(sink);
         if queued < 0 { return queued; }
         length = queued;
     }
