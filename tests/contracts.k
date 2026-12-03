@@ -320,6 +320,12 @@ fn check_snp_report() {
     assert(request.len == 96 && request[..64] == challenge[..]);
     for byte in request[64..] { assert(byte == 0); }
 
+    let ioctl_request = knix_snp_platform::report_ioctl(0x8877665544332211, 0x161514131211100f);
+    assert(ioctl_request[..8] == "\x01\x00\x00\x00\x00\x00\x00\x00");
+    assert(ioctl_request[8..16] == "\x11\x22\x33\x44\x55\x66\x77\x88");
+    assert(ioctl_request[16..24] == "\x0f\x10\x11\x12\x13\x14\x15\x16");
+    assert(ioctl_request[24..] == "\x00\x00\x00\x00\x00\x00\x00\x00");
+
     put_at(response[..], 4, 0x4a0, 4);
     put_at(response[..], 0x20, 3, 4);
     put_at(response[..], 0x20 + 0x34, 1, 4);

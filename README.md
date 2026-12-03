@@ -46,9 +46,9 @@ segment from a granted file.
 
 Optional profiles have independent entry points. In the OP-TEE profile, K
 validates the ELF, controls the guest context lifetime, and sets permissions on
-private secure-world pages. The K offline SEV-SNP verifier uses OpenSSL to
-authenticate reports and applies admission policy for launch measurements and
-the trusted computing base (TCB).
+private secure-world pages. The SEV-SNP collector builds Linux report requests
+in K. The K offline verifier uses OpenSSL to authenticate reports and applies
+admission policy for launch measurements and the trusted computing base (TCB).
 [Domain model](docs/design.md)
 
 ## Quick start

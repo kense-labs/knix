@@ -9,6 +9,9 @@ let ERR_INTR: i64 = -4;
 
 extern fn knix_host_fstat(fd: i32, mode: u32&, size: i64&) -> i32;
 
+// For synchronous native calls that embed a borrowed buffer address in an ABI record.
+extern fn knix_host_buffer_address(buffer: const u8[:]) -> u64;
+
 fn file_type(mode: u32) -> i32 { return (mode & TYPE_MASK) as i32; }
 
 fn descriptor_type(fd: i32) -> i32 {

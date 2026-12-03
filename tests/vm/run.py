@@ -78,7 +78,7 @@ def compile_guest(out, arch, compiler, glibc_root):
 
     run(compiler, "-o", out / "knix-snp-report.c", "--standalone", "--offline", ROOT / "snp_report.k")
     run(*cc, *native, out / "knix-snp-report.c", PLATFORM / "native.c", PLATFORM / "linux_file.c",
-        PLATFORM / "snp.c", "-o", out / "knix-snp-report")
+        "-o", out / "knix-snp-report")
     interpreter = out / "interpreter.so"
     run(*cc, "-nostdlib", "-shared", "-Wl,-e,_start", SOURCE / "interpreter.S", "-o", interpreter)
     run(*cc, "-nostdlib", "-no-pie", "-Wl,-e,_start", "-Wl,--dynamic-linker,/interpreter",

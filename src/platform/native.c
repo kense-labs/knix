@@ -99,13 +99,11 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
 
 #if defined(__x86_64__)
 #include <sys/user.h>
-#define KNIX_MACHINE 62
 _Static_assert(PTRACE_SYSEMU == 31, "K syscall emulation request");
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
 #include <elf.h>
-#define KNIX_MACHINE 183
 typedef struct user_pt_regs guest_registers;
 #endif
 
@@ -141,8 +139,10 @@ VERIFY_REGISTER(pc, 32);
 #endif
 #undef VERIFY_REGISTER
 
+int32_t knix_linux_machine(void);
+
 int32_t knix_native_machine(void) {
-    return sysconf(_SC_PAGESIZE) == 4096 ? KNIX_MACHINE : 0;
+    return sysconf(_SC_PAGESIZE) == 4096 ? knix_linux_machine() : 0;
 }
 
 int64_t knix_monotonic_ms(void) {

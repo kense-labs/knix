@@ -40,8 +40,7 @@ def build(out, compiler):
     warnings = ("-Wall", "-Wextra", "-Werror")
     compile_runner(out, cc, native, compiler)
     run(compiler, "-o", out / "init.c", "--standalone", "--offline", FIXTURE / "snp_init.k")
-    run(*cc, *native, out / "init.c", ROOT / "src" / "platform" / "snp.c",
-        ROOT / "src" / "platform" / "linux_file.c", "-o", out / "init")
+    run(*cc, *native, out / "init.c", ROOT / "src" / "platform" / "linux_file.c", "-o", out / "init")
     run(*cc, *native, *warnings, FIXTURE / "unprivileged.c", "-o", out / "unprivileged")
     run(*cc, *native, *warnings, "-no-pie", SOURCE / "static_c.c", "-o", out / "workload")
     return package(out, out / "initramfs.cpio.gz", (out / "workload").read_bytes())

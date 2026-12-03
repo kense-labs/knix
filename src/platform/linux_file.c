@@ -37,13 +37,32 @@ int32_t knix_host_fstat(int32_t fd, uint32_t *mode, int64_t *size) {
     return 0;
 }
 
+uint64_t knix_host_buffer_address(struct knix_bytes buffer) {
+    return (uintptr_t)buffer.data;
+}
+
+int32_t knix_linux_machine(void) {
+#if defined(__linux__) && defined(__x86_64__)
+    return 62;
+#elif defined(__linux__) && defined(__aarch64__)
+    return 183;
+#else
+    return 0;
+#endif
+}
+
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 
-int32_t knix_linux_ioctl(int32_t fd, uint64_t request, void *argument) {
-    int result = ioctl(fd, (unsigned long)request, argument);
+int32_t knix_linux_open(const uint8_t *path, int32_t flags) {
+    int fd = open((const char *)path, flags, 0);
+    return fd < 0 ? -errno : fd;
+}
+
+int32_t knix_linux_ioctl(int32_t fd, uint64_t request, struct knix_bytes argument) {
+    int result = ioctl(fd, (unsigned long)request, argument.data);
     return result < 0 ? -errno : result;
 }
 
@@ -66,6 +85,16 @@ int64_t knix_linux_write(int32_t fd, struct knix_bytes data) {
     return count < 0 ? -errno : count;
 }
 #else
+int32_t knix_linux_open(const uint8_t *path, int32_t flags) {
+    (void)path; (void)flags;
+    return -ENOSYS;
+}
+
+int32_t knix_linux_ioctl(int32_t fd, uint64_t request, struct knix_bytes argument) {
+    (void)fd; (void)request; (void)argument;
+    return -ENOSYS;
+}
+
 int32_t knix_linux_memfd(struct knix_bytes name) {
     (void)name;
     return -ENOSYS;

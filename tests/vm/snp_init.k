@@ -1,6 +1,7 @@
 import std;
 import os;
 import knix_core from "../../src";
+import knix_core.platform.linux_file;
 import knix_core.platform.snp;
 import knix_core.shim.sev_snp.report;
 
@@ -9,22 +10,14 @@ let MOUNT_NODEV: u64 = 4;
 let MOUNT_NOEXEC: u64 = 8;
 let READ_TERMINAL: u64 = 0x5401;
 let FLUSH_AND_SET_TERMINAL: u64 = 0x5404;
-let ECHO: u32 = 8;
-let ICANON: u32 = 2;
+// Linux x86-64 termios and the low byte of c_lflag.
+let TTY_SETTINGS_SIZE: i64 = 36;
+let TTY_LOCAL_FLAGS: i64 = 12;
+let ECHO: u8 = 8;
+let ICANON: u8 = 2;
 let POWER_OFF: i32 = 0x4321fedc;
 
-// Linux x86-64 kernel termios, used by the serial console ioctls.
-struct TerminalSettings {
-    input_flags: u32 = 0,
-    output_flags: u32 = 0,
-    control_flags: u32 = 0,
-    local_flags: u32 = 0,
-    line: u8 = 0,
-    controls: u8[19] = [0; 19],
-}
-
 extern fn mount_fs(source: const u8&, target: const u8&, filesystem: const u8&, flags: u64, data: u64) -> i32 = "mount";
-extern fn knix_linux_ioctl(fd: i32, request: u64, settings: TerminalSettings&) -> i32;
 extern fn reboot(command: i32) -> i32;
 
 const hex_digits = "0123456789abcdef";
@@ -39,10 +32,10 @@ fn prepare_console() -> bool {
     if mount_fs(proc[0], proc_path[0], proc[0], MOUNT_NOSUID | MOUNT_NODEV | MOUNT_NOEXEC, 0) < 0 ||
        mount_fs(dev[0], dev_path[0], dev[0], MOUNT_NOSUID | MOUNT_NOEXEC, 0) < 0 { return false; }
 
-    var settings = TerminalSettings {};
-    if knix_linux_ioctl(0, READ_TERMINAL, settings) < 0 { return false; }
-    settings.local_flags &= ~(ECHO | ICANON);
-    return knix_linux_ioctl(0, FLUSH_AND_SET_TERMINAL, settings) == 0;
+    var settings: u8[TTY_SETTINGS_SIZE] = [0; TTY_SETTINGS_SIZE];
+    if knix_linux_file::knix_linux_ioctl(0, READ_TERMINAL, settings[..]) < 0 { return false; }
+    settings[TTY_LOCAL_FLAGS] &= ~(ECHO | ICANON);
+    return knix_linux_file::knix_linux_ioctl(0, FLUSH_AND_SET_TERMINAL, settings[..]) == 0;
 }
 
 fn nibble(byte: u8) -> i32 {

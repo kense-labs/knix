@@ -5,6 +5,11 @@ let SNAPSHOT_SEALS: i32 = 0xf;
 let ERR_INTR: i64 = -4;
 let ERR_IO: i32 = -5;
 
+let X86_64: i32 = 62;
+
+extern fn knix_linux_machine() -> i32;
+extern fn knix_linux_open(path: const u8&, flags: i32) -> i32;
+extern fn knix_linux_ioctl(fd: i32, request: u64, argument: u8[:]) -> i32;
 extern fn knix_linux_memfd(name: const u8[:]) -> i32;
 extern fn knix_linux_add_seals(fd: i32, seals: i32) -> i32;
 extern fn knix_linux_get_seals(fd: i32) -> i32;
