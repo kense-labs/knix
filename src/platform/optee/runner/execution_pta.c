@@ -78,12 +78,9 @@ static bool guest_syscall(struct thread_scall_regs *regs) {
     struct execution *run = ts_get_current_session()->user_ctx;
     uint64_t frame[] = { regs->x8, regs->x0, regs->x1, regs->x2, regs->x3 };
     uint64_t reply = 0;
-    bool resume = false;
-
-    if (!guest_deadline_expired())
-        resume = knix_tee_syscall((sl_u64){ frame, ARRAY_SIZE(frame) },
-                                  run->input, run->output, (sl_u8){ run->path, sizeof(run->path) },
-                                  (sl_u64){ &reply, 1 });
+    bool resume = knix_tee_syscall((sl_u64){ frame, ARRAY_SIZE(frame) }, run->input, run->output,
+                                   (sl_u8){ run->path, sizeof(run->path) }, (sl_u64){ &reply, 1 },
+                                   guest_deadline_counter(), run->deadline.end);
 
     regs->x0 = reply;
     if (!resume)
@@ -133,7 +130,7 @@ static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_
     size_t size = 0;
     uint8_t entropy[16] = { 0 };
     uint32_t fault = 0, panic_code = 0;
-    bool timed_out = false;
+    uint64_t counter = 0;
     TEE_Result res = crypto_rng_read(entropy, sizeof(entropy));
 
     if (res)
@@ -155,16 +152,13 @@ static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_
     if (res)
         goto cleanup;
 
-    res = guest_deadline_start(&run->deadline, deadline_pc, knix_tee_budget_ms());
+    res = guest_deadline_start(&run->deadline, deadline_pc);
     if (res)
         goto cleanup;
     *status = thread_enter_user_mode(argument, 0, 0, 0, stack_pointer, entry, false, &fault, &panic_code);
-    timed_out = guest_deadline_stop(&run->deadline);
+    counter = guest_deadline_stop(&run->deadline);
     thread_user_clear_vfp(ctx);
-    if (timed_out)
-        res = TEE_ERROR_CANCEL;
-    else if (fault)
-        res = TEE_ERROR_TARGET_DEAD;
+    res = knix_tee_finish(counter, run->deadline.end, fault != 0);
 
 cleanup:
     ts_pop_current_session();

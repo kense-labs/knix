@@ -7,6 +7,7 @@
 #include <platform_config.h>
 
 #include "deadline.h"
+#include "runner_k.h"
 
 #if !defined(ARM64) || !defined(PLATFORM_FLAVOR_qemu_armv8a) || \
     !defined(CFG_ARM_GICV3) || defined(CFG_CALLOUT) || defined(CFG_WITH_PAGER) || defined(CFG_NS_VIRTUALIZATION)
@@ -17,10 +18,6 @@ enum { TIMER_ENABLED = 1, TIMER_ASSERTED = 4 };
 
 static struct guest_deadline *active[CFG_TEE_CORE_NB_CORE];
 static bool timer_ready;
-
-static bool expired(const struct guest_deadline *deadline) {
-    return (int64_t)(barrier_read_counter_timer() - deadline->end) >= 0;
-}
 
 static enum itr_return deadline_interrupt(struct itr_handler *handler __unused) {
     const struct guest_deadline *deadline = active[get_core_pos()];
@@ -67,11 +64,11 @@ static void restore_exceptions(const struct guest_deadline *deadline) {
     thread_set_exceptions(deadline->exception_mask);
 }
 
-TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continuation, uint32_t milliseconds) {
-    const uint32_t ticks_per_ms = read_cntfrq() / 1000;
+TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continuation) {
+    const uint64_t ticks = knix_tee_timer_ticks(read_cntfrq(), &deadline->retry_ticks);
     size_t cpu = 0;
 
-    if (!timer_ready || !ticks_per_ms || !milliseconds)
+    if (!timer_ready || !ticks)
         return TEE_ERROR_BAD_STATE;
 
     deadline->exception_mask = thread_get_exceptions();
@@ -86,8 +83,7 @@ TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continu
         return TEE_ERROR_BUSY;
     }
     deadline->continuation = continuation;
-    deadline->end = barrier_read_counter_timer() + (uint64_t)milliseconds * ticks_per_ms;
-    deadline->retry_ticks = ticks_per_ms;
+    deadline->end = barrier_read_counter_timer() + ticks;
     active[cpu] = deadline;
     write_cntps_cval(deadline->end);
     write_cntps_ctl(TIMER_ENABLED);
@@ -96,20 +92,18 @@ TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continu
     return TEE_SUCCESS;
 }
 
-bool guest_deadline_expired(void) {
-    const struct guest_deadline *deadline = active[get_core_pos()];
-
-    return deadline && expired(deadline);
+uint64_t guest_deadline_counter(void) {
+    return barrier_read_counter_timer();
 }
 
-bool guest_deadline_stop(struct guest_deadline *deadline) {
-    bool timed_out = false;
+uint64_t guest_deadline_stop(struct guest_deadline *deadline) {
+    uint64_t counter = 0;
 
     thread_mask_exceptions(THREAD_EXCP_NATIVE_INTR);
-    timed_out = expired(deadline);
+    counter = barrier_read_counter_timer();
     write_cntps_ctl(0);
     isb();
     active[get_core_pos()] = NULL;
     restore_exceptions(deadline);
-    return timed_out;
+    return counter;
 }

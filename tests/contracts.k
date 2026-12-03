@@ -1,3 +1,4 @@
+import knix_core.application.optee_guest;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
@@ -144,6 +145,7 @@ fn check_contracts() {
     check_elf();
     check_stack();
     check_snp_report();
+    check_tee_deadline();
     check_descriptors();
     check_directories();
     check_page_arena();
@@ -162,6 +164,18 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_tee_deadline() {
+    var retry: u32 = 0;
+    assert(knix_tee_guest::timer_ticks(62_500_000, retry) == 3_125_000 && retry == 62_500);
+    assert(knix_tee_guest::timer_ticks(999, retry) == 0 && retry == 0);
+    assert(!knix_tee_guest::deadline_reached(0xffffffffffffffff, 1));
+    assert(knix_tee_guest::deadline_reached(1, 1));
+    assert(knix_tee_guest::deadline_reached(1, 0xffffffffffffffff));
+    assert(knix_tee_guest::finish(1, 2, false) == 0);
+    assert(knix_tee_guest::finish(1, 2, true) == knix_tee_guest::TARGET_DEAD);
+    assert(knix_tee_guest::finish(2, 2, true) == knix_tee_guest::CANCELLED);
 }
 
 fn check_directories() {

@@ -4,7 +4,6 @@ import knix_core.application.optee_io;
 import knix_core.shim.linux_aarch64.syscall;
 import knix_core.shim.linux_x86_64.syscall;
 
-export fn knix_tee_budget_ms() -> u32 { return 50; }
 export fn knix_tee_image_limit() -> i64 { return knix_tee_guest::MAX_IMAGE_BYTES; }
 export fn knix_tee_io_limit() -> i64 { return knix_optee_io::IO_LIMIT; }
 
@@ -19,8 +18,17 @@ export fn knix_tee_load(image: const u8[:], user_base: u64, user_size: u64, entr
     return knix_tee_guest::load(image, user_base, user_size, entropy, entry, stack_pointer, deadline_pc);
 }
 
+export fn knix_tee_timer_ticks(frequency: u32, retry: u32&) -> u64 {
+    return knix_tee_guest::timer_ticks(frequency, retry);
+}
+
+export fn knix_tee_finish(counter: u64, deadline: u64, fault: bool) -> u32 {
+    return knix_tee_guest::finish(counter, deadline, fault);
+}
+
 export fn knix_tee_syscall(frame: const u64[:], input: const u8[:], output: u8[:],
-                           scratch: u8[:], reply: u64[:]) -> bool {
+                           scratch: u8[:], reply: u64[:], counter: u64, deadline: u64) -> bool {
+    if knix_tee_guest::deadline_reached(counter, deadline) { return false; }
     let operation = knix_arm64::operation(frame[0]);
     if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
         reply[0] = knix_abi::exit_status(frame[1]) as u64;

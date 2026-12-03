@@ -14,8 +14,8 @@ struct guest_deadline {
     bool foreign_interrupts;
 };
 
-TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continuation, uint32_t milliseconds);
-bool guest_deadline_expired(void);
-bool guest_deadline_stop(struct guest_deadline *deadline);
+TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continuation);
+uint64_t guest_deadline_counter(void);
+uint64_t guest_deadline_stop(struct guest_deadline *deadline);
 
 #endif

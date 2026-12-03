@@ -9,7 +9,26 @@ let IMAGE_BIAS: u64 = 16 * 1024 * 1024;
 let MAX_IMAGE_BYTES: i64 = 64 * 1024;
 let MAX_MAPPED_BYTES: u64 = 1024 * 1024;
 let STACK_PAGES: u64 = 4;
+let DEADLINE_MS: u64 = 50;
 let BAD_FORMAT: u32 = 0xffff0005;
+let CANCELLED: u32 = 0xffff0002;
+let TARGET_DEAD: u32 = 0xffff3024;
+
+fn timer_ticks(frequency: u32, retry: u32&) -> u64 {
+    retry = frequency / 1000;
+    return retry * DEADLINE_MS;
+}
+
+fn deadline_reached(counter: u64, deadline: u64) -> bool {
+    // The budget spans less than half the counter range, including across a wrap.
+    return counter - deadline < ((1 as u64) << 63);
+}
+
+fn finish(counter: u64, deadline: u64, fault: bool) -> u32 {
+    if deadline_reached(counter, deadline) { return CANCELLED; }
+    if fault { return TARGET_DEAD; }
+    return 0;
+}
 
 fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:],
         entry: u64&, stack_pointer: u64&, deadline_pc: u64&) -> u32 {
