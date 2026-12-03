@@ -115,6 +115,35 @@ def check_interpreter():
     assert denied.returncode == 126 and b"requires a read-only file grant" in denied.stderr, denied
 
 
+def check_dynamic_glibc():
+    ldd = shutil.which("ldd")
+    if not ldd:
+        return
+    binary = FIXTURES / "dynamic-glibc"
+    subprocess.run(
+        [*CC, "-O2", "-no-pie", ROOT / "tests" / "fixtures" / "static_c.c", "-o", binary],
+        check=True,
+    )
+    libraries = {}
+    result = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=5, check=True)
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if fields and fields[0].startswith("/"):
+            libraries[Path(fields[0]).name] = fields[0]
+        elif len(fields) >= 3 and fields[1] == "=>" and fields[2].startswith("/"):
+            libraries[fields[0]] = fields[2]
+    needed = ("ld-linux-x86-64.so.2", "libc.so.6")
+    if not all(name in libraries for name in needed):
+        print("dynamic glibc check skipped because the C compiler uses a different runtime")
+        return
+    grants = [word for name in needed for word in ("--ro", libraries[name], libraries[name])]
+    native = subprocess.run([binary], capture_output=True, timeout=5)
+    guest = invoke("run", *grants, "--", binary)
+    assert native.returncode == guest.returncode == 42, (native, guest)
+    assert native.stdout == guest.stdout == b"static C with TLS passed\n", (native, guest)
+    assert native.stderr == guest.stderr == b"", (native, guest)
+
+
 if __name__ == "__main__":
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     FIXTURES.mkdir(parents=True, exist_ok=True)
@@ -172,4 +201,5 @@ if __name__ == "__main__":
     check_output_limits()
     check_static_musl()
     check_interpreter()
+    check_dynamic_glibc()
     print("Linux ELF runner integration passed")

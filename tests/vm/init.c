@@ -120,6 +120,19 @@ int main(void) {
     ok &= check("page protection guest", protected_guest, 139, -1);
     ok &= check("file mapping native", file_pages_native, 0, -1);
     ok &= check("file mapping guest", file_pages_guest, 0, -1);
+    if (access("/dynamic-glibc", X_OK) == 0) {
+        const char *loader = "/lib64/ld-linux-x86-64.so.2";
+        const char *library = "/lib/x86_64-linux-gnu/libc.so.6";
+        char *dynamic_native[] = {"/dynamic-glibc", NULL};
+        char *dynamic_guest[] = {
+            "/knix", "run", "--ro", (char *)loader, (char *)loader,
+            "--ro", (char *)library, (char *)library,
+            "--ro", "/usr/lib/x86_64-linux-gnu/libc.so.6", (char *)library,
+            "--", "/dynamic-glibc", NULL
+        };
+        ok &= check("dynamic glibc native", dynamic_native, 42, -1);
+        ok &= check("dynamic glibc guest", dynamic_guest, 42, -1);
+    }
     puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
     reboot(RB_POWER_OFF);
     return 1;

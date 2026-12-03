@@ -17,7 +17,14 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-static int map_image(const struct knix_startup *startup, const uint8_t *image) {
+struct protection_window {
+    uint32_t high;
+    uint32_t start;
+    uint32_t length;
+};
+
+static int map_image(const struct knix_startup *startup, const uint8_t *image,
+                     struct protection_window *windows, size_t *window_count) {
     for (uint64_t i = 0; i < startup->count; ++i) {
         const struct knix_mapping *mapping = &startup->mappings[i];
         const uint64_t offset_into_page = mapping->address & 4095;
@@ -40,6 +47,12 @@ static int map_image(const struct knix_startup *startup, const uint8_t *image) {
         if (mapping->flags & 2) protection |= PROT_WRITE;
         if (mapping->flags & 1) protection |= PROT_EXEC;
         if (mprotect(destination, (size_t)length, protection) < 0) return -1;
+        if (protection == (PROT_READ | PROT_WRITE) &&
+            aligned >> 32 == (aligned + length - 1) >> 32) {
+            windows[(*window_count)++] = (struct protection_window){
+                (uint32_t)(aligned >> 32), (uint32_t)aligned, (uint32_t)length
+            };
+        }
     }
     return 0;
 }
@@ -63,7 +76,7 @@ static int prepare_backings(const struct knix_startup *startup, const uint8_t *b
     return 0;
 }
 
-static int prepare(void) {
+static int prepare(struct protection_window *windows, size_t *window_count) {
     const int fd = 3;
     struct stat stat;
     if (fstat(fd, &stat) < 0 || stat.st_size < (off_t)sizeof(struct knix_startup) ||
@@ -85,7 +98,7 @@ static int prepare(void) {
     }
 
     const uint8_t *image = (const uint8_t *)(startup + 1);
-    if (map_image(startup, image) < 0) return -1;
+    if (map_image(startup, image, windows, window_count) < 0) return -1;
     void *stack = mmap((void *)(uintptr_t)startup->stack_base, (size_t)startup->stack_size,
                        PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
                        -1, 0);
@@ -107,12 +120,9 @@ static int limit_worker(void) {
     return 0;
 }
 
-int main(void) {
-    if (prepare() < 0 || limit_worker() < 0 || ptrace(PTRACE_TRACEME, 0, 0, 0) < 0 ||
-        prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) return 125;
-    // The controller arbitrates every guest call. The worker's kernel
-    // interface is limited to the private guest arena's memory operations.
-    struct sock_filter filter[] = {
+static int restrict_worker(const struct protection_window *windows, size_t window_count) {
+    enum { IMAGE_BRANCH = 10, WINDOW_RULE_LENGTH = 10 };
+    static const struct sock_filter arena_filter[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
@@ -123,7 +133,7 @@ int main(void) {
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)(KNIX_ARENA_BASE >> 32), 1, 0),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_JMP | BPF_JA, 0),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
         BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, KNIX_ARENA_SIZE, 0, 1),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
@@ -141,8 +151,63 @@ int main(void) {
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     };
-    struct sock_fprog program = {(unsigned short)(sizeof(filter) / sizeof(filter[0])), filter};
-    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program, 0, 0) < 0) return 125;
+    // The only kernel operation outside the arena is making a range within
+    // an originally writable ELF segment read-only.
+    static const struct sock_filter image_prefix[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_mprotect, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]) + 4),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_READ, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])),
+        BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, KNIX_ARENA_SIZE, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_ST, 0),
+    };
+    struct sock_filter filter[sizeof(arena_filter) / sizeof(arena_filter[0]) +
+                              sizeof(image_prefix) / sizeof(image_prefix[0]) +
+                              KNIX_MAX_SEGMENTS * WINDOW_RULE_LENGTH + 1];
+    size_t count = sizeof(arena_filter) / sizeof(arena_filter[0]);
+    memcpy(filter, arena_filter, sizeof(arena_filter));
+    filter[IMAGE_BRANCH].k = (uint32_t)(count - IMAGE_BRANCH - 1);
+    memcpy(filter + count, image_prefix, sizeof(image_prefix));
+    count += sizeof(image_prefix) / sizeof(image_prefix[0]);
+    for (size_t i = 0; i < window_count; ++i) {
+        const struct protection_window *window = &windows[i];
+        const struct sock_filter range[WINDOW_RULE_LENGTH] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, window->high, 0, 8),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+            BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, window->start, 0, 6),
+            BPF_STMT(BPF_ALU | BPF_SUB | BPF_K, window->start),
+            BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, window->length, 4, 0),
+            BPF_STMT(BPF_LDX | BPF_W | BPF_MEM, 0),
+            BPF_STMT(BPF_ALU | BPF_ADD | BPF_X, 0),
+            BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, window->length, 1, 0),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        memcpy(filter + count, range, sizeof(range));
+        count += WINDOW_RULE_LENGTH;
+    }
+    filter[count++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+    struct sock_fprog program = {(unsigned short)count, filter};
+    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program, 0, 0);
+}
+
+int main(void) {
+    struct protection_window windows[KNIX_MAX_SEGMENTS];
+    size_t window_count = 0;
+    if (prepare(windows, &window_count) < 0 || limit_worker() < 0 ||
+        ptrace(PTRACE_TRACEME, 0, 0, 0) < 0 ||
+        prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 ||
+        restrict_worker(windows, window_count) < 0) return 125;
     __asm__ volatile("int3\n\tud2");
     __builtin_unreachable();
 }

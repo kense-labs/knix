@@ -10,7 +10,7 @@ filesystem and network operations.
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
 | Process | One guest thread with a virtual PID, startup auxiliary vector and FS base setup for static musl TLS |
 | File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and basic `fstat` and `newfstatat` |
-| Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. The fixture interpreter requires no runtime relocation or mapping calls |
+| Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. An x86-64 glibc fixture loads an explicitly granted libc, applies relocations and sets RELRO and TLS |
 | Runtime pages | Anonymous and sealed file-backed private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
 | Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, and worker termination after controller death |
 
@@ -18,12 +18,12 @@ Guest execution requires Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
 seccomp and procfs. Use a dedicated Linux VM for guest validation. The worker
 begins with an independent address space, an empty environment and only the
 sealed backing files for explicit read grants. Kernel calls from the worker are
-restricted to controller-approved changes within the page arena. File and
-stream operations use a K controller with explicit grants.
+restricted to controller-approved changes within the page arena and making
+originally writable image pages read-only. File and stream operations use a
+K controller with explicit grants.
 
-General-purpose dynamic loaders, guest signal delivery,
-multiple guest threads and futexes are planned. This
-profile should be used with the workloads exercised by its fixtures.
+The dynamic runtime profile is verified with the glibc fixture. Guest
+signal delivery, multiple guest threads and futexes are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -40,6 +40,10 @@ and procfs support. This harness requires neither a disk image nor networking.
 ```sh
 python3 tests/vm/run.py /path/to/linux-x86-64-bzImage
 ```
+
+Use `--glibc-root /path/to/x86-64-root` to include the dynamic glibc fixture.
+The root must contain `lib64/ld-linux-x86-64.so.2` and
+`lib/x86_64-linux-gnu/libc.so.6`. Only those two files enter the VM.
 
 The VM log lands in `build/vm/console.log`. Performance measurements require
 a native x86-64 host.

@@ -275,7 +275,12 @@ int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_
                          uint64_t protection, int32_t file, uint64_t offset, int32_t replace,
                          int64_t deadline, int64_t *out) {
     const uint64_t limit = KNIX_ARENA_BASE + KNIX_ARENA_SIZE;
-    if (address < KNIX_ARENA_BASE || address >= limit || length == 0 || length > limit - address ||
+    const uint64_t user_limit = UINT64_C(0x800000000000);
+    const int in_arena = address >= KNIX_ARENA_BASE && address < limit && length <= limit - address;
+    const int seal_image = action == 1 && protection == PROT_READ && address >= 65536 &&
+                           address < user_limit && length <= user_limit - address &&
+                           length <= KNIX_ARENA_SIZE;
+    if ((!in_arena && !seal_image) || length == 0 ||
         ((address | length) & 4095) != 0 || protection > 7 || (protection & 6) == 6 ||
         action < 0 || action > 2 || file < -1 || file >= KNIX_MAX_FILES ||
         offset > INT64_MAX || (offset & 4095) != 0 || (replace != 0 && replace != 1) ||

@@ -151,6 +151,19 @@ fn check_page_arena() {
     assert(restored.regions.len == 1);
     assert(knix_execution::arena_access(restored, base, write) == 12288);
     assert(knix_execution::arena_range(0xffffffffffffffff, 4096).limit == 0);
+
+    var memory = knix_execution::GuestMemory {};
+    let image_base = knix_execution::GuestAddress { 0x400000 };
+    assert(knix_execution::add_segment(memory.image, knix_execution::LoadSegment {
+        image_base, 12288, 0, 4096, read | write
+    }));
+    let sealed = knix_execution::seal_image(memory, image_base.value + 4096, 4096);
+    assert(sealed.start == image_base.value + 4096 && sealed.limit == image_base.value + 8192);
+    assert(knix_execution::accessible(memory, image_base, read) == 12288);
+    assert(knix_execution::accessible(memory, image_base, write) == 4096);
+    assert(knix_execution::accessible(memory, knix_execution::GuestAddress { sealed.start }, write) == 0);
+    assert(knix_execution::seal_image(memory, sealed.start, 4096).limit == sealed.limit);
+    assert(memory.readonly_image.len == 1);
 }
 
 fn check_descriptors() {

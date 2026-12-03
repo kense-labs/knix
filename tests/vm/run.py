@@ -10,6 +10,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build" / "vm"
 SOURCE = ROOT / "tests" / "fixtures"
+GLIBC_LOADER = "lib64/ld-linux-x86-64.so.2"
+GLIBC_LIBRARY = "lib/x86_64-linux-gnu/libc.so.6"
 ASSEMBLY = (
     "hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages",
     "protected_page", "file_pages",
@@ -20,7 +22,7 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
-def compile_guest(compiler):
+def compile_guest(compiler, glibc_root):
     OUT.mkdir(parents=True, exist_ok=True)
     cc = ("zig", "cc", "-target", "x86_64-linux-musl")
     native = ("-O2", "-s", "-static")
@@ -30,6 +32,9 @@ def compile_guest(compiler):
     run(compiler, "-o", OUT / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
     run(*cc, *native, OUT / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", OUT / "knix")
     run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", OUT / "static-c")
+    if glibc_root:
+        run("zig", "cc", "-target", "x86_64-linux-gnu", "-O2", "-no-pie", SOURCE / "static_c.c",
+            "-o", OUT / "dynamic-glibc")
 
     for fixture in ASSEMBLY:
         run(*cc, "-nostdlib", "-static", "-no-pie", "-Wl,-e,_start",
@@ -41,7 +46,7 @@ def compile_guest(compiler):
         SOURCE / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", OUT / "dynamic-entry")
 
 
-def initramfs():
+def initramfs(glibc_root):
     archive = bytearray()
 
     def entry(name, content, mode, rmajor=0, rminor=0):
@@ -62,6 +67,12 @@ def initramfs():
     entry("interpreter", (OUT / "interpreter.so").read_bytes(), stat.S_IFREG | 0o755)
     entry("bad", b"\x7fELF", stat.S_IFREG | 0o644)
     entry("data", b"abcdef", stat.S_IFREG | 0o644)
+    if glibc_root:
+        for directory in ("lib64", "lib", "lib/x86_64-linux-gnu"):
+            entry(directory, b"", stat.S_IFDIR | 0o755)
+        for library in (GLIBC_LOADER, GLIBC_LIBRARY):
+            entry(library, (glibc_root / library).read_bytes(), stat.S_IFREG | 0o755)
+        entry("dynamic-glibc", (OUT / "dynamic-glibc").read_bytes(), stat.S_IFREG | 0o755)
     entry("TRAILER!!!", b"", 0)
     path = OUT / "initramfs.cpio.gz"
     path.write_bytes(gzip.compress(archive, mtime=0))
@@ -72,6 +83,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("kernel", type=Path, help="x86-64 Linux bzImage with initramfs support")
     cli.add_argument("--k", default=os.environ.get("KNIX_K"), help="path to the K compiler")
+    cli.add_argument("--glibc-root", type=Path, help="root containing the Linux x86-64 glibc loader and libc")
     args = cli.parse_args()
     kernel = args.kernel.resolve(strict=True)
 
@@ -81,11 +93,11 @@ def main():
     if os.sep in compiler:
         compiler = Path(compiler).resolve(strict=True)
 
-    compile_guest(compiler)
+    compile_guest(compiler, args.glibc_root)
     result = subprocess.run(
         ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-cpu", "max", "-m", "384",
          "-smp", "1", "-nic", "none", "-display", "none", "-monitor", "none",
-         "-serial", "stdio", "-no-reboot", "-kernel", kernel, "-initrd", initramfs(),
+         "-serial", "stdio", "-no-reboot", "-kernel", kernel, "-initrd", initramfs(args.glibc_root),
          "-append", "console=ttyS0 rdinit=/init panic=1 oops=panic quiet"],
         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
     )

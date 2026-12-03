@@ -14,13 +14,64 @@ struct PageArena {
 struct GuestMemory {
     image: LoadPlan = LoadPlan {},
     arena: PageArena = PageArena {},
+    readonly_image: PageRange[..64] = [],
 }
 
 fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {
     if address.value >= ARENA_START && address.value < ARENA_END {
         return arena_access(memory.arena, address.value, permissions);
     }
-    return contiguous_access(memory.image, address, permissions);
+    var length = contiguous_access(memory.image, address, permissions);
+    if (permissions & CAN_WRITE) != 0 {
+        for range in memory.readonly_image {
+            if address.value >= range.limit { continue; }
+            if address.value >= range.start { return 0; }
+            let available = range.start - address.value;
+            if available < length { length = available; }
+        }
+    }
+    return length;
+}
+
+fn seal_image(memory: GuestMemory&, address: u64, length: u64) -> PageRange {
+    if address % PAGE_SIZE != 0 || length == 0 || length > MAX_MAPPED_BYTES ||
+       !within(GuestAddress { address }, length, PAGE_SIZE * 16, USER_END) { return PageRange {}; }
+    var target = page_range(GuestAddress { address }, length);
+    var eligible = false;
+    for segment in memory.image.segments {
+        let range = page_range(segment.address, segment.memory_size);
+        if segment.permissions == (CAN_READ | CAN_WRITE) &&
+           range.start >> 32 == (range.limit - 1) >> 32 &&
+           target.start >= range.start && target.limit <= range.limit {
+            eligible = true;
+            break;
+        }
+    }
+    if !eligible { return PageRange {}; }
+
+    let requested = target;
+    var merged: PageRange[..64] = [];
+    var inserted = false;
+    for existing in memory.readonly_image {
+        if existing.limit < target.start || inserted {
+            if merged.len == 64 { return PageRange {}; }
+            merged.push(existing);
+        } else if target.limit < existing.start {
+            if merged.len >= 63 { return PageRange {}; }
+            merged.push(target);
+            merged.push(existing);
+            inserted = true;
+        } else {
+            if existing.start < target.start { target.start = existing.start; }
+            if existing.limit > target.limit { target.limit = existing.limit; }
+        }
+    }
+    if !inserted {
+        if merged.len == 64 { return PageRange {}; }
+        merged.push(target);
+    }
+    memory.readonly_image = merged;
+    return requested;
 }
 
 fn arena_access(arena: const PageArena&, address: u64, permissions: u32) -> u64 {

@@ -75,6 +75,9 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
         }
     } else {
         range = knix_execution::arena_range(address, length);
+        if range.limit == 0 && action == PROTECT && native_protection == 1 {
+            return seal_image(pid, memory, address, length, deadline);
+        }
         if range.limit == 0 { return knix_abi::ERR_INVAL, 0; }
         if action == PROTECT &&
            knix_execution::arena_access(memory.arena, range.start, 0) < range.limit - range.start {
@@ -94,4 +97,18 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
     if (action != MAP || replace != 0) && result < 0 { return 0, result as i32; }
     if result >= 0 { memory.arena = next; }
     return result, 0;
+}
+
+fn seal_image(pid: i32, memory: knix_execution::GuestMemory&, address: u64,
+              length: u64, deadline: i64) -> i64, i32 {
+    var proposed = memory;
+    let range = knix_execution::seal_image(proposed, address, length);
+    if range.limit == 0 { return knix_abi::ERR_INVAL, 0; }
+    var result: i64 = 0;
+    let status = knix_platform::knix_native_pages(pid, PROTECT, range.start, range.limit - range.start,
+                                                 1, -1, 0, 0, deadline, result);
+    if status < 0 { return 0, status; }
+    if result < 0 { return 0, result as i32; }
+    memory = proposed;
+    return 0, 0;
 }
