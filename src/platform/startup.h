@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 enum { KNIX_MAX_SEGMENTS = 32, KNIX_MAX_IMAGE = 16 * 1024 * 1024 };
+#define KNIX_ARENA_BASE UINT64_C(0x500000000000)
+#define KNIX_ARENA_SIZE UINT64_C(67108864)
 
 struct knix_mapping {
     uint64_t address;

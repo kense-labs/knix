@@ -1,9 +1,11 @@
 import std;
 import os;
 import application.guest_io;
+import application.page_calls;
 import application.program_image;
 import domain.execution.address_space;
 import domain.execution.guest_process;
+import domain.execution.page_arena;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
@@ -103,6 +105,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var frame: u64[7] = [0; 7];
     var buffer: u8[65536] = [0; 65536];
     var table = knix_resources::DescriptorTable {};
+    var memory = knix_execution::GuestMemory { image: plan };
     var output_left = grants.output_limit;
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
@@ -119,17 +122,26 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_execution::finish_process(process, knix_abi::exit_status(frame[1]));
         } else {
             var result = 0;
+            var backend_status: i32 = 0;
             if frame[0] == knix_abi::SYS_ARCH_PRCTL {
-                result = arch_prctl(pid, plan, frame[1], frame[2]);
+                result = arch_prctl(pid, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS || frame[0] == knix_abi::SYS_GETPID ||
                       frame[0] == knix_abi::SYS_GETTID {
                 result = 1;
+            } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
+                      frame[0] == knix_abi::SYS_MUNMAP {
+                let response, status = knix_pages::apply(pid, memory, frame[..], deadline);
+                result = response;
+                backend_status = status;
             } else {
-                result = knix_io::dispatch(pid, plan, files, table, frame[..], buffer[..], output_left, deadline);
+                result = knix_io::dispatch(pid, memory, files, table, frame[..], buffer[..], output_left, deadline);
             }
-            if result == knix_abi::ERR_TIMEDOUT {
+            if result == knix_abi::ERR_TIMEDOUT || backend_status == knix_abi::ERR_TIMEDOUT {
                 report("guest timed out");
                 knix_execution::finish_process(process, 124);
+            } else if backend_status < 0 {
+                report_backend("guest memory operation lost synchronization", backend_status);
+                knix_execution::finish_process(process, 125);
             } else {
                 let reply = knix_platform::knix_native_reply(pid, result);
                 if reply < 0 {
@@ -142,10 +154,10 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     return process.status;
 }
 
-fn arch_prctl(pid: i32, plan: const knix_execution::LoadPlan&, operation: u64, address: u64) -> i64 {
+fn arch_prctl(pid: i32, memory: const knix_execution::GuestMemory&, operation: u64, address: u64) -> i64 {
     if operation != 0x1002 { return knix_abi::ERR_INVAL; }
     if address != 0 &&
-       !knix_execution::permits(plan, knix_execution::GuestAddress { address }, 1, knix_execution::CAN_WRITE) {
+       knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) == 0 {
         return knix_abi::ERR_FAULT;
     }
     return knix_platform::knix_native_set_fs(pid, address);

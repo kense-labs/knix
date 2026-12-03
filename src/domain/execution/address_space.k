@@ -8,6 +8,8 @@ let MAX_IMAGE_BYTES: i64 = 16 * 1024 * 1024;
 let STACK_TOP: u64 = 0x700000000000;
 let STACK_SIZE: u64 = 1024 * 1024;
 let STACK_BASE: u64 = STACK_TOP - STACK_SIZE;
+let ARENA_START: u64 = 0x500000000000;
+let ARENA_END: u64 = ARENA_START + 64 * 1024 * 1024;
 
 let CAN_READ: u32 = 4;
 let CAN_WRITE: u32 = 2;
@@ -55,14 +57,21 @@ fn overlaps(a: PageRange, b: PageRange) -> bool {
     return a.start < b.limit && b.start < a.limit;
 }
 
+fn valid_permissions(value: u32) -> bool {
+    return value <= (CAN_READ | CAN_WRITE | CAN_EXEC) &&
+           (value & (CAN_WRITE | CAN_EXEC)) != (CAN_WRITE | CAN_EXEC);
+}
+
 fn add_segment(plan: LoadPlan&, segment: LoadSegment) -> bool {
     if plan.segments.len == MAX_SEGMENTS || segment.memory_size == 0 ||
+       !valid_permissions(segment.permissions) ||
        !within(segment.address, segment.memory_size, PAGE_SIZE * 16, USER_END) {
         return false;
     }
     let range = page_range(segment.address, segment.memory_size);
     let mapped_size = range.limit - range.start;
     if mapped_size > MAX_MAPPED_BYTES - plan.mapped_bytes ||
+       overlaps(range, PageRange { ARENA_START, ARENA_END }) ||
        overlaps(range, PageRange { STACK_BASE - PAGE_SIZE, STACK_TOP }) {
         return false;
     }

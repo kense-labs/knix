@@ -1,0 +1,118 @@
+import domain.execution.address_space;
+
+namespace knix_execution;
+
+struct RuntimeRegion {
+    pages: PageRange = PageRange {},
+    permissions: u32 = 0,
+}
+
+struct PageArena {
+    regions: RuntimeRegion[..128] = [],
+}
+
+struct GuestMemory {
+    image: LoadPlan = LoadPlan {},
+    arena: PageArena = PageArena {},
+}
+
+fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {
+    if address.value >= ARENA_START && address.value < ARENA_END {
+        return arena_access(memory.arena, address.value, permissions);
+    }
+    return contiguous_access(memory.image, address, permissions);
+}
+
+fn arena_access(arena: const PageArena&, address: u64, permissions: u32) -> u64 {
+    var limit = address;
+    for region in arena.regions {
+        if region.pages.start <= limit && limit < region.pages.limit &&
+           (region.permissions & permissions) == permissions {
+            limit = region.pages.limit;
+        }
+    }
+    return limit - address;
+}
+
+fn arena_range(address: u64, length: u64) -> PageRange {
+    if address < ARENA_START || address >= ARENA_END || address % PAGE_SIZE != 0 ||
+       length == 0 || length > ARENA_END - address {
+        return PageRange {};
+    }
+    return page_range(GuestAddress { address }, length);
+}
+
+fn free_range(arena: const PageArena&, range: PageRange) -> bool {
+    for region in arena.regions {
+        if overlaps(region.pages, range) { return false; }
+    }
+    return true;
+}
+
+fn inside_arena(range: PageRange) -> bool {
+    return range.start >= ARENA_START && range.start < range.limit && range.limit <= ARENA_END &&
+           range.start % PAGE_SIZE == 0 && range.limit % PAGE_SIZE == 0;
+}
+
+fn next_range(arena: const PageArena&, hint: u64, length: u64) -> PageRange {
+    let hinted = arena_range(hint & ~(PAGE_SIZE - 1), length);
+    if hinted.limit != 0 && free_range(arena, hinted) { return hinted; }
+
+    if length == 0 || length > ARENA_END - ARENA_START { return PageRange {}; }
+    let count = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    var cursor = ARENA_START;
+    for region in arena.regions {
+        if count <= region.pages.start - cursor { return PageRange { cursor, cursor + count }; }
+        cursor = region.pages.limit;
+    }
+    return arena_range(cursor, count);
+}
+
+fn append_region(arena: PageArena&, range: PageRange, permissions: u32) -> bool {
+    if range.start == range.limit { return true; }
+    if arena.regions.len > 0 {
+        let i = arena.regions.len - 1;
+        let previous = arena.regions[i];
+        if previous.pages.limit > range.start { return false; }
+        if previous.pages.limit == range.start && previous.permissions == permissions {
+            arena.regions[i].pages.limit = range.limit;
+            return true;
+        }
+    }
+    if arena.regions.len == 128 { return false; }
+    arena.regions.push(RuntimeRegion { range, permissions });
+    return true;
+}
+
+fn with_mapping(current: const PageArena&, range: PageRange, permissions: u32, result: PageArena&) -> bool {
+    if !inside_arena(range) || !valid_permissions(permissions) { return false; }
+    var inserted = false;
+    for region in current.regions {
+        if !inserted && range.limit <= region.pages.start {
+            if !append_region(result, range, permissions) { return false; }
+            inserted = true;
+        }
+        if !append_region(result, region.pages, region.permissions) { return false; }
+    }
+    return inserted || append_region(result, range, permissions);
+}
+
+fn with_page_change(current: const PageArena&, replaced: PageRange, permissions: u32,
+                    release: bool, result: PageArena&) -> bool {
+    if !inside_arena(replaced) || !valid_permissions(permissions) { return false; }
+    for region in current.regions {
+        let old = region.pages;
+        if !overlaps(old, replaced) {
+            if !append_region(result, old, region.permissions) { return false; }
+            continue;
+        }
+        var start = old.start;
+        var limit = old.limit;
+        if old.start < replaced.start { start = replaced.start; }
+        if old.limit > replaced.limit { limit = replaced.limit; }
+        if !append_region(result, PageRange { old.start, start }, region.permissions) ||
+           (!release && !append_region(result, PageRange { start, limit }, permissions)) ||
+           !append_region(result, PageRange { limit, old.limit }, region.permissions) { return false; }
+    }
+    return true;
+}

@@ -2,9 +2,11 @@
 
 import os
 from pathlib import Path
+import resource
 import select
 import shlex
 import shutil
+import signal
 import subprocess
 import time
 
@@ -114,6 +116,7 @@ def check_interpreter():
 
 
 if __name__ == "__main__":
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     FIXTURES.mkdir(parents=True, exist_ok=True)
     hello = build_fixture("hello")
     inspected = invoke("inspect", hello)
@@ -147,6 +150,16 @@ if __name__ == "__main__":
     guest_short = invoke("run", "--ro", "/input", contents, "--", short, "/input")
     assert native_short.returncode == guest_short.returncode == 0, (native_short, guest_short)
     assert native_short.stdout == guest_short.stdout == b"ab", (native_short, guest_short)
+    pages = build_fixture("pages")
+    native_pages = subprocess.run([pages], capture_output=True, timeout=5)
+    guest_pages = invoke("run", "--", pages)
+    assert native_pages.returncode == guest_pages.returncode == 0, (native_pages, guest_pages)
+    assert native_pages.stdout == guest_pages.stdout == b"ok", (native_pages, guest_pages)
+    protected = build_fixture("protected_page")
+    native_protected = subprocess.run([protected], capture_output=True, timeout=5)
+    guest_protected = invoke("run", "--", protected)
+    assert native_protected.returncode == -signal.SIGSEGV, native_protected
+    assert guest_protected.returncode == 128 + signal.SIGSEGV, guest_protected
     policy = invoke("run", "--ro", "/input", contents, "--", build_fixture("policy"))
     assert policy.returncode == 0 and policy.stderr == b"", policy
     check_controller_exit(loop)

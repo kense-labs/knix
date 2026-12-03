@@ -263,6 +263,70 @@ int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
     return ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0 ? -errno : 0;
 }
 
+static int memory_syscall_stop(pid_t pid, int64_t deadline, struct ptrace_syscall_info *info) {
+    if (ptrace(PTRACE_SYSCALL, pid, 0, 0) < 0) return -errno;
+    int status;
+    int result = wait_before(pid, &status, deadline);
+    if (result < 0) return result;
+    if (!WIFSTOPPED(status) || WSTOPSIG(status) != (SIGTRAP | 0x80)) return -EPROTO;
+    memset(info, 0, sizeof(*info));
+    if (ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(*info), info) < 0) return -errno;
+    return info->arch == AUDIT_ARCH_X86_64 ? 0 : -EPROTO;
+}
+
+int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
+                         uint64_t protection, int64_t deadline, int64_t *out) {
+    const uint64_t limit = KNIX_ARENA_BASE + KNIX_ARENA_SIZE;
+    if (address < KNIX_ARENA_BASE || address >= limit || length == 0 || length > limit - address ||
+        ((address | length) & 4095) != 0 || protection > 7 || (protection & 6) == 6 ||
+        action < 0 || action > 2) return -EINVAL;
+
+    struct user_regs_struct stopped;
+    if (ptrace(PTRACE_GETREGS, pid, 0, &stopped) < 0) return -errno;
+    if (stopped.rip < 2) return -EPROTO;
+    uint8_t instruction[2];
+    const struct iovec local = {instruction, sizeof(instruction)};
+    const struct iovec remote = {(void *)(uintptr_t)(stopped.rip - 2), sizeof(instruction)};
+    if (process_vm_readv(pid, &local, 1, &remote, 1, 0) != (ssize_t)sizeof(instruction) ||
+        instruction[0] != 0x0f || instruction[1] != 0x05) return -EPROTO;
+
+    // The intercepted call was skipped. Re-enter its verified syscall
+    // instruction with the approved private-memory operation, then restore
+    // the stopped frame before sending the emulated reply.
+    struct user_regs_struct kernel = stopped;
+    const uint64_t numbers[] = {SYS_mmap, SYS_mprotect, SYS_munmap};
+    const uint64_t number = numbers[action];
+    kernel.rip -= 2;
+    kernel.rax = number;
+    kernel.orig_rax = (uint64_t)-1;
+    kernel.rdi = address;
+    kernel.rsi = length;
+    kernel.rdx = protection;
+    kernel.r10 = MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
+    kernel.r8 = (uint64_t)-1;
+    kernel.r9 = 0;
+    if (ptrace(PTRACE_SETREGS, pid, 0, &kernel) < 0) return -errno;
+
+    struct ptrace_syscall_info info;
+    int result = memory_syscall_stop(pid, deadline, &info);
+    if (result == 0 && info.op == PTRACE_SYSCALL_INFO_EXIT) {
+        result = memory_syscall_stop(pid, deadline, &info);
+    }
+    if (result < 0) return result;
+    if (info.op != PTRACE_SYSCALL_INFO_ENTRY || info.instruction_pointer != stopped.rip ||
+        info.entry.nr != number || info.entry.args[0] != address || info.entry.args[1] != length ||
+        info.entry.args[2] != protection || info.entry.args[3] != kernel.r10 ||
+        info.entry.args[4] != kernel.r8 || info.entry.args[5] != kernel.r9) return -EPROTO;
+
+    result = memory_syscall_stop(pid, deadline, &info);
+    if (result < 0) return result;
+    if (info.op != PTRACE_SYSCALL_INFO_EXIT) return -EPROTO;
+    if (info.exit.rval >= 0 && ((action == 0 && (uint64_t)info.exit.rval != address) ||
+                               (action != 0 && info.exit.rval != 0))) return -EPROTO;
+    *out = info.exit.rval;
+    return ptrace(PTRACE_SETREGS, pid, 0, &stopped) < 0 ? -errno : 0;
+}
+
 int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
     if (out.len == 0) return 0;
     struct iovec local = {out.data, (size_t)out.len};
@@ -357,6 +421,12 @@ int32_t knix_native_reply(int32_t pid, int64_t value) {
 
 int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
     (void)pid; (void)address;
+    return -ENOSYS;
+}
+
+int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
+                         uint64_t protection, int64_t deadline, int64_t *out) {
+    (void)pid; (void)action; (void)address; (void)length; (void)protection; (void)deadline; (void)out;
     return -ENOSYS;
 }
 

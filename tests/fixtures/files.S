@@ -23,6 +23,17 @@ _start:
     cmpw $0x6261, bytes(%rip)
     jne fail
 
+    movl $17, %eax
+    movl %r12d, %edi
+    leaq bytes(%rip), %rsi
+    movl $2, %edx
+    movl $4, %r10d
+    syscall
+    cmpq $2, %rax
+    jne fail
+    cmpw $0x6665, bytes(%rip)
+    jne fail
+
     movl $32, %eax
     movl %r12d, %edi
     syscall
@@ -59,6 +70,17 @@ _start:
     movl info+24(%rip), %ecx
     andl $0xf000, %ecx
     cmpl $0x8000, %ecx
+    jne fail
+
+    movl $262, %eax
+    movl %r12d, %edi
+    leaq empty(%rip), %rsi
+    leaq info(%rip), %rdx
+    movl $0x1000, %r10d
+    syscall
+    testq %rax, %rax
+    jnz fail
+    cmpq $6, info+48(%rip)
     jne fail
 
     movl $3, %eax
@@ -111,6 +133,8 @@ done:
 message:
     .ascii "file contracts passed\n"
 .set message_size, . - message
+empty:
+    .byte 0
 
 .section .bss
 .lcomm bytes, 8

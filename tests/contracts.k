@@ -1,5 +1,6 @@
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.guest_process;
+import knix_core.domain.execution.page_arena;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.shim.linux_x86_64.elf;
@@ -104,6 +105,7 @@ fn check_contracts() {
     check_elf();
     check_stack();
     check_descriptors();
+    check_page_arena();
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));
@@ -117,6 +119,38 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_page_arena() {
+    var empty = knix_execution::PageArena {};
+    let read = knix_execution::CAN_READ;
+    let write = knix_execution::CAN_WRITE;
+    let base = knix_execution::ARENA_START;
+    let range = knix_execution::next_range(empty, 0, 8193);
+    assert(range.start == base && range.limit == base + 12288);
+    var mapping = knix_execution::PageArena {};
+    assert(!knix_execution::with_mapping(empty, range, write | knix_execution::CAN_EXEC, mapping));
+    assert(knix_execution::with_mapping(empty, range, read | write, mapping));
+    assert(knix_execution::arena_access(mapping, base, read) == 12288);
+
+    let middle = knix_execution::arena_range(base + 4096, 4096);
+    var protected = knix_execution::PageArena {};
+    assert(knix_execution::with_page_change(mapping, middle, read, false, protected));
+    assert(protected.regions.len == 3);
+    assert(knix_execution::arena_access(protected, base, read) == 12288);
+    assert(knix_execution::arena_access(protected, base, write) == 4096);
+
+    var split = knix_execution::PageArena {};
+    assert(knix_execution::with_page_change(protected, middle, 0, true, split));
+    assert(split.regions.len == 2);
+    assert(knix_execution::arena_access(split, base, read) == 4096);
+    let hole = knix_execution::next_range(split, 0, 4096);
+    assert(hole.start == middle.start && hole.limit == middle.limit);
+    var restored = knix_execution::PageArena {};
+    assert(knix_execution::with_mapping(split, hole, read | write, restored));
+    assert(restored.regions.len == 1);
+    assert(knix_execution::arena_access(restored, base, write) == 12288);
+    assert(knix_execution::arena_range(0xffffffffffffffff, 4096).limit == 0);
 }
 
 fn check_descriptors() {

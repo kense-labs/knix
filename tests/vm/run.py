@@ -10,7 +10,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build" / "vm"
 SOURCE = ROOT / "tests" / "fixtures"
-ASSEMBLY = ("hello", "fault", "loop", "files", "policy", "quota", "short_read")
+ASSEMBLY = ("hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages", "protected_page")
 
 
 def run(*args):

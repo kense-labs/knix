@@ -100,9 +100,6 @@ fn plan_elf(image: const u8[:], plan: knix_execution::LoadPlan&, link: LinkInfo&
         }
         last_address = address;
         if memory_size == 0 { continue; }
-        if permissions > 7 || (permissions & (knix_execution::CAN_WRITE | knix_execution::CAN_EXEC)) == (knix_execution::CAN_WRITE | knix_execution::CAN_EXEC) {
-            return UNSUPPORTED_LAYOUT;
-        }
         if !knix_execution::add_segment(candidate, knix_execution::LoadSegment {
             knix_execution::GuestAddress { address }, memory_size, offset, file_size, permissions
         }) { return UNSUPPORTED_LAYOUT; }

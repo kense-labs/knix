@@ -9,18 +9,20 @@ filesystem and network operations.
 | --- | --- |
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
 | Process | One guest thread with a virtual PID, startup auxiliary vector and FS base setup for static musl TLS |
-| File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `write`, `close`, `dup`, `lseek` and basic `fstat` |
+| File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and basic `fstat` and `newfstatat` |
 | Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. The fixture interpreter requires no runtime relocation or mapping calls |
+| Runtime pages | Anonymous private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
 | Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, and worker termination after controller death |
 
 Guest execution requires Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
 seccomp and procfs. Use a dedicated Linux VM for guest validation. The worker
 has an independent address space, an empty environment and no inherited FDs
-when it begins executing guest code. Kernel syscalls from the worker fail
-closed. File and stream operations use a K controller with explicit grants.
+when it begins executing guest code. Kernel calls from the worker are
+restricted to controller-approved changes within the page arena. File and
+stream operations use a K controller with explicit grants.
 
-General-purpose dynamic loaders, runtime virtual-memory operations, guest
-signal delivery, multiple guest threads and futexes are planned. This
+General-purpose dynamic loaders, file-backed mappings, guest signal delivery,
+multiple guest threads and futexes are planned. This
 profile should be used with the workloads exercised by its fixtures.
 Platform-level compatibility and independent isolation review are separate
 release gates.

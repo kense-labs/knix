@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
@@ -24,9 +25,11 @@ static pid_t launch(char *const argv[], int stdout_fd) {
 static int check(const char *name, char *const argv[], int wanted, int stdout_fd) {
     int status;
     pid_t pid = launch(argv, stdout_fd);
-    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return 0;
-    printf("VM %s: exit=%d expected=%d\n", name, WEXITSTATUS(status), wanted);
-    return WEXITSTATUS(status) == wanted;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid) return 0;
+    int observed = WIFEXITED(status) ? WEXITSTATUS(status) :
+                   WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
+    printf("VM %s: exit=%d expected=%d\n", name, observed, wanted);
+    return observed == wanted;
 }
 
 static int check_cleanup(char *const argv[]) {
@@ -73,9 +76,15 @@ int main(void) {
     char *dynamic_denied[] = {"/knix", "run", "--", "/dynamic-entry", NULL};
     char *short_native[] = {"/short_read", "/data", NULL};
     char *short_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/short_read", "/input", NULL};
+    char *pages_native[] = {"/pages", NULL};
+    char *pages_guest[] = {"/knix", "run", "--", "/pages", NULL};
+    char *protected_native[] = {"/protected_page", NULL};
+    char *protected_guest[] = {"/knix", "run", "--", "/protected_page", NULL};
 
     setbuf(stdout, NULL);
     int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
+    const struct rlimit no_core = {0, 0};
+    ok &= setrlimit(RLIMIT_CORE, &no_core) == 0;
     int discard = open("/dev/null", O_WRONLY | O_CLOEXEC);
     int pipe_fd[2];
     ok &= check("inspect", inspect, 0, -1);
@@ -103,6 +112,10 @@ int main(void) {
     ok &= check("interpreter denied", dynamic_denied, 126, -1);
     ok &= check("cross-page native", short_native, 0, -1);
     ok &= check("cross-page guest", short_guest, 0, -1);
+    ok &= check("page operations native", pages_native, 0, -1);
+    ok &= check("page operations guest", pages_guest, 0, -1);
+    ok &= check("page protection native", protected_native, 139, -1);
+    ok &= check("page protection guest", protected_guest, 139, -1);
     puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
     reboot(RB_POWER_OFF);
     return 1;
