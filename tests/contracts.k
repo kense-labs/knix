@@ -1,0 +1,142 @@
+import knix_core.domain.execution.address_space;
+import knix_core.domain.execution.guest_process;
+import knix_core.domain.policy.grants;
+import knix_core.domain.resources.descriptor_table;
+import knix_core.shim.linux_x86_64.elf;
+import knix_core.shim.linux_x86_64.initial_stack;
+
+namespace knix_tests;
+
+fn put_at(bytes: u8[:], offset: i64, value: u64, width: i64) {
+    for i in width { bytes[offset + i] = ((value >> (8 * i)) & 255) as u8; }
+}
+
+fn fixture_elf(bytes: u8[:]) {
+    bytes[0] = 127;
+    bytes[1] = 69;
+    bytes[2] = 76;
+    bytes[3] = 70;
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    put_at(bytes, 16, 2, 2);
+    put_at(bytes, 18, 62, 2);
+    put_at(bytes, 20, 1, 4);
+    put_at(bytes, 24, 0x400078, 8);
+    put_at(bytes, 32, 64, 8);
+    put_at(bytes, 52, 64, 2);
+    put_at(bytes, 54, 56, 2);
+    put_at(bytes, 56, 1, 2);
+    put_at(bytes, 64, 1, 4);
+    put_at(bytes, 68, 5, 4);
+    put_at(bytes, 80, 0x400000, 8);
+    put_at(bytes, 96, 128, 8);
+    put_at(bytes, 104, 4096, 8);
+    put_at(bytes, 112, 4096, 8);
+}
+
+fn check_elf() {
+    var bytes: u8[128] = [0; 128];
+    fixture_elf(bytes[..]);
+    var plan = knix_execution::LoadPlan {};
+    assert(knix_elf::plan_load(bytes[..], plan) == 0);
+    assert(plan.entry.value == 0x400078);
+    assert(plan.program_headers.value == 0x400040);
+    assert(plan.segments.len == 1);
+    assert(plan.mapped_bytes == 4096);
+    assert(knix_execution::permits(plan, plan.entry, 8, knix_execution::CAN_READ));
+    assert(!knix_execution::permits(plan, plan.entry, 8, knix_execution::CAN_WRITE));
+    assert(!knix_execution::permits(plan, plan.entry, 0xffffffffffffffff, knix_execution::CAN_READ));
+    assert(knix_elf::plan_load(bytes[..119], plan) == knix_elf::INVALID_ELF);
+    assert(plan.segments.len == 0);
+    put_at(bytes[..], 64, 3, 4);
+    assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::INVALID_ELF);
+    put_at(bytes[..], 64, 1, 4);
+    put_at(bytes[..], 16, 1, 2);
+    assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::UNSUPPORTED_ELF);
+    put_at(bytes[..], 16, 2, 2);
+    put_at(bytes[..], 68, 7, 4);
+    assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::UNSUPPORTED_LAYOUT);
+    put_at(bytes[..], 68, 5, 4);
+    put_at(bytes[..], 104, 127, 8);
+    assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::INVALID_ELF);
+    fixture_elf(bytes[..]);
+    put_at(bytes[..], 32, 0xffffffffffffffff, 8);
+    assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::INVALID_ELF);
+}
+
+fn check_stack() {
+    var stack: u8[>..] = [];
+    var filename: u8[..7] = [];
+    filename.append("./hello");
+    var tail: u8[..1] = [];
+    tail.push(120);
+    let argv = [filename[..], tail[..0], tail[..]];
+    let plan = knix_execution::LoadPlan {
+        entry: knix_execution::GuestAddress { 0x400078 },
+        program_headers: knix_execution::GuestAddress { 0x400040 },
+        header_count: 1,
+    };
+    let entropy: u8[16] = [7; 16];
+    let pointer = knix_stack::build_stack(argv[..], plan, entropy[..], stack);
+    assert(pointer % 16 == 0);
+    assert(pointer + (stack.len as u64) == knix_execution::STACK_TOP);
+    assert(knix_elf::le64(stack, 0) == 3);
+    assert(knix_elf::le64(stack, 8) == pointer + 272);
+    assert(knix_elf::le64(stack, 16) == pointer + 280);
+    assert(knix_elf::le64(stack, 24) == pointer + 281);
+    assert(knix_elf::le64(stack, 32) == 0);
+    assert(knix_elf::le64(stack, 40) == 0);
+    assert(knix_elf::le64(stack, 48) == 3);
+    assert(knix_elf::le64(stack, 56) == plan.program_headers.value);
+    assert(knix_elf::le64(stack, 96) == 6);
+    assert(knix_elf::le64(stack, 104) == knix_execution::PAGE_SIZE);
+    assert(knix_elf::le64(stack, 112) == 9);
+    assert(knix_elf::le64(stack, 120) == plan.entry.value);
+    assert(knix_elf::le64(stack, 208) == 25);
+    assert(knix_elf::le64(stack, 216) == pointer + 283);
+    assert(stack[272..283] == "./hello\x00\x00x\x00");
+    assert(stack[283..299] == entropy[..]);
+    assert(knix_stack::build_stack(argv[..0], plan, entropy[..], stack) == 0 && stack.len == 0);
+}
+
+fn check_contracts() {
+    check_elf();
+    check_stack();
+    check_descriptors();
+    var process = knix_execution::GuestProcess {};
+    assert(!knix_execution::finish_process(process, 1));
+    assert(knix_execution::start_process(process));
+    assert(knix_execution::finish_process(process, 42));
+    assert(!knix_execution::finish_process(process, 1));
+    assert(!knix_execution::start_process(process));
+    assert(process.status == 42);
+
+    let grants = knix_policy::GrantSet { stdout: true };
+    assert(knix_policy::permits_stream(grants, 1));
+    assert(!knix_policy::permits_stream(grants, 2));
+    assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
+    print("domain and ELF contracts passed");
+}
+
+fn check_descriptors() {
+    var table = knix_resources::DescriptorTable {};
+    let original = knix_resources::GuestFd { 0 };
+    let duplicate = knix_resources::GuestFd { 1 };
+    assert(knix_resources::open_resource(table, knix_resources::ResourceKind.File, 7) == 0);
+    assert(knix_resources::duplicate(table, original) == duplicate.value);
+    assert(knix_resources::seek(table, duplicate, 21));
+    let shared, valid = knix_resources::describe(table, original);
+    assert(valid && shared.resource == 7 && shared.offset == 21 && shared.references == 2);
+    assert(knix_resources::close_descriptor(table, original));
+    assert(!knix_resources::close_descriptor(table, original));
+    let remaining, still_valid = knix_resources::describe(table, duplicate);
+    assert(still_valid && remaining.offset == 21 && remaining.references == 1);
+    assert(knix_resources::close_descriptor(table, duplicate));
+    assert(knix_resources::open_resource(table, knix_resources::ResourceKind.File, 8) == 0);
+    let reused, reopened = knix_resources::describe(table, original);
+    assert(reopened && reused.resource == 8 && reused.offset == 0 && reused.references == 1);
+    for i in 63 { assert(knix_resources::duplicate(table, original) == i + 1); }
+    assert(knix_resources::duplicate(table, original) == knix_resources::TABLE_FULL);
+    assert(knix_resources::duplicate(table, knix_resources::GuestFd { 64 }) == knix_resources::INVALID_FD);
+}

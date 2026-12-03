@@ -1,0 +1,379 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+struct knix_bytes {
+    uint8_t *data;
+    int64_t len;
+};
+
+struct knix_words {
+    uint64_t *data;
+    int64_t len;
+};
+
+_Static_assert(sizeof(struct knix_bytes) == 16, "K slice layout");
+_Static_assert(sizeof(struct knix_words) == 16, "K slice layout");
+
+int32_t knix_image_open(struct knix_bytes path) {
+    char terminated[4096];
+    if (path.len <= 0 || path.len >= (int64_t)sizeof(terminated) ||
+        memchr(path.data, 0, (size_t)path.len)) {
+        return -EINVAL;
+    }
+    memcpy(terminated, path.data, (size_t)path.len);
+    terminated[path.len] = 0;
+    int fd = open(terminated, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+    return fd < 0 ? -errno : fd;
+}
+
+int64_t knix_image_size(int32_t fd) {
+    struct stat stat;
+    if (fstat(fd, &stat) < 0) return -errno;
+    if (!S_ISREG(stat.st_mode)) return -EINVAL;
+    return stat.st_size;
+}
+
+int64_t knix_image_read(int32_t fd, struct knix_bytes bytes) {
+    size_t consumed = 0;
+    while (consumed < (size_t)bytes.len) {
+        ssize_t n = pread(fd, bytes.data + consumed, (size_t)bytes.len - consumed,
+                          (off_t)consumed);
+        if (n == 0) break;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -errno;
+        }
+        consumed += (size_t)n;
+    }
+    return (int64_t)consumed;
+}
+
+void knix_image_close(int32_t fd) {
+    (void)close(fd);
+}
+
+#if defined(__linux__) && defined(__x86_64__)
+#include "startup.h"
+
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stddef.h>
+#include <sys/mman.h>
+#include <sys/ptrace.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <sys/user.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <linux/audit.h>
+#include <linux/ptrace.h>
+
+int32_t knix_native_available(void) { return 1; }
+
+int64_t knix_monotonic_ms(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -errno;
+    return now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
+}
+
+static int wait_before(pid_t pid, int *status, int64_t deadline) {
+    for (;;) {
+        pid_t observed = waitpid(pid, status, WNOHANG);
+        if (observed == pid) return 0;
+        if (observed < 0 && errno != EINTR) return -errno;
+        int64_t now = knix_monotonic_ms();
+        if (now < 0) return (int)now;
+        if (now >= deadline) return -ETIMEDOUT;
+        const struct timespec pause = {0, 1000000};
+        (void)nanosleep(&pause, NULL);
+    }
+}
+
+void knix_native_stop(int32_t pid) {
+    int status;
+    pid_t observed;
+    do { observed = waitpid(pid, &status, WNOHANG); } while (observed < 0 && errno == EINTR);
+    if (observed < 0 || (observed == pid && (WIFEXITED(status) || WIFSIGNALED(status)))) return;
+    (void)kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+}
+
+static int write_all(int fd, const void *data, size_t length) {
+    const uint8_t *bytes = data;
+    while (length) {
+        ssize_t n = write(fd, bytes, length);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return n < 0 ? -errno : -EIO;
+        bytes += n;
+        length -= (size_t)n;
+    }
+    return 0;
+}
+
+static int get_helper(char *path, size_t size) {
+    ssize_t length = readlink("/proc/self/exe", path, size - 1);
+    if (length < 0) return -errno;
+    if ((size_t)length >= size - 1) return -ENAMETOOLONG;
+    path[length] = 0;
+    char *name = strrchr(path, '/');
+    const char helper[] = "knix-bootstrap";
+    if (!name || (size_t)(name + 1 - path) + sizeof(helper) > size) return -ENAMETOOLONG;
+    memcpy(name + 1, helper, sizeof(helper));
+    return 0;
+}
+
+static pid_t launch_helper(const char *helper, int fd) {
+    pid_t pid = fork();
+    if (pid != 0) return pid;
+
+    char *const argv[] = {(char *)helper, NULL};
+    char *const env[] = {NULL};
+    if (fd == 3) {
+        if (fcntl(3, F_SETFD, 0) < 0) _exit(125);
+    } else if (dup2(fd, 3) < 0) {
+        _exit(125);
+    }
+    for (int i = 0; i < 3; ++i) (void)close(i);
+    if (syscall(SYS_close_range, 4U, ~0U, 0U) < 0) _exit(125);
+    const struct rlimit core_limit = {0, 0};
+    if (setrlimit(RLIMIT_CORE, &core_limit) < 0) _exit(125);
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) _exit(125);
+    execve(helper, argv, env);
+    _exit(125);
+}
+
+int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
+                         struct knix_bytes stack, int64_t deadline) {
+    if (plan.len < 9 || plan.len > 4 + 5 * KNIX_MAX_SEGMENTS || (plan.len - 4) % 5 ||
+        image.len <= 0 || image.len > KNIX_MAX_IMAGE || stack.len <= 0) {
+        return -EINVAL;
+    }
+    char helper[PATH_MAX];
+    int result = get_helper(helper, sizeof(helper));
+    if (result < 0) return result;
+
+    struct knix_startup request = {
+        .parent = (uint64_t)getpid(),
+        .stack_base = plan.data[1],
+        .stack_size = plan.data[2],
+        .stack_pointer = plan.data[3],
+        .stack_bytes = (uint64_t)stack.len,
+        .image_bytes = (uint64_t)image.len,
+        .count = (uint64_t)(plan.len - 4) / 5,
+    };
+    memcpy(request.mappings, plan.data + 4, request.count * sizeof(request.mappings[0]));
+
+    int input = memfd_create("knix-startup", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (input < 0) return -errno;
+    result = write_all(input, &request, sizeof(request));
+    if (result == 0) result = write_all(input, image.data, (size_t)image.len);
+    if (result == 0) result = write_all(input, stack.data, (size_t)stack.len);
+    if (result == 0 && fcntl(input, F_ADD_SEALS,
+                              F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
+        result = -errno;
+    }
+    pid_t pid = -1;
+    if (result == 0) {
+        pid = launch_helper(helper, input);
+        if (pid < 0) result = -errno;
+    }
+    (void)close(input);
+    if (result < 0) return result;
+
+    int status;
+    result = wait_before(pid, &status, deadline);
+    if (result == 0 && (WIFEXITED(status) || WIFSIGNALED(status))) return -ENOEXEC;
+    if (result == 0 && (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)) result = -ENOEXEC;
+    if (result == 0 && ptrace(PTRACE_SETOPTIONS, pid, 0,
+                             PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD) < 0) result = -errno;
+
+    struct user_regs_struct regs;
+    if (result == 0 && ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) result = -errno;
+    if (result == 0) {
+        regs.rip = plan.data[0];
+        regs.rsp = request.stack_pointer;
+        regs.rax = regs.rbx = regs.rcx = regs.rdx = 0;
+        regs.rsi = regs.rdi = regs.rbp = 0;
+        regs.r8 = regs.r9 = regs.r10 = regs.r11 = regs.r12 = regs.r13 = regs.r14 = regs.r15 = 0;
+        regs.fs_base = regs.gs_base = 0;
+        regs.orig_rax = (uint64_t)-1;
+        regs.eflags = 0x202;
+        if (ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0) result = -errno;
+    }
+    if (result < 0) {
+        knix_native_stop(pid);
+        return result;
+    }
+    return pid;
+}
+
+int32_t knix_native_next(int32_t pid, int64_t deadline, struct knix_words frame) {
+    if (frame.len != 7) return -EINVAL;
+    int64_t now = knix_monotonic_ms();
+    if (now < 0) return (int32_t)now;
+    if (now >= deadline) return -ETIMEDOUT;
+    if (ptrace(PTRACE_SYSEMU, pid, 0, 0) < 0) return -errno;
+
+    int status;
+    int result = wait_before(pid, &status, deadline);
+    if (result < 0) return result;
+    if (WIFEXITED(status) || WIFSIGNALED(status)) {
+        frame.data[0] = WIFEXITED(status) ? (uint64_t)WEXITSTATUS(status)
+                                         : 128U + (uint64_t)WTERMSIG(status);
+        return 2;
+    }
+    if (!WIFSTOPPED(status) || WSTOPSIG(status) != (SIGTRAP | 0x80)) {
+        frame.data[0] = WIFSTOPPED(status) ? 128U + (uint64_t)WSTOPSIG(status) : 125U;
+        return 3;
+    }
+
+    struct ptrace_syscall_info info = {0};
+    long received = ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(info), &info);
+    if (received < 0) return -errno;
+    if ((size_t)received < offsetof(struct ptrace_syscall_info, entry) + sizeof(info.entry) ||
+        info.op != PTRACE_SYSCALL_INFO_ENTRY || info.arch != AUDIT_ARCH_X86_64) {
+        frame.data[0] = 128U + SIGSYS;
+        return 3;
+    }
+    frame.data[0] = info.entry.nr;
+    memcpy(frame.data + 1, info.entry.args, sizeof(info.entry.args));
+    return 1;
+}
+
+int32_t knix_native_reply(int32_t pid, int64_t value) {
+    struct user_regs_struct regs;
+    if (ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) return -errno;
+    regs.rax = (uint64_t)value;
+    return ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0 ? -errno : 0;
+}
+
+int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
+    struct user_regs_struct regs;
+    if (ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) return -errno;
+    regs.fs_base = address;
+    return ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0 ? -errno : 0;
+}
+
+int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
+    if (out.len == 0) return 0;
+    struct iovec local = {out.data, (size_t)out.len};
+    struct iovec remote = {(void *)(uintptr_t)address, (size_t)out.len};
+    ssize_t count = process_vm_readv(pid, &local, 1, &remote, 1, 0);
+    return count < 0 ? -errno : count;
+}
+
+int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data) {
+    if (data.len == 0) return 0;
+    struct iovec local = {data.data, (size_t)data.len};
+    struct iovec remote = {(void *)(uintptr_t)address, (size_t)data.len};
+    ssize_t count = process_vm_writev(pid, &local, 1, &remote, 1, 0);
+    return count < 0 ? -errno : count;
+}
+
+int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
+    struct stat target;
+    if (fstat(fd, &target) < 0) return -errno;
+
+    int staging[2] = {-1, -1};
+    size_t length = (size_t)data.len;
+    if (S_ISFIFO(target.st_mode)) {
+        if (pipe2(staging, O_NONBLOCK | O_CLOEXEC) < 0) return -errno;
+        ssize_t queued = write(staging[1], data.data, length);
+        int saved = errno;
+        (void)close(staging[1]);
+        if (queued < 0) {
+            (void)close(staging[0]);
+            return -saved;
+        }
+        length = (size_t)queued;
+    }
+    const struct sigaction ignore = {.sa_handler = SIG_IGN};
+    struct sigaction previous;
+    if (sigaction(SIGPIPE, &ignore, &previous) < 0) {
+        int saved = errno;
+        if (staging[0] >= 0) (void)close(staging[0]);
+        return -saved;
+    }
+
+    ssize_t result;
+    for (;;) {
+        int64_t now = knix_monotonic_ms();
+        if (now < 0 || now >= deadline) {
+            result = now < 0 ? now : -ETIMEDOUT;
+            break;
+        }
+        int64_t remaining = deadline - now;
+        struct pollfd ready = {fd, POLLOUT, 0};
+        int polled = poll(&ready, 1, remaining <= INT_MAX ? (int)remaining : INT_MAX);
+        if (polled == 0 || (polled < 0 && errno == EINTR)) continue;
+        if (polled < 0) {
+            result = -errno;
+            break;
+        }
+        if (staging[0] >= 0) {
+            result = splice(staging[0], NULL, fd, NULL, length, SPLICE_F_NONBLOCK);
+        } else if (S_ISSOCK(target.st_mode)) {
+            result = send(fd, data.data, length, MSG_DONTWAIT | MSG_NOSIGNAL);
+        } else {
+            result = write(fd, data.data, length);
+        }
+        if (result < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        if (result < 0) result = -errno;
+        break;
+    }
+    (void)sigaction(SIGPIPE, &previous, NULL);
+    if (staging[0] >= 0) (void)close(staging[0]);
+    return result;
+}
+
+#else
+int32_t knix_native_available(void) { return 0; }
+int64_t knix_monotonic_ms(void) { return -ENOSYS; }
+
+int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
+                         struct knix_bytes stack, int64_t deadline) {
+    (void)image; (void)plan; (void)stack; (void)deadline;
+    return -ENOSYS;
+}
+
+int32_t knix_native_next(int32_t pid, int64_t deadline, struct knix_words frame) {
+    (void)pid; (void)deadline; (void)frame;
+    return -ENOSYS;
+}
+
+int32_t knix_native_reply(int32_t pid, int64_t value) {
+    (void)pid; (void)value;
+    return -ENOSYS;
+}
+
+int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
+    (void)pid; (void)address;
+    return -ENOSYS;
+}
+
+void knix_native_stop(int32_t pid) { (void)pid; }
+
+int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
+    (void)pid; (void)address; (void)out;
+    return -ENOSYS;
+}
+
+int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data) {
+    (void)pid; (void)address; (void)data;
+    return -ENOSYS;
+}
+
+int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
+    (void)fd; (void)data; (void)deadline;
+    return -ENOSYS;
+}
+#endif

@@ -1,0 +1,35 @@
+# Knix domain and execution model
+
+Knix is a K library OS for explicitly authorized guest programs. The first
+compatibility profile targets single-threaded, little-endian x86-64 static
+ELF executables. Linux ABI behavior and Knix policy are separate contracts.
+The ELF ABI and Linux manual pages define observable behavior for the
+original test programs in this project.
+
+## Contexts
+
+- **Guest execution** owns process state, exit status, addresses and mapping
+  rules. All mappings are planned before a guest becomes runnable.
+- **Virtual resources** owns guest descriptor entries and shared open-file
+  descriptions. Multiple descriptors can refer to one open file description.
+- **Isolation policy** owns the launch-time grant set. Standard streams and
+  future virtual resources are authorized separately.
+
+The Linux shim translates input bytes and guest ABI values. The application
+owns use case sequencing and cleanup. The Linux platform owns native resource
+acquisition and process mechanics. Domain modules use K values and functions.
+Each context exposes operations that preserve its own invariants.
+
+## Validation sequence
+
+1. **Toolchain and transport.** Reproduce the build on Linux x86-64. Verify
+   C ABI exchange, child process control, guest memory copies and cleanup.
+2. **Original static ELF fixture.** Verify Knix mapping, stack construction,
+   output, exit status, malformed images and unsupported operations.
+3. **Virtual resources.** Compare read, seek, duplicate and close behavior with
+   native Linux. Verify policy-denied operations independently.
+4. **Isolation.** Qualify host files, network, descriptors, resource limits
+   and crash or timeout cleanup before enabling untrusted workloads outside
+   a dedicated validation VM.
+5. **Compatibility.** Extend the profile through reproducible workloads,
+   recording implemented flags, errors and intentional restrictions.

@@ -1,0 +1,109 @@
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+
+static pid_t launch(char *const argv[], int stdout_fd) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (stdout_fd >= 0 && dup2(stdout_fd, STDOUT_FILENO) < 0) _exit(127);
+        if (setgid(1000) < 0 || setuid(1000) < 0) _exit(127);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    return pid;
+}
+
+static int check(const char *name, char *const argv[], int wanted, int stdout_fd) {
+    int status;
+    pid_t pid = launch(argv, stdout_fd);
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return 0;
+    printf("VM %s: exit=%d expected=%d\n", name, WEXITSTATUS(status), wanted);
+    return WEXITSTATUS(status) == wanted;
+}
+
+static int check_cleanup(char *const argv[]) {
+    pid_t controller = launch(argv, -1);
+    if (controller < 0) return 0;
+    char path[128];
+    snprintf(path, sizeof(path), "/proc/%d/task/%d/children", controller, controller);
+    int worker = 0;
+    for (int i = 0; i < 200 && worker <= 0; ++i) {
+        FILE *children = fopen(path, "r");
+        if (children) {
+            if (fscanf(children, "%d", &worker) != 1) worker = 0;
+            fclose(children);
+        }
+        if (worker <= 0) usleep(10000);
+    }
+    int descriptor = worker > 0 ? (int)syscall(SYS_pidfd_open, worker, 0) : -1;
+    kill(controller, SIGKILL);
+    waitpid(controller, NULL, 0);
+    if (descriptor < 0) return 0;
+    struct pollfd event = {descriptor, POLLIN, 0};
+    int exited = poll(&event, 1, 3000) == 1;
+    close(descriptor);
+    if (exited) (void)waitpid(worker, NULL, WNOHANG);
+    printf("VM controller crash cleanup: %s\n", exited ? "pass" : "fail");
+    return exited;
+}
+
+int main(void) {
+    char *inspect[] = {"/knix", "inspect", "/hello", NULL};
+    char *hello[] = {"/knix", "run", "--", "/hello", "x", NULL};
+    char *fault[] = {"/knix", "run", "--", "/fault", NULL};
+    char *loop[] = {"/knix", "run", "--", "/loop", NULL};
+    char *bad[] = {"/knix", "run", "--", "/bad", NULL};
+    char *files_native[] = {"/files", "/data", NULL};
+    char *files_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/files", "/input", NULL};
+    char *policy[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/policy", NULL};
+    char *static_native[] = {"/static-c", NULL};
+    char *static_guest[] = {"/knix", "run", "--", "/static-c", NULL};
+    char *quota[] = {"/knix", "run", "--", "/quota", NULL};
+
+    char *dynamic_native[] = {"/dynamic-entry", NULL};
+    char *dynamic_guest[] = {"/knix", "run", "--ro", "/interpreter", "/interpreter", "--", "/dynamic-entry", NULL};
+    char *dynamic_denied[] = {"/knix", "run", "--", "/dynamic-entry", NULL};
+    char *short_native[] = {"/short_read", "/data", NULL};
+    char *short_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/short_read", "/input", NULL};
+
+    setbuf(stdout, NULL);
+    int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
+    int discard = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    int pipe_fd[2];
+    ok &= check("inspect", inspect, 0, -1);
+    ok &= check("hello", hello, 42, -1);
+    ok &= check("fault", fault, 132, -1);
+    ok &= check("deadline", loop, 124, -1);
+    ok &= check("malformed", bad, 126, -1);
+    ok &= check("files native", files_native, 0, -1);
+    ok &= check("files guest", files_guest, 0, -1);
+    ok &= check("policy", policy, 0, -1);
+    ok &= check("static C native", static_native, 42, -1);
+    ok &= check("static C guest", static_guest, 42, -1);
+    ok &= discard >= 0 && check("output quota", quota, 0, discard);
+    if (discard >= 0) close(discard);
+    if (pipe2(pipe_fd, O_CLOEXEC) == 0) {
+        ok &= check("blocked output deadline", quota, 124, pipe_fd[1]);
+        close(pipe_fd[0]);
+        close(pipe_fd[1]);
+    } else {
+        ok = 0;
+    }
+    ok &= check_cleanup(loop);
+    ok &= check("interpreter native", dynamic_native, 42, -1);
+    ok &= check("interpreter guest", dynamic_guest, 42, -1);
+    ok &= check("interpreter denied", dynamic_denied, 126, -1);
+    ok &= check("cross-page native", short_native, 0, -1);
+    ok &= check("cross-page guest", short_guest, 0, -1);
+    puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
+    reboot(RB_POWER_OFF);
+    return 1;
+}

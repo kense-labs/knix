@@ -1,0 +1,156 @@
+"""Exercise the Linux runner with original ELF fixtures."""
+
+import os
+from pathlib import Path
+import select
+import shlex
+import shutil
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / "build"
+FIXTURES = BUILD / "fixtures"
+CC = shlex.split(os.environ.get("CC", "cc"))
+
+
+def build_fixture(name):
+    executable = FIXTURES / name
+    subprocess.run(
+        [*CC, "-nostdlib", "-static", "-no-pie", "-Wl,-e,_start",
+         ROOT / "tests" / "fixtures" / f"{name}.S", "-o", executable],
+        check=True,
+    )
+    return executable
+
+
+def invoke(*args):
+    return subprocess.run([BUILD / "knix", *args], capture_output=True, timeout=12)
+
+
+def check_controller_exit(loop):
+    with subprocess.Popen([BUILD / "knix", "run", "--", loop]) as controller:
+        children = Path(f"/proc/{controller.pid}/task/{controller.pid}/children")
+        deadline = time.monotonic() + 3
+        try:
+            while time.monotonic() < deadline:
+                observed = children.read_text().split()
+                if observed:
+                    break
+                time.sleep(0.01)
+            else:
+                raise AssertionError("controller did not start a worker")
+
+            worker = os.pidfd_open(int(observed[0]))
+            try:
+                controller.kill()
+                controller.wait(timeout=3)
+                assert select.select([worker], [], [], 3)[0], "worker survived controller exit"
+            finally:
+                os.close(worker)
+        finally:
+            if controller.poll() is None:
+                controller.kill()
+                controller.wait(timeout=3)
+
+
+def check_output_limits():
+    quota = build_fixture("quota")
+    completed = subprocess.run(
+        [BUILD / "knix", "run", "--", quota],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=12,
+    )
+    assert completed.returncode == 0 and not completed.stderr, completed
+
+    with subprocess.Popen(
+        [BUILD / "knix", "run", "--", quota], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as runner:
+        try:
+            assert runner.wait(timeout=10) == 124, "blocked pipe missed the guest deadline"
+            assert b"timed out" in runner.stderr.read()
+        finally:
+            if runner.poll() is None:
+                runner.kill()
+                runner.wait(timeout=3)
+
+
+def check_static_musl():
+    compiler = os.environ.get("MUSL_CC") or shutil.which("musl-gcc")
+    if not compiler:
+        print("static musl check skipped because musl-gcc is unavailable")
+        return
+    binary = FIXTURES / "static-c"
+    subprocess.run(
+        [*shlex.split(compiler), "-O2", "-static", "-no-pie",
+         ROOT / "tests" / "fixtures" / "static_c.c", "-o", binary],
+        check=True,
+    )
+    native = subprocess.run([binary], capture_output=True, timeout=5)
+    guest = invoke("run", "--", binary)
+    assert native.returncode == guest.returncode == 42, (native, guest)
+    assert native.stderr == guest.stderr == b"", (native, guest)
+    assert native.stdout == guest.stdout == b"static C with TLS passed\n", (native, guest)
+
+
+def check_interpreter():
+    source = ROOT / "tests" / "fixtures"
+    interpreter = FIXTURES / "interpreter.so"
+    binary = FIXTURES / "dynamic-entry"
+    subprocess.run(
+        [*CC, "-nostdlib", "-shared", "-Wl,-e,_start", source / "interpreter.S", "-o", interpreter],
+        check=True,
+    )
+    subprocess.run(
+        [*CC, "-nostdlib", "-no-pie", "-Wl,-e,_start", f"-Wl,--dynamic-linker,{interpreter}",
+         source / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", binary],
+        check=True,
+    )
+    native = subprocess.run([binary], capture_output=True, timeout=5)
+    guest = invoke("run", "--ro", interpreter, interpreter, "--", binary)
+    denied = invoke("run", "--", binary)
+    assert native.returncode == guest.returncode == 42, (native, guest)
+    assert native.stdout == guest.stdout == b"ELF interpreter handoff passed\n", (native, guest)
+    assert denied.returncode == 126 and b"requires a read-only file grant" in denied.stderr, denied
+
+
+if __name__ == "__main__":
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    hello = build_fixture("hello")
+    inspected = invoke("inspect", hello)
+    assert inspected.returncode == 0, inspected
+    assert b"segments=" in inspected.stdout, inspected
+    completed = invoke("run", "--", hello, "x")
+    assert completed.returncode == 42, completed
+    assert completed.stdout == b"hello from knix\n" and not completed.stderr, completed
+
+    malformed = FIXTURES / "malformed"
+    malformed.write_bytes(b"\x7fELF")
+    rejected = invoke("run", "--", malformed)
+    assert rejected.returncode == 126 and b"malformed ELF" in rejected.stderr, rejected
+
+    signaled = invoke("run", "--", build_fixture("fault"))
+    assert signaled.returncode == 132, signaled
+    loop = build_fixture("loop")
+    timed = invoke("run", "--", loop)
+    assert timed.returncode == 124 and b"timed out" in timed.stderr, timed
+
+    contents = FIXTURES / "data"
+    contents.write_bytes(b"abcdef")
+    files = build_fixture("files")
+    native = subprocess.run([files, contents], capture_output=True, timeout=5)
+    guest = invoke("run", "--ro", "/input", contents, "--", files, "/input")
+    assert native.returncode == guest.returncode == 0, (native, guest)
+    assert native.stdout == guest.stdout == b"file contracts passed\n", (native, guest)
+    assert native.stderr == guest.stderr == b"", (native, guest)
+    short = build_fixture("short_read")
+    native_short = subprocess.run([short, contents], capture_output=True, timeout=5)
+    guest_short = invoke("run", "--ro", "/input", contents, "--", short, "/input")
+    assert native_short.returncode == guest_short.returncode == 0, (native_short, guest_short)
+    assert native_short.stdout == guest_short.stdout == b"ab", (native_short, guest_short)
+    policy = invoke("run", "--ro", "/input", contents, "--", build_fixture("policy"))
+    assert policy.returncode == 0 and policy.stderr == b"", policy
+    check_controller_exit(loop)
+    check_output_limits()
+    check_static_musl()
+    check_interpreter()
+    print("Linux ELF runner integration passed")

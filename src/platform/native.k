@@ -1,0 +1,26 @@
+namespace knix_platform;
+
+extern fn knix_image_open(path: const u8[:]) -> i32;
+extern fn knix_image_size(fd: i32) -> i64;
+extern fn knix_image_read(fd: i32, bytes: u8[:]) -> i64;
+extern fn knix_image_close(fd: i32);
+extern fn knix_native_available() -> i32;
+extern fn knix_monotonic_ms() -> i64;
+extern fn knix_native_start(image: const u8[:], plan: const u64[:], stack: const u8[:], deadline: i64) -> i64;
+extern fn knix_native_next(pid: i32, deadline: i64, frame: u64[:]) -> i32;
+extern fn knix_native_reply(pid: i32, value: i64) -> i32;
+extern fn knix_native_set_fs(pid: i32, address: u64) -> i32;
+extern fn knix_native_stop(pid: i32);
+extern fn knix_native_read(pid: i32, address: u64, bytes: u8[:]) -> i64;
+extern fn knix_native_write(pid: i32, address: u64, bytes: const u8[:]) -> i64;
+extern fn knix_native_stream(fd: i32, data: const u8[:], deadline: i64) -> i64;
+
+fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+    let fd = knix_image_open(path);
+    if fd < 0 { return false; }
+    defer knix_image_close(fd);
+    let length = knix_image_size(fd);
+    if length < 0 || length > limit { return false; }
+    image.resize(length, 0);
+    return knix_image_read(fd, image[..]) == length;
+}

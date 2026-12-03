@@ -1,0 +1,43 @@
+# Linux x86-64 compatibility
+
+Knix verifies each claim with an original fixture. The Linux runner suite
+compares exit codes and output against native Linux where the capability
+contract permits the same operation. It separately verifies denied host
+filesystem and network operations.
+
+| Surface | Profile covered by fixtures |
+| --- | --- |
+| ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
+| Process | One guest thread with a virtual PID, startup auxiliary vector and FS base setup for static musl TLS |
+| File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `write`, `close`, `dup`, `lseek` and basic `fstat` |
+| Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. The fixture interpreter requires no runtime relocation or mapping calls |
+| Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, and worker termination after controller death |
+
+Guest execution requires Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
+seccomp and procfs. Use a dedicated Linux VM for guest validation. The worker
+has an independent address space, an empty environment and no inherited FDs
+when it begins executing guest code. Kernel syscalls from the worker fail
+closed. File and stream operations use a K controller with explicit grants.
+
+General-purpose dynamic loaders, runtime virtual-memory operations, guest
+signal delivery, multiple guest threads and futexes are planned. This
+profile should be used with the workloads exercised by its fixtures.
+Platform-level compatibility and independent isolation review are separate
+release gates.
+
+## Run verification
+
+On Linux x86-64, install a C compiler, Python 3 and `musl-gcc` to exercise every
+fixture. Then run `make check K="$(sh scripts/toolchain.sh)"`. The macOS build
+runs the portable K and architecture contracts.
+
+On macOS arm64 or Linux, Zig and QEMU can also exercise the x86-64 kernel
+interfaces with a disposable VM. Supply a Linux x86-64 bzImage with initramfs
+and procfs support. This harness requires neither a disk image nor networking.
+
+```sh
+python3 tests/vm/run.py /path/to/linux-x86-64-bzImage
+```
+
+The VM log lands in `build/vm/console.log`. Performance measurements require
+a native x86-64 host.
