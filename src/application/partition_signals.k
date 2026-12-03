@@ -3,7 +3,6 @@ import application.signal_calls;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
-import domain.execution.thread_group;
 import platform.native;
 import shim.elf64;
 import shim.linux_x86_64.exception;
@@ -19,8 +18,7 @@ let MIN_SIGNAL_STACK: u64 = 2048;
 let SEGV_STATUS: i64 = 139;
 
 fn dispatch(pid: i32, state: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
-            threads: const knix_execution::ThreadGroup&, memory: const knix_execution::GuestMemory&,
-            frame: const u64[:]) -> i64 {
+            memory: const knix_execution::GuestMemory&, frame: const u64[:], shared_pending: u64) -> i64 {
     let call = frame[0];
     if call == knix_abi::SYS_RT_SIGACTION { return change_action(pid, state, actions, memory, frame); }
     if call == knix_abi::SYS_RT_SIGPROCMASK { return change_mask(pid, state, memory, frame); }
@@ -28,18 +26,11 @@ fn dispatch(pid: i32, state: knix_execution::SignalState&, actions: knix_executi
     if call == knix_abi::SYS_RT_SIGPENDING {
         if frame[2] != 8 { return knix_abi::ERR_INVAL; }
         var out: u8[8] = [0; 8];
-        knix_x86_signal::put_word(out[..], 0, knix_execution::pending_mask(state) & state.blocked);
+        knix_x86_signal::put_word(out[..], 0, (knix_execution::pending_mask(state) | shared_pending) & state.blocked);
         if frame[1] == 0 || !write_user(pid, memory, frame[1], out[..]) { return knix_abi::ERR_FAULT; }
         return 0;
     }
-    let status, _, number = knix_signals::signal_target(threads, frame);
-    if status < 0 || number == 0 { return status; }
-    if number >= 20 && number <= 22 { return knix_abi::ERR_INVAL; } // Job-control stops are outside this profile.
-    let code: u32 = if call == knix_abi::SYS_KILL { 0 } else { 0xfffffffa }; // SI_USER or SI_TKILL
-    if !knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { number, code }) {
-        return knix_abi::ERR_AGAIN;
-    }
-    return 0;
+    return knix_abi::ERR_NOSYS;
 }
 
 fn read_user(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, bytes: u8[:]) -> bool {
@@ -202,52 +193,35 @@ fn restore_frame(pid: i32, state: knix_execution::SignalState&, memory: const kn
     return true;
 }
 
-fn reply(pid: i32, state: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
-         memory: const knix_execution::GuestMemory&, result: i64, returning: bool) -> i64, i32 {
-    if !returning && (knix_execution::pending_mask(state) & ~state.blocked) == 0 {
-        return 0, knix_platform::knix_native_reply(pid, result);
+fn deliver_pending(pid: i32, state: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
+                    memory: const knix_execution::GuestMemory&, signal: knix_execution::PendingSignal,
+                    regs: u64[:], float_state: u8[:]) -> i64 {
+    if signal.number == 0 { return 0; }
+    if actions.handlers[signal.number] == 0 { return 128 + (signal.number as i64); }
+    if !setup_handler(pid, state, actions, memory, signal, knix_x86_exception::SignalTrap {}, regs, float_state) {
+        return SEGV_STATUS;
     }
-    var regs: u64[knix_x86_signal::CONTEXT_WORDS] = [0; knix_x86_signal::CONTEXT_WORDS];
-    var float_state: u8[knix_x86_signal::FLOAT_BYTES] = [0; knix_x86_signal::FLOAT_BYTES];
-    let status = knix_platform::knix_partition_get_context(pid, regs[..], float_state[..]);
-    if status < 0 { return 0, status; }
-    regs[knix_x86_signal::RFLAGS] = (regs[knix_x86_signal::RFLAGS] & knix_x86_signal::USER_FLAGS) | 2;
-    if returning {
-        if !restore_frame(pid, state, memory, regs[..], float_state[..]) { return SEGV_STATUS, 0; }
-    } else {
-        regs[knix_x86_signal::RAX] = result as u64;
-    }
-    let signal = knix_execution::take_signal(state, actions);
-    if signal.number != 0 {
-        if actions.handlers[signal.number] == 0 { return 128 + (signal.number as i64), 0; }
-        if !setup_handler(pid, state, actions, memory, signal, knix_x86_exception::SignalTrap {}, regs[..], float_state[..]) {
-            return SEGV_STATUS, 0;
-        }
-    } else if !returning {
-        return 0, knix_platform::knix_native_reply(pid, result);
-    }
-    return 0, knix_platform::knix_partition_enter_context(pid, regs[..], float_state[..]);
+    return 0;
 }
 
 fn deliver_fault(pid: i32, state: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
-                 memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> i64, i32 {
+                 memory: const knix_execution::GuestMemory&, frame: const u64[:],
+                 regs: u64[:], float_state: u8[:]) -> i64, i32 {
     let fault = knix_x86_exception::decode(frame);
     let number = knix_memory::fault_signal(pid, fault);
     let bit = knix_execution::signal_bit(number as i32);
     if !knix_x86_exception::deliverable(fault) || actions.handlers[number] <= 1 || (state.blocked & bit) != 0 {
         return 128 + number, 0;
     }
-    var regs: u64[knix_x86_signal::CONTEXT_WORDS] = [0; knix_x86_signal::CONTEXT_WORDS];
-    var float_state: u8[knix_x86_signal::FLOAT_BYTES] = [0; knix_x86_signal::FLOAT_BYTES];
-    let status = knix_platform::knix_partition_get_context(pid, regs[..], float_state[..]);
+    let status = knix_platform::knix_partition_get_context(pid, regs, float_state);
     if status < 0 { return 0, status; }
     regs[knix_x86_signal::RFLAGS] = (regs[knix_x86_signal::RFLAGS] & knix_x86_signal::USER_FLAGS) | 2;
     let mapped = fault.vector == knix_x86_exception::PAGE_FAULT &&
                  knix_execution::accessible(memory, knix_execution::GuestAddress { fault.address }, 0) != 0;
     let trap = knix_x86_exception::trap_signal(fault, number, regs[knix_x86_signal::RIP], mapped);
     let signal = knix_execution::PendingSignal { number: number as i32 };
-    if !setup_handler(pid, state, actions, memory, signal, trap, regs[..], float_state[..]) {
+    if !setup_handler(pid, state, actions, memory, signal, trap, regs, float_state) {
         return SEGV_STATUS, 0;
     }
-    return 0, knix_platform::knix_partition_enter_context(pid, regs[..], float_state[..]);
+    return 0, 0;
 }

@@ -73,8 +73,8 @@ semantics. A page fault beyond the end of a private file snapshot becomes
 `SIGBUS` when the mapped access was permitted. Invalid accesses become
 `SIGSEGV`.
 
-The single-thread partition controller keeps guest signal actions, masks,
-pending signals and alternate stack state in K. A supervisor trampoline
+The partition controller keeps guest signal actions, thread masks, pending
+signals and alternate stack state in K. A supervisor trampoline
 saves the legacy x87 and SSE state in a supervisor-only page. K builds the
 Linux signal frame in writable guest memory and validates the return frame
 before the adapter installs the user context. A supervisor IRET frame fixes
@@ -87,6 +87,15 @@ the interrupted x87 and SSE state. K fills the fault-specific `siginfo` and
 `ucontext`. Page fault classification uses the address space model to
 distinguish a mapping with denied access from an absent mapping even when
 both have a non-present hardware entry.
+
+The thread group owns runnable selection, futex waits and clear-on-exit TIDs.
+When several threads are active, the native transport stops the virtual CPU
+at a syscall or a time slice boundary. K retains each thread's user
+registers, FS and GS bases, and legacy floating-point state. The restore
+trampoline reloads CR3 before it enters user mode, so a switched thread
+observes the current mappings of the shared address space. A lone active
+thread can return directly from an ordinary syscall without a context
+switch.
 
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,

@@ -60,12 +60,12 @@ fn next_thread(group: ThreadGroup&) -> i64 {
     return -1;
 }
 
-fn thread_kernel_id(group: const ThreadGroup&, id: u64) -> i32 {
-    if id > 2147483647 || id == 0 { return 0; }
-    for thread in group.entries {
-        if thread.id == (id as i32) { return thread.kernel_id; }
+fn thread_slot(group: const ThreadGroup&, id: u64) -> i64 {
+    if id > 2147483647 || id == 0 { return -1; }
+    for slot in THREAD_LIMIT {
+        if group.entries[slot].id == (id as i32) { return slot; }
     }
-    return 0;
+    return -1;
 }
 
 fn remove_thread(group: ThreadGroup&, slot: i64, status: i64) {

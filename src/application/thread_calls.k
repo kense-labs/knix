@@ -20,16 +20,8 @@ fn clone(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_exec
     let parent_tid = frame[3];
     let child_tid = frame[4];
     let tls = frame[5];
-    if (flags & SHARED) != SHARED ||
-       (flags & ~(SHARED | SET_TLS | PARENT_SET | CHILD_CLEAR | DETACHED | CHILD_SET)) != 0 {
-        return knix_abi::ERR_INVAL, 0;
-    }
-    if frame[2] == 0 || !writable(memory, frame[2] - 1, 1) ||
-       ((flags & SET_TLS) != 0 && tls != 0 && !writable(memory, tls, 1)) ||
-       ((flags & PARENT_SET) != 0 && !writable(memory, parent_tid, 4)) ||
-       ((flags & (CHILD_SET | CHILD_CLEAR)) != 0 && !writable(memory, child_tid, 4)) {
-        return knix_abi::ERR_FAULT, 0;
-    }
+    let validated = validate_clone(memory, frame);
+    if validated < 0 { return validated, 0; }
 
     let location = knix_execution::free_thread(group);
     if location < 0 { return knix_abi::ERR_AGAIN, 0; }
@@ -40,9 +32,28 @@ fn clone(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_exec
     if status < 0 { return 0, status; }
     if native < 0 { return native, 0; }
 
-    var clear: u64 = 0;
-    if (flags & CHILD_CLEAR) != 0 { clear = child_tid; }
-    let id = knix_execution::add_thread(group, location, native as i32, clear);
+    return publish_clone(group, location, caller, native as i32, flags, parent_tid, child_tid);
+}
+
+fn validate_clone(memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> i64 {
+    let flags = frame[1];
+    if (flags & SHARED) != SHARED ||
+       (flags & ~(SHARED | SET_TLS | PARENT_SET | CHILD_CLEAR | DETACHED | CHILD_SET)) != 0 {
+        return knix_abi::ERR_INVAL;
+    }
+    if frame[2] == 0 || frame[2] >= knix_execution::USER_END || !writable(memory, frame[2] - 1, 1) ||
+       ((flags & SET_TLS) != 0 && frame[5] != 0 && !writable(memory, frame[5], 1)) ||
+       ((flags & PARENT_SET) != 0 && !writable(memory, frame[3], 4)) ||
+       ((flags & (CHILD_SET | CHILD_CLEAR)) != 0 && !writable(memory, frame[4], 4)) {
+        return knix_abi::ERR_FAULT;
+    }
+    return 0;
+}
+
+fn publish_clone(group: knix_execution::ThreadGroup&, location: i64, caller: i32, worker: i32,
+                  flags: u64, parent_tid: u64, child_tid: u64) -> i64, i32 {
+    let clear = if (flags & CHILD_CLEAR) != 0 { child_tid } else { 0 };
+    let id = knix_execution::add_thread(group, location, worker, clear);
     if ((flags & PARENT_SET) != 0 && !write_tid(caller, parent_tid, id)) ||
        ((flags & CHILD_SET) != 0 && !write_tid(caller, child_tid, id)) {
         return 0, knix_abi::ERR_FAULT as i32;

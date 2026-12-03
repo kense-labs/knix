@@ -35,6 +35,8 @@ def main():
             subprocess.run(
                 [*static, fixtures / f"{name}.S", "-o", work / name], check=True,
             )
+        for name in ("threads", "thread_exit", "futex", "futex_signal"):
+            subprocess.run([*static, fixtures / f"{name}.S", "-o", work / name], check=True)
         contents = work / "data"
         contents.write_bytes(b"abcdef")
         grants = ["--ro", "/input", contents]
@@ -50,7 +52,20 @@ def main():
             subprocess.run([*static, f"-D{define}", fixtures / "file_pages.S", "-o", program], check=True)
             check(program.name, ["run", *grants, "--", program, "/input"], status)
         check("revoked page write permission", ["run", "--", work / "protected_page"], 139)
+        revoked = work / "revoked-thread-page"
+        subprocess.run([*static, "-DREVOKE_ACROSS_THREADS", fixtures / "protected_page.S", "-o", revoked], check=True)
+        check("revoked write on another thread", ["run", "--", revoked], 139, b"")
         check("guest signal delivery", ["run", "--", work / "signals"], 42, b"guest signal delivery passed\n")
+        check("guest threads and TLS", ["run", "--", work / "threads"], 42, b"guest threads and TLS passed\n")
+        check("guest thread exit", ["run", "--", work / "thread_exit"], 17, b"guest group outlived its leader\n")
+        check("futex wait and wake", ["run", "--", work / "futex"], 42, b"guest futex wait and wake passed\n")
+        check("interrupted futex", ["run", "--", work / "futex_signal"], 42, b"guest futex signal passed\n")
+        check("restarted futex", ["run", "--", work / "futex_signal", "restart"], 42, b"guest futex signal passed\n")
+        pthread_output = b"guest pthread condition and join passed\n"
+        pthread_musl = work / "pthread-musl"
+        subprocess.run([args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie", "-pthread",
+                        fixtures / "pthread_c.c", "-o", pthread_musl], check=True)
+        check("musl pthread", ["run", "--", pthread_musl], 42, pthread_output)
         for define, status, output in (("NESTED_DELIVERY", 42, b"guest signal delivery passed\n"),
                                        ("TERMINATE_SIGNAL", 143, b""),
                                        ("BAD_SIGNAL_RIP", 139, b""), ("BAD_SIGNAL_MXCSR", 139, b"")):
@@ -93,6 +108,10 @@ def main():
             check("libc requires a grant", ["run", *loader_grant, "--", glibc], 127, b"")
             check("dynamic glibc with TLS", ["run", *loader_grant, *libc_grant, "--", glibc],
                   42, b"static C with TLS passed\n")
+            pthread_glibc = work / "pthread-glibc"
+            subprocess.run([args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
+                            fixtures / "pthread_c.c", "-o", pthread_glibc], check=True)
+            check("glibc pthread", ["run", *loader_grant, *libc_grant, "--", pthread_glibc], 42, pthread_output)
 
         with subprocess.Popen([knix, "run", "--", work / "quota"], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as runner:

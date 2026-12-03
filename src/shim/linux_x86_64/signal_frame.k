@@ -4,7 +4,9 @@ import shim.linux_x86_64.exception;
 
 namespace knix_x86_signal;
 
-let CONTEXT_WORDS: i64 = 18;
+let SIGNAL_REG_WORDS: i64 = 18;
+let CONTEXT_WORDS: i64 = 20;
+let FS_BASE: i64 = 18;
 let RDI: i64 = 8;
 let RSI: i64 = 9;
 let RDX: i64 = 12;
@@ -44,7 +46,7 @@ fn put_frame(out: u8[:], regs: const u64[:], state: const knix_execution::Signal
     put_word(out, 0, restorer);
     put_word(out, 8, 6); // UC_SIGCONTEXT_SS | UC_STRICT_RESTORE_SS, legacy FP state
     put_stack(out[24..48], state.stack, regs[RSP]);
-    for i in CONTEXT_WORDS { put_word(out, CONTEXT_OFFSET + i * 8, regs[i]); }
+    for i in SIGNAL_REG_WORDS { put_word(out, CONTEXT_OFFSET + i * 8, regs[i]); }
     put_word(out, CONTEXT_OFFSET + 144, 0x001b000000000023); // CS, GS, FS, SS
     put_word(out, CONTEXT_OFFSET + 168, state.blocked);
     put_word(out, FLOAT_POINTER, float_address);
@@ -63,7 +65,7 @@ fn put_frame(out: u8[:], regs: const u64[:], state: const knix_execution::Signal
 }
 
 fn read_registers(frame: const u8[:], regs: u64[:]) {
-    for i in CONTEXT_WORDS { regs[i] = knix_elf::le64(frame, CONTEXT_OFFSET + i * 8); }
+    for i in SIGNAL_REG_WORDS { regs[i] = knix_elf::le64(frame, CONTEXT_OFFSET + i * 8); }
     regs[RFLAGS] = (regs[RFLAGS] & USER_FLAGS) | 2;
 }
 

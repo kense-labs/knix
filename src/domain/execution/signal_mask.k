@@ -73,12 +73,16 @@ fn clear_pending(state: SignalState&, number: i32) {
 }
 
 fn take_signal(state: SignalState&, actions: const SignalActions&) -> PendingSignal {
+    return take_pending(state, actions, state.blocked);
+}
+
+fn take_pending(state: SignalState&, actions: const SignalActions&, blocked: u64) -> PendingSignal {
     var slot: i64 = -1;
     var number: i32 = 65;
     var i: i64 = 0;
     while i < state.pending.len {
         let current = state.pending[i].number;
-        if (signal_bit(current) & state.blocked) == 0 {
+        if (signal_bit(current) & blocked) == 0 {
             if discard_signal(actions, current) {
                 remove_pending(state, i);
                 continue;

@@ -91,7 +91,10 @@ fn clock_gettime(pid: i32, memory: const knix_execution::GuestMemory&, clock: u6
     var sample: i64 = 0;
     let id = clock & 0xffffffff;
     if id == 0 { sample = time_ns(); }
-    else if id == 1 { sample = clock_ns(); }
+    else if id == 1 {
+        sample = if knix_platform::knix_native_partition() != 0 { knix_platform::knix_monotonic_ms() * 1000000 }
+                 else { clock_ns() };
+    }
     else { return knix_abi::ERR_INVAL; }
     if sample < 0 { return knix_abi::ERR_INVAL; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },

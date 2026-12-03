@@ -113,19 +113,24 @@ architecture being qualified.
 With Zig and K, `make windows-inspect K="$(sh scripts/toolchain.sh)"` builds the
 ELF inspector as `build/windows/knix.exe`. The `windows-x64` target builds
 `build/windows-x64/knix.exe` with a Windows Hypervisor Platform transport for
-single-threaded Linux x86-64 ELF programs. The profile includes guest exit
+Linux x86-64 ELF programs. The profile includes guest exit
 status, read-only files and standard streams. A `PT_INTERP` loader supplied
 through an explicit read-only grant can transfer control to the application.
 The runtime address arena supports anonymous and private snapshot-backed
 pages, fixed replacement, permission changes and unmapping. K denies
 simultaneous write and execute permissions and supports sealing writable ELF
-pages as read-only. Single-threaded guests can send signals within their
-process. The profile includes signal actions, masks, pending signals,
+pages as read-only. Guests can send signals to their process or to a guest
+thread. The profile includes signal actions, masks, pending signals,
 alternate stacks and `rt_sigreturn`. Guest sends are delivered at syscall
 boundaries. Registered handlers can also catch divide errors, invalid
 opcodes, general protection faults and architectural page faults. Debug and
-floating-point trap handlers, job control, `SS_AUTODISARM` and guest threads
-remain pending.
+floating-point trap handlers, job control and `SS_AUTODISARM` remain pending.
+
+The controller supports up to 32 threads in a shared address space. The
+thread profile includes `clone`, TLS, `futex` wait and wake, signal
+interruption, and exit-time clearing of the child TID. The native transport
+multiplexes the threads on one virtual CPU. Robust futex lists, `rseq` and
+`clone3` remain unsupported. glibc uses its `clone` fallback.
 
 The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
 K-generated partition image, including user arguments, BSS, the syscall
@@ -150,6 +155,10 @@ Synchronous signal fixtures compare `siginfo` and `ucontext` against Linux
 x86-64. They also retry a faulting load after the handler grants access with
 `mprotect`, recover on an alternate stack when the original stack is
 unmapped, and verify termination when the fault signal is blocked or ignored.
+Thread fixtures verify preemption of CPU-only loops, TLS and x87/SSE state
+isolation, futex interruption and restart, leader exit, and permission
+revocation across a thread switch. The musl and dynamically linked glibc
+pthread fixtures exercise mutexes, condition variables and joins.
 
 ```sh
 make windows-x64 K="$(sh scripts/toolchain.sh)"

@@ -14,6 +14,19 @@ _start:
     movq %rax, %r12
     movb $42, (%r12)
 
+#if defined(REVOKE_ACROSS_THREADS)
+    movl $56, %eax
+    movl $0x50f00, %edi
+    leaq thread_stack+65536(%rip), %rsi
+    syscall
+    testq %rax, %rax
+    js fail
+    jz worker
+wait_ready:
+    pause
+    cmpl $0, ready(%rip)
+    je wait_ready
+#endif
     movl $10, %eax
     movq %r12, %rdi
     movl $4096, %esi
@@ -21,11 +34,30 @@ _start:
     syscall
     testq %rax, %rax
     jnz fail
+#if defined(REVOKE_ACROSS_THREADS)
+    movl $1, revoked(%rip)
+wait_for_worker_fault:
+    pause
+    jmp wait_for_worker_fault
+worker:
+    movb $43, (%r12)
+    movl $1, ready(%rip)
+wait_revoked:
+    pause
+    cmpl $0, revoked(%rip)
+    je wait_revoked
+#endif
     movb $7, (%r12)
 
 fail:
-    movl $60, %eax
+    movl $231, %eax
     movl $99, %edi
     syscall
     ud2
+#if defined(REVOKE_ACROSS_THREADS)
+.section .bss
+.lcomm ready, 4
+.lcomm revoked, 4
+.lcomm thread_stack, 65536
+#endif
 .section .note.GNU-stack,"",@progbits

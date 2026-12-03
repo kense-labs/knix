@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import mmap
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import subprocess
@@ -29,19 +30,23 @@ GP_CONTEXT_ORDER = (8, 9, 10, 11, 12, 13, 14, 15, 5, 4, 6, 1, 3, 0, 2, 7)
 class Debugger:
     def __init__(self, connection):
         self.connection = connection
-        self.incoming = connection.makefile("rb")
+        self.incoming = connection.makefile("rb", buffering=0)
 
-    def command(self, request):
+    def command(self, request, quantum_ms=0):
         packet = request.encode("ascii")
         self.connection.sendall(b"$" + packet + b"#" + f"{sum(packet) & 255:02x}".encode("ascii"))
-        if self.incoming.read(2) != b"+$":
+        if self.incoming.read(1) != b"+":
             raise RuntimeError(f"QEMU debugger did not answer {request!r}")
+        if quantum_ms and not select.select([self.connection], [], [], quantum_ms / 1000)[0]:
+            self.connection.sendall(b"\x03")
+        if self.incoming.read(1) != b"$":
+            raise RuntimeError(f"Invalid QEMU debugger response to {request!r}")
         reply = bytearray()
         while (byte := self.incoming.read(1)) != b"#":
             if not byte:
                 raise EOFError("QEMU ended during a debugger response")
             reply.extend(byte)
-        if int(self.incoming.read(2), 16) != sum(reply) & 255:
+        if int(self.incoming.read(1) + self.incoming.read(1), 16) != sum(reply) & 255:
             raise RuntimeError("QEMU debugger response failed its checksum")
         self.connection.sendall(b"+")
         return reply.decode("ascii")
@@ -54,6 +59,9 @@ class Debugger:
     def register(self, number, value, size=8):
         self.expect(f"P{number:x}={value.to_bytes(size, 'little').hex()}")
 
+    def read_register(self, number):
+        return int.from_bytes(bytes.fromhex(self.command(f"p{number:x}")), "little")
+
 
 class Partition:
     def __init__(self, resources, directory, memory, layout, log):
@@ -62,7 +70,7 @@ class Partition:
         self.memory = memory
         self.result = root + result_offset
         self.context_mailbox = root + context_offset + 768
-        self.fault_context = False
+        self.snapshot_needed = False
         self.prepare_boot(root, tss, entry, stack, self.syscall_save)
         debugger_path = directory / "gdb"
         qemu = subprocess.Popen(
@@ -128,10 +136,20 @@ class Partition:
 
     def request(self, operation, value, pages_changed):
         if operation == NEXT:
-            self.debug.expect("c", "T05")
-            regs = bytes.fromhex(self.debug.command("g"))
-            core = struct.unpack_from("<17QII", regs)
+            while True:
+                stopped = self.debug.command("c", value)
+                if not stopped.startswith(("T05", "T02", "S02")):
+                    raise RuntimeError(f"Unexpected QEMU stop {stopped!r}")
+                regs = bytes.fromhex(self.debug.command("g"))
+                core = struct.unpack_from("<17QII", regs)
+                if stopped.startswith("T05") or core[-1] & 3 == 3:
+                    break
             rax, _, rcx, rdx, rsi, rdi, _, rsp, r8, r9, r10, r11, *_, rip, _, cs = core
+            if cs & 3 == 3 and not stopped.startswith("T05"):
+                self.context = (*[core[index] for index in GP_CONTEXT_ORDER], rip, core[-2])
+                self.snapshot_needed = True
+                self.stop_in_user_mode = True
+                return (5,) + (0,) * 7
             if rip == FAULT_REPORT and cs & 3 == 0:
                 saved = bytes.fromhex(self.debug.command(f"m{rsp:x},40"))
                 guest_rax, vector, error_valid, error, guest_rip, guest_cs, guest_flags, guest_rsp = struct.unpack("<8Q", saved)
@@ -140,7 +158,8 @@ class Partition:
                 registers = list(core)
                 registers[0], registers[7] = guest_rax, guest_rsp
                 self.context = (*[registers[index] for index in GP_CONTEXT_ORDER], guest_rip, guest_flags)
-                self.fault_context = True
+                self.snapshot_needed = True
+                self.stop_in_user_mode = False
                 return (3, vector, rax if vector == 14 else 0, error, error_valid, 0, 0, 0)
             if rip != self.gateway or cs & 3 or rcx >= 0x800000000000:
                 raise RuntimeError(f"Unexpected partition syscall stop at RIP={rip:#x}, CS={cs:#x}, RCX={rcx:#x}")
@@ -156,21 +175,29 @@ class Partition:
         elif operation == SET_FS:
             self.debug.register(24, value)  # FS base, following the six segment selectors.
         elif operation == GET_CONTEXT:
-            if self.fault_context:
+            if self.snapshot_needed:
+                if self.stop_in_user_mode:
+                    self.debug.register(18, 8, size=4)   # CS
+                    self.debug.register(19, 16, size=4)  # SS
+                    self.debug.register(17, 2, size=4)
                 self.debug.register(16, self.syscall_save)
                 self.debug.expect("c", "T05")
-                rip = int.from_bytes(bytes.fromhex(self.debug.command("p10")), "little")
-                cs = int.from_bytes(bytes.fromhex(self.debug.command("p12")), "little")
+                rip = self.debug.read_register(16)
+                cs = self.debug.read_register(18)
                 if rip != self.gateway or cs & 3:
-                    raise RuntimeError(f"Fault FP snapshot stopped at unexpected RIP={rip:#x}, CS={cs:#x}")
-                self.fault_context = False
-            struct.pack_into("<18Q", self.memory, self.context_mailbox, *self.context)
+                    raise RuntimeError(f"FP snapshot stopped at unexpected RIP={rip:#x}, CS={cs:#x}")
+                self.snapshot_needed = False
+            fs_base = self.debug.read_register(24)
+            gs_base = self.debug.read_register(25)
+            struct.pack_into("<20Q", self.memory, self.context_mailbox, *self.context, fs_base, gs_base)
         elif operation == ENTER_CONTEXT:
-            context = struct.unpack_from("<18Q", self.memory, self.context_mailbox)
+            context = struct.unpack_from("<20Q", self.memory, self.context_mailbox)
             for index, register in enumerate(GP_CONTEXT_ORDER[:-1]):
                 self.debug.register(register, context[index])
             self.debug.register(17, 2, size=4)
             self.debug.register(16, self.context_restore)
+            self.debug.register(24, context[18])
+            self.debug.register(25, context[19])
         else:
             raise RuntimeError(f"Unknown test transport request {operation}")
         return (0,) * 8
@@ -194,7 +221,7 @@ def read_request(connection):
     return REQUEST.unpack(request)
 
 
-def check(name, command, code, output, error=b"", fault=None):
+def check(name, command, code, output, error=b"", fault=None, preempt=False):
     log = OUT / f"{name}.log"
     with ExitStack() as resources:
         # Use a short private socket path on macOS and Linux.
@@ -215,6 +242,7 @@ def check(name, command, code, output, error=b"", fault=None):
         controller.settimeout(8)
         partition = None
         observed_fault = None
+        saw_preemption = False
         with log.open("w") as trace:
             while (request := read_request(controller)) is not None:
                 operation, *layout = request
@@ -229,6 +257,9 @@ def check(name, command, code, output, error=b"", fault=None):
                     vector, address, error_code, valid = response[1:5]
                     observed_fault = (vector, error_code if valid else None)
                     print(f"fault vector={vector} address={address:#x} error={error_code:#x} valid={valid}", file=trace)
+                elif operation == NEXT and response[0] == 5:
+                    saw_preemption = True
+                    print("preempt", file=trace)
                 elif operation == NEXT:
                     print(f"syscall {response[1]} {response[2:]}", file=trace)
                 elif operation == REPLY:
@@ -239,6 +270,8 @@ def check(name, command, code, output, error=b"", fault=None):
             raise SystemExit(f"{name}: exit={runner.returncode} stdout={stdout!r} stderr={stderr!r}. See {log}")
         if observed_fault != fault:
             raise SystemExit(f"{name}: exception={observed_fault}, expected {fault}. See {log}")
+        if preempt and not saw_preemption:
+            raise SystemExit(f"{name}: expected a user-mode preemption. See {log}")
         print(f"partition workload {name}: pass")
 
 
@@ -260,7 +293,7 @@ def main():
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", OUT / "boot")
     fixtures = ROOT / "tests" / "fixtures"
     linux = (*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start")
-    for name in ("hello", "pages", "file_pages", "fault", "protected_page", "signals"):
+    for name in ("hello", "pages", "file_pages", "fault", "protected_page", "signals", "threads", "thread_exit", "futex", "futex_signal"):
         run(*linux, fixtures / f"{name}.S", "-o", OUT / name)
     data = OUT / "input"
     data.write_bytes(b"abcdef")
@@ -269,6 +302,16 @@ def main():
     check("file-pages", ["--ro", "/input", data, "--", OUT / "file_pages", "/input"],
           0, b"private file mapping passed\n")
     check("signals", ["--", OUT / "signals"], 42, b"guest signal delivery passed\n")
+    check("threads", ["--", OUT / "threads"], 42, b"guest threads and TLS passed\n", preempt=True)
+    check("thread-exit", ["--", OUT / "thread_exit"], 17, b"guest group outlived its leader\n")
+    check("futex", ["--", OUT / "futex"], 42, b"guest futex wait and wake passed\n")
+    check("futex-interrupted", ["--", OUT / "futex_signal"], 42, b"guest futex signal passed\n")
+    check("futex-restart", ["--", OUT / "futex_signal", "restart"], 42, b"guest futex signal passed\n")
+    pthread_output = b"guest pthread condition and join passed\n"
+    pthread_musl = OUT / "pthread-musl"
+    run(args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie", "-pthread",
+        fixtures / "pthread_c.c", "-o", pthread_musl)
+    check("pthread-musl", ["--", pthread_musl], 42, pthread_output)
     for define, status, output in (("NESTED_DELIVERY", 42, b"guest signal delivery passed\n"),
                                    ("TERMINATE_SIGNAL", 143, b""),
                                    ("BAD_SIGNAL_RIP", 139, b""), ("BAD_SIGNAL_MXCSR", 139, b"")):
@@ -277,6 +320,9 @@ def main():
         check(program.name, ["--", program], status, output)
     check("invalid-opcode", ["--", OUT / "fault"], 132, b"", fault=(6, None))
     check("revoked-write", ["--", OUT / "protected_page"], 139, b"", fault=(14, 0x07))
+    revoked = OUT / "revoked-thread-page"
+    run(*linux, "-DREVOKE_ACROSS_THREADS", fixtures / "protected_page.S", "-o", revoked)
+    check(revoked.name, ["--", revoked], 139, b"", fault=(14, 0x07), preempt=True)
     for define, vector, status in (("DIVIDE_ZERO", 0, 136), ("BREAKPOINT", 3, 133), ("SINGLE_STEP", 1, 133)):
         program = OUT / define.lower()
         run(*linux, f"-D{define}", fixtures / "fault.S", "-o", program)
@@ -309,6 +355,10 @@ def main():
         check("missing-libc", [*loader_grant, "--", glibc], 127, b"")
         check("dynamic-glibc", [*loader_grant, *libc_grant, "--", glibc],
               42, b"static C with TLS passed\n")
+        pthread_glibc = OUT / "pthread-glibc"
+        run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
+            fixtures / "pthread_c.c", "-o", pthread_glibc)
+        check("pthread-glibc", [*loader_grant, *libc_grant, "--", pthread_glibc], 42, pthread_output)
 
 
 if __name__ == "__main__":

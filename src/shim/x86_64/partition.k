@@ -231,19 +231,19 @@ fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: con
     let syscall: u8[20] = [0xe6, 0xf4, 0x0f, 0x0b,
                           0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8,
                           0x48, 0x8b, 0x05, (REPLY_SLOT - 17) as u8, 0, 0, 0, 0x48, 0x0f, 0x07];
-    var gateway: u8[RESTORE_OFFSET + 17] = [0; RESTORE_OFFSET + 17];
+    var gateway: u8[RESTORE_OFFSET + 23] = [0; RESTORE_OFFSET + 23];
     for i in syscall.len { gateway[i] = syscall[i]; }
     // FXSAVE64 to the supervisor context page, then jump back to the exit port.
     let jump = (256 - SAVE_OFFSET - 10) as u8;
     let save: u8[10] = [0x48, 0x0f, 0xae, 0x05, 0, 0, 0, 0, 0xeb, jump];
     for i in save.len { gateway[SAVE_OFFSET + i] = save[i]; }
     store_displacement(gateway[..], SAVE_OFFSET + 4, CONTEXT_ADDRESS);
-    // Use a supervisor IRET frame to restore user RIP, RSP and flags without losing RCX or R11.
-    let restore: u8[17] = [0x48, 0x8d, 0x25, 0, 0, 0, 0,
+    // Reload CR3 using the temporary supervisor RSP, then restore user state through IRET.
+    let restore: u8[23] = [0x0f, 0x20, 0xdc, 0x0f, 0x22, 0xdc, 0x48, 0x8d, 0x25, 0, 0, 0, 0,
                           0x48, 0x0f, 0xae, 0x0d, 0, 0, 0, 0, 0x48, 0xcf];
     for i in restore.len { gateway[RESTORE_OFFSET + i] = restore[i]; }
-    store_displacement(gateway[..], RESTORE_OFFSET + 3, CONTEXT_ADDRESS + (FXSAVE_BYTES as u64));
-    store_displacement(gateway[..], RESTORE_OFFSET + 11, CONTEXT_ADDRESS);
+    store_displacement(gateway[..], RESTORE_OFFSET + 9, CONTEXT_ADDRESS + (FXSAVE_BYTES as u64));
+    store_displacement(gateway[..], RESTORE_OFFSET + 17, CONTEXT_ADDRESS);
     image.reply_offset = (image.ram.len + REPLY_SLOT) as u64;
     var descriptors: u8[56] = [0; 56];
     for i in GDT.len { store_word(descriptors[..], i * 8, GDT[i]); }
