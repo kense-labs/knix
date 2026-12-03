@@ -139,6 +139,12 @@ normal-world shared memory, writes to code and execution from the stack.
 It runs the positive fixture after each fault and repeats the independent
 ELF admission request after closing the execution session.
 
+The execution firmware reserves the secure physical timer for guest deadlines
+and disables OP-TEE's asynchronous notification callout service in that build.
+K sets a 50 ms guest deadline. The probe checks that both a CPU-only loop and
+a syscall loop terminate with `TEE_ERROR_CANCEL`, within a 40 ms to 2 s
+observation window, and that a fresh guest can run after cancellation.
+
 ```sh
 make optee-runner-source K="$(sh scripts/toolchain.sh)"
 python3 tests/optee/boot.py --execution
@@ -147,8 +153,7 @@ python3 tests/optee/boot.py --execution build/optee/tfa/qemu/release
 ```
 
 The execution command accepts a fixture selector. Execution of caller-supplied
-images, secure timer preemption, additional guest system calls and hardware
-qualification remain pending.
+images, additional guest system calls and hardware qualification remain pending.
 
 ## SEV-SNP report collection
 

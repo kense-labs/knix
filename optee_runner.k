@@ -10,6 +10,8 @@ let SEGMENT_WORDS: i64 = 6;
 let IMAGE_BIAS: u64 = 16 * 1024 * 1024;
 let MAX_RUNNER_MAPPED_BYTES: u64 = 1024 * 1024;
 
+export fn knix_tee_budget_ms() -> u32 { return 50; }
+
 export fn knix_tee_prepare(image: const u8[:], user_base: u64, stack_base: u64,
                            stack_top: u64, entropy: const u8[:], stack: u8[:],
                            mapping: u64[:]) -> i64 {

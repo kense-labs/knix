@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "deadline.h"
 #include "runner_k.h"
 
 #if !defined(ARM64) || defined(CFG_TA_PAUTH) || defined(CFG_TA_GPROF_SUPPORT)
@@ -40,6 +41,7 @@ union mapping {
 struct execution {
     struct user_ta_ctx user;
     struct tee_ta_session session;
+    struct guest_deadline deadline;
     union mapping mapping;
     uint8_t stack[INITIAL_STACK_BYTES];
 };
@@ -50,6 +52,8 @@ extern const uint8_t guest_unmapped_start[], guest_unmapped_end[];
 extern const uint8_t guest_code_write_start[], guest_code_write_end[];
 extern const uint8_t guest_stack_exec_start[], guest_stack_exec_end[];
 extern const uint8_t guest_shared_read_start[], guest_shared_read_end[];
+extern const uint8_t guest_cpu_loop_start[], guest_cpu_loop_end[];
+extern const uint8_t guest_syscall_loop_start[], guest_syscall_loop_end[];
 
 static const struct fixture {
     const uint8_t *start, *end;
@@ -59,11 +63,16 @@ static const struct fixture {
     { guest_code_write_start, guest_code_write_end },
     { guest_stack_exec_start, guest_stack_exec_end },
     [NORMAL_SHARED_READ] = { guest_shared_read_start, guest_shared_read_end },
+    { guest_cpu_loop_start, guest_cpu_loop_end },
+    { guest_syscall_loop_start, guest_syscall_loop_end },
 };
 
 static bool guest_syscall(struct thread_scall_regs *regs) {
     uint64_t reply = 0;
-    const bool resume = knix_tee_syscall(regs->x8, regs->x0, (sl_u64){ &reply, 1 });
+    bool resume = false;
+
+    if (!guest_deadline_expired())
+        resume = knix_tee_syscall(regs->x8, regs->x0, (sl_u64){ &reply, 1 });
 
     regs->x0 = reply;
     if (!resume)
@@ -103,21 +112,25 @@ static TEE_Result map_zeroed(struct user_mode_ctx *ctx, vaddr_t address, size_t 
 
 static TEE_Result enter_guest(struct execution *run, const struct fixture *fixture,
                               vaddr_t argument, uint32_t *status) {
+    /* AArch64 SVC #0 and BRK #0. The deadline path reads neither guest registers nor stack. */
+    static const uint32_t continuation[] = { 0xd4000001, 0xd4200000 };
     struct user_mode_ctx *ctx = &run->user.uctx;
     struct ts_ctx *service = &run->user.ta_ctx.ts_ctx;
     struct ts_session *session = &run->session.ts_sess;
     vaddr_t base = 0;
-    vaddr_t stack_top = 0, stack_base = 0;
+    vaddr_t stack_top = 0, stack_base = 0, deadline_pc = 0;
     size_t size = 0;
     int64_t count = 0;
     uint8_t entropy[16] = { 0 };
     uint32_t fault = 0, panic_code = 0;
+    bool timed_out = false;
     TEE_Result res = crypto_rng_read(entropy, sizeof(entropy));
 
     if (res)
         return res;
     core_mmu_get_user_va_range(&base, &size);
-    stack_top = base + size - SMALL_PAGE_SIZE;
+    deadline_pc = base + size - SMALL_PAGE_SIZE;
+    stack_top = deadline_pc - SMALL_PAGE_SIZE;
     stack_base = stack_top - STACK_PAGES * SMALL_PAGE_SIZE;
     count = knix_tee_prepare(
         (sl_u8){ (uint8_t *)fixture->start, fixture->end - fixture->start }, base, stack_base, stack_top,
@@ -160,10 +173,26 @@ static TEE_Result enter_guest(struct execution *run, const struct fixture *fixtu
     if (res)
         goto cleanup;
 
+    res = map_zeroed(ctx, deadline_pc, SMALL_PAGE_SIZE);
+    if (res)
+        goto cleanup;
+    res = copy_to_user_private((void *)deadline_pc, continuation, sizeof(continuation));
+    if (res)
+        goto cleanup;
+    res = vm_set_prot(ctx, deadline_pc, SMALL_PAGE_SIZE, TEE_MATTR_PR | TEE_MATTR_URX);
+    if (res)
+        goto cleanup;
+
+    res = guest_deadline_start(&run->deadline, deadline_pc, knix_tee_budget_ms());
+    if (res)
+        goto cleanup;
     *status = thread_enter_user_mode(argument, 0, 0, 0, run->mapping.layout.stack_pointer,
                                      run->mapping.layout.entry, false, &fault, &panic_code);
+    timed_out = guest_deadline_stop(&run->deadline);
     thread_user_clear_vfp(ctx);
-    if (fault)
+    if (timed_out)
+        res = TEE_ERROR_CANCEL;
+    else if (fault)
         res = TEE_ERROR_TARGET_DEAD;
 
 cleanup:

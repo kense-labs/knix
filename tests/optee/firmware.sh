@@ -29,6 +29,9 @@ if [ ! -f "$build/ta/libadmission.a" ] || [ ! -f "$build/$probe" ]; then
 fi
 
 build_optee() {
+    if [ -n "$runner" ]; then
+        set -- CFG_CALLOUT=n CFG_CORE_ASYNC_NOTIF=n "$@"
+    fi
     env "core-platform-subdirs=$runner" make -C "$optee" "-j$jobs" "O=$build/optee-os" PLATFORM=vexpress-qemu_armv8a \
         "CROSS_COMPILE64=$cross" CFG_ARM64_core=y CFG_ARM_GICV3=y CFG_USER_TA_TARGETS=ta_arm64 "$@"
 }

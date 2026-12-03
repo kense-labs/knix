@@ -1,7 +1,13 @@
 .section .text,"ax"
 .global _start
 _start:
-#if defined(TEST_SHARED_READ)
+#if defined(TEST_CPU_LOOP)
+    b _start
+#elif defined(TEST_SYSCALL_LOOP)
+    mov x8, #172
+    svc #0
+    b _start
+#elif defined(TEST_SHARED_READ)
     ldr x7, [x0]
 #elif defined(TEST_UNMAPPED)
     mov x7, #0

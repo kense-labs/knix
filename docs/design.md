@@ -64,8 +64,12 @@ embedded in the firmware. K builds the segment plan and initial stack. The
 OP-TEE adapter allocates a fresh secure user context, copies the contents to
 private pages and seals their permissions before entry at S-EL0. The session
 installs a Knix SVC handler and only the exit result returns to the caller.
-Accepting a caller-supplied executable requires secure preemption for code
-that never makes a system call.
+On the QEMU execution profile, the adapter arms one secure physical timer on
+the executing CPU. An interrupt from S-EL0 redirects execution to a fixed
+read-execute page in that guest's mapping. Its SVC returns through the Knix
+handler, which checks the hardware counter and unwinds the expired guest.
+Interrupts during S-EL1 leave the kernel stack intact. Teardown disarms the
+timer before foreign interrupts and the caller's mappings are restored.
 
 The SEV-SNP collector binds the caller's challenge to the requested report.
 The verifier uses OpenSSL for X.509 signatures and returns authenticated

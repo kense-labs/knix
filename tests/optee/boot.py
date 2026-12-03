@@ -14,7 +14,7 @@ def build_execution(zig):
     directory = OUT / "runner"
     directory.mkdir(exist_ok=True)
     embedded = ['.section .rodata,"a"']
-    for name in ("run", "unmapped", "code_write", "stack_exec", "shared_read"):
+    for name in ("run", "unmapped", "code_write", "stack_exec", "shared_read", "cpu_loop", "syscall_loop"):
         image = directory / f"{name}.elf"
         subprocess.run([zig, "cc", "-target", "aarch64-linux-musl", "-nostdlib", "-fPIE", "-pie",
                         "-Wl,--no-dynamic-linker", "-Wl,--build-id=none", "-Wl,-e,_start",

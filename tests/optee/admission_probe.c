@@ -100,22 +100,41 @@ static uint32_t launch(volatile struct request *request, uint32_t session, uint3
     return invoke(request);
 }
 
+static uint64_t count_ticks(void) {
+    uint64_t count;
+    asm volatile ("isb; mrs %0, cntpct_el0" : "=r" (count) :: "memory");
+    return count;
+}
+
+static int within_deadline_window(uint64_t elapsed) {
+    uint64_t frequency;
+    asm volatile ("mrs %0, cntfrq_el0" : "=r" (frequency));
+    return frequency != 0 && elapsed >= frequency / 25 && elapsed <= 2 * frequency;
+}
+
 static int verify_execution(volatile struct request *request) {
     static const uint8_t execution_uuid[16] = {
         0x61, 0xad, 0x73, 0xa8, 0xa0, 0xe7, 0x44, 0xbe,
         0x84, 0x81, 0xab, 0x3e, 0xc2, 0x29, 0x52, 0x65,
     };
     const uint32_t target_dead = 0xffff3024;
+    const uint32_t cancelled = 0xffff0002;
     const uint32_t session = open_session(request, execution_uuid);
     if (session == 0) return 10;
-    if (launch(request, session, 5, VALUE_OUTPUT) != error_not_supported) return 11;
+    if (launch(request, session, 7, VALUE_OUTPUT) != error_not_supported) return 11;
     if (launch(request, session, 0, 1) != error_bad_parameters) return 12;
     if (launch(request, session, 0, VALUE_OUTPUT) != 0 || request->params[0].value[0] != 42) return 13;
     for (uint32_t fixture = 1; fixture <= 4; ++fixture) {
         if (launch(request, session, fixture, VALUE_OUTPUT) != target_dead) return 13 + (int)fixture;
         if (launch(request, session, 0, VALUE_OUTPUT) != 0 || request->params[0].value[0] != 42) return 18;
     }
-    return close_session(request, session) != 0 ? 19 : 0;
+    for (uint32_t fixture = 5; fixture <= 6; ++fixture) {
+        const uint64_t before = count_ticks();
+        if (launch(request, session, fixture, VALUE_OUTPUT) != cancelled ||
+            !within_deadline_window(count_ticks() - before)) return 14 + (int)fixture;
+    }
+    if (launch(request, session, 0, VALUE_OUTPUT) != 0 || request->params[0].value[0] != 42) return 21;
+    return close_session(request, session) != 0 ? 22 : 0;
 }
 #endif
 
@@ -143,7 +162,7 @@ int verify_admission(void) {
 #ifdef KNIX_EXECUTION
     const int execution = verify_execution(request);
     if (execution) return execution;
-    if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, length) != 0) return 20;
+    if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, length) != 0) return 23;
 #endif
     return close_session(request, session) != 0 ? 9 : 0;
 }

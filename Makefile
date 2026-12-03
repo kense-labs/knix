@@ -52,7 +52,8 @@ optee-runner-source: optee-ta-source
 		-fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
 		-c build/optee/runner/runner_k.c -o build/optee/runner/runner_k.o
 	$(ZIG) ar rcs build/optee/runner/libknix_runner.a build/optee/runner/runner_k.o
-	cp src/platform/optee/runtime.c src/platform/optee/runner/*.c src/platform/optee/runner/sub.mk build/optee/runner/
+	cp src/platform/optee/runtime.c src/platform/optee/runner/*.c src/platform/optee/runner/*.h \
+		src/platform/optee/runner/sub.mk build/optee/runner/
 
 snp-report:
 	mkdir -p build

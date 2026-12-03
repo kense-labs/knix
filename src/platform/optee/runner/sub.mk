@@ -1,5 +1,6 @@
 incdirs-y += .
 srcs-y += execution_pta.c
+srcs-y += deadline.c
 srcs-y += runtime.c
 cppflags-runtime.c-y += -DKNIX_OPTEE_CORE
 srcs-y += embedded.S
