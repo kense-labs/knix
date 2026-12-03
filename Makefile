@@ -1,8 +1,9 @@
 K ?= k
 KFLAGS ?= --offline
 ZIG ?= zig
+BENCH_CC ?= musl-gcc
 
-.PHONY: build check windows-inspect windows-x64 optee-ta-source optee-runner-source snp-report snp-verify
+.PHONY: build check benchmark windows-inspect windows-x64 optee-ta-source optee-runner-source snp-report snp-verify
 
 build:
 	mkdir -p build
@@ -18,6 +19,10 @@ check: build
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		CC="$(CC)" python3 tests/integration.py ;; \
 	esac
+
+benchmark: build
+	$(K) build tests/benchmark/runner.k $(KFLAGS) -o build/knix-benchmark
+	$(BENCH_CC) -O2 -Wall -Wextra -Werror -static -no-pie tests/benchmark/workload.c -o build/benchmark-workload
 
 windows-inspect:
 	mkdir -p build/windows

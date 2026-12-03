@@ -70,8 +70,7 @@ Use `--glibc-root /path/to/x86-64-root` to include the dynamic glibc fixtures.
 The root must contain `lib64/ld-linux-x86-64.so.2` and
 `lib/x86_64-linux-gnu/libc.so.6`. Only those two files enter the VM.
 
-The VM log lands in `build/vm/console.log`. Performance measurements require
-a native x86-64 host.
+The VM log lands in `build/vm/console.log`.
 
 For AArch64, supply a 4 KiB-page Linux `Image` with initramfs and procfs
 support. The log lands in `build/vm-aarch64/console.log`. Apple silicon hosts
@@ -83,6 +82,31 @@ python3 tests/vm/run.py /path/to/linux-arm64-Image --arch aarch64
 
 For AArch64 dynamic glibc verification, supply `--glibc-root` with
 `lib/ld-linux-aarch64.so.1` and `lib/aarch64-linux-gnu/libc.so.6`.
+
+## Linux performance measurements
+
+On a matching 4 KiB-page Linux host, use the pinned K compiler and `musl-gcc`
+to build the runner and the static benchmark workloads. `BENCH_CC` can select
+another compiler targeting the same architecture and musl.
+
+```sh
+make benchmark K="$(sh scripts/toolchain.sh)"
+scratch=$(mktemp -d)
+timeout 180s build/knix-benchmark build/knix build/benchmark-workload \
+    "$scratch" bare-metal 31 > build/benchmark.json
+```
+
+The K driver alternates execution order between each direct Linux run and its
+Knix counterpart. It verifies every exit status and checksum. After five
+warm-up pairs per workload, it records wall-clock time from launching the
+process to reaping it, including Knix initialization and file snapshot setup.
+The workloads are a minimal startup, 4,194,304 dependent integer iterations,
+and 256 positioned 4 KiB reads from the same 256 KiB input. The report contains
+all nanosecond samples, the median and the nearest-rank 95th percentile.
+Use `taskset -c` with an available CPU to hold CPU affinity constant when
+comparing builds. Label a virtualized Linux run `virtual-machine`. Release
+performance qualification requires measurements on bare-metal Linux for the
+architecture being qualified.
 
 ## Windows build preview
 
