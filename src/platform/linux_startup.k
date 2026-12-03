@@ -1,7 +1,6 @@
 import os;
 import platform.linux_syscall;
 import platform.linux_trace;
-import platform.native;
 
 namespace knix_linux_startup;
 
@@ -11,6 +10,8 @@ let MAX_BACKINGS: i64 = 16;
 let BACKING_FD: u64 = 4;
 let MAX_IMAGE: i64 = 16 * 1024 * 1024;
 let MAX_FILE_BYTES: i64 = 8 * 1024 * 1024;
+let PATH_BYTES: i64 = 4096;
+let ERR_NAME_TOO_LONG: i32 = -36;
 let ERR_NOEXEC: i32 = -8;
 let SIGNAL_TRAP: i32 = 5;
 
@@ -41,8 +42,24 @@ struct Startup {
     files: Backing[MAX_BACKINGS] = [Backing {}; MAX_BACKINGS],
 }
 
-extern fn knix_linux_worker_spawn(request: const Startup&, image: const u8[:],
+extern fn knix_linux_worker_executable(path: u8[:]) -> i32;
+extern fn knix_linux_worker_spawn(path: const u8[:], request: const Startup&, image: const u8[:],
                                  stack: const u8[:], files: const u8[:]) -> i32;
+
+fn worker_path(path: u8[:]) -> i32 {
+    let length = knix_linux_worker_executable(path[..path.len - 1]);
+    if length < 0 { return length; }
+    if length >= path.len - 1 { return ERR_NAME_TOO_LONG; }
+    var directory = length as i64;
+    while directory > 0 && path[directory - 1] != 47 { directory -= 1; }
+    let name = "knix-bootstrap";
+    let end = directory + name.len;
+    if directory == 0 || end >= path.len { return ERR_NAME_TOO_LONG; }
+    for i in name.len { path[directory + i] = name[i]; }
+    path[end] = 0;
+    return (end + 1) as i32;
+}
+
 fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: const u8[:],
          files: const u8[:], deadline: i64) -> i64 {
     if image.len == 0 || image.len > MAX_IMAGE || files.len > MAX_FILE_BYTES || stack.len == 0 {
@@ -53,11 +70,14 @@ fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: 
     request.stack_bytes = stack.len as u64;
     request.file_bytes = files.len as u64;
 
-    let pid = knix_linux_worker_spawn(request, image, stack, files);
+    var path: u8[PATH_BYTES] = [0; PATH_BYTES];
+    let length = worker_path(path[..]);
+    if length < 0 { return length; }
+    let pid = knix_linux_worker_spawn(path[..length], request, image, stack, files);
     if pid < 0 { return pid; }
 
     var status: i32 = 0;
-    var result = knix_linux_trace::knix_trace_wait(pid, deadline, status);
+    var result = knix_linux_trace::wait(pid, deadline, status);
     // wait has already reaped a worker that exited before reaching the trap.
     if result == 0 && knix_linux_trace::terminated(status) { return ERR_NOEXEC; }
     if result == 0 {
@@ -68,7 +88,7 @@ fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: 
         }
     }
     if result < 0 {
-        knix_platform::knix_native_stop(pid);
+        knix_linux_trace::stop(pid);
         return result;
     }
     return pid;

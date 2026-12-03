@@ -27,14 +27,14 @@ modules use K values and functions.
 Each context exposes operations that preserve its own invariants.
 
 On Linux, the application translates the load plan and granted file snapshots
-into a fixed-layout K startup header. The platform adapter supplies the parent
-PID and byte lengths. Its C bindings seal the header and payload in a memfd
-and launch a separate K bootstrap. K validates the snapshot, derives the image,
-stack, and read-only file mappings, then compiles the seccomp filter for the
-host syscall ABI. The bindings release the bootstrap's K runtime state and
-restore the default fault handling before installing the filter and raising the
-initial trap. The K controller waits for this trap before requesting register
-setup and reaps failed launches.
+into a fixed-layout K startup header. The K adapter resolves the sibling worker
+path and supplies the parent PID and byte lengths. Its C bindings seal the
+header and payload in a memfd and launch a separate K bootstrap. K validates the
+snapshot, derives the image, stack, and read-only file mappings, then compiles
+the seccomp filter for the host syscall ABI. The bindings release the
+bootstrap's K runtime state and restore default fault handling before
+installing the filter and raising the initial trap. The K controller waits for
+this trap before requesting register setup and reaps failed launches.
 
 The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.
@@ -47,10 +47,10 @@ syscall instruction, prepares native arguments, and checks the kernel's entry
 and exit stops before updating or restoring the guest registers. K also
 initializes registers at startup and writes ordinary syscall results. The C
 bindings exchange register and event data with ptrace and check the native
-register layout at build time. Each wait retains its monotonic deadline and
-periodically rechecks the status after
-a SIGCHLD notification. The transport preserves the caller's SIGCHLD
-disposition and any inherited signal mask.
+register layout at build time. K enforces each wait's monotonic deadline,
+rechecks status after SIGCHLD notifications or a short pause, and drains the
+traced process group during teardown. The signal bindings preserve the caller's
+SIGCHLD disposition and any inherited signal mask.
 
 ## Validation sequence
 

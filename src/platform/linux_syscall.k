@@ -76,7 +76,7 @@ fn advance(pid: i32, deadline: i64, status: i32&) -> i32 {
     loop {
         let resumed = knix_linux_trace::knix_trace_resume_syscall(pid);
         if resumed < 0 { return resumed; }
-        let waited = knix_linux_trace::knix_trace_wait(pid, deadline, status);
+        let waited = knix_linux_trace::wait(pid, deadline, status);
         if waited < 0 { return waited; }
         if !knix_linux_trace::stopped(status) || knix_linux_trace::trace_event(status) != 0 ||
            knix_linux_trace::stop_signal(status) != knix_linux_trace::SIGNAL_STOP ||
@@ -147,7 +147,7 @@ fn run(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
 
 fn prepare_child(child: i32, arm64: bool, stack: u64, saved: const u64[:], deadline: i64) -> i32 {
     var status: i32 = 0;
-    let waited = knix_linux_trace::knix_trace_wait(child, deadline, status);
+    let waited = knix_linux_trace::wait(child, deadline, status);
     if waited < 0 { return waited; }
     if !knix_linux_trace::stopped(status) || knix_linux_trace::stop_signal(status) != knix_linux_trace::SIGNAL_STOP {
         return knix_linux_trace::ERR_PROTO;

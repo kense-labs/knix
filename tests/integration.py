@@ -40,13 +40,17 @@ def invoke(*args):
     return subprocess.run([BUILD / "knix", *args], capture_output=True, timeout=12)
 
 
-def check_missing_bootstrap(hello):
-    with TemporaryDirectory() as directory:
-        controller = Path(directory) / "knix"
+def check_bootstrap_location(expected_stdout, *args):
+    with TemporaryDirectory(prefix="knix runner ") as directory:
+        controller = Path(directory) / "renamed-knix-controller"
         shutil.copy2(BUILD / "knix", controller)
-        result = subprocess.run([controller, "run", "--", hello], capture_output=True, timeout=8)
+        command = [controller, "run", *args]
+        result = subprocess.run(command, capture_output=True, timeout=8)
         assert result.returncode == 125 and not result.stdout, result
         assert f"cannot prepare guest process (errno {errno.ENOEXEC})".encode() in result.stderr, result
+        (Path(directory) / "knix-bootstrap").symlink_to(BUILD / "knix-bootstrap")
+        result = subprocess.run(command, capture_output=True, timeout=8)
+        assert result.returncode == 42 and result.stdout == expected_stdout and not result.stderr, result
 
 
 def check_controller_exit(*args, minimum_threads=1):
@@ -185,7 +189,7 @@ def check_dynamic_glibc():
 
 def check_x86_64():
     hello = build_fixture("hello")
-    check_missing_bootstrap(hello)
+    check_bootstrap_location(b"hello from knix\n", "--", hello, "x")
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0, inspected
     assert b"segments=" in inspected.stdout, inspected
@@ -269,12 +273,12 @@ def check_x86_64():
 
 def check_aarch64():
     hello = build_fixture("hello-arm64", "hello_arm64")
-    check_missing_bootstrap(hello)
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0 and b"machine=aarch64" in inspected.stdout, inspected
 
     contents = FIXTURES / "data"
     contents.write_bytes(b"abcdef")
+    check_bootstrap_location(b"hello from knix on aarch64\n", "--ro", "/input", contents, "--", hello, "/input")
     native = subprocess.run([hello, contents], capture_output=True, timeout=5)
     guest = invoke("run", "--ro", "/input", contents, "--", hello, "/input")
     assert native.returncode == guest.returncode == 42, (native, guest)

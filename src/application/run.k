@@ -129,7 +129,10 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
         return 125;
     }
     let pid = child as i32;
-    defer knix_platform::knix_native_stop(pid);
+    defer {
+        if partition { knix_platform::knix_native_stop(pid); }
+        else { knix_linux_trace::stop(pid); }
+    }
     return execute(pid, deadline, plan, grants, files, machine, partition);
 }
 

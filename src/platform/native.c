@@ -195,77 +195,43 @@ int64_t knix_monotonic_ms(void) {
     return now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
 }
 
-static int wait_before(pid_t pid, int *status, int64_t deadline) {
-    sigset_t notifications, previous;
-    struct sigaction disposition;
-    // Block before checking waitpid so a stop between the check and the wait
-    // leaves a pending notification. Preserve inherited SIGCHLD handling.
-    const int blocked_here = sigaction(SIGCHLD, NULL, &disposition) == 0 &&
-        disposition.sa_handler == SIG_DFL && !(disposition.sa_flags & (SA_NOCLDSTOP | SA_NOCLDWAIT)) &&
-        sigemptyset(&notifications) == 0 && sigaddset(&notifications, SIGCHLD) == 0 &&
-        sigprocmask(SIG_BLOCK, &notifications, &previous) == 0 && sigismember(&previous, SIGCHLD) == 0;
-    int use_notifications = blocked_here;
-    int result;
-    const struct timespec pause = {0, 1000000};
-    for (;;) {
-        pid_t observed = waitpid(pid, status, WNOHANG | __WALL);
-        if (observed == pid) {
-            result = 0;
-            break;
-        }
-        if (observed < 0 && errno != EINTR) {
-            result = -errno;
-            break;
-        }
-        int64_t now = knix_monotonic_ms();
-        if (now < 0 || now >= deadline) {
-            result = now < 0 ? (int)now : -ETIMEDOUT;
-            break;
-        }
-        if (use_notifications) {
-            // Recheck periodically if Linux delivers SIGCHLD to another host thread.
-            if (sigtimedwait(&notifications, NULL, &pause) < 0 && errno != EAGAIN && errno != EINTR)
-                use_notifications = 0;
-        } else {
-            (void)nanosleep(&pause, NULL);
-        }
-    }
-    if (blocked_here && sigprocmask(SIG_UNBLOCK, &notifications, NULL) < 0 && result == 0)
-        result = -errno;
-    return result;
-}
-
-void knix_native_stop(int32_t pid) {
-    int status;
-    pid_t observed;
-    do { observed = waitpid(pid, &status, WNOHANG | __WALL); } while (observed < 0 && errno == EINTR);
-    if (observed == 0 || (observed == pid && WIFSTOPPED(status))) {
-        (void)kill(pid, SIGKILL);
-        if (observed == pid) (void)ptrace(PTRACE_CONT, pid, 0, 0);
-    }
-    for (;;) {
-        observed = waitpid(-pid, &status, __WALL);
-        if (observed < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (WIFSTOPPED(status)) (void)ptrace(PTRACE_CONT, observed, 0, 0);
-    }
-    while ((observed = waitpid(pid, &status, __WALL)) > 0 || errno == EINTR) {
-        if (observed == pid && WIFSTOPPED(status)) (void)ptrace(PTRACE_CONT, pid, 0, 0);
-    }
-}
-
-static int get_helper(char *path, size_t size) {
-    ssize_t length = readlink("/proc/self/exe", path, size - 1);
-    if (length < 0) return -errno;
-    if ((size_t)length >= size - 1) return -ENAMETOOLONG;
-    path[length] = 0;
-    char *name = strrchr(path, '/');
-    const char helper[] = "knix-bootstrap";
-    if (!name || (size_t)(name + 1 - path) + sizeof(helper) > size) return -ENAMETOOLONG;
-    memcpy(name + 1, helper, sizeof(helper));
+static int sigchld_set(sigset_t *signals) {
+    if (sigemptyset(signals) < 0 || sigaddset(signals, SIGCHLD) < 0) return -errno;
     return 0;
+}
+
+int32_t knix_trace_begin_wait(void) {
+    struct sigaction disposition;
+    sigset_t notifications, previous;
+    return sigaction(SIGCHLD, NULL, &disposition) == 0 && disposition.sa_handler == SIG_DFL &&
+           !(disposition.sa_flags & (SA_NOCLDSTOP | SA_NOCLDWAIT)) && sigchld_set(&notifications) == 0 &&
+           sigprocmask(SIG_BLOCK, &notifications, &previous) == 0 && sigismember(&previous, SIGCHLD) == 0;
+}
+
+int32_t knix_trace_end_wait(void) {
+    sigset_t notifications;
+    int status = sigchld_set(&notifications);
+    if (status < 0) return status;
+    return sigprocmask(SIG_UNBLOCK, &notifications, NULL) < 0 ? -errno : 0;
+}
+
+int32_t knix_trace_observe(int32_t pid, int32_t blocking, int32_t *status) {
+    pid_t observed = waitpid(pid, status, __WALL | (blocking ? 0 : WNOHANG));
+    return observed < 0 ? -errno : observed;
+}
+
+int32_t knix_trace_pause(int32_t notifications, int64_t nanoseconds) {
+    const struct timespec pause = {0, nanoseconds};
+    if (!notifications) return nanosleep(&pause, NULL) < 0 ? -errno : 0;
+    sigset_t signals;
+    int status = sigchld_set(&signals);
+    if (status < 0) return status;
+    return sigtimedwait(&signals, NULL, &pause) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_executable(struct knix_bytes path) {
+    ssize_t length = readlink("/proc/self/exe", (char *)path.data, (size_t)path.len);
+    return length < 0 ? -errno : (int32_t)length;
 }
 
 static pid_t launch_helper(const char *helper, int fd) {
@@ -351,15 +317,11 @@ int32_t knix_trace_clear_tls(int32_t pid) {
 #endif
 }
 
-int32_t knix_linux_worker_spawn(const struct knix_startup *request, struct knix_bytes image,
-                                struct knix_bytes stack, struct knix_bytes files) {
-    char helper[PATH_MAX];
-    int result = get_helper(helper, sizeof(helper));
-    if (result < 0) return result;
-
+int32_t knix_linux_worker_spawn(struct knix_bytes path, const struct knix_startup *request,
+                                struct knix_bytes image, struct knix_bytes stack, struct knix_bytes files) {
     int input = memfd_create("knix-startup", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (input < 0) return -errno;
-    result = knix_write_all(input, request, sizeof(*request));
+    int result = knix_write_all(input, request, sizeof(*request));
     if (result == 0) result = knix_write_all(input, image.data, (size_t)image.len);
     if (result == 0) result = knix_write_all(input, stack.data, (size_t)stack.len);
     if (result == 0) result = knix_write_all(input, files.data, (size_t)files.len);
@@ -369,7 +331,7 @@ int32_t knix_linux_worker_spawn(const struct knix_startup *request, struct knix_
     }
     pid_t pid = -1;
     if (result == 0) {
-        pid = launch_helper(helper, input);
+        pid = launch_helper((const char *)path.data, input);
         if (pid < 0) result = -errno;
     }
     (void)close(input);
@@ -397,10 +359,6 @@ int32_t knix_trace_resume(int32_t pid, int32_t delivery) {
 
 int32_t knix_trace_resume_syscall(int32_t pid) {
     return ptrace(PTRACE_SYSCALL, pid, 0, 0) < 0 ? -errno : 0;
-}
-
-int32_t knix_trace_wait(int32_t pid, int64_t deadline, int32_t *status) {
-    return wait_before(pid, status, deadline);
 }
 
 int32_t knix_trace_interrupt(int32_t group, int32_t pid) {
@@ -582,15 +540,16 @@ int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 
 struct knix_startup;
 
-int32_t knix_linux_worker_spawn(const struct knix_startup *request, struct knix_bytes image,
-                                struct knix_bytes stack, struct knix_bytes files) {
-    (void)request; (void)image; (void)stack; (void)files;
+int32_t knix_linux_worker_executable(struct knix_bytes path) {
+    (void)path;
     return -ENOSYS;
 }
 
-#if !defined(KNIX_PARTITION_TRANSPORT)
-void knix_native_stop(int32_t pid) { (void)pid; }
-#endif
+int32_t knix_linux_worker_spawn(struct knix_bytes path, const struct knix_startup *request,
+                                struct knix_bytes image, struct knix_bytes stack, struct knix_bytes files) {
+    (void)path; (void)request; (void)image; (void)stack; (void)files;
+    return -ENOSYS;
+}
 
 int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
     (void)pid; (void)mask;
@@ -644,8 +603,16 @@ int32_t knix_trace_resume(int32_t pid, int32_t delivery) {
     return -ENOSYS;
 }
 
-int32_t knix_trace_wait(int32_t pid, int64_t deadline, int32_t *status) {
-    (void)pid; (void)deadline; (void)status;
+int32_t knix_trace_observe(int32_t pid, int32_t blocking, int32_t *status) {
+    (void)pid; (void)blocking; (void)status;
+    return -ENOSYS;
+}
+
+int32_t knix_trace_begin_wait(void) { return 0; }
+int32_t knix_trace_end_wait(void) { return -ENOSYS; }
+
+int32_t knix_trace_pause(int32_t notifications, int64_t nanoseconds) {
+    (void)notifications; (void)nanoseconds;
     return -ENOSYS;
 }
 
@@ -714,6 +681,8 @@ int32_t knix_trace_clear_tls(int32_t pid) {
 #endif
 
 #if !defined(KNIX_PARTITION_TRANSPORT)
+void knix_native_stop(int32_t pid) { (void)pid; }
+
 int32_t knix_native_reply(int32_t pid, int64_t value) {
     (void)pid; (void)value;
     return -ENOSYS;
