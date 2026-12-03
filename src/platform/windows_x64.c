@@ -8,6 +8,7 @@
 
 enum {
     GUEST = 1, MAX_IMAGE_RAM = 68 * 1024 * 1024, MAX_RAM = 132 * 1024 * 1024, PAGE_SIZE = 4096,
+    FXSAVE_BYTES = 512, CONTEXT_WORDS = 18, GP_WORDS = 15,
     SYSCALL_PORT = 0xf4, LINUX_EIO = 5, LINUX_EBADF = 9, LINUX_ENOMEM = 12,
     LINUX_EINVAL = 22, LINUX_EPIPE = 32, LINUX_ETIMEDOUT = 110,
     LINUX_EPROTO = 71,
@@ -26,9 +27,12 @@ struct vcpu_layout {
     uint64_t stack;
     uint64_t flush;
     uint64_t reply_offset;
+    uint64_t syscall_save;
+    uint64_t context_restore;
+    uint64_t context_offset;
 };
 
-_Static_assert(sizeof(struct vcpu_layout) == 9 * sizeof(uint64_t), "vCPU layout");
+_Static_assert(sizeof(struct vcpu_layout) == 12 * sizeof(uint64_t), "vCPU layout");
 
 static struct {
     WHV_PARTITION_HANDLE partition;
@@ -36,6 +40,8 @@ static struct {
     uint64_t gateway;
     uint64_t flush;
     uint64_t reply_offset;
+    uint64_t context_restore;
+    uint64_t context_offset;
     uint64_t return_ip;
     uint64_t return_flags;
     bool awaiting_reply;
@@ -110,7 +116,7 @@ static HRESULT initialize_vcpu(const struct vcpu_layout *layout) {
         {.Segment = {.Base = layout->tss, .Limit = 103, .Selector = 0x28, .Attributes = 0x8b}},
         {.Segment = {0}}, {.Segment = user_code}, {.Segment = user_data}, {.Segment = user_data},
         {.Segment = user_data}, {.Segment = user_data}, {.Segment = user_data},
-        {.Reg64 = UINT64_C(0x0010000800000000)}, {.Reg64 = layout->syscall_entry}, {.Reg64 = 0x47700},
+        {.Reg64 = UINT64_C(0x0010000800000000)}, {.Reg64 = layout->syscall_save}, {.Reg64 = 0x47700},
         {.Reg64 = layout->entry}, {.Reg64 = layout->stack}, {.Reg64 = 0x202},
     };
     return WHvSetVirtualProcessorRegisters(guest.partition, 0, names, ARRAYSIZE(names), values);
@@ -119,14 +125,16 @@ static HRESULT initialize_vcpu(const struct vcpu_layout *layout) {
 int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct knix_words registers, int64_t deadline) {
     if (guest.partition || guest.ram.data || !ram.data || ram.len <= 0 || ram.len > MAX_IMAGE_RAM ||
         ram.len % PAGE_SIZE || ram_size < ram.len || ram_size > MAX_RAM || ram_size % PAGE_SIZE ||
-        !registers.data || registers.len != 9) return -LINUX_EINVAL;
+        !registers.data || registers.len != 12) return -LINUX_EINVAL;
     if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
 
     struct vcpu_layout layout;
     memcpy(&layout, registers.data, sizeof(layout));
     if (layout.page_table % PAGE_SIZE || layout.page_table > UINT32_MAX || layout.gdt_limit > UINT16_MAX ||
         layout.entry >= user_end || layout.stack >= user_end ||
-        layout.reply_offset > (uint64_t)ram.len - sizeof(uint64_t)) return -LINUX_EINVAL;
+        layout.reply_offset > (uint64_t)ram.len - sizeof(uint64_t) ||
+        layout.context_offset % PAGE_SIZE || layout.context_offset > (uint64_t)ram.len - PAGE_SIZE)
+        return -LINUX_EINVAL;
     guest.ram.data = VirtualAlloc(NULL, (size_t)ram_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!guest.ram.data) return -LINUX_ENOMEM;
     guest.ram.len = ram_size;
@@ -151,6 +159,8 @@ int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct kni
     guest.gateway = layout.syscall_entry;
     guest.flush = layout.flush;
     guest.reply_offset = layout.reply_offset;
+    guest.context_restore = layout.context_restore;
+    guest.context_offset = layout.context_offset;
     return GUEST;
 }
 
@@ -248,6 +258,46 @@ int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes o
         return -LINUX_EINVAL;
     if (bytes.len && writing) memcpy(guest.ram.data + offset, bytes.data, (size_t)bytes.len);
     if (bytes.len && !writing) memcpy(bytes.data, guest.ram.data + offset, (size_t)bytes.len);
+    return 0;
+}
+
+// The first 16 words follow Linux x86-64 sigcontext, through RSP.
+static const WHV_REGISTER_NAME context_registers[] = {
+    WHvX64RegisterR8, WHvX64RegisterR9, WHvX64RegisterR10, WHvX64RegisterR11,
+    WHvX64RegisterR12, WHvX64RegisterR13, WHvX64RegisterR14, WHvX64RegisterR15,
+    WHvX64RegisterRdi, WHvX64RegisterRsi, WHvX64RegisterRbp, WHvX64RegisterRbx,
+    WHvX64RegisterRdx, WHvX64RegisterRax, WHvX64RegisterRcx, WHvX64RegisterRsp,
+};
+_Static_assert(ARRAYSIZE(context_registers) == GP_WORDS + 1, "context layout includes RSP");
+
+int32_t knix_partition_get_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
+    if (pid != GUEST || !guest.awaiting_reply || regs.len != CONTEXT_WORDS || float_state.len != FXSAVE_BYTES)
+        return -LINUX_EPROTO;
+    WHV_REGISTER_VALUE values[ARRAYSIZE(context_registers)];
+    if (FAILED(WHvGetVirtualProcessorRegisters(guest.partition, 0, context_registers, ARRAYSIZE(values), values)))
+        return -LINUX_EIO;
+    for (size_t i = 0; i < ARRAYSIZE(values); ++i) regs.data[i] = values[i].Reg64;
+    regs.data[16] = guest.return_ip;
+    regs.data[17] = guest.return_flags;
+    memcpy(float_state.data, guest.ram.data + guest.context_offset, FXSAVE_BYTES);
+    return 0;
+}
+
+int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
+    if (pid != GUEST || !guest.awaiting_reply || guest.pages_changed || regs.len != CONTEXT_WORDS ||
+        float_state.len != FXSAVE_BYTES || regs.data[15] >= user_end || regs.data[16] >= user_end)
+        return -LINUX_EPROTO;
+    const uint64_t frame[] = {regs.data[16], 0x23, (regs.data[17] & 0x240fd5) | 2, regs.data[15], 0x1b};
+    memcpy(guest.ram.data + guest.context_offset, float_state.data, FXSAVE_BYTES);
+    memcpy(guest.ram.data + guest.context_offset + FXSAVE_BYTES, frame, sizeof(frame));
+    WHV_REGISTER_VALUE values[GP_WORDS] = {0};
+    for (size_t i = 0; i < GP_WORDS; ++i) values[i].Reg64 = regs.data[i];
+    static const WHV_REGISTER_NAME resume[] = {WHvX64RegisterRip, WHvX64RegisterRflags};
+    const WHV_REGISTER_VALUE entry[] = {{.Reg64 = guest.context_restore}, {.Reg64 = 2}};
+    if (FAILED(WHvSetVirtualProcessorRegisters(guest.partition, 0, context_registers, GP_WORDS, values)) ||
+        FAILED(WHvSetVirtualProcessorRegisters(guest.partition, 0, resume, ARRAYSIZE(resume), entry)))
+        return -LINUX_EIO;
+    guest.awaiting_reply = false;
     return 0;
 }
 

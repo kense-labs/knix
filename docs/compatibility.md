@@ -119,7 +119,11 @@ through an explicit read-only grant can transfer control to the application.
 The runtime address arena supports anonymous and private snapshot-backed
 pages, fixed replacement, permission changes and unmapping. K denies
 simultaneous write and execute permissions and supports sealing writable ELF
-pages as read-only. Guest signals and threads remain pending.
+pages as read-only. Single-threaded guests can send signals within their
+process. The profile includes signal actions, masks, pending signals,
+alternate stacks and `rt_sigreturn`. Signal delivery occurs at syscall
+boundaries. Caught synchronous CPU faults, job control, `SS_AUTODISARM` and
+guest threads remain pending.
 
 The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
 K-generated partition image, including user arguments, BSS, the syscall
@@ -137,6 +141,9 @@ codes for divide-by-zero, debug traps, invalid instructions, denied access
 and file pages beyond EOF, then checks the exit statuses returned by K. With
 `--glibc-root` it also exercises a real glibc shared library, verifies TLS,
 output and exit status, and checks the loader and libc grant requirements.
+Signal fixtures verify pending signal coalescing, nested alternate-stack
+delivery, restoration of GPR and legacy x87/SSE context, default termination,
+and rejection of signal frames with an invalid instruction pointer or MXCSR.
 
 ```sh
 make windows-x64 K="$(sh scripts/toolchain.sh)"

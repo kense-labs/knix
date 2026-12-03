@@ -40,8 +40,13 @@ idt_ready:
     movl $0x00100008, %edx
     wrmsr
     movl $0xc0000082, %ecx
-    xorl %eax, %eax
-    movl $0xffff8000, %edx
+    movq 0x200028, %rax
+    testq %rax, %rax
+    jnz have_lstar
+    movabsq $0xffff800000000000, %rax
+have_lstar:
+    movq %rax, %rdx
+    shrq $32, %rdx
     cmpq $0, 0x200010
     je set_lstar
     movl $syscall_update, %eax

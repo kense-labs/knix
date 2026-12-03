@@ -8,10 +8,92 @@ let UNBLOCK: u64 = 1;
 let SET_MASK: u64 = 2;
 let RESTART: u64 = 0x10000000;
 let RESET_HANDLER: u64 = 0x80000000;
+let REALTIME_FIRST: i32 = 32;
 
 struct SignalActions {
     handlers: u64[65] = [0; 65],
     flags: u64[65] = [0; 65],
+    restorers: u64[65] = [0; 65],
+    masks: u64[65] = [0; 65],
+}
+
+struct AlternateStack {
+    base: u64 = 0,
+    length: u64 = 0,
+}
+
+struct PendingSignal {
+    number: i32 = 0,
+    code: u32 = 0,
+}
+
+struct SignalState {
+    blocked: u64 = 0,
+    stack: AlternateStack = AlternateStack {},
+    pending: PendingSignal[..128] = [],
+}
+
+fn on_signal_stack(stack: AlternateStack, address: u64) -> bool {
+    return stack.length != 0 && address > stack.base && address - stack.base <= stack.length;
+}
+
+fn signal_bit(number: i32) -> u64 { return (1 as u64) << (number - 1); }
+
+fn pending_mask(state: const SignalState&) -> u64 {
+    var mask: u64 = 0;
+    for item in state.pending { mask |= signal_bit(item.number); }
+    return mask;
+}
+
+fn discard_signal(actions: const SignalActions&, number: i64) -> bool {
+    let handler = actions.handlers[number];
+    return handler == 1 || (handler == 0 && (number == 17 || number == 18 || number == 23 || number == 28));
+}
+
+fn enqueue_signal(state: SignalState&, actions: const SignalActions&, item: PendingSignal) -> bool {
+    let bit = signal_bit(item.number);
+    if (state.blocked & bit) == 0 && discard_signal(actions, item.number) { return true; }
+    if item.number < REALTIME_FIRST && (pending_mask(state) & bit) != 0 { return true; }
+    if state.pending.len == 128 { return false; }
+    state.pending.push(item);
+    return true;
+}
+
+fn remove_pending(state: SignalState&, index: i64) {
+    for i in state.pending.len - index - 1 { state.pending[index + i] = state.pending[index + i + 1]; }
+    state.pending.pop();
+}
+
+fn clear_pending(state: SignalState&, number: i32) {
+    var index: i64 = state.pending.len;
+    while index > 0 {
+        index -= 1;
+        if state.pending[index].number == number { remove_pending(state, index); }
+    }
+}
+
+fn take_signal(state: SignalState&, actions: const SignalActions&) -> PendingSignal {
+    var slot: i64 = -1;
+    var number: i32 = 65;
+    var i: i64 = 0;
+    while i < state.pending.len {
+        let current = state.pending[i].number;
+        if (signal_bit(current) & state.blocked) == 0 {
+            if discard_signal(actions, current) {
+                remove_pending(state, i);
+                continue;
+            }
+            if current < number {
+                slot = i;
+                number = current;
+            }
+        }
+        i += 1;
+    }
+    if slot < 0 { return PendingSignal {}; }
+    let item = state.pending[slot];
+    remove_pending(state, slot);
+    return item;
 }
 
 fn can_catch(number: u64) -> bool {
@@ -29,6 +111,8 @@ fn set_signal_action(actions: SignalActions&, number: u64, handler: u64, flags: 
     let index = number as i64;
     actions.handlers[index] = handler;
     actions.flags[index] = flags;
+    actions.restorers[index] = 0;
+    actions.masks[index] = 0;
 }
 
 fn deliver_signal(actions: SignalActions&, number: i32) {
@@ -41,10 +125,7 @@ fn interrupting_signal(actions: const SignalActions&, pending: u64) -> i64 {
     for offset in 64 {
         if ((pending >> offset) & 1) == 0 { continue; }
         let number = offset + 1;
-        let handler = actions.handlers[number];
-        if handler == 1 || (handler == 0 && (number == 17 || number == 18 || number == 23 || number == 28)) {
-            continue;
-        }
+        if discard_signal(actions, number) { continue; }
         return number;
     }
     return 0;

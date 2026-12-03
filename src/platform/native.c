@@ -33,6 +33,16 @@ int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes o
     (void)pid; (void)offset; (void)out; (void)input; (void)writing;
     return -ENOSYS;
 }
+
+int32_t knix_partition_get_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
+    (void)pid; (void)regs; (void)float_state;
+    return -ENOSYS;
+}
+
+int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
+    (void)pid; (void)regs; (void)float_state;
+    return -ENOSYS;
+}
 #endif
 
 int32_t knix_image_open(struct knix_bytes path) {

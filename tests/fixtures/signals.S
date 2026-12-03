@@ -1,6 +1,15 @@
 .section .text
 .global _start
 _start:
+#if defined(TERMINATE_SIGNAL)
+    movl $39, %eax
+    syscall
+    movl %eax, %edi
+    movl $15, %esi
+    movl $62, %eax
+    syscall
+    jmp fail
+#endif
     movl $131, %eax
     leaq alternate(%rip), %rdi
     xorl %esi, %esi
@@ -41,6 +50,12 @@ _start:
     jnz fail
     cmpl $0, observed(%rip)
     jne fail
+    movl expected_pid(%rip), %edi
+    movl $10, %esi
+    movl $62, %eax
+    syscall
+    testq %rax, %rax
+    jnz fail
 
     movl $127, %eax
     leaq previous_mask(%rip), %rdi
@@ -57,12 +72,25 @@ _start:
     xorl %edx, %edx
     movl $8, %r10d
     movl $0x11223344, %r12d
+    movl $0x55667788, %r13d
+    movd %r13d, %xmm0
+    fld1
     syscall
     testq %rax, %rax
     jnz fail
     cmpl $0x11223344, %r12d
     jne fail
+    movd %xmm0, %r13d
+    cmpl $0x55667788, %r13d
+    jne fail
+    fistpl float_result(%rip)
+    cmpl $1, float_result(%rip)
+    jne fail
+#if defined(NESTED_DELIVERY)
+    cmpl $2, observed(%rip)
+#else
     cmpl $1, observed(%rip)
+#endif
     jne fail
 
     movl $13, %eax
@@ -105,6 +133,8 @@ handler:
     jne fail
     testq %rdx, %rdx
     jz fail
+    cmpl $0x11223344, 72(%rdx)
+    jne fail
     leaq signal_stack(%rip), %rax
     cmpq %rax, %rsp
     jb fail
@@ -112,7 +142,26 @@ handler:
     cmpq %rax, %rsp
     jae fail
     incl observed(%rip)
+#if defined(NESTED_DELIVERY)
+    cmpl $1, observed(%rip)
+    jne nested_done
+    movl expected_pid(%rip), %edi
+    movl $10, %esi
+    movl $62, %eax
+    syscall
+    testq %rax, %rax
+    jnz fail
+nested_done:
+#elif defined(BAD_SIGNAL_RIP)
+    movq $-4096, 168(%rdx)
+#elif defined(BAD_SIGNAL_MXCSR)
+    movq 224(%rdx), %rax
+    orl $0x80000000, 24(%rax)
+#endif
     xorl %r12d, %r12d
+    pxor %xmm0, %xmm0
+    fninit
+    fldz
     ret
 
 restorer:
@@ -137,7 +186,11 @@ message:
 alternate:
     .quad signal_stack, 0, 65536
 action:
+#if defined(NESTED_DELIVERY)
+    .quad handler, 0x4c000004, restorer, 0
+#else
     .quad handler, 0x0c000004, restorer, 0
+#endif
 ignore_action:
     .quad 1, 0, 0, 0
 blocked:
@@ -148,5 +201,6 @@ blocked:
 .lcomm previous_mask, 8
 .lcomm expected_pid, 4
 .lcomm observed, 4
+.lcomm float_result, 4
 .lcomm signal_stack, 65536
 .section .note.GNU-stack,"",@progbits

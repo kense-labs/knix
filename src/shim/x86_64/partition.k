@@ -10,6 +10,12 @@ let FLUSH_ENTRY: u64 = SYSCALL_ENTRY + 4;
 let REPLY_SLOT: i64 = 32;
 let GDT_ADDRESS: u64 = SYSCALL_ENTRY + knix_execution::PAGE_SIZE;
 let TSS_ADDRESS: u64 = GDT_ADDRESS + knix_execution::PAGE_SIZE;
+let CONTEXT_ADDRESS: u64 = TSS_ADDRESS + knix_execution::PAGE_SIZE;
+let SAVE_OFFSET: i64 = 64;
+let RESTORE_OFFSET: i64 = 96;
+let SAVE_ENTRY: u64 = SYSCALL_ENTRY + (SAVE_OFFSET as u64);
+let RESTORE_ENTRY: u64 = SYSCALL_ENTRY + (RESTORE_OFFSET as u64);
+let FXSAVE_BYTES: i64 = 512;
 let PRESENT: u64 = 1;
 let WRITE: u64 = 2;
 let USER: u64 = 4;
@@ -29,11 +35,17 @@ let GDT_LIMIT: u64 = (8 * GDT.len - 1) as u64;
 
 struct PartitionImage {
     reply_offset: u64 = 0,
+    context_offset: u64 = 0,
     ram: u8[>..] = [],
 }
 
 fn store_word(ram: u8[:], offset: i64, value: u64) {
     for i in 8 { ram[offset + i] = ((value >> (8 * i)) & 255) as u8; }
+}
+
+fn store_displacement(ram: u8[:], offset: i64, address: u64) {
+    let displacement = address - (SYSCALL_ENTRY + (offset as u64) + 4);
+    for i in 4 { ram[offset + i] = ((displacement >> (8 * i)) & 255) as u8; }
 }
 
 fn page_index(address: u64, shift: i64) -> i64 { return ((address >> shift) & 511) as i64; }
@@ -216,9 +228,22 @@ fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: con
 
     // OUT exits the vCPU. On a mapping change, the adapter resumes at MOV CR3,
     // loads the reply from the supervisor page and returns through SYSRETQ.
-    let gateway: u8[20] = [0xe6, 0xf4, 0x0f, 0x0b,
+    let syscall: u8[20] = [0xe6, 0xf4, 0x0f, 0x0b,
                           0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8,
                           0x48, 0x8b, 0x05, (REPLY_SLOT - 17) as u8, 0, 0, 0, 0x48, 0x0f, 0x07];
+    var gateway: u8[RESTORE_OFFSET + 17] = [0; RESTORE_OFFSET + 17];
+    for i in syscall.len { gateway[i] = syscall[i]; }
+    // FXSAVE64 to the supervisor context page, then jump back to the exit port.
+    let jump = (256 - SAVE_OFFSET - 10) as u8;
+    let save: u8[10] = [0x48, 0x0f, 0xae, 0x05, 0, 0, 0, 0, 0xeb, jump];
+    for i in save.len { gateway[SAVE_OFFSET + i] = save[i]; }
+    store_displacement(gateway[..], SAVE_OFFSET + 4, CONTEXT_ADDRESS);
+    // Use a supervisor IRET frame to restore user RIP, RSP and flags without losing RCX or R11.
+    let restore: u8[17] = [0x48, 0x8d, 0x25, 0, 0, 0, 0,
+                          0x48, 0x0f, 0xae, 0x0d, 0, 0, 0, 0, 0x48, 0xcf];
+    for i in restore.len { gateway[RESTORE_OFFSET + i] = restore[i]; }
+    store_displacement(gateway[..], RESTORE_OFFSET + 3, CONTEXT_ADDRESS + (FXSAVE_BYTES as u64));
+    store_displacement(gateway[..], RESTORE_OFFSET + 11, CONTEXT_ADDRESS);
     image.reply_offset = (image.ram.len + REPLY_SLOT) as u64;
     var descriptors: u8[56] = [0; 56];
     for i in GDT.len { store_word(descriptors[..], i * 8, GDT[i]); }
@@ -230,6 +255,10 @@ fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: con
                    NX, descriptors[..], 0) ||
        !map_region(image, knix_execution::page_range(knix_execution::GuestAddress { TSS_ADDRESS }, 104),
                    NX, tss[..], 0) { return false; }
+    image.context_offset = image.ram.len as u64;
+    let empty: u8[0] = [];
+    if !map_region(image, knix_execution::page_range(knix_execution::GuestAddress { CONTEXT_ADDRESS }, 1),
+                   NX | WRITE, empty[..], 0) { return false; }
 
     for segment in plan.segments {
         if segment.permissions == 0 { continue; }

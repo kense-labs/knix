@@ -11,7 +11,8 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { START = 1, NEXT, REPLY, SET_FS };
+enum { START = 1, NEXT, REPLY, SET_FS, GET_CONTEXT, ENTER_CONTEXT };
+enum { CONTEXT_WORDS = 18, FXSAVE_BYTES = 512, CONTEXT_MAILBOX = 768 };
 enum { GUEST = 1, LINUX_EIO = 5, LINUX_EPROTO = 71, LINUX_ETIMEDOUT = 110 };
 
 static struct {
@@ -20,6 +21,7 @@ static struct {
     int64_t deadline;
     int stop_event;
     bool pages_changed;
+    uint64_t context_offset;
 } guest;
 
 struct response {
@@ -45,7 +47,7 @@ static int descriptor(const char *name) {
 }
 
 static int exchange(uint64_t operation, const uint64_t *args, size_t count, struct response *response) {
-    uint64_t packet[10] = {operation};
+    uint64_t packet[13] = {operation};
     memcpy(packet + 1, args, count * sizeof(uint64_t));
     if (knix_monotonic_ms() >= guest.deadline) return -LINUX_ETIMEDOUT;
     for (size_t sent = 0; sent < sizeof(packet);) {
@@ -79,15 +81,16 @@ void knix_native_stop(int32_t pid) {
 int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct knix_words registers, int64_t deadline) {
     const int backing = descriptor("KNIX_TEST_RAM_FD");
     const int channel = descriptor("KNIX_TEST_CONTROLLER_FD");
-    if (backing < 0 || channel < 0 || registers.len != 9 || ram_size < ram.len || guest.ram.data) return -LINUX_EPROTO;
+    if (backing < 0 || channel < 0 || registers.len != 12 || ram_size < ram.len || guest.ram.data) return -LINUX_EPROTO;
     void *memory = mmap(NULL, (size_t)ram_size, PROT_READ | PROT_WRITE, MAP_SHARED, backing, (off_t)registers.data[0]);
     if (memory == MAP_FAILED) return -LINUX_EIO;
     memcpy(memory, ram.data, (size_t)ram.len);
     guest.ram = (struct knix_bytes){memory, ram_size};
     guest.channel = channel;
     guest.deadline = deadline;
+    guest.context_offset = registers.data[11];
     struct response response;
-    const int status = exchange(START, registers.data, 9, &response);
+    const int status = exchange(START, registers.data, 12, &response);
     if (status < 0) knix_native_stop(GUEST);
     return status < 0 ? status : GUEST;
 }
@@ -139,6 +142,32 @@ int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes o
     if (bytes.len && writing) memcpy(guest.ram.data + offset, bytes.data, (size_t)bytes.len);
     if (bytes.len && !writing) memcpy(bytes.data, guest.ram.data + offset, (size_t)bytes.len);
     return 0;
+}
+
+int32_t knix_partition_get_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
+    if (pid != GUEST || guest.stop_event != 1 || regs.len != CONTEXT_WORDS || float_state.len != FXSAVE_BYTES)
+        return -LINUX_EPROTO;
+    struct response response;
+    const uint64_t unused = 0;
+    const int status = exchange(GET_CONTEXT, &unused, 0, &response);
+    if (status < 0) return status;
+    memcpy(regs.data, guest.ram.data + guest.context_offset + CONTEXT_MAILBOX, CONTEXT_WORDS * sizeof(uint64_t));
+    memcpy(float_state.data, guest.ram.data + guest.context_offset, FXSAVE_BYTES);
+    return 0;
+}
+
+int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
+    if (pid != GUEST || guest.stop_event != 1 || guest.pages_changed || regs.len != CONTEXT_WORDS ||
+        float_state.len != FXSAVE_BYTES) return -LINUX_EPROTO;
+    const uint64_t frame[] = {regs.data[16], 0x23, regs.data[17], regs.data[15], 0x1b};
+    memcpy(guest.ram.data + guest.context_offset, float_state.data, FXSAVE_BYTES);
+    memcpy(guest.ram.data + guest.context_offset + FXSAVE_BYTES, frame, sizeof(frame));
+    memcpy(guest.ram.data + guest.context_offset + CONTEXT_MAILBOX, regs.data, CONTEXT_WORDS * sizeof(uint64_t));
+    struct response response;
+    const uint64_t unused = 0;
+    const int status = exchange(ENTER_CONTEXT, &unused, 0, &response);
+    if (status == 0) guest.stop_event = 0;
+    return status;
 }
 
 int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {

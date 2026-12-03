@@ -31,7 +31,7 @@ def main():
         fixtures = ROOT / "tests" / "fixtures"
         linux = [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-Wl,-e,_start"]
         static = [*linux, "-static", "-no-pie"]
-        for name in ("hello", "files", "policy", "fault", "loop", "quota", "pages", "file_pages", "protected_page"):
+        for name in ("hello", "files", "policy", "fault", "loop", "quota", "pages", "file_pages", "protected_page", "signals"):
             subprocess.run(
                 [*static, fixtures / f"{name}.S", "-o", work / name], check=True,
             )
@@ -50,6 +50,13 @@ def main():
             subprocess.run([*static, f"-D{define}", fixtures / "file_pages.S", "-o", program], check=True)
             check(program.name, ["run", *grants, "--", program, "/input"], status)
         check("revoked page write permission", ["run", "--", work / "protected_page"], 139)
+        check("guest signal delivery", ["run", "--", work / "signals"], 42, b"guest signal delivery passed\n")
+        for define, status, output in (("NESTED_DELIVERY", 42, b"guest signal delivery passed\n"),
+                                       ("TERMINATE_SIGNAL", 143, b""),
+                                       ("BAD_SIGNAL_RIP", 139, b""), ("BAD_SIGNAL_MXCSR", 139, b"")):
+            program = work / define.lower()
+            subprocess.run([*static, f"-D{define}", fixtures / "signals.S", "-o", program], check=True)
+            check(program.name, ["run", "--", program], status, output)
         check("invalid opcode", ["run", "--", work / "fault"], 132)
         for define, status in (("DIVIDE_ZERO", 136), ("SIMD_INVALID", 136), ("BREAKPOINT", 133), ("SINGLE_STEP", 133)):
             program = work / define.lower()

@@ -5,6 +5,7 @@ import application.guest_io;
 import application.guest_memory;
 import application.file_calls;
 import application.page_calls;
+import application.partition_signals;
 import application.program_image;
 import application.signal_calls;
 import application.thread_calls;
@@ -32,6 +33,8 @@ let PARTITION_CALLS = [
     knix_abi::SYS_GETPID, knix_abi::SYS_EXIT, knix_abi::SYS_ARCH_PRCTL, knix_abi::SYS_GETTID,
     knix_abi::SYS_SET_TID_ADDRESS, knix_abi::SYS_CLOCK_GETTIME, knix_abi::SYS_EXIT_GROUP,
     knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT,
+    knix_abi::SYS_RT_SIGACTION, knix_abi::SYS_RT_SIGPROCMASK, knix_abi::SYS_RT_SIGPENDING,
+    knix_abi::SYS_RT_SIGRETURN, knix_abi::SYS_SIGALTSTACK, knix_abi::SYS_KILL, knix_abi::SYS_TKILL, knix_abi::SYS_TGKILL,
 ];
 
 fn report(message: const u8[:]) {
@@ -105,10 +108,11 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
             report("unsupported partition image layout");
             return 126;
         }
-        let registers: u64[9] = [knix_partition::PHYSICAL_BASE, knix_partition::SYSCALL_ENTRY,
+        let registers: u64[12] = [knix_partition::PHYSICAL_BASE, knix_partition::SYSCALL_ENTRY,
                                  knix_partition::GDT_ADDRESS, knix_partition::TSS_ADDRESS,
                                  knix_partition::GDT_LIMIT, program.transfer.value, stack_pointer,
-                                 knix_partition::FLUSH_ENTRY, layout.reply_offset];
+                                 knix_partition::FLUSH_ENTRY, layout.reply_offset, knix_partition::SAVE_ENTRY,
+                                 knix_partition::RESTORE_ENTRY, layout.context_offset];
         child = knix_platform::knix_partition_start(layout.ram, layout.ram.len + knix_partition::ARENA_BYTES,
                                                     registers[..], deadline);
     } else {
@@ -166,6 +170,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
     var actions = knix_execution::SignalActions {};
+    var partition_signals = knix_execution::SignalState {};
     knix_execution::add_thread(threads, 0, pid, 0);
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
@@ -255,12 +260,16 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             var backend_status: i32 = 0;
             var parked = false;
             if frame[0] == knix_abi::SYS_RT_SIGRETURN {
-                backend_status = knix_signals::sigreturn(target, deadline);
+                if !partition { backend_status = knix_signals::sigreturn(target, deadline); }
             } else if knix_signals::is_signal_call(frame[0]) {
-                let response, status = knix_signals::dispatch(pid, target, threads, actions, memory,
-                                                             frame[..], deadline, machine);
-                result = response;
-                backend_status = status;
+                if partition {
+                    result = knix_partition_signals::dispatch(target, partition_signals, actions, threads, memory, frame[..]);
+                } else {
+                    let response, status = knix_signals::dispatch(pid, target, threads, actions, memory,
+                                                                 frame[..], deadline, machine);
+                    result = response;
+                    backend_status = status;
+                }
             } else if frame[0] == knix_abi::SYS_CLONE {
                 let response, status = knix_threads::clone(threads, slot, memory, frame[..], deadline);
                 result = response;
@@ -298,6 +307,15 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             } else if backend_status < 0 {
                 report_backend("guest operation lost synchronization", backend_status);
                 knix_execution::finish_process(process, 125);
+            } else if partition {
+                let status, reply = knix_partition_signals::reply(target, partition_signals, actions, memory, result,
+                                                                  frame[0] == knix_abi::SYS_RT_SIGRETURN);
+                if reply < 0 {
+                    report_backend("cannot restore partition context", reply);
+                    knix_execution::finish_process(process, 125);
+                } else if status != 0 {
+                    knix_execution::finish_process(process, status);
+                }
             } else if !parked && frame[0] != knix_abi::SYS_RT_SIGRETURN {
                 let reply = knix_platform::knix_native_reply(target, result);
                 if reply < 0 {

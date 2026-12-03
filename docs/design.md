@@ -73,6 +73,14 @@ semantics. A page fault beyond the end of a private file snapshot becomes
 `SIGBUS` when the mapped access was permitted. Invalid accesses become
 `SIGSEGV`.
 
+The single-thread partition controller keeps guest signal actions, masks,
+pending signals and alternate stack state in K. A supervisor trampoline
+saves the legacy x87 and SSE state in a supervisor-only page. K builds the
+Linux signal frame in writable guest memory and validates the return frame
+before the adapter installs the user context. A supervisor IRET frame fixes
+the user selectors and restores RIP, RSP and flags without overwriting the
+guest's RCX or R11.
+
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,
 and applies the same K ELF invariants there. Only the resulting entry address

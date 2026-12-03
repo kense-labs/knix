@@ -1,6 +1,7 @@
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
+import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
@@ -110,6 +111,7 @@ fn check_stack() {
 
 fn check_contracts() {
     check_threads();
+    check_signal_queue();
     check_elf();
     check_stack();
     check_snp_report();
@@ -128,6 +130,24 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_signal_queue() {
+    var actions = knix_execution::SignalActions {};
+    var state = knix_execution::SignalState { blocked: knix_execution::signal_bit(10) };
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { 10, 1 }));
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { 10, 2 }));
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { 33, 3 }));
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { 32, 4 }));
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { 32, 5 }));
+    assert(knix_execution::take_signal(state, actions).code == 4);
+    assert(knix_execution::take_signal(state, actions).code == 5);
+    assert(knix_execution::take_signal(state, actions).code == 3);
+    assert(knix_execution::take_signal(state, actions).number == 0);
+    assert(knix_execution::pending_mask(state) == knix_execution::signal_bit(10));
+    state.blocked = 0;
+    assert(knix_execution::take_signal(state, actions).code == 1);
+    assert(knix_execution::pending_mask(state) == 0);
 }
 
 fn check_snp_report() {

@@ -12,6 +12,8 @@ extern fn knix_native_start(image: const u8[:], plan: const u64[:], stack: const
 extern fn knix_partition_start(ram: const u8[:], ram_size: i64, registers: const u64[:], deadline: i64) -> i64;
 extern fn knix_partition_memory(pid: i32, change_pages: i32) -> i64;
 extern fn knix_partition_transfer(pid: i32, offset: i64, out: u8[:], input: const u8[:], writing: i32) -> i32;
+extern fn knix_partition_get_context(pid: i32, regs: u64[:], float_state: u8[:]) -> i32;
+extern fn knix_partition_enter_context(pid: i32, regs: const u64[:], float_state: const u8[:]) -> i32;
 extern fn knix_native_next(group: i32, pid: i32, deadline: i64, frame: u64[:],
                            delivery: i32, quantum_ms: i32) -> i32;
 extern fn knix_native_reply(pid: i32, value: i64) -> i32;

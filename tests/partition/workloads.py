@@ -14,7 +14,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "build" / "partition-workloads"
-REQUEST = struct.Struct("<10Q")
+REQUEST = struct.Struct("<13Q")
 RESPONSE = struct.Struct("<q7Q")
 WORD = struct.Struct("<Q")
 MEMORY_MIB = 192
@@ -22,7 +22,8 @@ CR3_RELOAD_SIZE = 6
 FAULT_TABLE = 0x202000
 FAULT_STUBS = 0x100400
 FAULT_REPORT = FAULT_STUBS + 32 * 16 + 3
-START, NEXT, REPLY, SET_FS = range(1, 5)
+START, NEXT, REPLY, SET_FS, GET_CONTEXT, ENTER_CONTEXT = range(1, 7)
+GP_CONTEXT_ORDER = (8, 9, 10, 11, 12, 13, 14, 15, 5, 4, 6, 1, 3, 0, 2, 7)
 
 
 class Debugger:
@@ -56,10 +57,12 @@ class Debugger:
 
 class Partition:
     def __init__(self, resources, directory, memory, layout, log):
-        root, self.gateway, _, tss, _, entry, stack, self.flush, result_offset = layout
+        (root, self.gateway, _, tss, _, entry, stack, self.flush, result_offset,
+         syscall_save, self.context_restore, context_offset) = layout
         self.memory = memory
         self.result = root + result_offset
-        self.prepare_boot(root, tss, entry, stack)
+        self.context_mailbox = root + context_offset + 768
+        self.prepare_boot(root, tss, entry, stack, syscall_save)
         debugger_path = directory / "gdb"
         qemu = subprocess.Popen(
             ["qemu-system-x86_64", "-machine", "q35,accel=tcg,memory-backend=ram", "-cpu", "max",
@@ -86,7 +89,7 @@ class Partition:
         self.debug.expect(f"Z1,{self.gateway:x},1")
         self.debug.expect(f"Z1,{FAULT_REPORT:x},1")
 
-    def prepare_boot(self, root, tss, entry, stack):
+    def prepare_boot(self, root, tss, entry, stack, syscall_save):
         # Keep the bootstrap's supervisor mappings outside the controller's physical region.
         memory = self.memory
         next_table = 0x400000
@@ -120,7 +123,7 @@ class Partition:
             gate = 0xEE if vector in (3, 4) else 0x8E
             struct.pack_into("<HHBBHII", memory, FAULT_TABLE + 16 * vector,
                              handler & 0xFFFF, 0x08, 0, gate, handler >> 16, 0, 0)
-        struct.pack_into("<5Q", memory, 0x200000, entry, stack, 0, 0, 1)
+        struct.pack_into("<6Q", memory, 0x200000, entry, stack, 0, 0, 1, syscall_save)
 
     def request(self, operation, value, pages_changed):
         if operation == NEXT:
@@ -137,6 +140,7 @@ class Partition:
             if rip != self.gateway or cs & 3 or rcx >= 0x800000000000:
                 raise RuntimeError(f"Unexpected partition syscall stop at RIP={rip:#x}, CS={cs:#x}, RCX={rcx:#x}")
             self.flags = (r11 & 0x240FD5) | 2
+            self.context = (*[core[index] for index in GP_CONTEXT_ORDER], rcx, r11)
             return (1, rax & 0xFFFFFFFF, rdi, rsi, rdx, r10, r8, r9)
         if operation == REPLY:
             WORD.pack_into(self.memory, self.result, value)
@@ -146,6 +150,14 @@ class Partition:
             self.debug.register(16, self.flush if pages_changed else self.flush + CR3_RELOAD_SIZE)
         elif operation == SET_FS:
             self.debug.register(24, value)  # FS base, following the six segment selectors.
+        elif operation == GET_CONTEXT:
+            struct.pack_into("<18Q", self.memory, self.context_mailbox, *self.context)
+        elif operation == ENTER_CONTEXT:
+            context = struct.unpack_from("<18Q", self.memory, self.context_mailbox)
+            for index, register in enumerate(GP_CONTEXT_ORDER[:-1]):
+                self.debug.register(register, context[index])
+            self.debug.register(17, 2, size=4)
+            self.debug.register(16, self.context_restore)
         else:
             raise RuntimeError(f"Unknown test transport request {operation}")
         return (0,) * 8
@@ -235,7 +247,7 @@ def main():
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", OUT / "boot")
     fixtures = ROOT / "tests" / "fixtures"
     linux = (*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start")
-    for name in ("hello", "pages", "file_pages", "fault", "protected_page"):
+    for name in ("hello", "pages", "file_pages", "fault", "protected_page", "signals"):
         run(*linux, fixtures / f"{name}.S", "-o", OUT / name)
     data = OUT / "input"
     data.write_bytes(b"abcdef")
@@ -243,6 +255,13 @@ def main():
     check("pages", ["--", OUT / "pages"], 0, b"ok")
     check("file-pages", ["--ro", "/input", data, "--", OUT / "file_pages", "/input"],
           0, b"private file mapping passed\n")
+    check("signals", ["--", OUT / "signals"], 42, b"guest signal delivery passed\n")
+    for define, status, output in (("NESTED_DELIVERY", 42, b"guest signal delivery passed\n"),
+                                   ("TERMINATE_SIGNAL", 143, b""),
+                                   ("BAD_SIGNAL_RIP", 139, b""), ("BAD_SIGNAL_MXCSR", 139, b"")):
+        program = OUT / define.lower()
+        run(*linux, f"-D{define}", fixtures / "signals.S", "-o", program)
+        check(program.name, ["--", program], status, output)
     check("invalid-opcode", ["--", OUT / "fault"], 132, b"", fault=(6, None))
     check("revoked-write", ["--", OUT / "protected_page"], 139, b"", fault=(14, 0x07))
     for define, vector, status in (("DIVIDE_ZERO", 0, 136), ("BREAKPOINT", 3, 133), ("SINGLE_STEP", 1, 133)):
