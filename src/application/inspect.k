@@ -1,14 +1,13 @@
 import std;
 import os;
 import domain.execution.address_space;
-import platform.native;
 import shim.elf64;
 
 namespace knix_inspect;
 
-fn inspect_image(path: const u8[:]) -> i64 {
+fn inspect_image<Read>(path: const u8[:], read: Read) -> i64 {
     var image: u8[>..] = [];
-    if !knix_platform::read_image(path, knix_execution::MAX_IMAGE_BYTES, image) {
+    if !read(path, knix_execution::MAX_IMAGE_BYTES, image) {
         write_stderr("knix: cannot read ELF image\n");
         return 2;
     }

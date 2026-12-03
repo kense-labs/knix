@@ -27,7 +27,9 @@ fn emit_x86_64() {
     emit("knix_linux_machine", ".byte", machine[..]);
     emit("knix_host_buffer_address", ".byte", buffer[..]);
     emit("knix_linux_syscall", ".byte", call[..]);
+    write_stdout("#if defined(KNIX_BUILD_BOOTSTRAP)\n");
     emit("knix_worker_breakpoint", ".byte", trap[..]);
+    write_stdout("#endif\n");
 }
 
 fn emit_aarch64() {
@@ -49,7 +51,9 @@ fn emit_aarch64() {
     emit("knix_linux_machine", ".inst", machine[..]);
     emit("knix_host_buffer_address", ".inst", buffer[..]);
     emit("knix_linux_syscall", ".inst", call[..]);
+    write_stdout("#if defined(KNIX_BUILD_BOOTSTRAP)\n");
     emit("knix_worker_breakpoint", ".inst", trap[..]);
+    write_stdout("#endif\n");
 }
 
 fn main() {
@@ -57,5 +61,5 @@ fn main() {
     emit_x86_64();
     write_stdout("#elif defined(__aarch64__)\n");
     emit_aarch64();
-    write_stdout("#else\n#error Knix bootstrap requires AArch64 or x86-64\n#endif\n.section .note.GNU-stack,\"\",%progbits\n");
+    write_stdout("#else\n#error Knix Linux requires AArch64 or x86-64\n#endif\n.section .note.GNU-stack,\"\",%progbits\n");
 }

@@ -10,6 +10,7 @@ _Static_assert(S_IFMT == 0xf000 && S_IFREG == 0x8000 && S_IFIFO == 0x1000 &&
                S_IFSOCK == 0xc000 && S_IFCHR == 0x2000, "K file type ABI");
 #endif
 
+#if !defined(KNIX_LINUX_NATIVE_BUILD)
 uint64_t knix_host_buffer_address(struct knix_bytes buffer) {
     return (uintptr_t)buffer.data;
 }
@@ -34,6 +35,7 @@ int64_t knix_linux_syscall(uint32_t number, uint64_t first, uint64_t second, uin
     return -ENOSYS;
 #endif
 }
+#endif
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include <fcntl.h>

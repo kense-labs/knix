@@ -53,8 +53,7 @@ fn report_backend(message: const u8[:], result: i64) {
     write_stderr(str("knix: ", message, " (errno ", -result, ")\n"));
 }
 
-fn run_with_standard_streams(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
-    let machine = knix_platform::knix_native_machine();
+fn run_with_standard_streams<Read>(argv: u8[:][:], inputs: u8[:][:], machine: i32, read: Read) -> i64 {
     if machine == 0 {
         report("no supported guest execution backend is available");
         return 125;
@@ -65,20 +64,20 @@ fn run_with_standard_streams(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
         let guest = inputs[i * 2];
         let host = inputs[i * 2 + 1];
         if guest.len == 0 || guest[0] != 47 ||
-           !knix_platform::read_image(host, knix_resources::remaining_bytes(files), contents) ||
+           !read(host, knix_resources::remaining_bytes(files), contents) ||
            !knix_resources::add_file(files, guest, contents) {
             report("invalid read-only file grant");
             return 126;
         }
     }
-    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16);
+    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16, read);
 }
 
-fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
-          machine: u16) -> i64 {
+fn launch<Read>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
+                machine: u16, read: Read) -> i64 {
     let partition = knix_platform::knix_native_partition() != 0;
     var image: u8[>..] = [];
-    if !knix_platform::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
+    if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
         return 126;
     }

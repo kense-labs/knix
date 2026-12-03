@@ -26,8 +26,11 @@ resource acquisition and process or virtual processor mechanics. Domain
 modules use K values and functions.
 Each context exposes operations that preserve its own invariants.
 
-On Linux, the application translates the load plan and granted file snapshots
-into a fixed-layout K startup header. The K adapter resolves the sibling worker
+The Linux entry point checks the system page size and supplies the Linux file
+reader to the shared ELF inspection and execution use cases. The reader checks
+the type and length of each opened file before making its snapshot. The
+application translates the load plan and granted file snapshots into a
+fixed-layout K startup header. The K adapter resolves the sibling worker
 path, supplies the parent PID and byte lengths, then creates, writes, and seals
 the startup memfd using the shared Linux syscall binding. After `fork`, K
 prepares the process group, inherited descriptors, signal state, and privilege
@@ -43,8 +46,9 @@ space, CPU and descriptor limits, sets no-new-privileges and requests tracing.
 It places the filter descriptor, filter instructions, and alternate stack
 configuration in program storage. At handoff, K releases its data stacks and
 fault handlers, then uses Linux syscalls to disable the alternate signal stack
-and install seccomp. The bootstrap links K-generated code that places arguments
-in Linux syscall registers and executes the host's breakpoint instruction.
+and install seccomp. The controller and bootstrap link a K-generated syscall
+entry that places arguments in Linux syscall registers. The bootstrap also
+links the generated breakpoint instruction.
 The K controller verifies the kernel's breakpoint code before setting guest
 registers and reaps failed launches.
 

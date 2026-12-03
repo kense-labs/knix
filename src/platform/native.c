@@ -42,6 +42,7 @@ int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct
 }
 #endif
 
+#if !defined(KNIX_LINUX_NATIVE_BUILD)
 int32_t knix_portable_host(void) {
 #if defined(_WIN32)
     return 2;
@@ -122,6 +123,7 @@ void knix_portable_close(uint64_t file) {
     close((int)file);
 #endif
 }
+#endif
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_QEMU_TEST_TRANSPORT)
 #include <elf.h>
@@ -215,11 +217,13 @@ VERIFY_REGISTER(pc, 32);
 #endif
 #undef VERIFY_REGISTER
 
+#if !defined(KNIX_LINUX_NATIVE_BUILD)
 int32_t knix_linux_machine(void);
 
 int32_t knix_native_machine(void) {
     return sysconf(_SC_PAGESIZE) == 4096 ? knix_linux_machine() : 0;
 }
+#endif
 
 int32_t knix_linux_worker_fork(void) {
     pid_t pid = fork();

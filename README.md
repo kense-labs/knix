@@ -18,14 +18,15 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
-The Windows x64 runner and Linux bootstrap are written in K. The portable CLI
-and OP-TEE firmware still include handwritten C bindings for native system
-interfaces. The Linux bootstrap build checks the kernel ABI against C headers
-and links the K-generated syscall and breakpoint instructions. The K compiler
+The Windows x64 runner and Linux bootstrap are written in K. The Linux
+controller and bootstrap share a K-generated syscall entry. Native worker
+creation, portable CLI interfaces, and OP-TEE firmware still have handwritten
+C bindings. The build checks the Linux ABI against C headers. The K compiler
 emits C as a build artifact.
 
-On Linux, K reads the image from a checked regular file, writes and seals the
-startup snapshot, starts the isolated worker, and schedules guest threads. K
+On Linux, the controller checks the host page size and reads ELF images and file
+grants through the Linux kernel. K writes and seals the startup snapshot,
+starts the isolated worker, and schedules guest threads. K
 builds ptrace requests for guest registers and signal state and verifies syscall
 stops for approved memory, signal, and thread operations. The separate K
 bootstrap validates the sealed snapshot and configures the worker's mappings

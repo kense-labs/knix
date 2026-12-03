@@ -7,13 +7,16 @@ BENCH_CC ?= musl-gcc
 
 build:
 	mkdir -p build
-	$(K) build knix.k $(KFLAGS) -o build/knix
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		$(CC) -Wall -Wextra -Werror -c tests/abi/linux_bootstrap.c -o build/bootstrap-abi-check.o && \
-		$(K) run scripts/linux_bootstrap_abi.k $(KFLAGS) > build/knix-bootstrap-abi.S && \
+		$(K) run scripts/linux_abi.k $(KFLAGS) > build/knix-linux-abi.S && \
 		$(K) -o build/knix-bootstrap.c --standalone --stack-reserve 64K $(KFLAGS) knix_bootstrap.k && \
-		$(CC) -O2 -fPIE -pie -pthread build/knix-bootstrap.c build/knix-bootstrap-abi.S \
-			-lm -o build/knix-bootstrap ;; \
+		$(CC) -O2 -fPIE -pie -pthread -DKNIX_BUILD_BOOTSTRAP build/knix-bootstrap.c build/knix-linux-abi.S \
+			-lm -o build/knix-bootstrap && \
+		$(K) -o build/knix.c --standalone $(KFLAGS) knix_linux.k && \
+		$(CC) -O2 -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD build/knix.c build/knix-linux-abi.S \
+			src/platform/native.c src/platform/linux_file.c -lm -o build/knix ;; \
+	*) $(K) build knix.k $(KFLAGS) -o build/knix ;; \
 	esac
 
 check: build

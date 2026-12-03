@@ -1,4 +1,3 @@
-import platform.host_file;
 import platform.linux_file;
 import platform.linux_kernel;
 import platform.portable_file;
@@ -32,28 +31,27 @@ fn knix_monotonic_ms() -> i64 {
     return timespec[0] * 1000 + timespec[1] / 1000000;
 }
 
-fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+fn read_image_path<Read>(path: const u8[:], limit: i64, image: u8[>..]&, read: Read) -> bool {
     if path.len == 0 || path.len >= HOST_PATH_BYTES { return false; }
     var terminated: u8[HOST_PATH_BYTES] = [0; HOST_PATH_BYTES];
     for i in path.len {
         if path[i] == 0 { return false; }
         terminated[i] = path[i];
     }
-    let name = terminated[..path.len + 1];
-    if knix_linux_kernel::machine() == 0 { return knix_portable_file::read_image(name, limit, image); }
+    return read(terminated[..path.len + 1], limit, image);
+}
 
-    let fd = knix_linux_file::open_image(name);
-    if fd < 0 { return false; }
-    defer knix_host_file::close(fd);
-    var mode: u32 = 0;
-    var length: i64 = 0;
-    if knix_host_file::fstat(fd, mode, length) < 0 ||
-       knix_host_file::file_type(mode) != knix_host_file::REGULAR || length < 0 || length > limit { return false; }
-    image.resize(length, 0);
-    let read = fn[fd: i32, output: u8[:] = image[..]](offset: u64, size: u64) -> i64 {
-        let start = offset as i64;
-        let end = (offset + size) as i64;
-        return knix_linux_file::read_at(fd, output[start..end], start);
+fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+    let read = fn(name: const u8[:], size: i64, result: u8[>..]&) -> bool {
+        if knix_linux_kernel::machine() == 0 { return knix_portable_file::read_image(name, size, result); }
+        return knix_linux_file::read_image(name, size, result);
     };
-    return knix_host_file::transfer_all(length as u64, read);
+    return read_image_path(path, limit, image, read);
+}
+
+fn read_linux_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+    let read = fn(name: const u8[:], size: i64, result: u8[>..]&) -> bool {
+        return knix_linux_file::read_image(name, size, result);
+    };
+    return read_image_path(path, limit, image, read);
 }

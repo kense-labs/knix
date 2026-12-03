@@ -1,3 +1,4 @@
+import platform.host_file;
 import platform.linux_kernel;
 
 namespace knix_linux_file;
@@ -28,6 +29,23 @@ fn read_at(fd: i32, data: u8[:], offset: i64) -> i64 {
     let address = knix_linux_kernel::buffer_address(data);
     return knix_linux_kernel::invoke(knix_linux_kernel::number(17, 67), fd as! u64, address,
                                      data.len as u64, offset as! u64);
+}
+
+fn read_image(name: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+    let fd = open_image(name);
+    if fd < 0 { return false; }
+    defer knix_host_file::close(fd);
+    var mode: u32 = 0;
+    var length: i64 = 0;
+    if knix_host_file::fstat(fd, mode, length) < 0 ||
+       knix_host_file::file_type(mode) != knix_host_file::REGULAR || length < 0 || length > limit { return false; }
+    image.resize(length, 0);
+    let read = fn[fd: i32, output: u8[:] = image[..]](offset: u64, size: u64) -> i64 {
+        let start = offset as i64;
+        let end = (offset + size) as i64;
+        return read_at(fd, output[start..end], start);
+    };
+    return knix_host_file::transfer_all(length as u64, read);
 }
 
 fn ioctl(fd: i32, request: u64, argument: u8[:]) -> i32 {
