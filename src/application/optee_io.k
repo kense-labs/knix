@@ -4,7 +4,7 @@ import domain.execution.address_space;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
-import platform.optee_io;
+import platform.optee_memory;
 import shim.elf64;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;

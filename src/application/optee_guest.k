@@ -1,0 +1,74 @@
+import domain.execution.address_space;
+import platform.optee_memory;
+import shim.elf64;
+import shim.initial_stack;
+
+namespace knix_tee_guest;
+
+let IMAGE_BIAS: u64 = 16 * 1024 * 1024;
+let MAX_IMAGE_BYTES: i64 = 64 * 1024;
+let MAX_MAPPED_BYTES: u64 = 1024 * 1024;
+let STACK_PAGES: u64 = 4;
+let BAD_FORMAT: u32 = 0xffff0005;
+
+fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:],
+        entry: u64&, stack_pointer: u64&, deadline_pc: u64&) -> u32 {
+    let page = knix_execution::PAGE_SIZE;
+    if image.len > MAX_IMAGE_BYTES || user_base >= knix_execution::USER_END ||
+       user_size > knix_execution::USER_END - user_base || (user_base | user_size) % page != 0 ||
+       user_size <= IMAGE_BIAS + (STACK_PAGES + 3) * page { return BAD_FORMAT; }
+
+    let continuation = user_base + user_size - page;
+    let stack_top = continuation - page;
+    let stack_base = stack_top - STACK_PAGES * page;
+    var plan = knix_execution::LoadPlan {};
+    var link = knix_elf::LinkInfo {};
+    let decoded = knix_elf::plan_elf(image, plan, link, user_base + IMAGE_BIAS);
+    if decoded != 0 || link.machine != knix_elf::AARCH64 || link.interpreter_length != 0 ||
+       plan.mapped_bytes > MAX_MAPPED_BYTES { return BAD_FORMAT; }
+    for segment in plan.segments {
+        let range = knix_execution::page_range(segment.address, segment.memory_size);
+        if range.start < user_base + page || range.limit > stack_base - page { return BAD_FORMAT; }
+    }
+
+    var stack: u8[512] = [0; 512];
+    var name: u8[4] = [107, 110, 105, 120];
+    var argv: u8[:][1] = [name[..]];
+    let pointer = knix_stack::build_into(argv[..], plan, entropy, stack_top, stack[..]);
+    if pointer < stack_base { return BAD_FORMAT; }
+
+    for segment in plan.segments {
+        let range = knix_execution::page_range(segment.address, segment.memory_size);
+        let size = range.limit - range.start;
+        var status = knix_tee_platform::knix_tee_map_guest(range.start, size);
+        if status != 0 { return status; }
+        if segment.file_size != 0 {
+            let start = segment.file_offset as i64;
+            let end = (segment.file_offset + segment.file_size) as i64;
+            status = knix_tee_platform::knix_tee_copy_to_guest(segment.address.value, image[start..end]);
+            if status != 0 { return status; }
+        }
+        status = knix_tee_platform::knix_tee_protect_guest(range.start, size, segment.permissions);
+        if status != 0 { return status; }
+    }
+
+    var status = knix_tee_platform::knix_tee_map_guest(stack_base, stack_top - stack_base);
+    if status != 0 { return status; }
+    status = knix_tee_platform::knix_tee_copy_to_guest(pointer, stack[..(stack_top - pointer) as i64]);
+    if status != 0 { return status; }
+
+    // AArch64 SVC #0 and BRK #0 unwind a deadline without reading the guest stack.
+    let trap: u8[8] = [0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x20, 0xd4];
+    status = knix_tee_platform::knix_tee_map_guest(continuation, page);
+    if status != 0 { return status; }
+    status = knix_tee_platform::knix_tee_copy_to_guest(continuation, trap[..]);
+    if status != 0 { return status; }
+    status = knix_tee_platform::knix_tee_protect_guest(
+        continuation, page, knix_execution::CAN_READ | knix_execution::CAN_EXEC);
+    if status != 0 { return status; }
+
+    entry = plan.entry.value;
+    stack_pointer = pointer;
+    deadline_pc = continuation;
+    return 0;
+}

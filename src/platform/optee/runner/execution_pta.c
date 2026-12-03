@@ -22,30 +22,15 @@ enum {
     NORMAL_SHARED_READ = 4,
     EXECUTE_IMAGE = 0x100,
     EXECUTE_WITH_IO = 0x101,
-    MAX_SEGMENTS = 32,
-    INITIAL_STACK_BYTES = 512,
-    STACK_PAGES = 4,
     READ = 4, WRITE = 2, EXECUTE = 1,
 };
 
-struct segment {
-    uint64_t base, size, page_offset, file_offset, file_size, permissions;
-};
-
-union mapping {
-    struct {
-        uint64_t entry, stack_pointer;
-        struct segment segments[MAX_SEGMENTS];
-    } layout;
-    uint64_t words[2 + 6 * MAX_SEGMENTS];
-};
+_Static_assert(SMALL_PAGE_SIZE == 4096, "Knix requires 4 KiB guest pages");
 
 struct execution {
     struct user_ta_ctx user;
     struct tee_ta_session session;
     struct guest_deadline deadline;
-    union mapping mapping;
-    uint8_t stack[INITIAL_STACK_BYTES];
     sl_u8 input;
     sl_u8 output;
     uint8_t path[4096];
@@ -73,7 +58,9 @@ static const struct fixture {
 };
 
 int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes);
-int32_t knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes);
+TEE_Result knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes);
+TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size);
+TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t flags);
 
 int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes) {
     if (bytes.len < 0 || (uint64_t)bytes.len > UINT64_MAX - address)
@@ -81,10 +68,10 @@ int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes) {
     return copy_from_user_private(bytes.data, (const void *)address, bytes.len) ? -1 : 0;
 }
 
-int32_t knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes) {
+TEE_Result knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes) {
     if (bytes.len < 0 || (uint64_t)bytes.len > UINT64_MAX - address)
-        return -1;
-    return copy_to_user_private((void *)address, bytes.data, bytes.len) ? -1 : 0;
+        return TEE_ERROR_BAD_PARAMETERS;
+    return copy_to_user_private((void *)address, bytes.data, bytes.len);
 }
 
 static bool guest_syscall(struct thread_scall_regs *regs) {
@@ -104,7 +91,8 @@ static bool guest_syscall(struct thread_scall_regs *regs) {
     return resume;
 }
 
-static uint32_t guest_permissions(uint64_t flags) {
+TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t flags) {
+    struct execution *run = ts_get_current_session()->user_ctx;
     uint32_t prot = TEE_MATTR_PR;
 
     if (flags & READ)
@@ -113,10 +101,11 @@ static uint32_t guest_permissions(uint64_t flags) {
         prot |= TEE_MATTR_URW | TEE_MATTR_PW;
     if (flags & EXECUTE)
         prot |= TEE_MATTR_UX;
-    return prot;
+    return vm_set_prot(&run->user.uctx, address, size, prot);
 }
 
-static TEE_Result map_zeroed(struct user_mode_ctx *ctx, vaddr_t address, size_t size) {
+TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size) {
+    struct execution *run = ts_get_current_session()->user_ctx;
     struct fobj *pages = fobj_ta_mem_alloc(size / SMALL_PAGE_SIZE);
     struct mobj *object = NULL;
     TEE_Result res = TEE_SUCCESS;
@@ -127,7 +116,7 @@ static TEE_Result map_zeroed(struct user_mode_ctx *ctx, vaddr_t address, size_t 
     fobj_put(pages);
     if (!object)
         return TEE_ERROR_OUT_OF_MEMORY;
-    res = vm_map(ctx, &address, size, TEE_MATTR_URW | TEE_MATTR_PRW, 0, object, 0);
+    res = vm_map(&run->user.uctx, &address, size, TEE_MATTR_URW | TEE_MATTR_PRW, 0, object, 0);
     mobj_put(object);
     if (res)
         return res;
@@ -136,15 +125,12 @@ static TEE_Result map_zeroed(struct user_mode_ctx *ctx, vaddr_t address, size_t 
 
 static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_t image_size,
                               vaddr_t argument, uint32_t *status) {
-    /* AArch64 SVC #0 and BRK #0. The deadline path reads neither guest registers nor stack. */
-    static const uint32_t continuation[] = { 0xd4000001, 0xd4200000 };
     struct user_mode_ctx *ctx = &run->user.uctx;
     struct ts_ctx *service = &run->user.ta_ctx.ts_ctx;
     struct ts_session *session = &run->session.ts_sess;
     vaddr_t base = 0;
-    vaddr_t stack_top = 0, stack_base = 0, deadline_pc = 0;
+    uint64_t entry = 0, stack_pointer = 0, deadline_pc = 0;
     size_t size = 0;
-    int64_t count = 0;
     uint8_t entropy[16] = { 0 };
     uint32_t fault = 0, panic_code = 0;
     bool timed_out = false;
@@ -153,16 +139,6 @@ static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_
     if (res)
         return res;
     core_mmu_get_user_va_range(&base, &size);
-    deadline_pc = base + size - SMALL_PAGE_SIZE;
-    stack_top = deadline_pc - SMALL_PAGE_SIZE;
-    stack_base = stack_top - STACK_PAGES * SMALL_PAGE_SIZE;
-    count = knix_tee_prepare(
-        (sl_u8){ (uint8_t *)image, image_size }, base, stack_base, stack_top,
-        (sl_u8){ entropy, sizeof(entropy) }, (sl_u8){ run->stack, sizeof(run->stack) },
-        (sl_u64){ run->mapping.words, ARRAY_SIZE(run->mapping.words) });
-
-    if (count <= 0 || count > MAX_SEGMENTS)
-        return TEE_ERROR_BAD_FORMAT;
     /* Use OP-TEE's private user-context storage and install Knix's handler on the only guest session. */
     service->ops = &user_ta_ops;
     service->uuid = (TEE_UUID)RUNNER_UUID;
@@ -174,45 +150,15 @@ static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_
         return res;
 
     ts_push_current_session(session);
-    for (int64_t i = 0; i < count; i++) {
-        const struct segment *segment = &run->mapping.layout.segments[i];
-
-        res = map_zeroed(ctx, segment->base, segment->size);
-        if (res)
-            goto cleanup;
-        if (segment->file_size) {
-            res = copy_to_user_private((void *)(segment->base + segment->page_offset),
-                                       image + segment->file_offset, segment->file_size);
-            if (res)
-                goto cleanup;
-        }
-        res = vm_set_prot(ctx, segment->base, segment->size, guest_permissions(segment->permissions));
-        if (res)
-            goto cleanup;
-    }
-    res = map_zeroed(ctx, stack_base, stack_top - stack_base);
-    if (res)
-        goto cleanup;
-    res = copy_to_user_private((void *)run->mapping.layout.stack_pointer, run->stack,
-                               stack_top - run->mapping.layout.stack_pointer);
-    if (res)
-        goto cleanup;
-
-    res = map_zeroed(ctx, deadline_pc, SMALL_PAGE_SIZE);
-    if (res)
-        goto cleanup;
-    res = copy_to_user_private((void *)deadline_pc, continuation, sizeof(continuation));
-    if (res)
-        goto cleanup;
-    res = vm_set_prot(ctx, deadline_pc, SMALL_PAGE_SIZE, TEE_MATTR_PR | TEE_MATTR_URX);
+    res = knix_tee_load((sl_u8){ (uint8_t *)image, image_size }, base, size,
+                        (sl_u8){ entropy, sizeof(entropy) }, &entry, &stack_pointer, &deadline_pc);
     if (res)
         goto cleanup;
 
     res = guest_deadline_start(&run->deadline, deadline_pc, knix_tee_budget_ms());
     if (res)
         goto cleanup;
-    *status = thread_enter_user_mode(argument, 0, 0, 0, run->mapping.layout.stack_pointer,
-                                     run->mapping.layout.entry, false, &fault, &panic_code);
+    *status = thread_enter_user_mode(argument, 0, 0, 0, stack_pointer, entry, false, &fault, &panic_code);
     timed_out = guest_deadline_stop(&run->deadline);
     thread_user_clear_vfp(ctx);
     if (timed_out)
