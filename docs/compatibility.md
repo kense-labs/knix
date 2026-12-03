@@ -140,5 +140,36 @@ firmware report.
 
 Portable contracts exercise response parsing and rejection. The x86-64
 QEMU suite checks that an ordinary VM returns an error and leaves the report
-path absent. Hardware collection, signature and certificate validation, and
-launch measurement enforcement are pending.
+path absent. Hardware collection from a Knix SNP guest remains pending.
+
+### SEV-SNP report verification
+
+Build `knix-snp-verify` with `make snp-verify` and OpenSSL 3 development
+headers and libraries. `CPPFLAGS` and `LDFLAGS` can select the OpenSSL
+installation.
+
+```sh
+build/knix-snp-verify PRODUCT REPORT CHALLENGE MEASUREMENT CHAIN_PEM VCEK_DER CRL_DER VMPL MIN_BL MIN_TEE MIN_SNP MIN_UCODE
+```
+
+The Milan and Genoa VCEK profiles use product-specific AMD root fingerprints.
+Supply the product's AMD KDS CA bundle in ASK then ARK order, its current
+DER-format revocation list, and the report's DER-format VCEK. The verifier
+checks certificate validity, the AMD-signed CA revocation list, the P-384
+signature, and the certificate's chip ID and reported TCB. K then enforces the
+expected challenge, measurement and VMPL, rejects debug and migration-agent
+policy, and applies the four minimum security versions to the reported,
+current, committed and launch TCB. Obtain the 64-byte challenge and 48-byte
+expected launch measurement from the verifier's deployment policy. See the
+[AMD firmware ABI](https://www.amd.com/content/dam/amd/en/documents/developer/56860.pdf)
+and the [AMD VCEK specification](https://docs.amd.com/v/u/en-US/57230).
+
+`tests/snp/verify.py` replays the public GCP Milan VCEK evidence archive with
+current AMD KDS collateral. It tests a genuine signed report plus altered
+signatures, challenge, measurement, root, TCB requirements and revocation
+data. It can also replay the public version 2 debug-enabled report from
+the `zig-sev-guest` fixture at commit `e45ae879e12836e1729242d1ca76acfa134fe0af`.
+`tests/snp/revocation.py` generates a local fixture hierarchy to exercise
+fresh, expired and revoking signed CRLs. A live Knix launch still requires
+reference measurements, a measured workload, and a test on SNP-capable
+hardware. [Public GCP evidence](https://untrustsecurity.com/evidence/#gcp-n2d-sev-snp-vtpm)

@@ -2,7 +2,7 @@ K ?= k
 KFLAGS ?= --offline
 ZIG ?= zig
 
-.PHONY: build check windows-inspect windows-x64 optee-ta-source snp-report
+.PHONY: build check windows-inspect windows-x64 optee-ta-source snp-report snp-verify
 
 build:
 	mkdir -p build
@@ -46,3 +46,9 @@ optee-ta-source:
 snp-report:
 	mkdir -p build
 	$(K) build snp_report.k $(KFLAGS) -o build/knix-snp-report
+
+snp-verify:
+	mkdir -p build
+	$(K) -o build/snp_verify.c --standalone $(KFLAGS) snp_verify.k
+	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c src/platform/native.c \
+		src/platform/snp_crypto.c $(LDFLAGS) -lcrypto -lm -o build/knix-snp-verify

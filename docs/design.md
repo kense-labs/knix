@@ -63,10 +63,11 @@ leaves the service. The execution milestone requires a separate secure user
 address space and a system-call path that is bound to the Knix controller.
 
 The SEV-SNP collector binds the caller's challenge to the requested report.
-The admission policy will use a verifier that checks the endorsement chain,
-the signing platform's TCB, the guest policy and the expected launch
-measurement. The measured boot artifacts must bind the Knix runner and its
-workload configuration to the launch that the verifier accepts.
+The verifier uses OpenSSL for X.509 signatures and returns authenticated
+certificate claims to K. The K admission policy checks the hardware identity,
+guest policy, reported TCB and expected launch measurement. A deployment needs
+measured boot artifacts that bind the Knix runner and workload configuration
+to the accepted launch.
 
 | Planned environment | First platform-specific qualification |
 | --- | --- |
