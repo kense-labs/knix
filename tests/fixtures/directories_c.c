@@ -28,8 +28,17 @@ static int check_listing(const char *path, ino_t directory_inode, ino_t file_ino
     return closedir(dir) == 0 && complete && seen == 15;
 }
 
-static int check_cursor(int fd) {
+static int check_cursor(int fd, int guest) {
     unsigned char record[24];
+    const long record_bytes = sizeof(record);
+    unsigned char expected[2][sizeof(record)] = {{0}};
+    // Each filesystem defines its own record order. Use a separately opened descriptor as the baseline.
+    int baseline = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (baseline < 0) return 0;
+    long initial = syscall(SYS_getdents64, baseline, expected[0], sizeof(record));
+    long following = syscall(SYS_getdents64, baseline, expected[1], sizeof(record));
+    if (close(baseline) != 0 || initial != record_bytes || following != record_bytes) return 0;
+    if (guest && (memcmp(expected[0] + 19, ".", 2) != 0 || memcmp(expected[1] + 19, "..", 3) != 0)) return 0;
     if (syscall(SYS_getdents64, fd, record, 1) != -1 || errno != EINVAL) return 0;
     if (syscall(SYS_getdents64, fd, NULL, sizeof(record)) != -1 || errno != EFAULT) return 0;
     const size_t page = 4096;
@@ -38,13 +47,15 @@ static int check_cursor(int fd) {
     unsigned char *at = pages + page - sizeof(record);
     long first = syscall(SYS_getdents64, fd, at, 2 * sizeof(record));
     memcpy(record, at, sizeof(record));
-    if (munmap(pages, 2 * page) != 0 || first != (long)sizeof(record) || memcmp(record + 19, ".", 2) != 0) return 0;
+    if (munmap(pages, 2 * page) != 0 || first != record_bytes ||
+        strncmp((const char *)record + 19, (const char *)expected[0] + 19, sizeof(record) - 19) != 0) return 0;
     int64_t cookie;
     memcpy(&cookie, record + 8, sizeof(cookie));
     int copy = dup(fd);
     if (copy < 0 || lseek(copy, 0, SEEK_CUR) != cookie) return 0;
     long second = syscall(SYS_getdents64, copy, record, sizeof(record));
-    if (second != (long)sizeof(record) || memcmp(record + 19, "..", 3) != 0) return 0;
+    if (second != record_bytes ||
+        strncmp((const char *)record + 19, (const char *)expected[1] + 19, sizeof(record) - 19) != 0) return 0;
     memcpy(&cookie, record + 8, sizeof(cookie));
     return lseek(fd, 0, SEEK_CUR) == cookie && lseek(copy, 0, SEEK_SET) == 0 &&
            lseek(fd, 0, SEEK_CUR) == 0 && close(copy) == 0;
@@ -75,7 +86,7 @@ int main(int argc, char **argv) {
         openat(dir, "missing/../top", O_RDONLY) != -1 || errno != ENOENT ||
         read(dir, &first, 1) != -1 || errno != EISDIR ||
         syscall(SYS_getdents64, file, &first, 1) != -1 || errno != ENOTDIR) return 96;
-    if (!check_cursor(dir)) return 97;
+    if (!check_cursor(dir, argc > 2)) return 97;
     if (!check_listing(path, info.st_ino, top.st_ino, sub.st_ino)) return 98;
     if (argc > 2 && (openat(child, "../../proc/self/status", O_RDONLY) != -1 || errno != ENOENT ||
                      openat(dir, "top", O_WRONLY) != -1 || errno != EROFS)) return 99;

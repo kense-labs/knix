@@ -32,7 +32,10 @@ use the virtual root when passed `AT_FDCWD`. Parent components resolve within
 the snapshot tree. `getdents64` returns the virtual children with stable inode
 numbers and shares the directory cursor across `dup`. The musl and glibc
 fixtures exercise `opendir`, `readdir`, rewinding, and descriptor-relative
-lookup. Conflicting grants such as `/data` and `/data/input` fail at launch.
+lookup. The native cursor check compares records with an independent view of
+the same directory to account for filesystem iteration order. The guest check
+also verifies that `.` and `..` lead the snapshot. Conflicting grants such as
+`/data` and `/data/input` fail at launch.
 
 The K controller reads the versioned `clone3` argument block from guest memory,
 validates the stack range and creates a thread in the same guest address space.
