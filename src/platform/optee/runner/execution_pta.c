@@ -20,6 +20,7 @@
 
 enum {
     NORMAL_SHARED_READ = 4,
+    EXECUTE_IMAGE = 0x100,
     MAX_SEGMENTS = 32,
     INITIAL_STACK_BYTES = 512,
     STACK_PAGES = 4,
@@ -110,7 +111,7 @@ static TEE_Result map_zeroed(struct user_mode_ctx *ctx, vaddr_t address, size_t 
     return clear_user((void *)address, size);
 }
 
-static TEE_Result enter_guest(struct execution *run, const struct fixture *fixture,
+static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_t image_size,
                               vaddr_t argument, uint32_t *status) {
     /* AArch64 SVC #0 and BRK #0. The deadline path reads neither guest registers nor stack. */
     static const uint32_t continuation[] = { 0xd4000001, 0xd4200000 };
@@ -133,7 +134,7 @@ static TEE_Result enter_guest(struct execution *run, const struct fixture *fixtu
     stack_top = deadline_pc - SMALL_PAGE_SIZE;
     stack_base = stack_top - STACK_PAGES * SMALL_PAGE_SIZE;
     count = knix_tee_prepare(
-        (sl_u8){ (uint8_t *)fixture->start, fixture->end - fixture->start }, base, stack_base, stack_top,
+        (sl_u8){ (uint8_t *)image, image_size }, base, stack_base, stack_top,
         (sl_u8){ entropy, sizeof(entropy) }, (sl_u8){ run->stack, sizeof(run->stack) },
         (sl_u64){ run->mapping.words, ARRAY_SIZE(run->mapping.words) });
 
@@ -157,7 +158,7 @@ static TEE_Result enter_guest(struct execution *run, const struct fixture *fixtu
             goto cleanup;
         if (segment->file_size) {
             res = copy_to_user_private((void *)(segment->base + segment->page_offset),
-                                       fixture->start + segment->file_offset, segment->file_size);
+                                       image + segment->file_offset, segment->file_size);
             if (res)
                 goto cleanup;
         }
@@ -202,16 +203,32 @@ cleanup:
 }
 
 static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
+    const bool supplied = command == EXECUTE_IMAGE;
+    const unsigned int output = supplied ? 1 : 0;
+    const uint8_t *image = NULL;
+    size_t image_size = 0;
+    uint8_t *snapshot = NULL;
     struct execution *run = NULL;
     TEE_Result res = TEE_SUCCESS;
     uint32_t status = 0;
     vaddr_t argument = 0;
 
-    if (command >= ARRAY_SIZE(fixtures))
+    if (!supplied && command >= ARRAY_SIZE(fixtures))
         return TEE_ERROR_NOT_SUPPORTED;
-    if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_OUTPUT, TEE_PARAM_TYPE_NONE,
-                                TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE))
-        return TEE_ERROR_BAD_PARAMETERS;
+    if (supplied) {
+        if (ts_get_calling_session())
+            return TEE_ERROR_ACCESS_DENIED;
+        if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_VALUE_OUTPUT,
+                                    TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE) ||
+            !params[0].memref.buffer || !params[0].memref.size)
+            return TEE_ERROR_BAD_PARAMETERS;
+    } else {
+        if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_OUTPUT, TEE_PARAM_TYPE_NONE,
+                                    TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE))
+            return TEE_ERROR_BAD_PARAMETERS;
+        image = fixtures[command].start;
+        image_size = (uintptr_t)fixtures[command].end - (uintptr_t)image;
+    }
     if (command == NORMAL_SHARED_READ) {
         vaddr_t end = 0;
 
@@ -224,12 +241,29 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
         return TEE_ERROR_OUT_OF_MEMORY;
     /* The pseudo TA uses OP-TEE's serialized invocation mode. */
     k_init(0, NULL);
-    res = enter_guest(run, fixtures + command, argument, &status);
+    if (supplied) {
+        image_size = params[0].memref.size;
+        if (image_size > (size_t)knix_tee_image_limit()) {
+            res = TEE_ERROR_BAD_PARAMETERS;
+            goto cleanup;
+        }
+        snapshot = malloc(image_size);
+        if (!snapshot) {
+            res = TEE_ERROR_OUT_OF_MEMORY;
+            goto cleanup;
+        }
+        memcpy(snapshot, params[0].memref.buffer, image_size);
+        image = snapshot;
+    }
+    res = enter_guest(run, image, image_size, argument, &status);
+
+cleanup:
     k_exit();
+    free(snapshot);
     free(run);
     if (!res) {
-        params[0].value.a = status;
-        params[0].value.b = 0;
+        params[output].value.a = status;
+        params[output].value.b = 0;
     }
     return res;
 }

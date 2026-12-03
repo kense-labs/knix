@@ -90,6 +90,9 @@ static uint64_t read_entry(const uint8_t *elf) {
 }
 
 #ifdef KNIX_EXECUTION
+extern const uint8_t run_image_start[], run_image_end[];
+extern const uint8_t loop_image_start[], loop_image_end[];
+
 static uint32_t launch(volatile struct request *request, uint32_t session, uint32_t fixture, uint64_t type) {
     clear_request(request);
     request->command = INVOKE;
@@ -112,7 +115,42 @@ static int within_deadline_window(uint64_t elapsed) {
     return frequency != 0 && elapsed >= frequency / 25 && elapsed <= 2 * frequency;
 }
 
-static int verify_execution(volatile struct request *request) {
+static int verify_supplied_image(volatile struct request *request, uint32_t session,
+                                 volatile uint8_t *input, size_t capacity) {
+    const uint32_t run_command = 0x100;
+    const uint32_t cancelled = 0xffff0002;
+    const size_t too_large = 64 * 1024 + 1;
+    const size_t run_size = (uintptr_t)run_image_end - (uintptr_t)run_image_start;
+    const size_t loop_size = (uintptr_t)loop_image_end - (uintptr_t)loop_image_start;
+    const uintptr_t address = (uintptr_t)input;
+    uint64_t before;
+
+    if (capacity < too_large || run_size < 64 || loop_size < 64 ||
+        run_size >= too_large || loop_size >= too_large) return 24;
+    for (size_t i = 0; i < run_size; ++i) input[i] = run_image_start[i];
+    if (admit(request, session, run_command, VALUE_OUTPUT, address, run_size) != error_bad_parameters) return 32;
+    if (admit(request, session, run_command, TMEM_INPUT, address, 0) != error_bad_parameters) return 25;
+    if (admit(request, session, run_command, TMEM_INPUT, address, too_large) != error_bad_parameters) return 26;
+    if (admit(request, session, run_command, TMEM_INPUT, address, 4) != error_bad_format) return 27;
+    input[18] = 62;
+    if (admit(request, session, run_command, TMEM_INPUT, address, run_size) != error_bad_format) return 28;
+    input[18] = run_image_start[18];
+    if (admit(request, session, run_command, TMEM_INPUT, address, run_size) != 0 ||
+        request->params[1].value[0] != 42) return 29;
+    for (size_t i = run_size; i < too_large - 1; ++i) input[i] = 0;
+    if (admit(request, session, run_command, TMEM_INPUT, address, too_large - 1) != 0 ||
+        request->params[1].value[0] != 42) return 33;
+    for (size_t i = 0; i < loop_size; ++i) input[i] = loop_image_start[i];
+    before = count_ticks();
+    if (admit(request, session, run_command, TMEM_INPUT, address, loop_size) != cancelled ||
+        !within_deadline_window(count_ticks() - before)) return 30;
+    for (size_t i = 0; i < run_size; ++i) input[i] = run_image_start[i];
+    if (admit(request, session, run_command, TMEM_INPUT, address, run_size) != 0 ||
+        request->params[1].value[0] != 42) return 31;
+    return 0;
+}
+
+static int verify_execution(volatile struct request *request, volatile uint8_t *input, size_t capacity) {
     static const uint8_t execution_uuid[16] = {
         0x61, 0xad, 0x73, 0xa8, 0xa0, 0xe7, 0x44, 0xbe,
         0x84, 0x81, 0xab, 0x3e, 0xc2, 0x29, 0x52, 0x65,
@@ -134,6 +172,8 @@ static int verify_execution(volatile struct request *request) {
             !within_deadline_window(count_ticks() - before)) return 14 + (int)fixture;
     }
     if (launch(request, session, 0, VALUE_OUTPUT) != 0 || request->params[0].value[0] != 42) return 21;
+    const int supplied = verify_supplied_image(request, session, input, capacity);
+    if (supplied) return supplied;
     return close_session(request, session) != 0 ? 22 : 0;
 }
 #endif
@@ -160,8 +200,9 @@ int verify_admission(void) {
     if (entry != read_entry(fixture_start)) return 8;
 
 #ifdef KNIX_EXECUTION
-    const int execution = verify_execution(request);
+    const int execution = verify_execution(request, input, memory.c - 4096);
     if (execution) return execution;
+    for (size_t i = 0; i < length; ++i) input[i] = fixture_start[i];
     if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, length) != 0) return 23;
 #endif
     return close_session(request, session) != 0 ? 9 : 0;

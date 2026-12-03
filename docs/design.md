@@ -59,11 +59,12 @@ the controller and enter guest memory through the existing resource grants.
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,
 and applies the same K ELF invariants there. Only the resulting entry address
-leaves the service. The separate execution test service selects fixed ELFs
-embedded in the firmware. K builds the segment plan and initial stack. The
-OP-TEE adapter allocates a fresh secure user context, copies the contents to
-private pages and seals their permissions before entry at S-EL0. The session
-installs a Knix SVC handler and only the exit result returns to the caller.
+leaves the service. The separate execution service snapshots caller-supplied
+ELFs into private secure memory and also runs firmware test fixtures. K builds
+the segment plan and initial stack from the bounded image. The OP-TEE adapter
+allocates a fresh secure user context, copies the contents to private pages and
+seals their permissions before entry at S-EL0. The session installs a Knix SVC
+handler and only the exit result returns to the caller.
 On the QEMU execution profile, the adapter arms one secure physical timer on
 the executing CPU. An interrupt from S-EL0 redirects execution to a fixed
 read-execute page in that guest's mapping. Its SVC returns through the Knix

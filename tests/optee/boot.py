@@ -45,7 +45,9 @@ def main():
             sources.extend([f'-DKNIX_FIXTURE="{fixture}"', "-DKNIX_ADMISSION", HERE / "admission_probe.c"])
         if args.execution:
             build_execution(args.zig)
-            sources.append("-DKNIX_EXECUTION")
+            sources.extend(["-DKNIX_EXECUTION",
+                            f'-DKNIX_RUN_IMAGE="{OUT / "runner" / "run.elf"}"',
+                            f'-DKNIX_LOOP_IMAGE="{OUT / "runner" / "cpu_loop.elf"}"'])
         elf = OUT / f"{probe}.elf"
         binary = OUT / f"{probe}.bin"
         subprocess.run([args.zig, "cc", "-target", "aarch64-freestanding-none", "-nostdlib", "-static", "-O2",

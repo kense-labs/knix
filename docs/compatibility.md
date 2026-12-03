@@ -129,8 +129,8 @@ python3 tests/optee/boot.py --admission build/optee/tfa/qemu/release
 
 QEMU writes normal and secure console logs under `build/optee`.
 
-The execution profile adds an opt-in test service to OP-TEE core. It runs
-firmware-embedded, single-threaded AArch64 ELFs in private S-EL0 contexts.
+The execution profile adds an opt-in service to OP-TEE core. It runs
+single-threaded AArch64 ELFs without an interpreter in private S-EL0 contexts.
 The K stack builder supplies the Linux entry layout, and the dedicated SVC
 handler translates `getpid`, `gettid`, `exit` and `exit_group`. Other calls
 return `ENOSYS`, including the number assigned to the TA return call in
@@ -152,8 +152,15 @@ sh tests/optee/firmware.sh /path/to/optee_os-4.6.0 /path/to/trusted-firmware-a-2
 python3 tests/optee/boot.py --execution build/optee/tfa/qemu/release
 ```
 
-The execution command accepts a fixture selector. Execution of caller-supplied
-images, additional guest system calls and hardware qualification remain pending.
+Normal-world clients can invoke command `0x100` on pseudo TA
+`61ad73a8-a0e7-44be-8481-ab3ec2295265`, with an input memory reference in
+parameter 0 and an output value in parameter 1. Knix copies up to 64 KiB into
+secure memory before checking the ELF. K limits the mapped image to 1 MiB.
+On success, parameter 1 field `a` contains the guest exit status. Guest faults
+return `TEE_ERROR_TARGET_DEAD` and timeouts return `TEE_ERROR_CANCEL`.
+The probe checks malformed images, the input size boundary, successful
+execution, and recovery after a caller-supplied CPU-only loop times out.
+The additional Linux syscall surface and hardware qualification remain pending.
 
 ## SEV-SNP report collection
 

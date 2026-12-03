@@ -103,4 +103,15 @@ call_monitor:
 fixture_start:
     .incbin KNIX_FIXTURE
 fixture_end:
+#if defined(KNIX_EXECUTION)
+.balign 8
+.global run_image_start, run_image_end, loop_image_start, loop_image_end
+run_image_start:
+    .incbin KNIX_RUN_IMAGE
+run_image_end:
+.balign 8
+loop_image_start:
+    .incbin KNIX_LOOP_IMAGE
+loop_image_end:
+#endif
 #endif

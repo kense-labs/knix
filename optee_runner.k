@@ -8,15 +8,18 @@ import knix_core.shim.linux_x86_64.syscall;
 let INITIAL_WORDS: i64 = 2;
 let SEGMENT_WORDS: i64 = 6;
 let IMAGE_BIAS: u64 = 16 * 1024 * 1024;
+let MAX_RUNNER_IMAGE_BYTES: i64 = 64 * 1024;
 let MAX_RUNNER_MAPPED_BYTES: u64 = 1024 * 1024;
 
 export fn knix_tee_budget_ms() -> u32 { return 50; }
+export fn knix_tee_image_limit() -> i64 { return MAX_RUNNER_IMAGE_BYTES; }
 
 export fn knix_tee_prepare(image: const u8[:], user_base: u64, stack_base: u64,
                            stack_top: u64, entropy: const u8[:], stack: u8[:],
                            mapping: u64[:]) -> i64 {
     let page = knix_execution::PAGE_SIZE;
-    if user_base >= stack_base || stack_base >= stack_top || stack_top > knix_execution::USER_END ||
+    if image.len > MAX_RUNNER_IMAGE_BYTES || user_base >= stack_base ||
+       stack_base >= stack_top || stack_top > knix_execution::USER_END ||
        (user_base | stack_base | stack_top) % page != 0 ||
        stack_base - user_base <= IMAGE_BIAS + page { return 0; }
     var plan = knix_execution::LoadPlan {};
