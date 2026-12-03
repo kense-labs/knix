@@ -17,9 +17,9 @@ let SS_DISABLE: u32 = 2;
 
 fn dispatch(group_pid: i32, pid: i32, threads: const knix_execution::ThreadGroup&,
             actions: knix_execution::SignalActions&, memory: const knix_execution::GuestMemory&,
-            frame: const u64[:], deadline: i64) -> i64, i32 {
+            frame: const u64[:], deadline: i64, machine: u16) -> i64, i32 {
     let call = frame[0];
-    if call == knix_abi::SYS_RT_SIGACTION { return action(pid, actions, memory, frame, deadline); }
+    if call == knix_abi::SYS_RT_SIGACTION { return action(pid, actions, memory, frame, deadline, machine); }
     if call == knix_abi::SYS_RT_SIGPROCMASK { return mask(pid, memory, frame); }
     if call == knix_abi::SYS_RT_SIGPENDING {
         if frame[2] != 8 { return knix_abi::ERR_INVAL, 0; }
@@ -57,7 +57,7 @@ fn window(memory: const knix_execution::GuestMemory&, address: u64, length: u64,
 
 fn action(pid: i32, actions: knix_execution::SignalActions&,
           memory: const knix_execution::GuestMemory&, frame: const u64[:],
-          deadline: i64) -> i64, i32 {
+          deadline: i64, machine: u16) -> i64, i32 {
     let number = frame[1] & 0xffffffff;
     let input = frame[2];
     let output = frame[3];
@@ -74,9 +74,13 @@ fn action(pid: i32, actions: knix_execution::SignalActions&,
         flags = knix_elf::le64(data[..], 8);
         if handler > 1 {
             let restorer = knix_elf::le64(data[..], 16);
-            if (flags & SA_RESTORER) == 0 || restorer == 0 { return knix_abi::ERR_INVAL, 0; }
-            if !window(memory, handler, 1, knix_execution::CAN_EXEC) ||
-               !window(memory, restorer, 1, knix_execution::CAN_EXEC) { return knix_abi::ERR_FAULT, 0; }
+            if !window(memory, handler, 1, knix_execution::CAN_EXEC) { return knix_abi::ERR_FAULT, 0; }
+            if (flags & SA_RESTORER) != 0 {
+                if restorer == 0 { return knix_abi::ERR_INVAL, 0; }
+                if !window(memory, restorer, 1, knix_execution::CAN_EXEC) { return knix_abi::ERR_FAULT, 0; }
+            } else if machine != knix_elf::AARCH64 {
+                return knix_abi::ERR_INVAL, 0;
+            }
         }
     }
     let response, status = worker_op(pid, ACTION, frame, deadline);

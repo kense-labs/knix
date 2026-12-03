@@ -11,6 +11,10 @@ case "$(uname -s)/$(uname -m)" in
         target=linux-x64
         digest=6874295230169da47a1fbc89c8732473632229b35b23630b8aecf7e2817461a4
         ;;
+    Linux/aarch64)
+        target=linux-arm64-cloud
+        digest=320a00bc9538391ffd5c172a93d6a0b31e44a53dc9fc7e62c165b9579205fd52
+        ;;
     *)
         printf 'No pinned K bundle for %s/%s\n' "$(uname -s)" "$(uname -m)" >&2
         exit 1

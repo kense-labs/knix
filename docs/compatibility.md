@@ -43,13 +43,16 @@ fixture uses explicit read grants for its interpreter and libc.
 The worker suppresses guest syscalls at the Linux entry stop and awaits the
 matching exit stop. K validates page changes before the worker applies them.
 The worker's seccomp filter confines those calls to the same address windows
-as on x86-64. Signals and multithreading require further validation.
+as on x86-64. The AArch64 suite covers masked signals, alternate stacks and
+handler return, pthread TLS, condition variables, CPU-only scheduling,
+and interrupted and restarted untimed futex waits. The common scheduler
+limits and unsupported futex modes also apply.
 
 ## Run verification
 
-On Linux x86-64, install a C compiler, Python 3 and `musl-gcc` to exercise every
-fixture. Then run `make check K="$(sh scripts/toolchain.sh)"`. The macOS build
-runs the portable K and architecture contracts.
+Run `make check K="$(sh scripts/toolchain.sh)"` on macOS or Linux for the
+portable K and architecture contracts. Linux x86-64 also runs the local
+guest suite, including the static C fixtures when `musl-gcc` is installed.
 
 On macOS arm64 or Linux, Zig and QEMU can also exercise the x86-64 kernel
 interfaces with a disposable VM. Supply a Linux x86-64 bzImage with initramfs

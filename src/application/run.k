@@ -172,7 +172,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         let event = knix_platform::knix_native_next(pid, target, deadline, frame[..], thread.delivery, quantum);
         threads.entries[slot].delivery = 0;
         if event == 1 && machine == knix_elf::AARCH64 {
-            frame[0] = knix_arm64::operation(frame[0]);
+            knix_arm64::decode(frame[..]);
         }
         if event == 5 { continue; }
         if event == knix_abi::ERR_TIMEDOUT {
@@ -212,7 +212,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             if frame[0] == knix_abi::SYS_RT_SIGRETURN {
                 backend_status = knix_signals::sigreturn(target, deadline);
             } else if knix_signals::is_signal_call(frame[0]) {
-                let response, status = knix_signals::dispatch(pid, target, threads, actions, memory, frame[..], deadline);
+                let response, status = knix_signals::dispatch(pid, target, threads, actions, memory,
+                                                             frame[..], deadline, machine);
                 result = response;
                 backend_status = status;
             } else if frame[0] == knix_abi::SYS_CLONE {

@@ -89,6 +89,15 @@ static int check_profile(void) {
     char *static_guest[] = {"/knix", "run", "--", "/static-c", NULL};
     char *pages_native[] = {"/pages-c", "/data", NULL};
     char *pages_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/pages-c", "/input", NULL};
+    char *signals_native[] = {"/signals-musl", NULL};
+    char *signals_guest[] = {"/knix", "run", "--", "/signals-musl", NULL};
+    char *pthread_native[] = {"/pthread-musl", NULL};
+    char *pthread_guest[] = {"/knix", "run", "--", "/pthread-musl", NULL};
+    char *thread_loop[] = {"/knix", "run", "--", "/pthread-musl", "spin", NULL};
+    char *futex_native[] = {"/futex-signals-c", NULL};
+    char *futex_guest[] = {"/knix", "run", "--", "/futex-signals-c", NULL};
+    char *restart_native[] = {"/futex-signals-c", "restart", NULL};
+    char *restart_guest[] = {"/knix", "run", "--", "/futex-signals-c", "restart", NULL};
     int ok = check("AArch64 inspect", inspect, 0, -1);
     ok &= check("AArch64 native", native, 42, -1);
     ok &= check("AArch64 guest", guest, 42, -1);
@@ -101,6 +110,15 @@ static int check_profile(void) {
     ok &= check("AArch64 static C guest", static_guest, 42, -1);
     ok &= check("AArch64 stat and pages native", pages_native, 42, -1);
     ok &= check("AArch64 stat and pages guest", pages_guest, 42, -1);
+    ok &= check("AArch64 musl signals native", signals_native, 42, -1);
+    ok &= check("AArch64 musl signals guest", signals_guest, 42, -1);
+    ok &= check("AArch64 musl pthread native", pthread_native, 42, -1);
+    ok &= check("AArch64 musl pthread guest", pthread_guest, 42, -1);
+    ok &= check_cleanup(thread_loop, 2);
+    ok &= check("AArch64 futex interruption native", futex_native, 42, -1);
+    ok &= check("AArch64 futex interruption guest", futex_guest, 42, -1);
+    ok &= check("AArch64 futex restart native", restart_native, 42, -1);
+    ok &= check("AArch64 futex restart guest", restart_guest, 42, -1);
     if (access("/dynamic-glibc", X_OK) == 0) {
         char *loader = "/lib/ld-linux-aarch64.so.1";
         char *library = "/lib/aarch64-linux-gnu/libc.so.6";
@@ -113,6 +131,13 @@ static int check_profile(void) {
         ok &= check("AArch64 dynamic glibc native", dynamic_native, 42, -1);
         ok &= check("AArch64 dynamic glibc guest", dynamic_guest, 42, -1);
         ok &= check("AArch64 interpreter denied", dynamic_denied, 126, -1);
+        const size_t program = sizeof(dynamic_guest) / sizeof(dynamic_guest[0]) - 2;
+        dynamic_native[0] = dynamic_guest[program] = "/pthread-glibc";
+        ok &= check("AArch64 glibc pthread native", dynamic_native, 42, -1);
+        ok &= check("AArch64 glibc pthread guest", dynamic_guest, 42, -1);
+        dynamic_native[0] = dynamic_guest[program] = "/signals-glibc";
+        ok &= check("AArch64 glibc signals native", dynamic_native, 42, -1);
+        ok &= check("AArch64 glibc signals guest", dynamic_guest, 42, -1);
     }
 #else
     char *inspect[] = {"/knix", "inspect", "/hello", NULL};

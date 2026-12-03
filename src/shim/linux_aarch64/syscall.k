@@ -23,9 +23,18 @@ let CALLS = [
     Syscall { 98, knix_abi::SYS_FUTEX },
     Syscall { 113, knix_abi::SYS_CLOCK_GETTIME },
     Syscall { 124, knix_abi::SYS_SCHED_YIELD },
+    Syscall { 129, knix_abi::SYS_KILL },
+    Syscall { 130, knix_abi::SYS_TKILL },
+    Syscall { 131, knix_abi::SYS_TGKILL },
+    Syscall { 132, knix_abi::SYS_SIGALTSTACK },
+    Syscall { 134, knix_abi::SYS_RT_SIGACTION },
+    Syscall { 135, knix_abi::SYS_RT_SIGPROCMASK },
+    Syscall { 136, knix_abi::SYS_RT_SIGPENDING },
+    Syscall { 139, knix_abi::SYS_RT_SIGRETURN },
     Syscall { 172, knix_abi::SYS_GETPID },
     Syscall { 178, knix_abi::SYS_GETTID },
     Syscall { 215, knix_abi::SYS_MUNMAP },
+    Syscall { 220, knix_abi::SYS_CLONE },
     Syscall { 222, knix_abi::SYS_MMAP },
     Syscall { 226, knix_abi::SYS_MPROTECT },
 ];
@@ -35,4 +44,13 @@ fn operation(number: u64) -> u64 {
         if call.number == number { return call.operation; }
     }
     return 0xffffffffffffffff;
+}
+
+fn decode(frame: u64[:]) {
+    frame[0] = operation(frame[0]);
+    if frame[0] == knix_abi::SYS_CLONE {
+        let tls = frame[4];
+        frame[4] = frame[5];
+        frame[5] = tls;
+    }
 }

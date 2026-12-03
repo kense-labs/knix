@@ -1,15 +1,19 @@
 #include <pthread.h>
-#include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <unistd.h>
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static _Thread_local volatile int thread_local = 3;
+static atomic_int started;
+static atomic_int spin;
 static int step;
 
 static void *worker(void *unused) {
     (void)unused;
+    atomic_store(&started, 1);
+    while (atomic_load(&spin)) { }
     if (thread_local != 3 || pthread_mutex_lock(&lock) != 0) return NULL;
     thread_local = 79;
     step = 1;
@@ -21,11 +25,14 @@ static void *worker(void *unused) {
     return (void *)(uintptr_t)thread_local;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    (void)argv;
+    atomic_store(&spin, argc > 1);
     pthread_t other;
     if (pthread_mutex_lock(&lock) != 0 || pthread_create(&other, NULL, worker, NULL) != 0) {
         return 96;
     }
+    while (!atomic_load(&started) || atomic_load(&spin)) { }
     while (step == 0) {
         if (pthread_cond_wait(&changed, &lock) != 0) return 97;
     }

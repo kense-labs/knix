@@ -31,9 +31,11 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
     run(*cc, *native, out / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", out / "knix")
     run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", out / "static-c")
+    run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
     if glibc_root:
-        run("zig", "cc", "-target", f"{arch}-linux-gnu.2.34", "-O2", "-no-pie", SOURCE / "static_c.c",
-            "-o", out / "dynamic-glibc")
+        gnu = ("zig", "cc", "-target", f"{arch}-linux-gnu.2.34", "-O2", "-no-pie")
+        run(*gnu, SOURCE / "static_c.c", "-o", out / "dynamic-glibc")
+        run(*gnu, "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-glibc")
     if arch == "aarch64":
         run(*cc, *raw, SOURCE / "hello_arm64.S", "-o", out / "hello-arm64")
         run(*cc, *raw, "-DFAULT=1", SOURCE / "hello_arm64.S", "-o", out / "fault-arm64")
@@ -41,11 +43,12 @@ def compile_guest(out, arch, compiler, glibc_root):
         run("zig", "cc", "-target", "x86_64-linux-musl", *raw,
             SOURCE / "hello.S", "-o", out / "hello-x86")
         run(*cc, *native, "-no-pie", SOURCE / "pages_c.c", "-o", out / "pages-c")
-        return ("static-c", "hello-arm64", "fault-arm64", "loop-arm64", "hello-x86", "pages-c")
-    run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
-    if glibc_root:
-        run("zig", "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
-            SOURCE / "pthread_c.c", "-o", out / "pthread-glibc")
+        run(*cc, *native, "-no-pie", SOURCE / "signals_c.c", "-o", out / "signals-musl")
+        run(*cc, *native, "-no-pie", "-pthread", SOURCE / "futex_signal_c.c", "-o", out / "futex-signals-c")
+        if glibc_root:
+            run(*gnu, SOURCE / "signals_c.c", "-o", out / "signals-glibc")
+        return ("static-c", "hello-arm64", "fault-arm64", "loop-arm64", "hello-x86", "pages-c",
+                "pthread-musl", "signals-musl", "futex-signals-c")
 
     for fixture in ASSEMBLY:
         run(*cc, *raw, SOURCE / f"{fixture}.S", "-o", out / fixture)
@@ -88,8 +91,9 @@ def initramfs(out, arch, fixtures, glibc_root):
         for library in (GLIBC_LOADER[arch], f"{library_dir}/libc.so.6"):
             entry(library, (glibc_root / library).read_bytes(), stat.S_IFREG | 0o755)
         entry("dynamic-glibc", (out / "dynamic-glibc").read_bytes(), stat.S_IFREG | 0o755)
-        if arch == "x86_64":
-            entry("pthread-glibc", (out / "pthread-glibc").read_bytes(), stat.S_IFREG | 0o755)
+        entry("pthread-glibc", (out / "pthread-glibc").read_bytes(), stat.S_IFREG | 0o755)
+        if arch == "aarch64":
+            entry("signals-glibc", (out / "signals-glibc").read_bytes(), stat.S_IFREG | 0o755)
     entry("TRAILER!!!", b"", 0)
     path = out / "initramfs.cpio.gz"
     path.write_bytes(gzip.compress(archive, mtime=0))
