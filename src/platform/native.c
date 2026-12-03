@@ -213,32 +213,51 @@ int32_t knix_linux_worker_executable(struct knix_bytes path) {
     return length < 0 ? -errno : (int32_t)length;
 }
 
-static pid_t launch_helper(const char *helper, int fd) {
+int32_t knix_linux_worker_fork(void) {
     pid_t pid = fork();
-    if (pid != 0) return pid;
+    return pid < 0 ? -errno : pid;
+}
 
-    if (setpgid(0, 0) < 0) _exit(125);
-    char *const argv[] = {(char *)helper, NULL};
-    char *const env[] = {NULL};
-    if (fd == 3) {
-        if (fcntl(3, F_SETFD, 0) < 0) _exit(125);
-    } else if (dup2(fd, 3) < 0) {
-        _exit(125);
-    }
-    for (int i = 0; i < 3; ++i) (void)close(i);
-    if (syscall(SYS_close_range, 4U, ~0U, 0U) < 0) _exit(125);
+int32_t knix_linux_worker_set_group(void) {
+    return setpgid(0, 0) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_keep_input(int32_t fd) {
+    return fcntl(fd, F_SETFD, 0) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_dup_input(int32_t fd, int32_t target) {
+    return dup2(fd, target) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_close_from(int32_t first) {
+    return syscall(SYS_close_range, (unsigned int)first, UINT_MAX, 0U) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_unmask_signals(void) {
     sigset_t unblocked;
-    if (sigemptyset(&unblocked) < 0 || sigprocmask(SIG_SETMASK, &unblocked, NULL) < 0) _exit(125);
+    if (sigemptyset(&unblocked) < 0) return -errno;
+    return sigprocmask(SIG_SETMASK, &unblocked, NULL) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_reset_signal(int32_t number) {
     const struct sigaction defaults = {.sa_handler = SIG_DFL};
-    for (int number = 1; number <= 64; ++number) {
-        if (number == SIGKILL || number == SIGSTOP) continue;
-        if (sigaction(number, &defaults, NULL) < 0 && errno != EINVAL) _exit(125);
-    }
-    const struct rlimit core_limit = {0, 0};
-    if (setrlimit(RLIMIT_CORE, &core_limit) < 0) _exit(125);
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) _exit(125);
-    execve(helper, argv, env);
-    _exit(125);
+    return sigaction(number, &defaults, NULL) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_limit_cores(uint64_t limit) {
+    const struct rlimit cores = {limit, limit};
+    return setrlimit(RLIMIT_CORE, &cores) < 0 ? -errno : 0;
+}
+
+int32_t knix_linux_worker_lock_privileges(void) {
+    return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 ? -errno : 0;
+}
+
+void knix_linux_worker_exec(struct knix_bytes path) {
+    char *const argv[] = {(char *)path.data, NULL};
+    char *const env[] = {NULL};
+    execve(argv[0], argv, env);
 }
 
 static int read_registers(pid_t pid, guest_registers *regs) {
@@ -296,11 +315,6 @@ int32_t knix_trace_clear_tls(int32_t pid) {
 #endif
 }
 
-int32_t knix_linux_worker_exec(struct knix_bytes path, int32_t input) {
-    pid_t pid = launch_helper((const char *)path.data, input);
-    return pid < 0 ? -errno : pid;
-}
-
 int32_t knix_trace_set_options(int32_t pid) {
     return ptrace(PTRACE_SETOPTIONS, pid, 0, KNIX_PTRACE_OPTIONS) < 0 ? -errno : 0;
 }
@@ -330,7 +344,7 @@ _Static_assert(sizeof(siginfo_t) == 128 && offsetof(siginfo_t, si_signo) == 0 &&
                offsetof(siginfo_t, si_errno) == 4 && offsetof(siginfo_t, si_code) == 8 &&
                offsetof(siginfo_t, si_pid) == 16 && offsetof(siginfo_t, si_uid) == 20 &&
                offsetof(siginfo_t, si_value) == 24, "K signal information layout");
-_Static_assert(SI_USER == 0 && SI_QUEUE == -1 && SI_TKILL == -6 && SIGSTOP == 19,
+_Static_assert(SI_USER == 0 && SI_QUEUE == -1 && SI_TKILL == -6 && SIGSTOP == 19 && SIGKILL == 9,
                "Linux signal constants used by K");
 
 int32_t knix_trace_read_signal(int32_t pid, void *out) {
@@ -486,10 +500,37 @@ int32_t knix_linux_worker_executable(struct knix_bytes path) {
     return -ENOSYS;
 }
 
-int32_t knix_linux_worker_exec(struct knix_bytes path, int32_t input) {
-    (void)path; (void)input;
+int32_t knix_linux_worker_fork(void) { return -ENOSYS; }
+int32_t knix_linux_worker_set_group(void) { return -ENOSYS; }
+int32_t knix_linux_worker_unmask_signals(void) { return -ENOSYS; }
+int32_t knix_linux_worker_lock_privileges(void) { return -ENOSYS; }
+
+int32_t knix_linux_worker_keep_input(int32_t fd) {
+    (void)fd;
     return -ENOSYS;
 }
+
+int32_t knix_linux_worker_dup_input(int32_t fd, int32_t target) {
+    (void)fd; (void)target;
+    return -ENOSYS;
+}
+
+int32_t knix_linux_worker_close_from(int32_t first) {
+    (void)first;
+    return -ENOSYS;
+}
+
+int32_t knix_linux_worker_reset_signal(int32_t number) {
+    (void)number;
+    return -ENOSYS;
+}
+
+int32_t knix_linux_worker_limit_cores(uint64_t limit) {
+    (void)limit;
+    return -ENOSYS;
+}
+
+void knix_linux_worker_exec(struct knix_bytes path) { (void)path; }
 
 int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
     (void)pid; (void)mask;

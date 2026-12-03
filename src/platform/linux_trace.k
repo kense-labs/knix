@@ -30,7 +30,6 @@ let ERR_TIMEDOUT: i32 = -110;
 let SYSCALL_STOP: i32 = 5 | 0x80;
 let SYSCALL_ENTRY: i32 = 1;
 let SYSCALL_EXIT: i32 = 2;
-let SIGNAL_KILL: i32 = 9;
 let CLONE_STOP: u32 = 3;
 let EXIT_STOP: u32 = 6;
 let SIGNAL_SYS: u64 = 31;
@@ -91,7 +90,7 @@ fn stop(pid: i32) {
     var status: i32 = 0;
     let observed = observe_retry(pid, 0, status);
     if observed == 0 || (observed == pid && stopped(status)) {
-        knix_linux_signal::send(pid, 0, SIGNAL_KILL);
+        knix_linux_signal::send(pid, 0, knix_linux_signal::KILL);
         if observed == pid { knix_trace_continue(pid); }
     }
     drain(-pid);

@@ -29,8 +29,12 @@ Each context exposes operations that preserve its own invariants.
 On Linux, the application translates the load plan and granted file snapshots
 into a fixed-layout K startup header. The K adapter resolves the sibling worker
 path, supplies the parent PID and byte lengths, then writes and seals the
-startup memfd. Native bindings fork and exec the separate K bootstrap. The
-bootstrap validates the sealed snapshot, derives the image and stack mappings,
+startup memfd. K coordinates the process group, inherited descriptors, signal
+state, and privilege settings through Linux bindings before starting the
+separate K bootstrap. The child uses fixed-size values and direct native calls
+between `fork` and `execve`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
+
+The bootstrap validates the sealed snapshot, derives the image and stack mappings,
 seals and installs the authorized file backings, and compiles the seccomp
 filter for the host syscall ABI. The bindings release the
 bootstrap's K runtime state and restore default fault handling before

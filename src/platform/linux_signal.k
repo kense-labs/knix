@@ -4,6 +4,7 @@ import platform.native;
 namespace knix_linux_signal;
 
 let STOP: i32 = 19;
+let KILL: i32 = 9;
 let SI_USER: i32 = 0;
 let SI_QUEUE: i32 = -1;
 let SI_TKILL: i32 = -6;

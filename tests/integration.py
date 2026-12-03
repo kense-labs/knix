@@ -55,17 +55,25 @@ def check_bootstrap_location(expected_stdout, *args):
 
 
 def check_controller_exit(*args, minimum_threads=1):
-    with subprocess.Popen([BUILD / "knix", "run", "--", *args]) as controller:
+    command = [BUILD / "knix", "run", "--", *args]
+    with (
+        open(os.devnull, "rb") as first,
+        open(os.devnull, "rb") as second,
+        subprocess.Popen(command, pass_fds=(first.fileno(), second.fileno())) as controller,
+    ):
         children = Path(f"/proc/{controller.pid}/task/{controller.pid}/children")
         deadline = time.monotonic() + 3
         try:
             while time.monotonic() < deadline:
                 observed = children.read_text().split()
-                if observed and len(list(Path(f"/proc/{observed[0]}/task").iterdir())) >= minimum_threads:
-                    break
+                if observed:
+                    process = Path(f"/proc/{observed[0]}")
+                    task_count = len(list((process / "task").iterdir()))
+                    if task_count >= minimum_threads and not any((process / "fd").iterdir()):
+                        break
                 time.sleep(0.01)
             else:
-                raise AssertionError("controller did not start a worker")
+                raise AssertionError("worker did not start with an empty descriptor table")
 
             worker = os.pidfd_open(int(observed[0]))
             try:

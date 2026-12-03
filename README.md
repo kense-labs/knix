@@ -18,8 +18,8 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
-On Linux, K writes and seals the startup snapshot, completes the worker
-handshake, and schedules guest threads. K manages guest registers and verifies
+On Linux, K writes and seals the startup snapshot, starts the isolated worker,
+and schedules guest threads. K manages guest registers and verifies
 syscall stops for approved memory, signal, and thread operations. The separate K
 bootstrap validates the sealed snapshot, plans its mappings, and builds the
 seccomp filter. Linux ABI bindings apply the mappings and restrictions. On
