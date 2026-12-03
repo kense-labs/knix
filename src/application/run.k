@@ -27,12 +27,12 @@ import shim.x86_64.partition;
 namespace knix_run;
 
 let PARTITION_CALLS = [
-    knix_abi::SYS_READ, knix_abi::SYS_WRITE, knix_abi::SYS_CLOSE, knix_abi::SYS_FSTAT,
+    knix_abi::SYS_READ, knix_abi::SYS_WRITE, knix_abi::SYS_OPEN, knix_abi::SYS_CLOSE, knix_abi::SYS_FSTAT,
     knix_abi::SYS_LSEEK, knix_abi::SYS_PREAD64, knix_abi::SYS_SCHED_YIELD, knix_abi::SYS_DUP,
     knix_abi::SYS_MMAP, knix_abi::SYS_MPROTECT, knix_abi::SYS_MUNMAP,
     knix_abi::SYS_GETPID, knix_abi::SYS_EXIT, knix_abi::SYS_ARCH_PRCTL, knix_abi::SYS_GETTID,
     knix_abi::SYS_SET_TID_ADDRESS, knix_abi::SYS_CLOCK_GETTIME, knix_abi::SYS_EXIT_GROUP,
-    knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT,
+    knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT, knix_abi::SYS_GETDENTS64,
     knix_abi::SYS_RT_SIGACTION, knix_abi::SYS_RT_SIGPROCMASK, knix_abi::SYS_RT_SIGPENDING,
     knix_abi::SYS_RT_SIGRETURN, knix_abi::SYS_SIGALTSTACK, knix_abi::SYS_KILL, knix_abi::SYS_TKILL, knix_abi::SYS_TGKILL,
     knix_abi::SYS_CLONE, knix_abi::SYS_CLONE3, knix_abi::SYS_FUTEX,

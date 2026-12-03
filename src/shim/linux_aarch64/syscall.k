@@ -11,6 +11,7 @@ let CALLS = [
     Syscall { 23, knix_abi::SYS_DUP },
     Syscall { 56, knix_abi::SYS_OPENAT },
     Syscall { 57, knix_abi::SYS_CLOSE },
+    Syscall { 61, knix_abi::SYS_GETDENTS64 },
     Syscall { 62, knix_abi::SYS_LSEEK },
     Syscall { 63, knix_abi::SYS_READ },
     Syscall { 64, knix_abi::SYS_WRITE },

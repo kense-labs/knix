@@ -9,6 +9,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+from tempfile import TemporaryDirectory
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +105,21 @@ def check_static_musl():
             print("native clone3 comparison skipped because the syscall is unavailable")
         else:
             assert native.returncode == 42 and native.stdout == output and not native.stderr, native
+
+    binary = FIXTURES / "musl-directories"
+    source = ROOT / "tests" / "fixtures" / "directories_c.c"
+    subprocess.run([*shlex.split(compiler), "-O2", "-static", "-no-pie", source, "-o", binary], check=True)
+    with TemporaryDirectory(prefix="knix-directories-") as scratch:
+        root = Path(scratch)
+        (root / "sub").mkdir()
+        grants = []
+        for name in ("top", "sub/one", "sub/two"):
+            (root / name).write_bytes(b"abcdef")
+            grants.extend(("--ro", f"/tree/{name}", root / name))
+        native = subprocess.run([binary, root], capture_output=True, timeout=5)
+        guest = invoke("run", *grants, "--", binary, "/tree", "guest")
+        assert native.returncode == guest.returncode == 42, (native, guest)
+        assert native.stdout == guest.stdout == b"guest directory snapshots passed\n", (native, guest)
 
 
 def check_interpreter():

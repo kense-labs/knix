@@ -5,6 +5,7 @@ import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
+import knix_core.domain.resources.virtual_files;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import knix_core.shim.sev_snp.report;
@@ -116,6 +117,7 @@ fn check_contracts() {
     check_stack();
     check_snp_report();
     check_descriptors();
+    check_directories();
     check_page_arena();
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
@@ -130,6 +132,31 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_directories() {
+    var files = knix_resources::VirtualFiles {};
+    let root = knix_resources::DirectoryId {};
+    let empty, status = knix_resources::resolve_path(files, root, "/./..");
+    assert(status == .Found && empty.kind == .Directory && empty.resource == root.value);
+    assert(knix_resources::add_file(files, "/tree/sub/one", "1"));
+    assert(!knix_resources::add_file(files, "/tree/sub", "conflict"));
+    assert(!knix_resources::add_file(files, "/tree/sub/one/child", "conflict"));
+    assert(knix_resources::snapshot_count(files) == 1 && knix_resources::snapshot_bytes(files) == "1");
+    assert(knix_resources::add_file(files, "/tree/sub/two", "2"));
+    assert(knix_resources::add_file(files, "/tree/top", "3"));
+    assert(knix_resources::add_file(files, "/treehouse", "4"));
+    let tree, found = knix_resources::resolve_path(files, root, "/tree//");
+    assert(found == .Found && tree.kind == .Directory);
+    let directory = knix_resources::DirectoryId { tree.resource };
+    let child, child_name, next = knix_resources::next_entry(files, directory, 2);
+    assert(child.kind == .Directory && child_name == "sub");
+    let file, file_name, end = knix_resources::next_entry(files, directory, next);
+    assert(file.kind == .File && file_name == "top");
+    let missing, missing_name, _ = knix_resources::next_entry(files, directory, end);
+    assert(missing.resource < 0 && missing_name.len == 0);
+    let parent = knix_resources::parent_directory(files, knix_resources::DirectoryId { child.resource });
+    assert(parent.value == tree.resource);
 }
 
 fn check_signal_queue() {

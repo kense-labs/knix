@@ -5,6 +5,9 @@ import shim.linux_x86_64.syscall;
 
 namespace knix_io;
 
+let AT_FDCWD: u64 = 0xffffff9c;
+let O_NONBLOCK: u64 = 0x800;
+
 fn install_streams(table: knix_resources::DescriptorTable&, grants: knix_policy::GrantSet) {
     for i in 2 {
         let fd = i + 1;
@@ -30,9 +33,11 @@ fn readonly_flags(flags: u64, machine: u16) -> i64 {
 
 fn rooted_path(directory: u64, path: const u8[:]) -> i64 {
     if path.len == 0 { return knix_abi::ERR_NOENT; }
-    if path[0] != 47 && (directory & 0xffffffff) != 0xffffff9c { return knix_abi::ERR_BADF; }
+    if path[0] != 47 && (directory & 0xffffffff) != AT_FDCWD { return knix_abi::ERR_BADF; }
     return 0;
 }
+
+fn directory_flag(machine: u16) -> u64 { return if machine == knix_elf::AARCH64 { 0x4000 } else { 0x10000 }; }
 
 fn seek_file(table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
              current: u64, size: i64, delta: u64, origin: u64) -> i64 {

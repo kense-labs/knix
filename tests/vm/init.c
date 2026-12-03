@@ -40,6 +40,31 @@ static int check_blocked_sigchld(char *const argv[]) {
     return sigprocmask(SIG_SETMASK, &previous, NULL) == 0 && ok;
 }
 
+static int check_directories(void) {
+    char *native[] = {"/directories", "/tree", NULL};
+    char *guest[] = {"/knix", "run", "--ro", "/tree/top", "/tree/top",
+                     "--ro", "/tree/sub/one", "/tree/sub/one", "--ro", "/tree/sub/two", "/tree/sub/two",
+                     "--", "/directories", "/tree", "guest", NULL};
+    int ok = check("musl directory native", native, 42, -1);
+    ok &= check("musl directory guest", guest, 42, -1);
+    if (access("/directories-glibc", X_OK) != 0) return ok;
+#if defined(__aarch64__)
+    char *loader = "/lib/ld-linux-aarch64.so.1";
+    char *libc = "/lib/aarch64-linux-gnu/libc.so.6";
+    char *usr_libc = "/usr/lib/aarch64-linux-gnu/libc.so.6";
+#else
+    char *loader = "/lib64/ld-linux-x86-64.so.2";
+    char *libc = "/lib/x86_64-linux-gnu/libc.so.6";
+    char *usr_libc = "/usr/lib/x86_64-linux-gnu/libc.so.6";
+#endif
+    native[0] = "/directories-glibc";
+    char *dynamic[] = {"/knix", "run", "--ro", loader, loader, "--ro", libc, libc, "--ro", usr_libc, libc,
+                       "--ro", "/tree/top", "/tree/top", "--ro", "/tree/sub/one", "/tree/sub/one",
+                       "--ro", "/tree/sub/two", "/tree/sub/two", "--", "/directories-glibc", "/tree", "guest", NULL};
+    ok &= check("glibc directory native", native, 42, -1);
+    return ok & check("glibc directory guest", dynamic, 42, -1);
+}
+
 static int check_cleanup(char *const argv[], int expected_threads) {
     pid_t controller = launch(argv, -1);
     if (controller < 0) return 0;
@@ -321,6 +346,7 @@ int main(void) {
     int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
     const struct rlimit no_core = {0, 0};
     ok &= setrlimit(RLIMIT_CORE, &no_core) == 0;
+    ok &= check_directories();
     char *clone_native[] = {"/clone3", NULL};
     char *clone_guest[] = {"/knix", "run", "--", "/clone3", NULL};
     ok &= check("clone3 native", clone_native, 42, -1);

@@ -13,7 +13,7 @@ filesystem and network operations.
 | Process | Up to 32 threads in one guest process through `clone` or `clone3`, virtual PID and TIDs, kernel TLS, CPU time slicing, thread exit and group cleanup |
 | Signals | Guest-local delivery, action queries, masks, pending signals and alternate stacks. Linux restores the interrupted context when a handler returns |
 | Futex | Guest wait and wake with private keys, bitsets and timeout handling. Signals interrupt waits and `SA_RESTART` restarts untimed waits. Static musl and dynamic glibc fixtures exercise mutexes, condition variables, `pthread_join` and non-PI robust owner recovery |
-| File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and basic `fstat` and `newfstatat` |
+| File I/O | Read-only file snapshots, descriptor-relative `openat` and `newfstatat`, `getdents64`, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and `fstat` |
 | Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. An x86-64 glibc fixture loads an explicitly granted libc, applies relocations and sets RELRO and TLS |
 | Runtime pages | Anonymous and sealed file-backed private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
 | Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, and worker termination after controller death |
@@ -25,6 +25,14 @@ sealed backing files for explicit read grants. Kernel calls from the worker are
 restricted to controller-approved changes within the page arena, image page
 protection reductions, signal operations and confined thread creation and
 exit. File and stream operations use a K controller with explicit grants.
+
+The virtual root and every parent of a granted file are read-only directories.
+`openat` and `newfstatat` accept guest directory descriptors, and relative paths
+use the virtual root when passed `AT_FDCWD`. Parent components resolve within
+the snapshot tree. `getdents64` returns the virtual children with stable inode
+numbers and shares the directory cursor across `dup`. The musl and glibc
+fixtures exercise `opendir`, `readdir`, rewinding, and descriptor-relative
+lookup. Conflicting grants such as `/data` and `/data/input` fail at launch.
 
 The K controller reads the versioned `clone3` argument block from guest memory,
 validates the stack range and creates a thread in the same guest address space.
@@ -46,9 +54,9 @@ release gates.
 
 The 4 KiB-page AArch64 backend starts little-endian ELF programs. The
 verified profile covers initial arguments and BSS, read-only file grants,
-file metadata, private mappings and protection faults, denied network access,
-deadlines and controller crash cleanup. Static musl and dynamic glibc fixtures
-exercise ELF TLS. The glibc fixture uses explicit read grants for its
+directory enumeration and metadata, private mappings and protection faults,
+denied network access, deadlines and controller crash cleanup. Static musl and
+dynamic glibc fixtures exercise ELF TLS. The glibc fixture uses explicit read grants for its
 interpreter and libc.
 
 The worker suppresses guest syscalls at the Linux entry stop and awaits the
@@ -125,8 +133,9 @@ With Zig and K, `make windows-inspect K="$(sh scripts/toolchain.sh)"` builds the
 ELF inspector as `build/windows/knix.exe`. The `windows-x64` target builds
 `build/windows-x64/knix.exe` with a Windows Hypervisor Platform transport for
 Linux x86-64 ELF programs. The profile includes guest exit
-status, read-only files and standard streams. A `PT_INTERP` loader supplied
-through an explicit read-only grant can transfer control to the application.
+status, read-only files, snapshot directories and standard streams. A
+`PT_INTERP` loader supplied through an explicit read-only grant can transfer
+control to the application.
 The runtime address arena supports anonymous and private snapshot-backed
 pages, fixed replacement, permission changes and unmapping. K denies
 simultaneous write and execute permissions and supports sealing writable ELF

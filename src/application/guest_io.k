@@ -17,6 +17,9 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             table: knix_resources::DescriptorTable&, frame: const u64[:], buffer: u8[:],
             output_left: u64&, deadline: i64, machine: u16) -> i64 {
     let fd = knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 };
+    if frame[0] == knix_abi::SYS_OPEN {
+        return open_at(pid, memory, files, table, AT_FDCWD, frame[1], frame[2] & 0xffffffff, buffer, machine);
+    }
     if frame[0] == knix_abi::SYS_OPENAT {
         return open_at(pid, memory, files, table, frame[1], frame[2], frame[3] & 0xffffffff, buffer, machine);
     }
@@ -29,7 +32,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         return knix_abi::ERR_BADF;
     }
     if frame[0] != knix_abi::SYS_WRITE && frame[0] != knix_abi::SYS_READ &&
-       frame[0] != knix_abi::SYS_PREAD64 &&
+       frame[0] != knix_abi::SYS_PREAD64 && frame[0] != knix_abi::SYS_GETDENTS64 &&
        frame[0] != knix_abi::SYS_LSEEK && frame[0] != knix_abi::SYS_FSTAT {
         return knix_abi::ERR_NOSYS;
     }
@@ -47,6 +50,17 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     }
     if frame[0] == knix_abi::SYS_FSTAT {
         return stat_file(pid, memory, files, description, frame[2], buffer, machine);
+    }
+    if frame[0] == knix_abi::SYS_GETDENTS64 {
+        if description.kind != .Directory { return knix_abi::ERR_NOTDIR; }
+        return read_directory(pid, memory, files, table, fd, description, frame[2], frame[3] & 0xffffffff, buffer);
+    }
+    if description.kind == .Directory {
+        if frame[0] == knix_abi::SYS_LSEEK {
+            return seek_file(table, fd, description.offset, knix_resources::directory_end(files),
+                             frame[2], frame[3] & 0xffffffff);
+        }
+        return knix_abi::ERR_ISDIR;
     }
     if description.kind != .File {
         if frame[0] == knix_abi::SYS_LSEEK || frame[0] == knix_abi::SYS_PREAD64 {
@@ -76,24 +90,64 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
 fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
            table: knix_resources::DescriptorTable&, directory: u64, address: u64, flags: u64, buffer: u8[:],
            machine: u16) -> i64 {
-    let access = readonly_flags(flags, machine);
+    let require_directory = directory_flag(machine);
+    let access = readonly_flags(flags & ~(require_directory | O_NONBLOCK), machine);
     if access < 0 { return access; }
 
     let length = read_path(pid, memory, address, buffer[..knix_resources::MAX_PATH]);
     if length < 0 { return length; }
-    let file = find_path(files, directory, buffer[..length]);
-    if file < 0 { return file; }
-    return fd_result(knix_resources::open_resource(table, .File, file));
+    let entry, status = find_path(files, table, directory, buffer[..length]);
+    if status < 0 { return status; }
+    if (flags & require_directory) != 0 && entry.kind != .Directory { return knix_abi::ERR_NOTDIR; }
+    return fd_result(knix_resources::open_resource(table, entry.kind, entry.resource));
 }
 
-fn find_path(files: const knix_resources::VirtualFiles&, directory: u64, path: const u8[:]) -> i64 {
-    let access = rooted_path(directory, path);
-    if access < 0 { return access; }
-    var key: u8[>..] = [];
-    if !knix_resources::path_key(path, key) { return knix_abi::ERR_NOENT; }
-    let id = knix_resources::find_file(files, key);
-    if id.value < 0 { return knix_abi::ERR_NOENT; }
-    return id.value;
+fn find_path(files: const knix_resources::VirtualFiles&, table: const knix_resources::DescriptorTable&,
+             directory: u64, path: const u8[:]) -> knix_resources::PathEntry, i64 {
+    if path.len == 0 { return knix_resources::PathEntry {}, knix_abi::ERR_NOENT; }
+    var base = knix_resources::DirectoryId {};
+    if path[0] != 47 && (directory & 0xffffffff) != AT_FDCWD {
+        let fd = knix_resources::GuestFd { (directory & 0xffffffff) as i64 };
+        let description, found = knix_resources::describe(table, fd);
+        if !found { return knix_resources::PathEntry {}, knix_abi::ERR_BADF; }
+        if description.kind != .Directory { return knix_resources::PathEntry {}, knix_abi::ERR_NOTDIR; }
+        base.value = description.resource;
+    }
+    let entry, status = knix_resources::resolve_path(files, base, path);
+    if status == .Missing { return entry, knix_abi::ERR_NOENT; }
+    if status == .NotDirectory { return entry, knix_abi::ERR_NOTDIR; }
+    return entry, 0;
+}
+
+fn read_directory(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
+                   table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                   description: knix_resources::OpenFileDescription, address: u64, length: u64, buffer: u8[:]) -> i64 {
+    let limit = min(length, buffer.len as u64) as i64;
+    let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE);
+    let directory = knix_resources::DirectoryId { description.resource };
+    var offset = description.offset;
+    var used: i64 = 0;
+    while true {
+        let entry, name, next = knix_resources::next_entry(files, directory, offset);
+        if entry.resource < 0 { break; }
+        let size = knix_stat::directory_record_size(name);
+        if size > limit - used {
+            if used == 0 { return knix_abi::ERR_INVAL; }
+            break;
+        }
+        if ((used + size) as u64) > writable {
+            if used == 0 { return knix_abi::ERR_FAULT; }
+            break;
+        }
+        let inode = knix_resources::inode(entry.kind, entry.resource);
+        knix_stat::encode_dirent64(buffer[used..used + size], inode, next, entry.kind == .Directory, name);
+        used += size;
+        offset = next;
+    }
+    if used == 0 { return 0; }
+    if knix_memory::write(pid, address, buffer[..used]) != used { return knix_abi::ERR_FAULT; }
+    knix_resources::seek(table, fd, offset);
+    return used;
 }
 
 fn read_path(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, buffer: u8[:]) -> i64 {
@@ -123,14 +177,18 @@ fn stat_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
     let length = read_path(pid, memory, frame[2], buffer[..knix_resources::MAX_PATH]);
     if length < 0 { return length; }
     if length == 0 && (flags & 0x1000) != 0 {
+        if (frame[1] & 0xffffffff) == AT_FDCWD {
+            return stat_file(pid, memory, files, knix_resources::OpenFileDescription { kind: .Directory },
+                             frame[3], buffer, machine);
+        }
         let id = knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 };
         let description, found = knix_resources::describe(table, id);
         if !found { return knix_abi::ERR_BADF; }
         return stat_file(pid, memory, files, description, frame[3], buffer, machine);
     }
-    let file = find_path(files, frame[1], buffer[..length]);
-    if file < 0 { return file; }
-    let description = knix_resources::OpenFileDescription { kind: .File, resource: file };
+    let entry, status = find_path(files, table, frame[1], buffer[..length]);
+    if status < 0 { return status; }
+    let description = knix_resources::OpenFileDescription { kind: entry.kind, resource: entry.resource };
     return stat_file(pid, memory, files, description, frame[3], buffer, machine);
 }
 
@@ -143,7 +201,9 @@ fn stat_file(pid: i32, memory: const knix_execution::GuestMemory&, files: const 
     }
     var mode: u64 = 0x2180;
     if regular { mode = 0x8124; }
-    let count = knix_stat::encode(buffer, machine, (description.resource + 1) as u64, mode, size);
+    else if description.kind == .Directory { mode = 0x416d; }
+    let inode = knix_resources::inode(description.kind, description.resource);
+    let count = knix_stat::encode(buffer, machine, inode, mode, size);
     let data = buffer[..count];
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                    knix_execution::CAN_WRITE) < (data.len as u64) {

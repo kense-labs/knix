@@ -301,6 +301,12 @@ def main():
     check("pages", ["--", OUT / "pages"], 0, b"ok")
     check("file-pages", ["--ro", "/input", data, "--", OUT / "file_pages", "/input"],
           0, b"private file mapping passed\n")
+    directories = OUT / "directories"
+    run(args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie",
+        fixtures / "directories_c.c", "-o", directories)
+    directory_grants = [word for name in ("top", "sub/one", "sub/two") for word in ("--ro", f"/tree/{name}", data)]
+    directory_output = b"guest directory snapshots passed\n"
+    check("directories", [*directory_grants, "--", directories, "/tree", "guest"], 42, directory_output)
     check("signals", ["--", OUT / "signals"], 42, b"guest signal delivery passed\n")
     check("threads", ["--", OUT / "threads"], 42, b"guest threads and TLS passed\n", preempt=True)
     clone3 = OUT / "clone3"
@@ -370,6 +376,11 @@ def main():
         run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
             fixtures / "pthread_c.c", "-o", pthread_glibc)
         check("pthread-glibc", [*loader_grant, *libc_grant, "--", pthread_glibc], 42, pthread_output)
+        dirs_glibc = OUT / "directories-glibc"
+        run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie",
+            fixtures / "directories_c.c", "-o", dirs_glibc)
+        check("directories-glibc", [*loader_grant, *libc_grant, *directory_grants, "--", dirs_glibc, "/tree", "guest"],
+              42, directory_output)
         robust_glibc = OUT / "robust-glibc"
         run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
             fixtures / "robust_futex_c.c", "-o", robust_glibc)

@@ -47,6 +47,13 @@ def main():
         check("anonymous pages", ["run", "--", work / "pages"], 0, b"ok")
         check("private file pages", ["run", *grants, "--", work / "file_pages", "/input"],
               0, b"private file mapping passed\n")
+        directories = work / "directories"
+        subprocess.run([args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie",
+                        fixtures / "directories_c.c", "-o", directories], check=True)
+        directory_grants = [word for name in ("top", "sub/one", "sub/two")
+                            for word in ("--ro", f"/tree/{name}", contents)]
+        directory_output = b"guest directory snapshots passed\n"
+        check("directories", ["run", *directory_grants, "--", directories, "/tree", "guest"], 42, directory_output)
         for define, status in (("READ_BEYOND_EOF", 135), ("WRITE_BEYOND_EOF", 139)):
             program = work / define.lower()
             subprocess.run([*static, f"-D{define}", fixtures / "file_pages.S", "-o", program], check=True)
@@ -123,6 +130,11 @@ def main():
             subprocess.run([args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
                             fixtures / "pthread_c.c", "-o", pthread_glibc], check=True)
             check("glibc pthread", ["run", *loader_grant, *libc_grant, "--", pthread_glibc], 42, pthread_output)
+            dirs_glibc = work / "directories-glibc"
+            subprocess.run([args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie",
+                            fixtures / "directories_c.c", "-o", dirs_glibc], check=True)
+            check("glibc directories", ["run", *loader_grant, *libc_grant, *directory_grants,
+                                         "--", dirs_glibc, "/tree", "guest"], 42, directory_output)
             robust_glibc = work / "robust-glibc"
             subprocess.run([args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
                             fixtures / "robust_futex_c.c", "-o", robust_glibc], check=True)

@@ -13,7 +13,10 @@ original test programs in this project.
   queues, exit statuses and address mappings. The controller translates
   native task IDs to guest IDs before returning them.
 - **Virtual resources** owns guest descriptor entries and shared open-file
-  descriptions. Multiple descriptors can refer to one open file description.
+  descriptions. Multiple descriptors can refer to one open file description,
+  and share its file offset or directory cursor. The guest directory tree
+  consists of the root and the parent paths of the read-only snapshots.
+  The resource context resolves directory-relative paths within this tree.
 - **Isolation policy** owns the launch-time grant set. Standard streams and
   future virtual resources are authorized separately.
 

@@ -4,7 +4,7 @@ let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream }
+enum ResourceKind { File, Stream, Directory }
 
 struct GuestFd {
     value: i64 = -1,
@@ -70,7 +70,7 @@ fn describe(table: const DescriptorTable&, fd: GuestFd) -> OpenFileDescription, 
 
 fn seek(table: DescriptorTable&, fd: GuestFd, offset: u64) -> bool {
     let index = slot(table, fd);
-    if index == INVALID_FD || table.descriptions[index].kind != ResourceKind.File { return false; }
+    if index == INVALID_FD || table.descriptions[index].kind == ResourceKind.Stream { return false; }
     table.descriptions[index].offset = offset;
     return true;
 }
