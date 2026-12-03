@@ -71,23 +71,33 @@ isolation policy. Image preparation supplies the Linux ABI handoff. Windows
 process isolation and independent grant checks in the broker establish the
 host resource boundary.
 
-At launch, the execution profile indexes instructions in the admitted executable
-segments of the program and its interpreter. The K decoder checks instruction
-boundaries and direct branch targets across those regions. It replaces syscalls,
-memory accesses, stack operations, and indirect transfers with recorded traps
-before the worker seals the code read-execute. Register-only
-instructions and verified direct branches run on the native thread. A Windows
-vectored exception handler transfers trap contexts to the K dispatcher inside
-the same worker. K checks memory accesses against the guest load plan, stack and
-page arena, and checks computed targets against recorded instruction starts.
+The K decoder indexes supported instruction boundaries in each executable ELF
+segment. When it can decode the whole segment, it checks direct targets before
+execution and replaces syscalls, memory accesses, stack operations, and indirect
+transfers with recorded traps. A segment with undecoded bytes starts as a
+breakpoint-filled mapping. On first entry into an unprepared block, K validates
+a bounded sequence of instructions and checks it for overlaps with known
+instructions. K parks the guest while publishing the block, restores execute
+permissions, and flushes the instruction cache before resuming. K also traps
+direct branches in these blocks to check their selected targets. An unprepared
+target enters the same validation path at its breakpoint.
+
+A Windows vectored exception handler transfers contexts to the K dispatcher
+within the worker. Register-only instructions and prevalidated direct branches
+run on the native thread. K checks memory accesses against the guest load plan,
+stack, and page arena, and rejects transfers into a known instruction interior.
+Guest data reads from code segments use the original bytes. The handler exits
+the native thread from its Windows stack when the dispatcher supplies an exit
+status.
 
 The Windows and Linux adapters use the same page policy to plan a change before
 applying it. On Windows, private mappings copy from the granted snapshot into
 the reserved guest arena. The adapter leaves pages beyond EOF uncommitted and K
 models their fault behavior. For executable mappings, K verifies a complete ELF
-code segment and checks its direct branches within that segment. The guest stays
-stopped while the adapter changes pages and updates the instruction index. A
-native failure during a page change terminates the worker before it can resume.
+code segment and applies the same instruction validation as the launch path.
+The guest stays stopped while the adapter changes pages and updates the
+instruction index. A native failure during a page change terminates the worker
+before it can resume.
 
 The dispatcher maintains a separate Linux stack pointer and models the FS base
 for the single guest thread. The native Windows thread retains its own stack for

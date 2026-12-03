@@ -122,6 +122,7 @@ fn check_contracts() {
     check_directories();
     check_page_arena();
     check_executable_region_replacement();
+    check_deferred_code();
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));
@@ -299,6 +300,27 @@ fn check_executable_region_replacement() {
     let retained = knix_x64_code::region_at(code, later);
     assert(retained.offset == 1 && code.prepared[1] == 0x0f && code.prepared[2] == 0x0b);
     assert(knix_x64_code::instruction_at(code, later).flow == knix_x64_user::Flow.Syscall);
+}
+
+fn check_deferred_code() {
+    let base = knix_execution::ARENA_START;
+    var code = knix_x64_code::CodeMap {};
+    // MOV, then a conditional jump into the MOV immediate, then an unsupported encoding.
+    assert(knix_x64_code::index(code, base, "\xb8\x01\x00\x00\x00\x75\xfc\x0f\xb9\xc0"));
+    assert(knix_x64_code::seal(code));
+    assert(knix_x64_code::pending_at(code, base) && code.prepared[0] == 0xcc);
+    assert(knix_x64_code::prepare_block(code, base) == 7);
+    assert(!knix_x64_code::permits_entry(code, base + 3));
+    let branch = knix_x64_code::instruction_at(code, base + 5);
+    assert(branch.intercept && branch.condition == 5 && branch.displacement == -4);
+    assert(knix_x64_code::prepare_block(code, base + 7) == 0);
+    let original, length = knix_x64_code::original_window(code, base + 5, 2);
+    assert(original == "\x75\xfc" && length == 2 && code.prepared[5] == 0x0f);
+
+    var tail = knix_x64_code::CodeMap {};
+    assert(knix_x64_code::index(tail, base, "\x0f\xb9\xc0\x90"));
+    assert(knix_x64_code::seal(tail));
+    assert(knix_x64_code::prepare_block(tail, base + 3) == 0 && tail.prepared[3] == 0xcc);
 }
 
 fn check_descriptors() {

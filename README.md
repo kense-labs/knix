@@ -20,13 +20,17 @@ launch grants and limits.
 Linux uses a ptrace and seccomp worker. On **Windows x64**, a K broker starts an
 AppContainer worker in a Job Object and supplies read-only snapshots of the
 ELF and the files granted at launch.
-The worker maps prepared code read-execute and runs it on a native thread.
-Windows exceptions transfer syscalls, guest memory accesses and indirect
-branches to K for validation and execution. K keeps the Linux stack and TLS
-state separate from the Windows thread's stack and segment registers. The
-broker validates and relays guest output over local IPC. The same virtual file
-table supplies the interpreter, guest file opens and private file mappings.
-Executable mappings require a verified ELF code segment from a granted file.
+The worker runs verified code from read-execute pages on a native thread.
+Windows exceptions transfer unprepared code, syscalls, guest memory accesses
+and checked branches to K. K validates reached instructions before publishing
+them and keeps the original ELF bytes available for guest reads. K keeps the
+Linux stack and TLS state separate from the Windows thread's stack and segment
+registers. The broker validates and relays guest output over local IPC. The
+same virtual file table supplies the interpreter, guest file opens and private
+file mappings.
+The Windows user-mode build uses Win32 APIs and requires no hypervisor or
+hardware virtualization. Executable mappings require a verified ELF code
+segment from a granted file.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional profiles have independent entry points. OP-TEE runs ELF workloads on
@@ -54,5 +58,6 @@ Build the Windows user-mode executable with
 `knix.exe admit ELF` validates a static layout and `knix.exe run -- ELF [ARG ...]`
 runs admitted code. Use `--ro GUEST_PATH HOST_FILE` before `--` to supply a file
 snapshot, including the image named by `PT_INTERP`. The loader, ABI dispatcher,
-broker, and Win32 bindings are written in K.
+broker, and Win32 bindings are written in K. The build compiles C emitted by the
+K toolchain.
 [Compatibility and verification](docs/compatibility.md#windows-user-mode-target)

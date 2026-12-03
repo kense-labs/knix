@@ -378,12 +378,12 @@ fn worker_output() -> u64 {
     return knix_win::map_view(knix_win::standard_handle(-12), FILE_MAP_WRITE, 0, 0, OUTPUT_LIMIT);
 }
 
-fn worker_write(view: u64, used: u64&, fd: u64, address: u64, size: u64) {
+fn worker_output_record(view: u64, used: u64&, fd: u64, size: u64) -> u64 {
     let header: u64[2] = [fd, size];
     knix_win::copy_native_words(view + used, header[0], OUTPUT_HEADER_SIZE);
-    // The dispatcher has checked this address against the admitted guest mappings.
-    knix_win::copy_native_range(view + used + OUTPUT_HEADER_SIZE, address, size);
+    let address = view + used + OUTPUT_HEADER_SIZE;
     used += size + OUTPUT_HEADER_SIZE;
+    return address;
 }
 
 fn relay_stream(fd: u64, bytes: const u8[:]) -> bool {

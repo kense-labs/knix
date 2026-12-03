@@ -110,6 +110,28 @@ fn replace_text(image: u8[:], segment: knix_execution::LoadSegment, code: const 
     return true;
 }
 
+fn check_deferred_code(knix: const u8[:], template: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    var program: u8[>..] = [];
+    if !temp_dir(directory) || !read_file(template, program) { return false; }
+    let text = entry_segment(program[..]);
+    // Jump over UD1, then use write to read its original bytes through the ELF mapping.
+    var code: u8[>..] = [];
+    code.append("\xeb\x03\x0f\xb9\xc0\xb8\x01\x00\x00\x00\xbf\x01\x00\x00\x00");
+    code.append("\x48\x8d\x35\xec\xff\xff\xff\xba\x03\x00\x00\x00\x0f\x05");
+    code.append("\xbf\x2a\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b");
+    let path = str(directory[..], "/knix-deferred-", getpid(), "-", random_seed(), ".elf");
+    defer delete_file(path);
+    if !replace_text(program[..], text, code[..]) || !write_file(path, program[..]) ||
+       !check_output(knix, path, "\x0f\xb9\xc0") { return false; }
+    // Reaching the unsupported instruction or entering the jump operand must stop execution.
+    let displacement = (text.file_offset as i64) + 1;
+    program[displacement] = 0;
+    if !write_file(path, program[..]) || !check(knix, "run", path, 132) { return false; }
+    program[displacement] = 255;
+    return write_file(path, program[..]) && check(knix, "run", path, 139);
+}
+
 fn mapped_call(program: u8[>..]&, text_offset: u64, revoke: bool) {
     program.clear();
     // Open argv[1] and keep the descriptor in R8D for mmap.
@@ -217,6 +239,7 @@ fn main() {
        !check_output(knix, argv[5], "static C with TLS passed\n") ||
        !check_snapshot(knix, argv[7]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
+       !check_deferred_code(knix, argv[2]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

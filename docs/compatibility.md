@@ -136,8 +136,10 @@ the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 worker. `knix run [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]` admits the
 main image and any interpreter named by `PT_INTERP` in the launch grants. It
 maps their segments, initializes the Linux argument stack, and starts the main
-image or interpreter on a native worker thread. Executable code must use the
-supported x86-64 instruction subset.
+image or interpreter on a native worker thread. Reached instructions must use
+the supported x86-64 subset. A segment with undecoded bytes is validated in
+blocks as execution reaches them. Reaching an unsupported instruction in such a
+segment reports its guest address and exits with status 132.
 
 Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`,
 `close`, `fstat`, and `newfstatat`. Files are served from launch snapshots.
@@ -146,8 +148,8 @@ The 64 MiB guest page arena supports private anonymous and snapshot-backed
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
 memory access. A runtime executable mapping must cover the pages of a complete,
 verified executable segment from a granted ELF shared object. The worker checks
-direct branches within that segment and updates the indirect target table when
-the segment is mapped or removed. Execute permission is established at mapping
+branch targets against the instruction index and updates the index when the
+segment is mapped or removed. Execute permission is established at mapping
 time. Removing it or unmapping code requires covering the complete segment.
 
 Other supported calls cover `write` to stdout or stderr, `getpid`, `gettid`, `exit`,
@@ -163,10 +165,13 @@ initializes, reads and modifies TLS. The interpreter fixture checks `AT_BASE`
 and transfers control to `AT_ENTRY`. The file tests cover positioned reads,
 shared cursors, metadata, private writes and fixed replacement. A runtime fixture
 maps and calls code from a granted shared object and checks target revocation
-after unmapping. Negative cases also cover an absent or invalid interpreter,
-unsupported branches, access beyond EOF, writes to protected pages, and an
-execution deadline. General glibc workloads, thread groups and native Windows
-qualification with hardware virtualization disabled remain milestones.
+after unmapping. A deferred-code fixture covers skipping an unsupported
+instruction, reading its original ELF bytes, and rejecting transfers to an
+unsupported instruction or a known instruction interior. Negative cases also
+cover an absent or invalid interpreter, access beyond EOF, writes to protected
+pages, and an execution deadline. General glibc workloads, thread groups, and
+native Windows qualification with hardware virtualization disabled remain
+milestones.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

@@ -10,7 +10,9 @@ let REGISTER_WORDS: i64 = 17;
 let RAX: i64 = 0;
 let RCX: i64 = 1;
 let RDX: i64 = 2;
+let RBX: i64 = 3;
 let RSP: i64 = 4;
+let RBP: i64 = 5;
 let RSI: i64 = 6;
 let RDI: i64 = 7;
 let R8: i64 = 8;
@@ -18,6 +20,7 @@ let R9: i64 = 9;
 let R10: i64 = 10;
 let R11: i64 = 11;
 let RIP: i64 = 16;
+let EXIT_REQUEST_OFFSET: u64 = 8;
 
 enum OpenError { None, Resources, Thread }
 
@@ -97,7 +100,7 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     bytes.append("\x48\x3b\x02\x72\x06\x48\x3b\x42\x08\x72\x00"); // Lower and exclusive upper bounds.
     let matched = bytes.len - 1;
     bytes.append("\x48\x83\xc2\x10\x49\xff\xc8\x75\x00"); // Advance to next pair and decrement R8.
-    bytes[bytes.len - 1] = ((compare - bytes.len) as i8) as u8;
+    bytes[bytes.len - 1] = (compare - bytes.len) as! u8;
     bytes.append("\x31\xc0\xc3"); // CONTINUE_SEARCH.
     bytes[matched] = (bytes.len - matched - 1) as u8;
     movabs(bytes, 2, gate.mailbox);
@@ -109,6 +112,16 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     bytes.append("\xba\xff\xff\xff\xff"); // Infinite wait, bounded by the broker's job lifetime.
     movabs(bytes, 0, wait_event);
     bytes.append("\xff\xd0");
+    bytes.append("\x85\xc0\x75\x00"); // Skip the exit request if the wait failed.
+    let failed_wait = bytes.len - 1;
+    movabs(bytes, 2, gate.mailbox + EXIT_REQUEST_OFFSET);
+    bytes.append("\x8b\x0a\x85\xc9\x74\x00"); // ECX = status + 1 or zero to resume the guest.
+    let resume_guest = bytes.len - 1;
+    bytes.append("\xff\xc9");
+    movabs(bytes, 0, gate.exit_thread);
+    bytes.append("\xff\xd0\x0f\x0b"); // ExitThread on the handler's native ABI frame.
+    bytes[failed_wait] = (bytes.len - failed_wait - 1) as u8;
+    bytes[resume_guest] = (bytes.len - resume_guest - 1) as u8;
     // Return -1 (CONTINUE_EXECUTION) on a signaled result or zero (CONTINUE_SEARCH).
     bytes.append("\x85\xc0\x0f\x94\xc0\x0f\xb6\xc0\xf7\xd8\x48\x83\xc4\x28\xc3");
     let table_displacement = (bytes.len - table_offset - 4) as u32;

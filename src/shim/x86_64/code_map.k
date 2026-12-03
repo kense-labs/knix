@@ -3,10 +3,14 @@ import shim.x86_64.user_mode;
 
 namespace knix_x64_code;
 
+let INTERIOR: u8 = 3;
+let MAX_BLOCK_INSTRUCTIONS: i64 = 32;
+
 struct Region {
     address: u64 = 0,
     offset: i64 = 0,
     size: i64 = 0,
+    deferred: bool = false,
 }
 
 root struct CodeMap {
@@ -29,12 +33,24 @@ fn mark_at(map: const CodeMap&, address: u64) -> u8 {
     return map.marks[region.offset + ((address - region.address) as i64)];
 }
 
+fn pending_at(map: const CodeMap&, address: u64) -> bool {
+    let region = region_at(map, address);
+    return region.deferred && map.marks[region.offset + ((address - region.address) as i64)] == 0;
+}
+
+fn permits_entry(map: const CodeMap&, address: u64) -> bool {
+    let mark = mark_at(map, address);
+    return mark == knix_x64_user::INSTRUCTION || mark == knix_x64_user::TRAP || pending_at(map, address);
+}
+
 fn instruction_at(map: const CodeMap&, address: u64) -> knix_x64_user::Instruction {
     let region = region_at(map, address);
     if region.size == 0 { return knix_x64_user::Instruction {}; }
     let offset = region.offset + ((address - region.address) as i64);
     if map.marks[offset] != knix_x64_user::TRAP { return knix_x64_user::Instruction {}; }
-    return knix_x64_user::decode(map.original[offset..region.offset + region.size]);
+    var instruction = knix_x64_user::decode(map.original[offset..region.offset + region.size]);
+    instruction.intercept = true;
+    return instruction;
 }
 
 fn index(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
@@ -42,53 +58,113 @@ fn index(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
     let begin = map.marks.len;
     map.marks.resize(begin + code.len, 0);
     var offset: i64 = 0;
+    var deferred = false;
     while offset < code.len {
         let insn = knix_x64_user::decode(code[offset..]);
         if insn.length == 0 {
+            // The worker can admit safe instructions when it reaches them.
             map.marks.resize(begin, 0);
-            return false;
+            map.marks.resize(begin + code.len, 0);
+            deferred = true;
+            break;
         }
         map.marks[begin + offset] = if insn.intercept { knix_x64_user::TRAP } else { knix_x64_user::INSTRUCTION };
         offset += insn.length;
     }
     map.original.append(code);
-    map.regions.push(Region { address, begin, code.len });
+    map.regions.push(Region { address, begin, code.len, deferred });
     return true;
+}
+
+fn falls_through(flow: knix_x64_user::Flow) -> bool {
+    return flow != .Jump && flow != .IndirectJump && flow != .Return && flow != .Fault;
 }
 
 fn seal(map: CodeMap&) -> bool {
     for region in map.regions {
+        if region.deferred { continue; }
         let end = region.offset + region.size;
         var offset = region.offset;
         while offset < end {
             let insn = knix_x64_user::decode(map.original[offset..end]);
             let next = region.address + ((offset - region.offset + insn.length) as u64);
             if insn.flow == .Jump || insn.flow == .Branch || insn.flow == .Call {
-                if mark_at(map, next + (insn.displacement as u64)) == 0 { return false; }
+                if mark_at(map, next + (insn.displacement as! u64)) == 0 { return false; }
             }
-            if offset + insn.length == end && insn.flow != .Jump && insn.flow != .IndirectJump &&
-               insn.flow != .Return && insn.flow != .Fault && mark_at(map, next) == 0 { return false; }
+            if offset + insn.length == end && falls_through(insn.flow) && mark_at(map, next) == 0 { return false; }
             offset += insn.length;
         }
     }
     map.prepared.clear();
     map.prepared.append(map.original[..]);
     for region in map.regions {
+        if region.deferred {
+            for i in region.size { map.prepared[region.offset + i] = 0xcc; }
+            continue;
+        }
         let end = region.offset + region.size;
         var offset = region.offset;
         while offset < end {
             let insn = knix_x64_user::decode(map.original[offset..end]);
             if insn.intercept {
-                if insn.length == 1 { map.prepared[offset] = 0xcc; }
-                else {
-                    map.prepared[offset] = 0x0f;
-                    map.prepared[offset + 1] = 0x0b;
-                }
+                patch_trap(map.prepared[..], offset, insn.length);
             }
             offset += insn.length;
         }
     }
     return true;
+}
+
+fn patch_trap(bytes: u8[:], start: i64, length: i64) {
+    if length == 1 { bytes[start] = 0xcc; }
+    else {
+        bytes[start] = 0x0f;
+        bytes[start + 1] = 0x0b;
+    }
+}
+
+fn prepare_block(map: CodeMap&, address: u64) -> i64 {
+    let region = region_at(map, address);
+    if !region.deferred { return 0; }
+    let begin = region.offset + ((address - region.address) as i64);
+    let end = region.offset + region.size;
+    var offset = begin;
+    for i in MAX_BLOCK_INSTRUCTIONS {
+        if offset == end || map.marks[offset] != 0 { break; }
+        let insn = knix_x64_user::decode(map.original[offset..end]);
+        if insn.length == 0 || offset + insn.length > end { break; }
+        if offset + insn.length == end && falls_through(insn.flow) &&
+           !permits_entry(map, region.address + (region.size as u64)) { break; }
+        for j in insn.length {
+            if map.marks[offset + j] != 0 { return offset - begin; }
+        }
+        // Branches from a deferred block must check the current target index.
+        let trap = insn.intercept || insn.flow == .Branch || insn.flow == .Jump;
+        for j in insn.length {
+            map.marks[offset + j] = INTERIOR;
+            map.prepared[offset + j] = map.original[offset + j];
+        }
+        map.marks[offset] = if trap { knix_x64_user::TRAP } else { knix_x64_user::INSTRUCTION };
+        if trap { patch_trap(map.prepared[..], offset, insn.length); }
+        offset += insn.length;
+        if !falls_through(insn.flow) { break; }
+    }
+    return offset - begin;
+}
+
+fn original_window(map: const CodeMap&, address: u64, length: u64) -> const u8[:], u64 {
+    var available = length;
+    for region in map.regions {
+        if address >= region.address {
+            let offset = address - region.address;
+            if offset >= (region.size as u64) { continue; }
+            let size = if length < (region.size as u64) - offset { length } else { (region.size as u64) - offset };
+            let start = region.offset + (offset as i64);
+            return map.original[start..start + (size as i64)], size;
+        }
+        if region.address - address < available { available = region.address - address; }
+    }
+    return map.original[..0], available;
 }
 
 fn count_after_removal(map: const CodeMap&, pages: knix_execution::PageRange) -> i64 {
@@ -114,7 +190,7 @@ fn replace(map: CodeMap&, pages: knix_execution::PageRange, addition: const Code
                 map.marks[offset + i] = map.marks[region.offset + i];
             }
         }
-        retained.push(Region { region.address, offset, region.size });
+        retained.push(Region { region.address, offset, region.size, region.deferred });
         offset += region.size;
     }
     map.original.resize(offset, 0);
@@ -123,6 +199,6 @@ fn replace(map: CodeMap&, pages: knix_execution::PageRange, addition: const Code
     map.original.append(addition.original[..]);
     map.prepared.append(addition.prepared[..]);
     map.marks.append(addition.marks[..]);
-    for region in addition.regions { retained.push(Region { region.address, offset + region.offset, region.size }); }
+    for region in addition.regions { retained.push(Region { region.address, offset + region.offset, region.size, region.deferred }); }
     map.regions = retained;
 }
