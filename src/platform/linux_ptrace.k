@@ -2,6 +2,7 @@ import platform.linux_kernel;
 
 namespace knix_ptrace;
 
+let TRACEME: u32 = 0;
 let CONT: u32 = 7;
 let GETREGS: u32 = 12;
 let SETREGS: u32 = 13;

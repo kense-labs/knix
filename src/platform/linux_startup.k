@@ -19,11 +19,9 @@ let MAX_FILE_BYTES: i64 = 8 * 1024 * 1024;
 let PATH_BYTES: i64 = 4096;
 let ERR_NAME_TOO_LONG: i32 = -36;
 let ERR_NOEXEC: i32 = -8;
-let SIGNAL_TRAP: i32 = 5;
 let WORKER_ERROR: i32 = 125;
 let SET_FD_FLAGS: u64 = 2;
 let RLIMIT_CORE: u64 = 4;
-let SET_NO_NEW_PRIVS: u64 = 38;
 
 struct Mapping {
     address: u64 = 0,
@@ -91,7 +89,7 @@ fn exec_child(path: const u8[:], input: i32) {
         if reset < 0 && reset != knix_linux_trace::ERR_INVAL { return; }
     }
     if !knix_linux_kernel::set_limit(knix_linux_kernel::number(302, 261), RLIMIT_CORE, 0) ||
-       knix_linux_kernel::invoke(knix_linux_kernel::number(157, 167), SET_NO_NEW_PRIVS, 1) < 0 { return; }
+       !knix_linux_kernel::set_no_new_privileges(knix_linux_kernel::number(157, 167)) { return; }
 
     let executable = knix_linux_kernel::buffer_address(path);
     let arguments: u64[2] = [executable, 0];
@@ -143,7 +141,9 @@ fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: 
     // wait has already reaped a worker that exited before reaching the trap.
     if result == 0 && knix_linux_trace::terminated(status) { return ERR_NOEXEC; }
     if result == 0 {
-        if knix_linux_trace::stopped(status) && knix_linux_trace::stop_signal(status) == SIGNAL_TRAP {
+        if knix_linux_trace::stopped(status) && knix_linux_trace::trace_event(status) == 0 &&
+           knix_linux_trace::stop_signal(status) == knix_linux_signal::TRAP &&
+           knix_linux_signal::is_bootstrap_trap(pid, arm64) {
             result = knix_linux_syscall::start(pid, arm64, entry, request.stack_pointer);
         } else {
             result = ERR_NOEXEC;

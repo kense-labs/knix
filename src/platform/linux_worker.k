@@ -2,6 +2,7 @@ import platform.host_file;
 import platform.linux_audit;
 import platform.linux_file;
 import platform.linux_kernel;
+import platform.linux_ptrace;
 import platform.linux_seccomp;
 import platform.linux_signal;
 import platform.linux_startup;
@@ -20,6 +21,7 @@ let READ: u32 = 1;
 let WRITE: u32 = 2;
 let MAP_FLAGS: u64 = 2 | 0x20 | 0x100000; // MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE.
 let SET_PARENT_DEATH_SIGNAL: u64 = 1;
+let MAX_FILTER_INSTRUCTIONS: i64 = 4096;
 
 struct BootstrapAbi {
     filter: knix_seccomp::LinuxAbi = knix_seccomp::LinuxAbi {},
@@ -29,11 +31,19 @@ struct BootstrapAbi {
     prctl: u32 = 0,
 }
 
-// The filter remains in program storage after the handoff releases K's data stacks.
+// Linux sock_fprog is a 16-bit count followed by an aligned instruction pointer.
+struct FilterProgram {
+    count: u16 = 0,
+    pad 6,
+    instructions: u64 = 0,
+}
+
+// Both buffers stay in program storage while the handoff releases K's data stacks.
 var launch_filter: knix_seccomp::Instruction[..knix_seccomp::FILTER_CAPACITY] = [];
+var launch_program: FilterProgram[1] = [FilterProgram {}];
 
 extern fn get_parent_pid() -> i32 = "getppid";
-extern fn knix_worker_restrict(filter: const knix_seccomp::Instruction[:]);
+extern fn knix_worker_handoff(program: u64);
 
 fn bootstrap_abi(machine: i32) -> BootstrapAbi {
     if machine == knix_linux_kernel::X86_64 {
@@ -167,5 +177,14 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     if !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_AS, ADDRESS_SPACE_LIMIT) ||
        !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_CPU, CPU_SECONDS) ||
        !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_NOFILE, 0) { return; }
-    knix_worker_restrict(launch_filter[..]);
+    if launch_filter.len == 0 || launch_filter.len > MAX_FILTER_INSTRUCTIONS { return; }
+    launch_program[0] = FilterProgram {
+        count: launch_filter.len as u16,
+        instructions: knix_linux_kernel::buffer_address(bytes_of(launch_filter)),
+    };
+    let program = knix_linux_kernel::buffer_address(bytes_of(launch_program));
+    if !knix_linux_kernel::set_no_new_privileges(abi.prctl) || knix_ptrace::call(knix_ptrace::TRACEME, 0, 0, 0) < 0 {
+        return;
+    }
+    knix_worker_handoff(program);
 }

@@ -235,6 +235,7 @@ _Static_assert(sizeof(siginfo_t) == 128 && offsetof(siginfo_t, si_signo) == 0 &&
                offsetof(siginfo_t, si_value) == 24, "K signal information layout");
 _Static_assert(SI_USER == 0 && SI_QUEUE == -1 && SI_TKILL == -6 && SIGSTOP == 19 && SIGKILL == 9,
                "Linux signal constants used by K");
+_Static_assert(SIGTRAP == 5 && SI_KERNEL == 128 && TRAP_BRKPT == 1, "K bootstrap trap codes");
 _Static_assert(sizeof(struct ptrace_peeksiginfo_args) == 16 &&
                offsetof(struct ptrace_peeksiginfo_args, off) == 0 &&
                offsetof(struct ptrace_peeksiginfo_args, flags) == 8 &&

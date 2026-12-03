@@ -4,6 +4,7 @@ let ERR_NOSYS: i64 = -38;
 let CLOSE_ON_EXEC: u64 = 0x80000;
 let X86_64: i32 = 62;
 let AARCH64: i32 = 183;
+let SET_NO_NEW_PRIVS: u64 = 38;
 
 extern fn machine() -> i32 = "knix_linux_machine";
 // For synchronous native calls that embed a borrowed buffer address in an ABI record.
@@ -31,4 +32,8 @@ fn set_limit(call: u32, resource: u64, limit: u64) -> bool {
     let limits: u64[2] = [limit, limit];
     let address = buffer_address(bytes_of(limits));
     return invoke(call, 0, resource, address) == 0;
+}
+
+fn set_no_new_privileges(call: u32) -> bool {
+    return invoke(call, SET_NO_NEW_PRIVS, 1) == 0;
 }

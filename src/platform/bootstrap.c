@@ -1,5 +1,4 @@
 #define _GNU_SOURCE
-#include <errno.h>
 #include <fcntl.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -13,12 +12,11 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-struct filter_slice {
-    struct sock_filter *data;
-    int64_t len;
-};
-
 _Static_assert(sizeof(struct sock_filter) == 8, "BPF instruction layout");
+_Static_assert(BPF_MAXINSNS == 4096 && sizeof(struct sock_fprog) == 16 &&
+               offsetof(struct sock_fprog, len) == 0 && sizeof(((struct sock_fprog *)0)->len) == 2 &&
+               offsetof(struct sock_fprog, filter) == 8, "K filter program ABI");
+_Static_assert(PTRACE_TRACEME == 0, "K bootstrap ptrace request");
 _Static_assert(sizeof(off_t) == 8 && sizeof(struct rlimit) == 16 && offsetof(struct rlimit, rlim_max) == 8 &&
                RLIMIT_CPU == 0 && RLIMIT_NOFILE == 7 && RLIMIT_AS == 9,
                "K resource limit ABI");
@@ -41,16 +39,12 @@ _Static_assert(SYS_pread64 == 17 && SYS_sendfile == 40 && SYS_prlimit64 == 302 &
 #error Knix bootstrap requires AArch64 or x86-64
 #endif
 
-_Noreturn void knix_worker_restrict(struct filter_slice filter) {
-    if (filter.len <= 0 || filter.len > BPF_MAXINSNS) _exit(125);
-    struct sock_fprog program = {(unsigned short)filter.len, filter.data};
-
+_Noreturn void knix_worker_handoff(uint64_t program) {
     // Release K's data stacks and fault handlers before handing over the task.
     knix_worker_stop_runtime();
     const stack_t disabled = {.ss_flags = SS_DISABLE};
-    if (sigaltstack(&disabled, NULL) < 0 || ptrace(PTRACE_TRACEME, 0, 0, 0) < 0 ||
-        prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0 ||
-        prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program, 0, 0) < 0) _exit(125);
+    if (sigaltstack(&disabled, NULL) < 0 ||
+        prctl(PR_SET_SECCOMP, (unsigned long)SECCOMP_MODE_FILTER, (unsigned long)program, 0UL, 0UL) < 0) _exit(125);
 #if defined(__aarch64__)
     __asm__ volatile("brk #0\n\tudf #0");
 #else

@@ -39,10 +39,12 @@ The K bootstrap validates the sealed snapshot length, derives its file offsets,
 and reads the image and stack bytes into their final mappings before setting
 page permissions. It copies granted file ranges into separate sealed backings
 and compiles the seccomp filter for the host syscall ABI. K sets the address
-space, CPU and descriptor limits and keeps the compiled filter in program
-storage. The bindings release the K data stacks, restore default fault handling,
-install seccomp and raise the initial trap. The K controller waits for this trap
-before requesting register setup and reaps failed launches.
+space, CPU and descriptor limits, sets no-new-privileges and requests tracing.
+It places the filter descriptor and instructions in program storage. The native
+handoff releases the K data stacks and fault handlers, disables the alternate
+signal stack, installs seccomp, and raises the initial breakpoint. The K
+controller verifies the kernel's breakpoint code before setting guest registers
+and reaps failed launches.
 
 The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.

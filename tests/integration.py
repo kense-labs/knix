@@ -54,6 +54,14 @@ def check_bootstrap_location(expected_stdout, *args):
         assert result.returncode == 42 and result.stdout == expected_stdout and not result.stderr, result
 
 
+def process_status(process):
+    fields = {}
+    for line in (process / "status").read_text().splitlines():
+        key, _, value = line.partition(":")
+        fields[key] = value.strip()
+    return fields
+
+
 def check_controller_exit(*args, minimum_threads=1):
     command = [BUILD / "knix", "run", "--", *args]
     with (
@@ -61,7 +69,10 @@ def check_controller_exit(*args, minimum_threads=1):
         open(os.devnull, "rb") as second,
         subprocess.Popen(command, pass_fds=(first.fileno(), second.fileno())) as controller,
     ):
-        children = Path(f"/proc/{controller.pid}/task/{controller.pid}/children")
+        controller_process = Path(f"/proc/{controller.pid}")
+        children = controller_process / "task" / str(controller.pid) / "children"
+        inherited_filters = process_status(controller_process).get("Seccomp_filters")
+        expected_filters = str(int(inherited_filters) + 1) if inherited_filters is not None else None
         deadline = time.monotonic() + 3
         try:
             while time.monotonic() < deadline:
@@ -69,11 +80,17 @@ def check_controller_exit(*args, minimum_threads=1):
                 if observed:
                     process = Path(f"/proc/{observed[0]}")
                     task_count = len(list((process / "task").iterdir()))
-                    if task_count >= minimum_threads and not any((process / "fd").iterdir()):
+                    status = process_status(process)
+                    filter_installed = status["Seccomp"] == "2" and (
+                        expected_filters is None or status.get("Seccomp_filters") == expected_filters
+                    )
+                    if (task_count >= minimum_threads and not any((process / "fd").iterdir())
+                            and filter_installed and status["NoNewPrivs"] == "1"
+                            and status["TracerPid"] == str(controller.pid)):
                         break
                 time.sleep(0.01)
             else:
-                raise AssertionError("worker did not start with an empty descriptor table")
+                raise AssertionError("worker did not reach the traced, filtered state with an empty descriptor table")
 
             worker = os.pidfd_open(int(observed[0]))
             try:

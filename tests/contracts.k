@@ -144,6 +144,18 @@ fn check_stack() {
 fn check_linux_signal_projection() {
     assert(bytes_of([knix_linux_signal::Info {}]).len == 128);
     assert(bytes_of([knix_linux_signal::PeekRequest {}]).len == 16);
+
+    var trap = knix_linux_signal::Info { number: knix_linux_signal::TRAP, code: knix_linux_signal::SI_KERNEL };
+    assert(knix_linux_signal::bootstrap_trap(trap, false));
+    assert(!knix_linux_signal::bootstrap_trap(trap, true));
+    trap.code = knix_linux_signal::TRAP_BRKPT;
+    assert(knix_linux_signal::bootstrap_trap(trap, true));
+    assert(!knix_linux_signal::bootstrap_trap(trap, false));
+    for code in [knix_linux_signal::SI_USER, knix_linux_signal::SI_QUEUE, knix_linux_signal::SI_TKILL] {
+        trap.code = code;
+        assert(!knix_linux_signal::bootstrap_trap(trap, false));
+        assert(!knix_linux_signal::bootstrap_trap(trap, true));
+    }
     let controller: i32 = 412;
     var external = knix_linux_signal::Info { number: 10, code: knix_linux_signal::SI_QUEUE,
                                              sender: 619, uid: 37, payload: 0x1234 };
