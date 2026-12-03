@@ -6,6 +6,7 @@ let ERR_INTR: i64 = -4;
 let ERR_IO: i32 = -5;
 
 let X86_64: i32 = 62;
+let AARCH64: i32 = 183;
 
 extern fn knix_linux_machine() -> i32;
 extern fn knix_linux_open(path: const u8&, flags: i32) -> i32;

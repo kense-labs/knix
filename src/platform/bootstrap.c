@@ -1,7 +1,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <signal.h>
@@ -11,7 +10,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
-#include <sys/sendfile.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 struct filter_slice {
@@ -20,57 +19,32 @@ struct filter_slice {
 };
 
 _Static_assert(sizeof(struct sock_filter) == 8, "BPF instruction layout");
-_Static_assert(sizeof(rlim_t) == 8 && RLIMIT_CPU == 0 && RLIMIT_NOFILE == 7 && RLIMIT_AS == 9,
+_Static_assert(sizeof(off_t) == 8 && sizeof(struct rlimit) == 16 && offsetof(struct rlimit, rlim_max) == 8 &&
+               RLIMIT_CPU == 0 && RLIMIT_NOFILE == 7 && RLIMIT_AS == 9,
                "K resource limit ABI");
 _Static_assert(O_CLOEXEC == 0x80000, "K descriptor flags");
+_Static_assert(PROT_READ == 1 && PROT_WRITE == 2 && MAP_PRIVATE == 2 && MAP_ANONYMOUS == 0x20 &&
+               MAP_FIXED_NOREPLACE == 0x100000 && PR_SET_PDEATHSIG == 1, "K startup syscall arguments");
 _Static_assert(offsetof(struct seccomp_data, nr) == 0 &&
                offsetof(struct seccomp_data, arch) == 4 &&
                offsetof(struct seccomp_data, args) == 16, "seccomp data layout");
 
 void knix_worker_stop_runtime(void);
 
-int32_t knix_worker_set_parent_death_signal(int32_t signal_number) {
-    return prctl(PR_SET_PDEATHSIG, signal_number, 0, 0, 0);
-}
-
-int64_t knix_worker_read_header(int32_t fd, void *header, uint64_t offset, uint64_t size) {
-    ssize_t count = pread(fd, (uint8_t *)header + offset, size, offset);
-    return count < 0 ? -errno : count;
-}
-
-int64_t knix_worker_read_pages(int32_t fd, uint64_t address, uint64_t offset, uint64_t size) {
-    ssize_t count = pread(fd, (void *)(uintptr_t)address, size, offset);
-    return count < 0 ? -errno : count;
-}
-
-uint64_t knix_worker_reserve_pages(uint64_t address, uint64_t length) {
-    return (uintptr_t)mmap((void *)(uintptr_t)address, length, PROT_READ | PROT_WRITE,
-                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-}
-
-int32_t knix_worker_protect_pages(uint64_t address, uint64_t length, uint32_t protection) {
-    return mprotect((void *)(uintptr_t)address, length, (int)protection);
-}
-
-int64_t knix_worker_copy_backing(int32_t target, int32_t source, uint64_t offset, uint64_t size) {
-    off_t position = (off_t)offset;
-    ssize_t count = sendfile(target, source, &position, size);
-    return count < 0 ? -errno : count;
-}
-
-uint32_t knix_worker_architecture(void) {
 #if defined(__aarch64__)
-    return AUDIT_ARCH_AARCH64;
+_Static_assert(SYS_pread64 == 67 && SYS_sendfile == 71 && SYS_prlimit64 == 261 && SYS_prctl == 167 &&
+               SYS_mmap == 222 && SYS_mprotect == 226, "K AArch64 startup syscall numbers");
 #elif defined(__x86_64__)
-    return AUDIT_ARCH_X86_64;
+_Static_assert(SYS_pread64 == 17 && SYS_sendfile == 40 && SYS_prlimit64 == 302 && SYS_prctl == 157 &&
+               SYS_mmap == 9 && SYS_mprotect == 10, "K x86-64 startup syscall numbers");
 #else
 #error Knix bootstrap requires AArch64 or x86-64
 #endif
-}
 
-int32_t knix_worker_set_limit(int32_t resource, uint64_t limit) {
-    const struct rlimit limits = {limit, limit};
-    return setrlimit(resource, &limits);
+int64_t knix_worker_syscall(uint32_t number, uint64_t first, uint64_t second, uint64_t third,
+                            uint64_t fourth, uint64_t fifth, uint64_t sixth) {
+    long result = syscall(number, first, second, third, fourth, fifth, sixth);
+    return result == -1 ? -errno : result;
 }
 
 _Noreturn void knix_worker_restrict(struct filter_slice filter) {
