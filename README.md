@@ -18,8 +18,8 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
-The K compiler emits C during the build. Linux and firmware profiles also
-include handwritten C bindings for native kernel interfaces.
+The K compiler emits C during the build. The portable CLI and firmware profiles
+include handwritten C bindings for native system interfaces.
 
 On Linux, K reads the image from a checked regular file, writes and seals the
 startup snapshot, starts the isolated worker, and schedules guest threads. K

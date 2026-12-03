@@ -21,6 +21,8 @@ check: build
 	$(K) build check.k $(KFLAGS) --debug -o build/contracts
 	./build/contracts
 	python3 tests/architecture.py
+	$(K) build tests/portable_files.k $(KFLAGS) --debug -o build/portable-file-test
+	python3 tests/portable_files.py ./build/portable-file-test
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		CC="$(CC)" python3 tests/integration.py ;; \
 	esac

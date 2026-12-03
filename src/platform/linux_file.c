@@ -3,39 +3,12 @@
 #include <sys/stat.h>
 #include "slices.h"
 
-#if defined(_WIN32)
-#include <io.h>
-#else
+#if !defined(_WIN32)
 #include <unistd.h>
-#endif
 
-#if defined(_WIN32)
-_Static_assert(_S_IFMT == 0xf000 && _S_IFREG == 0x8000, "K file type ABI");
-#else
 _Static_assert(S_IFMT == 0xf000 && S_IFREG == 0x8000 && S_IFIFO == 0x1000 &&
                S_IFSOCK == 0xc000 && S_IFCHR == 0x2000, "K file type ABI");
 #endif
-
-int32_t knix_host_close(int32_t fd) {
-#if defined(_WIN32)
-    return _close(fd) < 0 ? -errno : 0;
-#else
-    return close(fd) < 0 ? -errno : 0;
-#endif
-}
-
-int32_t knix_host_fstat(int32_t fd, uint32_t *mode, int64_t *size) {
-#if defined(_WIN32)
-    struct _stat64 info;
-    if (_fstat64(fd, &info) < 0) return -errno;
-#else
-    struct stat info;
-    if (fstat(fd, &info) < 0) return -errno;
-#endif
-    *mode = info.st_mode;
-    *size = info.st_size;
-    return 0;
-}
 
 uint64_t knix_host_buffer_address(struct knix_bytes buffer) {
     return (uintptr_t)buffer.data;

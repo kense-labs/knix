@@ -72,8 +72,11 @@ count and applies the guest thread's mask before waking a parked futex wait.
 On Linux, K opens image files with nonblocking flags, reads their type and size
 from the kernel's descriptor metadata, and copies regular files with positioned
 reads. The relay and SNP collector use the same descriptor metadata. The portable
-entry points use native file bindings on macOS and Windows. K constructs the
-relay's `pipe2`, `ppoll`, `splice`, and `sendto`
+reader selects the host's open flags, checks the file type and size, and scopes
+the open handle in K. On Windows it uses a Win32 handle and queries the size only
+after verifying that the handle refers to a disk file. Thin native bindings
+invoke the macOS and Windows file APIs. K constructs the relay's `pipe2`,
+`ppoll`, `splice`, and `sendto`
 requests through the shared Linux syscall binding. The relay enforces the output
 deadline, stages pipe output without changing inherited descriptor flags, and
 restores the caller's SIGPIPE disposition when it returns.

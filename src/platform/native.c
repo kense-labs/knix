@@ -1,11 +1,9 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <stdint.h>
+#include <sys/stat.h>
 #if defined(_WIN32)
-#include <io.h>
-#include <stdio.h>
 #include <windows.h>
 #else
 #include <unistd.h>
@@ -43,41 +41,85 @@ int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct
 }
 #endif
 
-int32_t knix_image_open(struct knix_bytes path) {
-    const char *terminated = (const char *)path.data;
+int32_t knix_portable_host(void) {
 #if defined(_WIN32)
-    HANDLE file = CreateFileA(terminated, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) {
-        DWORD error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? -ENOENT : -EACCES;
-    }
-    if (GetFileType(file) != FILE_TYPE_DISK) {
-        CloseHandle(file);
-        return -EINVAL;
-    }
-    int fd = _open_osfhandle((intptr_t)file, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
-    if (fd < 0) {
-        int error = errno;
-        CloseHandle(file);
-        return -error;
-    }
+    return 2;
+#elif defined(__APPLE__)
+    return 1;
 #else
-    int fd = open(terminated, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
-    if (fd < 0) return -errno;
+    return 0;
 #endif
-    return fd;
 }
 
-int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) {
 #if defined(_WIN32)
-    if (bytes.len < 0 || bytes.len > INT_MAX) return -EINVAL;
-    if (_lseeki64(fd, offset, SEEK_SET) < 0) return -errno;
-    int count = _read(fd, bytes.data, (unsigned int)bytes.len);
-#else
-    ssize_t count = pread(fd, bytes.data, (size_t)bytes.len, (off_t)offset);
+_Static_assert(GENERIC_READ == 0x80000000u && FILE_SHARE_READ == 1 && FILE_SHARE_DELETE == 4 && FILE_TYPE_DISK == 1,
+               "K Win32 file ABI");
+#elif defined(__APPLE__)
+_Static_assert(O_RDONLY == 0 && O_CLOEXEC == 0x01000000 && O_NOCTTY == 0x00020000 && O_NONBLOCK == 4,
+               "K Darwin image open flags");
 #endif
+
+uint64_t knix_portable_open(const uint8_t *path, uint32_t access, uint32_t share) {
+#if defined(_WIN32)
+    HANDLE file = CreateFileA((const char *)path, access, share, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    return file == INVALID_HANDLE_VALUE ? UINT64_MAX : (uintptr_t)file;
+#else
+    (void)share;
+#if !defined(__APPLE__) && !defined(__linux__)
+    access = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
+#endif
+    int file = open((const char *)path, (int)access);
+    return file < 0 ? UINT64_MAX : (uint64_t)file;
+#endif
+}
+
+int32_t knix_portable_metadata(uint64_t file, uint32_t *kind, int64_t *size) {
+#if defined(_WIN32)
+    (void)size;
+    *kind = GetFileType((HANDLE)(uintptr_t)file);
+#else
+    struct stat metadata;
+    if (fstat((int)file, &metadata) < 0) return -errno;
+    *kind = metadata.st_mode;
+    *size = metadata.st_size;
+#endif
+    return 0;
+}
+
+int32_t knix_portable_disk_size(uint64_t file, int64_t *size) {
+#if defined(_WIN32)
+    LARGE_INTEGER length;
+    if (!GetFileSizeEx((HANDLE)(uintptr_t)file, &length)) return -EIO;
+    *size = length.QuadPart;
+    return 0;
+#else
+    (void)file; (void)size;
+    return -ENOSYS;
+#endif
+}
+
+int64_t knix_portable_read(uint64_t file, struct knix_bytes bytes, int64_t offset) {
+#if defined(_WIN32)
+    HANDLE handle = (HANDLE)(uintptr_t)file;
+    LARGE_INTEGER position;
+    position.QuadPart = offset;
+    if (bytes.len < 0 || bytes.len > UINT32_MAX) return -EINVAL;
+    if (!SetFilePointerEx(handle, position, NULL, FILE_BEGIN)) return -EIO;
+    DWORD count = 0;
+    if (!ReadFile(handle, bytes.data, (DWORD)bytes.len, &count, NULL)) return -EIO;
+    return count;
+#else
+    ssize_t count = pread((int)file, bytes.data, (size_t)bytes.len, (off_t)offset);
     return count < 0 ? -errno : count;
+#endif
+}
+
+void knix_portable_close(uint64_t file) {
+#if defined(_WIN32)
+    CloseHandle((HANDLE)(uintptr_t)file);
+#else
+    close((int)file);
+#endif
 }
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_QEMU_TEST_TRANSPORT)

@@ -1,11 +1,10 @@
 import platform.host_file;
 import platform.linux_file;
 import platform.linux_kernel;
+import platform.portable_file;
 
 namespace knix_platform;
 
-extern fn open_image_portable(path: const u8[:]) -> i32 = "knix_image_open";
-extern fn read_image_at_portable(fd: i32, bytes: u8[:], offset: i64) -> i64 = "knix_image_read_at";
 extern fn knix_native_machine() -> i32;
 extern fn knix_native_partition() -> i32;
 extern fn knix_monotonic_ms() -> i64;
@@ -31,8 +30,9 @@ fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
         terminated[i] = path[i];
     }
     let name = terminated[..path.len + 1];
-    let linux = knix_linux_kernel::machine() != 0;
-    let fd = if linux { knix_linux_file::open_image(name) } else { open_image_portable(name) };
+    if knix_linux_kernel::machine() == 0 { return knix_portable_file::read_image(name, limit, image); }
+
+    let fd = knix_linux_file::open_image(name);
     if fd < 0 { return false; }
     defer knix_host_file::close(fd);
     var mode: u32 = 0;
@@ -40,11 +40,10 @@ fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     if knix_host_file::fstat(fd, mode, length) < 0 ||
        knix_host_file::file_type(mode) != knix_host_file::REGULAR || length < 0 || length > limit { return false; }
     image.resize(length, 0);
-    let read = fn[linux: bool, fd: i32, output: u8[:] = image[..]](offset: u64, size: u64) -> i64 {
+    let read = fn[fd: i32, output: u8[:] = image[..]](offset: u64, size: u64) -> i64 {
         let start = offset as i64;
         let end = (offset + size) as i64;
-        return if linux { knix_linux_file::read_at(fd, output[start..end], start) }
-               else { read_image_at_portable(fd, output[start..end], start) };
+        return knix_linux_file::read_at(fd, output[start..end], start);
     };
     return knix_host_file::transfer_all(length as u64, read);
 }

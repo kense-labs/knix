@@ -20,18 +20,13 @@ struct LinuxStat {
     pad 88,
 }
 
-extern fn close_portable(fd: i32) -> i32 = "knix_host_close";
-extern fn fstat_portable(fd: i32, mode: u32&, size: i64&) -> i32 = "knix_host_fstat";
-
 fn close(fd: i32) -> i32 {
-    let number = knix_linux_kernel::number(3, 57);
-    return if number == 0 { close_portable(fd) }
-           else { knix_linux_kernel::invoke(number, fd as! u64) as i32 };
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(3, 57), fd as! u64) as i32;
 }
 
 fn fstat(fd: i32, mode: u32&, size: i64&) -> i32 {
     let host = knix_linux_kernel::machine();
-    if host == 0 { return fstat_portable(fd, mode, size); }
+    if host == 0 { return knix_linux_kernel::ERR_NOSYS as i32; }
 
     let x86_64 = host == knix_linux_kernel::X86_64;
     let number: u32 = if x86_64 { 5 } else { 80 };
