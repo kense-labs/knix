@@ -29,18 +29,21 @@ export fn knix_tee_finish(counter: u64, deadline: u64, fault: bool) -> u32 {
     return knix_tee_guest::finish(counter, deadline, fault);
 }
 
-export fn knix_tee_syscall(frame: const u64[:], input: const u8[:], output: u8[:],
-                           scratch: u8[:], reply: u64[:], counter: u64, deadline: u64) -> bool {
-    if knix_tee_guest::deadline_reached(counter, deadline) { return false; }
-    let operation = knix_arm64::operation(frame[0]);
+export fn knix_tee_syscall(frame: knix_tee_abi::ScallRegisters&, input: const u8[:], output: u8[:],
+                           scratch: u8[:], counter: u64, deadline: u64) -> bool {
+    if knix_tee_guest::deadline_reached(counter, deadline) {
+        frame.arguments[0] = 0;
+        return false;
+    }
+    let operation = knix_arm64::operation(frame.number);
     if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
-        reply[0] = knix_abi::exit_status(frame[1]) as u64;
+        frame.arguments[0] = knix_abi::exit_status(frame.arguments[0]) as u64;
         return false;
     }
     if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID {
-        reply[0] = 1;
+        frame.arguments[0] = 1;
     } else {
-        reply[0] = knix_optee_io::dispatch(operation, frame[1..], input, output, scratch) as u64;
+        frame.arguments[0] = knix_optee_io::dispatch(operation, frame.arguments[..4], input, output, scratch) as u64;
     }
     return true;
 }

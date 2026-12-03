@@ -31,6 +31,13 @@ _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_
                sizeof(knix_tee_abi_Parameters_g12) == 4 * sizeof(TEE_Param) &&
                __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "K execution parameter layout");
 
+#define SCALL_OFFSET(reg) (offsetof(struct thread_scall_regs, reg) - offsetof(struct thread_scall_regs, x0))
+_Static_assert(offsetof(knix_tee_abi_ScallRegisters_g12, arguments_g) == 0 &&
+               SCALL_OFFSET(x1) == 8 && SCALL_OFFSET(x2) == 16 && SCALL_OFFSET(x3) == 24 &&
+               offsetof(knix_tee_abi_ScallRegisters_g12, number_g) == SCALL_OFFSET(x8) &&
+               sizeof(knix_tee_abi_ScallRegisters_g12) == SCALL_OFFSET(x9), "K AArch64 syscall register layout");
+#undef SCALL_OFFSET
+
 struct execution {
     struct user_ta_ctx user;
     struct tee_ta_session session;
@@ -123,14 +130,12 @@ static sl_u8 memory_slice(const knix_tee_abi_MemoryReference_g12 *memory) {
 
 static bool guest_syscall(struct thread_scall_regs *regs) {
     struct execution *run = ts_get_current_session()->user_ctx;
-    uint64_t frame[] = { regs->x8, regs->x0, regs->x1, regs->x2, regs->x3 };
-    uint64_t reply = 0;
-    bool resume = knix_tee_syscall((sl_u64){ frame, ARRAY_SIZE(frame) },
-                                   memory_slice(&run->call->input_g), memory_slice(&run->call->output_g),
-                                   (sl_u8){ run->path, sizeof(run->path) }, (sl_u64){ &reply, 1 },
-                                   guest_deadline_counter(), run->deadline.end);
+    knix_tee_abi_ScallRegisters_g12 frame;
+    memcpy(&frame, (const uint8_t *)regs + offsetof(struct thread_scall_regs, x0), sizeof(frame));
+    bool resume = knix_tee_syscall(&frame, memory_slice(&run->call->input_g), memory_slice(&run->call->output_g),
+                                  (sl_u8){ run->path, sizeof(run->path) }, guest_deadline_counter(), run->deadline.end);
 
-    regs->x0 = reply;
+    memcpy(&regs->x0, &frame, sizeof(regs->x0));
     if (!resume)
         scall_set_sys_return_regs(regs, false, 0);
     return resume;

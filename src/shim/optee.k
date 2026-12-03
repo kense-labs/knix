@@ -48,3 +48,9 @@ struct MemoryReference {
 struct Parameters {
     slots: MemoryReference[4] = [MemoryReference {}; 4],
 }
+
+// OP-TEE's AArch64 syscall register record from x0 through x8.
+struct ScallRegisters {
+    arguments: u64[8] = [0; 8],
+    number: u64 = 0,
+}

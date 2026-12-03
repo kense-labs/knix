@@ -13,6 +13,7 @@
 
 #if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int32_t knix_native_partition(void) { return 0; }
+int64_t knix_partition_monotonic_ms(void) { return -ENOSYS; }
 
 int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct knix_words registers, int64_t deadline) {
     (void)ram; (void)ram_size; (void)registers; (void)deadline;
@@ -148,6 +149,7 @@ _Static_assert(SYS_readlinkat == 267 && SYS_setpgid == 109 && SYS_fcntl == 72 &&
 _Static_assert(SYS_pipe2 == 293 && SYS_ppoll == 271 && SYS_sendto == 44 && SYS_splice == 275,
                "K x86-64 output syscall numbers");
 _Static_assert(SYS_nanosleep == 35 && SYS_rt_sigtimedwait == 128, "K x86-64 wait syscall numbers");
+_Static_assert(SYS_clock_gettime == 228, "K x86-64 time syscall number");
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
@@ -158,6 +160,7 @@ _Static_assert(SYS_readlinkat == 78 && SYS_setpgid == 154 && SYS_fcntl == 25 && 
 _Static_assert(SYS_pipe2 == 59 && SYS_ppoll == 73 && SYS_sendto == 206 && SYS_splice == 76,
                "K AArch64 output syscall numbers");
 _Static_assert(SYS_nanosleep == 101 && SYS_rt_sigtimedwait == 137, "K AArch64 wait syscall numbers");
+_Static_assert(SYS_clock_gettime == 113, "K AArch64 time syscall number");
 typedef struct user_pt_regs guest_registers;
 #endif
 
@@ -181,7 +184,8 @@ _Static_assert(O_NONBLOCK == 0x800 && O_CLOEXEC == 0x80000 && POLLOUT == 4 && MS
                MSG_NOSIGNAL == 0x4000 && SPLICE_F_NONBLOCK == 2 && SIGPIPE == 13, "K output syscall constants");
 _Static_assert(sizeof(struct pollfd) == 8 && offsetof(struct pollfd, events) == 4 &&
                offsetof(struct pollfd, revents) == 6, "K pollfd layout");
-_Static_assert(sizeof(struct timespec) == 16 && offsetof(struct timespec, tv_nsec) == 8, "K timespec layout");
+_Static_assert(CLOCK_MONOTONIC == 1 && sizeof(struct timespec) == 16 && offsetof(struct timespec, tv_nsec) == 8,
+               "K monotonic clock ABI");
 
 // Register array indices used by the K Linux syscall transport.
 enum { TRACE_REGISTER_WORDS = 34 };
@@ -215,12 +219,6 @@ int32_t knix_linux_machine(void);
 
 int32_t knix_native_machine(void) {
     return sysconf(_SC_PAGESIZE) == 4096 ? knix_linux_machine() : 0;
-}
-
-int64_t knix_monotonic_ms(void) {
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -errno;
-    return now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
 }
 
 int32_t knix_linux_worker_fork(void) {
@@ -258,7 +256,6 @@ _Static_assert(offsetof(struct ptrace_syscall_info, op) == 0 &&
 #else
 #if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int32_t knix_native_machine(void) { return 0; }
-int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 #endif
 
 int32_t knix_linux_worker_fork(void) { return -ENOSYS; }

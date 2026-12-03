@@ -7,7 +7,7 @@ namespace knix_platform;
 
 extern fn knix_native_machine() -> i32;
 extern fn knix_native_partition() -> i32;
-extern fn knix_monotonic_ms() -> i64;
+extern fn knix_partition_monotonic_ms() -> i64;
 extern fn knix_partition_start(ram: const u8[:], ram_size: i64, registers: const u64[:], deadline: i64) -> i64;
 extern fn knix_partition_memory(pid: i32, change_pages: i32) -> i64;
 extern fn knix_partition_transfer(pid: i32, offset: i64, out: u8[:], input: const u8[:], writing: i32) -> i32;
@@ -21,6 +21,16 @@ extern fn knix_native_stop(pid: i32);
 extern fn knix_native_stream(fd: i32, data: const u8[:], deadline: i64) -> i64;
 
 let HOST_PATH_BYTES: i64 = 4096;
+
+fn knix_monotonic_ms() -> i64 {
+    let call = knix_linux_kernel::number(228, 113);
+    if call == 0 { return knix_partition_monotonic_ms(); }
+    var timespec: i64[2] = [0; 2];
+    let address = knix_linux_kernel::buffer_address(bytes_of(timespec));
+    let status = knix_linux_kernel::invoke(call, 1, address); // CLOCK_MONOTONIC
+    if status < 0 { return status; }
+    return timespec[0] * 1000 + timespec[1] / 1000000;
+}
 
 fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     if path.len == 0 || path.len >= HOST_PATH_BYTES { return false; }

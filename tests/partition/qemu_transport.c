@@ -33,7 +33,7 @@ struct response {
 int32_t knix_native_machine(void) { return 62; }
 int32_t knix_native_partition(void) { return 1; }
 
-int64_t knix_monotonic_ms(void) {
+int64_t knix_partition_monotonic_ms(void) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return -LINUX_EIO;
     return now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
@@ -50,7 +50,7 @@ static int descriptor(const char *name) {
 static int exchange(uint64_t operation, const uint64_t *args, size_t count, struct response *response) {
     uint64_t packet[13] = {operation};
     memcpy(packet + 1, args, count * sizeof(uint64_t));
-    if (knix_monotonic_ms() >= guest.deadline) return -LINUX_ETIMEDOUT;
+    if (knix_partition_monotonic_ms() >= guest.deadline) return -LINUX_ETIMEDOUT;
     for (size_t sent = 0; sent < sizeof(packet);) {
         const ssize_t written = write(guest.channel, (const uint8_t *)packet + sent, sizeof(packet) - sent);
         if (written < 0 && errno == EINTR) continue;
@@ -58,7 +58,7 @@ static int exchange(uint64_t operation, const uint64_t *args, size_t count, stru
         sent += (size_t)written;
     }
     for (size_t received = 0; received < sizeof(*response);) {
-        const int64_t remaining = guest.deadline - knix_monotonic_ms();
+        const int64_t remaining = guest.deadline - knix_partition_monotonic_ms();
         if (remaining <= 0) return -LINUX_ETIMEDOUT;
         struct pollfd channel = {.fd = guest.channel, .events = POLLIN};
         const int ready = poll(&channel, 1, (int)remaining);
@@ -178,7 +178,7 @@ int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct
 }
 
 int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
-    if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
+    if (knix_partition_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
     const ssize_t count = write(fd, data.data, (size_t)data.len);
     return count < 0 ? -LINUX_EIO : count;
 }

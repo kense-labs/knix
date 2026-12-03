@@ -49,9 +49,17 @@ _start:
     svc #0
     cmn x0, #38
     b.ne failed
+    mov x1, #0x123
+    mov x4, #0x456
     mov x8, #172
     svc #0
     cmp x0, #1
+    b.ne failed
+    cmp x1, #0x123
+    b.ne failed
+    cmp x4, #0x456
+    b.ne failed
+    cmp x8, #172
     b.ne failed
     mov x8, #178
     svc #0
