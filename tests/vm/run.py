@@ -1,11 +1,12 @@
 """Cross-build Knix and run contract fixtures in a disposable Linux VM."""
 
 import argparse
-import gzip
 import os
 from pathlib import Path
 import stat
 import subprocess
+
+from initramfs import Initramfs
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests" / "fixtures"
@@ -20,16 +21,20 @@ def run(*args):
     subprocess.run(args, cwd=ROOT, check=True)
 
 
+def compile_runner(out, cc, native, compiler):
+    run(*cc, *native, "-fPIE", "-pie", ROOT / "src" / "platform" / "bootstrap.c",
+        "-o", out / "knix-bootstrap")
+    run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
+    run(*cc, *native, out / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", out / "knix")
+
+
 def compile_guest(out, arch, compiler, glibc_root):
     out.mkdir(parents=True, exist_ok=True)
     cc = ("zig", "cc", "-target", f"{arch}-linux-musl")
     native = ("-O2", "-s", "-static")
     raw = ("-nostdlib", "-static", "-no-pie", "-Wl,-e,_start")
     run(*cc, *native, ROOT / "tests" / "vm" / "init.c", "-o", out / "init")
-    run(*cc, *native, "-fPIE", "-pie", ROOT / "src" / "platform" / "bootstrap.c",
-        "-o", out / "knix-bootstrap")
-    run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
-    run(*cc, *native, out / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", out / "knix")
+    compile_runner(out, cc, native, compiler)
     run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", out / "static-c")
     run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
     if glibc_root:
@@ -65,16 +70,8 @@ def compile_guest(out, arch, compiler, glibc_root):
 
 
 def initramfs(out, arch, fixtures, glibc_root):
-    archive = bytearray()
-
-    def entry(name, content, mode, rmajor=0, rminor=0):
-        label = name.encode() + b"\0"
-        fields = (len(archive) + 1, mode, 0, 0, 1, 0, len(content), 0, 0, rmajor, rminor, len(label), 0)
-        archive.extend(b"070701" + "".join(f"{value:08x}" for value in fields).encode())
-        archive.extend(label)
-        archive.extend(bytes(-len(archive) % 4))
-        archive.extend(content)
-        archive.extend(bytes(-len(archive) % 4))
+    archive = Initramfs()
+    entry = archive.entry
 
     entry("dev", b"", stat.S_IFDIR | 0o755)
     entry("proc", b"", stat.S_IFDIR | 0o555)
@@ -101,10 +98,7 @@ def initramfs(out, arch, fixtures, glibc_root):
         entry("pthread-glibc", (out / "pthread-glibc").read_bytes(), stat.S_IFREG | 0o755)
         if arch == "aarch64":
             entry("signals-glibc", (out / "signals-glibc").read_bytes(), stat.S_IFREG | 0o755)
-    entry("TRAILER!!!", b"", 0)
-    path = out / "initramfs.cpio.gz"
-    path.write_bytes(gzip.compress(archive, mtime=0))
-    return path
+    return archive.write(out / "initramfs.cpio.gz")
 
 
 def main():

@@ -67,7 +67,12 @@ The verifier uses OpenSSL for X.509 signatures and returns authenticated
 certificate claims to K. The K admission policy checks the hardware identity,
 guest policy, reported TCB and expected launch measurement. A deployment needs
 measured boot artifacts that bind the Knix runner and workload configuration
-to the accepted launch.
+to the accepted launch. The direct-boot fixture puts the K runner, its
+bootstrap, a fixed workload and a K init program in one measured initramfs.
+Init runs Knix under an unprivileged UID and requests the fresh verifier
+challenge only after the workload succeeds. The serial channel carries the
+challenge and raw report. The verifier authenticates the report against its
+own reference measurement.
 
 | Planned environment | First platform-specific qualification |
 | --- | --- |

@@ -170,6 +170,51 @@ signatures, challenge, measurement, root, TCB requirements and revocation
 data. It can also replay the public version 2 debug-enabled report from
 the `zig-sev-guest` fixture at commit `e45ae879e12836e1729242d1ca76acfa134fe0af`.
 `tests/snp/revocation.py` generates a local fixture hierarchy to exercise
-fresh, expired and revoking signed CRLs. A live Knix launch still requires
-reference measurements, a measured workload, and a test on SNP-capable
-hardware. [Public GCP evidence](https://untrustsecurity.com/evidence/#gcp-n2d-sev-snp-vtpm)
+fresh, expired and revoking signed CRLs.
+[Public GCP evidence](https://untrustsecurity.com/evidence/)
+
+### Direct-boot workload qualification
+
+Build an x86-64 initramfs containing Knix and the original static TLS
+workload. The kernel needs initramfs, procfs, devtmpfs and serial console
+support. Smoke testing uses QEMU TCG and verifies that Knix runs the workload
+and the missing SNP device yields no report.
+
+```sh
+python3 tests/vm/snp_launch.py build --k "$(sh scripts/toolchain.sh)"
+python3 tests/vm/snp_launch.py smoke --kernel "$kernel"
+```
+
+For hardware qualification, use a guest kernel with built-in
+`CONFIG_AMD_MEM_ENCRYPT` and `CONFIG_SEV_GUEST`, OVMF built with the AmdSevX64
+profile and `SNP_KERNEL_HASHES` metadata, and a QEMU/KVM host with SNP enabled.
+Use the same kernel, OVMF, initramfs and CPU model for the independent
+calculation and the launch. The example uses Milan. `EPYC-Genoa-v1` selects
+Genoa. Set `--cbitpos` and `--reduced-phys-bits` from the host's AMD CPU
+parameters when they differ from 51 and 1. The fixture uses one vCPU, 512 MiB
+of memory and no network or disk.
+[AMD direct-boot procedure](https://github.com/amd/sev-utils/blob/main/docs/snp.md)
+
+```sh
+python3 tests/vm/snp_launch.py measure --kernel "$kernel" --ovmf "$ovmf" \
+    --cpu EPYC-Milan-v1 --out measurement.bin
+
+# Create the challenge on the verifier and make it available to the launch host.
+openssl rand -out challenge.bin 64
+python3 tests/vm/snp_launch.py launch --kernel "$kernel" --ovmf "$ovmf" \
+    --cpu EPYC-Milan-v1 --challenge challenge.bin --report report.bin
+```
+
+The `measure` command uses `sev-snp-measure` with the QEMU VMSA profile.
+The offline checks were exercised with `sev-snp-measure` 0.0.12 and Ubuntu
+`ovmf-amdsev` 2025.11-3ubuntu7.3.
+The resulting binary digest goes to the verifier as `MEASUREMENT`. Use the
+verifier's original `CHALLENGE` file and the report's matching AMD collateral.
+Console output and collected report bytes are untrusted until verification.
+Run `python3 tests/vm/snp_checks.py --kernel "$kernel" --ovmf "$ovmf"` to
+exercise malformed challenges and failed guest workloads in QEMU. With OVMF
+supplied, the check also compares rebuilt images and verifies that changing
+the measured workload changes the reference digest.
+Comparing the reference digest with a live report and exercising SNP-specific
+I/O still require an SNP-capable host.
+[Reference measurement tool](https://github.com/virtee/sev-snp-measure)
