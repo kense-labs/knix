@@ -8,6 +8,7 @@ import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.virtual_files;
 import knix_core.platform.linux_signal;
+import knix_core.platform.linux_worker;
 import knix_core.platform.snp;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
@@ -165,6 +166,7 @@ fn check_contracts() {
     check_threads();
     check_signal_queue();
     check_linux_signal_projection();
+    check_worker_transfer();
     check_elf();
     check_elf_interpreter();
     check_stack();
@@ -189,6 +191,22 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_worker_transfer() {
+    var calls: i64 = 0;
+    let read = fn[calls: i64&](offset: u64, size: u64) -> i64 {
+        calls += 1;
+        if calls <= 2 {
+            assert(offset == 0 && size == 5);
+            return if calls == 1 { -4 } else { 2 };
+        }
+        assert(offset == 2 && size == 3);
+        return 3;
+    };
+    assert(knix_linux_worker::transfer_all(5, read) && calls == 3);
+    let eof = fn(offset: u64, size: u64) -> i64 { return 0; };
+    assert(!knix_linux_worker::transfer_all(5, eof));
 }
 
 fn check_tee_deadline() {

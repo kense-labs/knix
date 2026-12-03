@@ -13,6 +13,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
+#include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -37,38 +38,37 @@ _Static_assert(offsetof(struct seccomp_data, nr) == 0 &&
 
 void knix_worker_stop_runtime(void);
 
-uint64_t knix_worker_parent(void) {
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) < 0) return 0;
-    return (uint64_t)getppid();
+int32_t knix_worker_set_parent_death_signal(int32_t signal_number) {
+    return prctl(PR_SET_PDEATHSIG, signal_number, 0, 0, 0);
 }
 
-int64_t knix_worker_read(int32_t fd, void *startup, int64_t header_bytes,
-                         uint64_t *address, uint64_t maximum_payload) {
+int64_t knix_worker_source_size(int32_t fd) {
     struct stat stat;
-    if (header_bytes <= 0 || fstat(fd, &stat) < 0 || stat.st_size < header_bytes ||
-        (uint64_t)(stat.st_size - header_bytes) > maximum_payload) return -1;
-    void *mapping = mmap(NULL, (size_t)stat.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-    if (mapping == MAP_FAILED) return -1;
-    memcpy(startup, mapping, (size_t)header_bytes);
-    *address = (uintptr_t)mapping;
-    return stat.st_size - header_bytes;
+    return fstat(fd, &stat) < 0 ? -errno : stat.st_size;
 }
 
-int32_t knix_worker_unmap(uint64_t address, int64_t length) {
-    return munmap((void *)(uintptr_t)address, (size_t)length);
+int64_t knix_worker_read_header(int32_t fd, void *header, uint64_t offset, uint64_t size) {
+    ssize_t count = pread(fd, (uint8_t *)header + offset, size, offset);
+    return count < 0 ? -errno : count;
 }
 
-int32_t knix_worker_map(uint64_t address, uint64_t length, uint32_t protection,
-                        uint64_t destination, uint64_t source, uint64_t bytes) {
-    void *mapping = mmap((void *)(uintptr_t)address, (size_t)length, PROT_READ | PROT_WRITE,
-                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    if (mapping == MAP_FAILED || (uintptr_t)mapping != address) return -1;
-    if (bytes) memcpy((void *)(uintptr_t)destination, (const void *)(uintptr_t)source, (size_t)bytes);
-    return mprotect(mapping, (size_t)length, (int)protection);
+int64_t knix_worker_read_pages(int32_t fd, uint64_t address, uint64_t offset, uint64_t size) {
+    ssize_t count = pread(fd, (void *)(uintptr_t)address, size, offset);
+    return count < 0 ? -errno : count;
 }
 
-int64_t knix_worker_write_backing(int32_t fd, uint64_t source, uint64_t bytes) {
-    ssize_t count = write(fd, (const void *)(uintptr_t)source, (size_t)bytes);
+uint64_t knix_worker_reserve_pages(uint64_t address, uint64_t length) {
+    return (uintptr_t)mmap((void *)(uintptr_t)address, length, PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+}
+
+int32_t knix_worker_protect_pages(uint64_t address, uint64_t length, uint32_t protection) {
+    return mprotect((void *)(uintptr_t)address, length, (int)protection);
+}
+
+int64_t knix_worker_copy_backing(int32_t target, int32_t source, uint64_t offset, uint64_t size) {
+    off_t position = (off_t)offset;
+    ssize_t count = sendfile(target, source, &position, size);
     return count < 0 ? -errno : count;
 }
 
