@@ -21,6 +21,7 @@ static struct {
     int64_t deadline;
     int stop_event;
     bool pages_changed;
+    bool fault_context;
     uint64_t context_offset;
 } guest;
 
@@ -137,7 +138,8 @@ int64_t knix_partition_memory(int32_t pid, int32_t change_pages) {
 int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes out,
                                 struct knix_bytes input, int32_t writing) {
     const struct knix_bytes bytes = writing ? input : out;
-    if (pid != GUEST || !guest.stop_event || (writing && guest.stop_event != 1) || offset < 0 || offset > guest.ram.len ||
+    if (pid != GUEST || !guest.stop_event || (writing && guest.stop_event != 1 && !guest.fault_context) ||
+        offset < 0 || offset > guest.ram.len ||
         bytes.len < 0 || bytes.len > guest.ram.len - offset) return -LINUX_EPROTO;
     if (bytes.len && writing) memcpy(guest.ram.data + offset, bytes.data, (size_t)bytes.len);
     if (bytes.len && !writing) memcpy(bytes.data, guest.ram.data + offset, (size_t)bytes.len);
@@ -145,19 +147,20 @@ int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes o
 }
 
 int32_t knix_partition_get_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
-    if (pid != GUEST || guest.stop_event != 1 || regs.len != CONTEXT_WORDS || float_state.len != FXSAVE_BYTES)
+    if (pid != GUEST || !guest.stop_event || regs.len != CONTEXT_WORDS || float_state.len != FXSAVE_BYTES)
         return -LINUX_EPROTO;
     struct response response;
     const uint64_t unused = 0;
     const int status = exchange(GET_CONTEXT, &unused, 0, &response);
     if (status < 0) return status;
+    if (guest.stop_event == 3) guest.fault_context = true;
     memcpy(regs.data, guest.ram.data + guest.context_offset + CONTEXT_MAILBOX, CONTEXT_WORDS * sizeof(uint64_t));
     memcpy(float_state.data, guest.ram.data + guest.context_offset, FXSAVE_BYTES);
     return 0;
 }
 
 int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
-    if (pid != GUEST || guest.stop_event != 1 || guest.pages_changed || regs.len != CONTEXT_WORDS ||
+    if (pid != GUEST || (guest.stop_event != 1 && !guest.fault_context) || guest.pages_changed || regs.len != CONTEXT_WORDS ||
         float_state.len != FXSAVE_BYTES) return -LINUX_EPROTO;
     const uint64_t frame[] = {regs.data[16], 0x23, regs.data[17], regs.data[15], 0x1b};
     memcpy(guest.ram.data + guest.context_offset, float_state.data, FXSAVE_BYTES);
@@ -166,7 +169,10 @@ int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct
     struct response response;
     const uint64_t unused = 0;
     const int status = exchange(ENTER_CONTEXT, &unused, 0, &response);
-    if (status == 0) guest.stop_event = 0;
+    if (status == 0) {
+        guest.stop_event = 0;
+        guest.fault_context = false;
+    }
     return status;
 }
 

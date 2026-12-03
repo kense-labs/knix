@@ -113,6 +113,7 @@ fault_stubs:
     .endr
     .org (32 * 16), 0xcc
 fault_report:
+    pushq %rax
     movq %cr2, %rax
     // The test transport stops here and reads the supervisor exception frame.
     ud2

@@ -16,6 +16,8 @@ enum {
 static const uint64_t user_end = UINT64_C(0x800000000000);
 static const WHV_X64_SEGMENT_REGISTER user_code = {.Limit = UINT32_MAX, .Selector = 0x23, .Attributes = 0xa0fb};
 static const WHV_X64_SEGMENT_REGISTER user_data = {.Limit = UINT32_MAX, .Selector = 0x1b, .Attributes = 0xc0f3};
+static const WHV_X64_SEGMENT_REGISTER supervisor_code = {.Limit = UINT32_MAX, .Selector = 0x08, .Attributes = 0xa09b};
+static const WHV_X64_SEGMENT_REGISTER supervisor_data = {.Limit = UINT32_MAX, .Selector = 0x10, .Attributes = 0xc093};
 
 struct vcpu_layout {
     uint64_t page_table;
@@ -40,12 +42,15 @@ static struct {
     uint64_t gateway;
     uint64_t flush;
     uint64_t reply_offset;
+    uint64_t context_save;
     uint64_t context_restore;
     uint64_t context_offset;
     uint64_t return_ip;
     uint64_t return_flags;
+    int64_t deadline;
     bool awaiting_reply;
     bool faulted;
+    bool fault_context;
     bool pages_changed;
 } guest;
 
@@ -159,31 +164,48 @@ int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct kni
     guest.gateway = layout.syscall_entry;
     guest.flush = layout.flush;
     guest.reply_offset = layout.reply_offset;
+    guest.context_save = layout.syscall_save;
     guest.context_restore = layout.context_restore;
     guest.context_offset = layout.context_offset;
     return GUEST;
+}
+
+static int32_t run_vcpu(int64_t deadline, WHV_RUN_VP_EXIT_CONTEXT *exit) {
+    const int64_t remaining = deadline - knix_monotonic_ms();
+    if (remaining <= 0) return -LINUX_ETIMEDOUT;
+    struct cancellation action = {.partition = guest.partition};
+    PTP_TIMER timer = start_timer(&action, remaining);
+    if (!timer) return -LINUX_ENOMEM;
+    const HRESULT run = WHvRunVirtualProcessor(guest.partition, 0, exit, sizeof(*exit));
+    stop_timer(timer);
+    if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
+    return FAILED(run) ? -LINUX_EIO : 0;
+}
+
+static bool at_syscall_port(const WHV_RUN_VP_EXIT_CONTEXT *exit) {
+    return exit->ExitReason == WHvRunVpExitReasonX64IoPortAccess &&
+           exit->VpContext.Cs.DescriptorPrivilegeLevel == 0 && exit->VpContext.Rip == guest.gateway &&
+           exit->IoPortAccess.PortNumber == SYSCALL_PORT && exit->IoPortAccess.AccessInfo.IsWrite &&
+           exit->IoPortAccess.AccessInfo.AccessSize == 1 && !exit->IoPortAccess.AccessInfo.StringOp &&
+           !exit->IoPortAccess.AccessInfo.RepPrefix;
 }
 
 int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
                          int32_t delivery, int32_t quantum_ms) {
     if (!guest.partition || guest.awaiting_reply || guest.faulted || group != GUEST || pid != GUEST || !frame.data || frame.len != 7 ||
         delivery != 0 || quantum_ms != 0) return -LINUX_EPROTO;
-    const int64_t remaining = deadline - knix_monotonic_ms();
-    if (remaining <= 0) return -LINUX_ETIMEDOUT;
-    struct cancellation action = {.partition = guest.partition};
-    PTP_TIMER timer = start_timer(&action, remaining);
-    if (!timer) return -LINUX_ENOMEM;
+    guest.deadline = deadline;
     WHV_RUN_VP_EXIT_CONTEXT exit = {0};
-    const HRESULT run = WHvRunVirtualProcessor(guest.partition, 0, &exit, sizeof(exit));
-    stop_timer(timer);
-    if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
-    if (FAILED(run)) return -LINUX_EIO;
+    const int32_t run = run_vcpu(deadline, &exit);
+    if (run < 0) return run;
     const unsigned privilege = exit.VpContext.Cs.DescriptorPrivilegeLevel;
     if (exit.ExitReason == WHvRunVpExitReasonException && privilege == 3) {
         frame.data[0] = exit.VpException.ExceptionType;
         frame.data[1] = exit.VpException.ExceptionParameter;
         frame.data[2] = exit.VpException.ErrorCode;
         frame.data[3] = exit.VpException.ExceptionInfo.ErrorCodeValid;
+        guest.return_ip = exit.VpContext.Rip;
+        guest.return_flags = exit.VpContext.Rflags;
         guest.faulted = true;
         return 3;
     }
@@ -192,13 +214,12 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
         frame.data[1] = 0;
         frame.data[2] = 0;
         frame.data[3] = 0;
+        guest.return_ip = exit.VpContext.Rip;
+        guest.return_flags = exit.VpContext.Rflags;
         guest.faulted = true;
         return 3;
     }
-    if (exit.ExitReason != WHvRunVpExitReasonX64IoPortAccess || privilege != 0 ||
-        exit.VpContext.Rip != guest.gateway || exit.IoPortAccess.PortNumber != SYSCALL_PORT ||
-        !exit.IoPortAccess.AccessInfo.IsWrite || exit.IoPortAccess.AccessInfo.AccessSize != 1 ||
-        exit.IoPortAccess.AccessInfo.StringOp || exit.IoPortAccess.AccessInfo.RepPrefix) return -LINUX_EPROTO;
+    if (!at_syscall_port(&exit)) return -LINUX_EPROTO;
 
     static const WHV_REGISTER_NAME names[] = {
         WHvX64RegisterRax, WHvX64RegisterRdi, WHvX64RegisterRsi, WHvX64RegisterRdx,
@@ -252,7 +273,7 @@ int64_t knix_partition_memory(int32_t pid, int32_t change_pages) {
 int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes out,
                                 struct knix_bytes input, int32_t writing) {
     if (pid != GUEST || (!guest.awaiting_reply && !guest.faulted) ||
-        (writing && !guest.awaiting_reply)) return -LINUX_EPROTO;
+        (writing && !guest.awaiting_reply && !guest.fault_context)) return -LINUX_EPROTO;
     const struct knix_bytes bytes = writing ? input : out;
     if (offset < 0 || offset > guest.ram.len || bytes.len < 0 || bytes.len > guest.ram.len - offset)
         return -LINUX_EINVAL;
@@ -270,8 +291,24 @@ static const WHV_REGISTER_NAME context_registers[] = {
 };
 _Static_assert(ARRAYSIZE(context_registers) == GP_WORDS + 1, "context layout includes RSP");
 
+static int32_t capture_fault_float_state(void) {
+    // A CPU exception bypasses SYSCALL. Run only the supervisor FXSAVE and port exit.
+    static const WHV_REGISTER_NAME names[] = {WHvX64RegisterRip, WHvX64RegisterRflags, WHvX64RegisterCs, WHvX64RegisterSs};
+    const WHV_REGISTER_VALUE values[] = {
+        {.Reg64 = guest.context_save}, {.Reg64 = 2}, {.Segment = supervisor_code}, {.Segment = supervisor_data},
+    };
+    if (FAILED(WHvSetVirtualProcessorRegisters(guest.partition, 0, names, ARRAYSIZE(names), values))) return -LINUX_EIO;
+    WHV_RUN_VP_EXIT_CONTEXT exit = {0};
+    const int32_t run = run_vcpu(guest.deadline, &exit);
+    if (run < 0) return run;
+    if (!at_syscall_port(&exit)) return -LINUX_EPROTO;
+    guest.fault_context = true;
+    return 0;
+}
+
 int32_t knix_partition_get_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
-    if (pid != GUEST || !guest.awaiting_reply || regs.len != CONTEXT_WORDS || float_state.len != FXSAVE_BYTES)
+    if (pid != GUEST || (!guest.awaiting_reply && !guest.faulted) || regs.len != CONTEXT_WORDS ||
+        float_state.len != FXSAVE_BYTES)
         return -LINUX_EPROTO;
     WHV_REGISTER_VALUE values[ARRAYSIZE(context_registers)];
     if (FAILED(WHvGetVirtualProcessorRegisters(guest.partition, 0, context_registers, ARRAYSIZE(values), values)))
@@ -279,12 +316,16 @@ int32_t knix_partition_get_context(int32_t pid, struct knix_words regs, struct k
     for (size_t i = 0; i < ARRAYSIZE(values); ++i) regs.data[i] = values[i].Reg64;
     regs.data[16] = guest.return_ip;
     regs.data[17] = guest.return_flags;
+    if (guest.faulted && !guest.fault_context) {
+        const int32_t result = capture_fault_float_state();
+        if (result < 0) return result;
+    }
     memcpy(float_state.data, guest.ram.data + guest.context_offset, FXSAVE_BYTES);
     return 0;
 }
 
 int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct knix_bytes float_state) {
-    if (pid != GUEST || !guest.awaiting_reply || guest.pages_changed || regs.len != CONTEXT_WORDS ||
+    if (pid != GUEST || (!guest.awaiting_reply && !guest.fault_context) || guest.pages_changed || regs.len != CONTEXT_WORDS ||
         float_state.len != FXSAVE_BYTES || regs.data[15] >= user_end || regs.data[16] >= user_end)
         return -LINUX_EPROTO;
     const uint64_t frame[] = {regs.data[16], 0x23, (regs.data[17] & 0x240fd5) | 2, regs.data[15], 0x1b};
@@ -298,6 +339,8 @@ int32_t knix_partition_enter_context(int32_t pid, struct knix_words regs, struct
         FAILED(WHvSetVirtualProcessorRegisters(guest.partition, 0, resume, ARRAYSIZE(resume), entry)))
         return -LINUX_EIO;
     guest.awaiting_reply = false;
+    guest.faulted = false;
+    guest.fault_context = false;
     return 0;
 }
 

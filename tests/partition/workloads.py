@@ -21,7 +21,7 @@ MEMORY_MIB = 192
 CR3_RELOAD_SIZE = 6
 FAULT_TABLE = 0x202000
 FAULT_STUBS = 0x100400
-FAULT_REPORT = FAULT_STUBS + 32 * 16 + 3
+FAULT_REPORT = FAULT_STUBS + 32 * 16 + 4
 START, NEXT, REPLY, SET_FS, GET_CONTEXT, ENTER_CONTEXT = range(1, 7)
 GP_CONTEXT_ORDER = (8, 9, 10, 11, 12, 13, 14, 15, 5, 4, 6, 1, 3, 0, 2, 7)
 
@@ -58,11 +58,12 @@ class Debugger:
 class Partition:
     def __init__(self, resources, directory, memory, layout, log):
         (root, self.gateway, _, tss, _, entry, stack, self.flush, result_offset,
-         syscall_save, self.context_restore, context_offset) = layout
+         self.syscall_save, self.context_restore, context_offset) = layout
         self.memory = memory
         self.result = root + result_offset
         self.context_mailbox = root + context_offset + 768
-        self.prepare_boot(root, tss, entry, stack, syscall_save)
+        self.fault_context = False
+        self.prepare_boot(root, tss, entry, stack, self.syscall_save)
         debugger_path = directory / "gdb"
         qemu = subprocess.Popen(
             ["qemu-system-x86_64", "-machine", "q35,accel=tcg,memory-backend=ram", "-cpu", "max",
@@ -132,10 +133,14 @@ class Partition:
             core = struct.unpack_from("<17QII", regs)
             rax, _, rcx, rdx, rsi, rdi, _, rsp, r8, r9, r10, r11, *_, rip, _, cs = core
             if rip == FAULT_REPORT and cs & 3 == 0:
-                saved = bytes.fromhex(self.debug.command(f"m{rsp:x},28"))
-                vector, error_valid, error, _, guest_cs = struct.unpack("<5Q", saved)
+                saved = bytes.fromhex(self.debug.command(f"m{rsp:x},40"))
+                guest_rax, vector, error_valid, error, guest_rip, guest_cs, guest_flags, guest_rsp = struct.unpack("<8Q", saved)
                 if vector >= 32 or error_valid > 1 or guest_cs & 3 != 3:
                     raise RuntimeError(f"Unexpected exception frame vector={vector}, CS={guest_cs:#x}")
+                registers = list(core)
+                registers[0], registers[7] = guest_rax, guest_rsp
+                self.context = (*[registers[index] for index in GP_CONTEXT_ORDER], guest_rip, guest_flags)
+                self.fault_context = True
                 return (3, vector, rax if vector == 14 else 0, error, error_valid, 0, 0, 0)
             if rip != self.gateway or cs & 3 or rcx >= 0x800000000000:
                 raise RuntimeError(f"Unexpected partition syscall stop at RIP={rip:#x}, CS={cs:#x}, RCX={rcx:#x}")
@@ -151,6 +156,14 @@ class Partition:
         elif operation == SET_FS:
             self.debug.register(24, value)  # FS base, following the six segment selectors.
         elif operation == GET_CONTEXT:
+            if self.fault_context:
+                self.debug.register(16, self.syscall_save)
+                self.debug.expect("c", "T05")
+                rip = int.from_bytes(bytes.fromhex(self.debug.command("p10")), "little")
+                cs = int.from_bytes(bytes.fromhex(self.debug.command("p12")), "little")
+                if rip != self.gateway or cs & 3:
+                    raise RuntimeError(f"Fault FP snapshot stopped at unexpected RIP={rip:#x}, CS={cs:#x}")
+                self.fault_context = False
             struct.pack_into("<18Q", self.memory, self.context_mailbox, *self.context)
         elif operation == ENTER_CONTEXT:
             context = struct.unpack_from("<18Q", self.memory, self.context_mailbox)
@@ -277,6 +290,14 @@ def main():
         program = OUT / define.lower()
         run(*linux, f"-D{define}", fixtures / "file_pages.S", "-o", program)
         check(program.name, ["--ro", "/input", data, "--", program, "/input"], status, b"", fault=(14, error))
+    caught = (("INVALID_OPCODE", 6, None, 42), ("DIVIDE", 0, None, 42), ("PROTECTION", 13, 0, 42),
+              ("UNMAPPED_PAGE", 14, 4, 42), ("REPAIR_PAGE", 14, 4, 42), ("FILE_HOLE", 14, 4, 42),
+              ("MISSING_STACK", 6, None, 42), ("BLOCKED_FAULT", 6, None, 132), ("IGNORED_FAULT", 6, None, 132))
+    for define, vector, error, status in caught:
+        program = OUT / f"sync_{define.lower()}"
+        run(*linux, f"-D{define}", fixtures / "synchronous_signals.S", "-o", program)
+        command = ["--ro", "/input", data, "--", program, "/input"] if define == "FILE_HOLE" else ["--", program]
+        check(program.name, command, status, b"", fault=(vector, error))
     if args.glibc_root:
         glibc = OUT / "dynamic-glibc"
         run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", fixtures / "static_c.c", "-o", glibc)

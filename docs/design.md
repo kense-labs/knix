@@ -81,6 +81,13 @@ before the adapter installs the user context. A supervisor IRET frame fixes
 the user selectors and restores RIP, RSP and flags without overwriting the
 guest's RCX or R11.
 
+On a caught CPU fault, the transport reads the stopped user registers and
+runs the same supervisor FXSAVE code, within the guest deadline, to obtain
+the interrupted x87 and SSE state. K fills the fault-specific `siginfo` and
+`ucontext`. Page fault classification uses the address space model to
+distinguish a mapping with denied access from an absent mapping even when
+both have a non-present hardware entry.
+
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,
 and applies the same K ELF invariants there. Only the resulting entry address

@@ -6,6 +6,7 @@ import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import platform.native;
 import shim.elf64;
+import shim.linux_x86_64.exception;
 import shim.linux_x86_64.signal_frame;
 import shim.linux_x86_64.syscall;
 
@@ -139,7 +140,7 @@ fn change_stack(pid: i32, state: knix_execution::SignalState&, memory: const kni
 
 fn setup_handler(pid: i32, state: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
                  memory: const knix_execution::GuestMemory&, signal: knix_execution::PendingSignal,
-                 regs: u64[:], float_state: u8[:]) -> bool {
+                 trap: knix_x86_exception::SignalTrap, regs: u64[:], float_state: u8[:]) -> bool {
     let flags = actions.flags[signal.number];
     let handler = actions.handlers[signal.number];
     let restorer = actions.restorers[signal.number];
@@ -157,7 +158,7 @@ fn setup_handler(pid: i32, state: knix_execution::SignalState&, actions: knix_ex
     let frame_address = ((float_address - frame_bytes) & ~15) - 8;
     if (switch_stack || on_stack) && !knix_execution::on_signal_stack(state.stack, frame_address) { return false; }
     var frame: u8[knix_x86_signal::FRAME_BYTES] = [0; knix_x86_signal::FRAME_BYTES];
-    knix_x86_signal::put_frame(frame[..], regs, state, signal, restorer, float_address);
+    knix_x86_signal::put_frame(frame[..], regs, state, signal, trap, restorer, float_address);
     if !write_user(pid, memory, frame_address, frame[..]) || !write_user(pid, memory, float_address, float_state) {
         return false;
     }
@@ -219,9 +220,34 @@ fn reply(pid: i32, state: knix_execution::SignalState&, actions: knix_execution:
     let signal = knix_execution::take_signal(state, actions);
     if signal.number != 0 {
         if actions.handlers[signal.number] == 0 { return 128 + (signal.number as i64), 0; }
-        if !setup_handler(pid, state, actions, memory, signal, regs[..], float_state[..]) { return SEGV_STATUS, 0; }
+        if !setup_handler(pid, state, actions, memory, signal, knix_x86_exception::SignalTrap {}, regs[..], float_state[..]) {
+            return SEGV_STATUS, 0;
+        }
     } else if !returning {
         return 0, knix_platform::knix_native_reply(pid, result);
+    }
+    return 0, knix_platform::knix_partition_enter_context(pid, regs[..], float_state[..]);
+}
+
+fn deliver_fault(pid: i32, state: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
+                 memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> i64, i32 {
+    let fault = knix_x86_exception::decode(frame);
+    let number = knix_memory::fault_signal(pid, fault);
+    let bit = knix_execution::signal_bit(number as i32);
+    if !knix_x86_exception::deliverable(fault) || actions.handlers[number] <= 1 || (state.blocked & bit) != 0 {
+        return 128 + number, 0;
+    }
+    var regs: u64[knix_x86_signal::CONTEXT_WORDS] = [0; knix_x86_signal::CONTEXT_WORDS];
+    var float_state: u8[knix_x86_signal::FLOAT_BYTES] = [0; knix_x86_signal::FLOAT_BYTES];
+    let status = knix_platform::knix_partition_get_context(pid, regs[..], float_state[..]);
+    if status < 0 { return 0, status; }
+    regs[knix_x86_signal::RFLAGS] = (regs[knix_x86_signal::RFLAGS] & knix_x86_signal::USER_FLAGS) | 2;
+    let mapped = fault.vector == knix_x86_exception::PAGE_FAULT &&
+                 knix_execution::accessible(memory, knix_execution::GuestAddress { fault.address }, 0) != 0;
+    let trap = knix_x86_exception::trap_signal(fault, number, regs[knix_x86_signal::RIP], mapped);
+    let signal = knix_execution::PendingSignal { number: number as i32 };
+    if !setup_handler(pid, state, actions, memory, signal, trap, regs[..], float_state[..]) {
+        return SEGV_STATUS, 0;
     }
     return 0, knix_platform::knix_partition_enter_context(pid, regs[..], float_state[..]);
 }

@@ -62,6 +62,12 @@ def main():
             program = work / define.lower()
             subprocess.run([*static, f"-D{define}", fixtures / "fault.S", "-o", program], check=True)
             check(program.name, ["run", "--", program], status)
+        caught = ("INVALID_OPCODE", "DIVIDE", "PROTECTION", "UNMAPPED_PAGE", "REPAIR_PAGE", "FILE_HOLE", "MISSING_STACK")
+        for define in (*caught, "BLOCKED_FAULT", "IGNORED_FAULT"):
+            program = work / f"sync_{define.lower()}"
+            subprocess.run([*static, f"-D{define}", fixtures / "synchronous_signals.S", "-o", program], check=True)
+            command = ["run", *grants, "--", program, "/input"] if define == "FILE_HOLE" else ["run", "--", program]
+            check(program.name, command, 42 if define in caught else 132, b"")
         check("CPU deadline", ["run", "--", work / "loop"], 124)
 
         interpreter = work / "interpreter.so"

@@ -1,5 +1,6 @@
 import domain.execution.signal_mask;
 import shim.elf64;
+import shim.linux_x86_64.exception;
 
 namespace knix_x86_signal;
 
@@ -38,7 +39,8 @@ fn put_stack(out: u8[:], state: knix_execution::AlternateStack, rsp: u64) {
 }
 
 fn put_frame(out: u8[:], regs: const u64[:], state: const knix_execution::SignalState&,
-             delivered: knix_execution::PendingSignal, restorer: u64, float_address: u64) {
+             delivered: knix_execution::PendingSignal, trap: knix_x86_exception::SignalTrap,
+             restorer: u64, float_address: u64) {
     put_word(out, 0, restorer);
     put_word(out, 8, 6); // UC_SIGCONTEXT_SS | UC_STRICT_RESTORE_SS, legacy FP state
     put_stack(out[24..48], state.stack, regs[RSP]);
@@ -48,8 +50,16 @@ fn put_frame(out: u8[:], regs: const u64[:], state: const knix_execution::Signal
     put_word(out, FLOAT_POINTER, float_address);
     put_word(out, MASK_OFFSET, state.blocked);
     put_word(out, INFO_OFFSET, delivered.number as u64);
-    put_word(out, INFO_OFFSET + 8, delivered.code);
-    put_word(out, INFO_OFFSET + 16, (1000 as u64) << 32 | 1); // uid and pid inside the guest
+    if trap.active {
+        put_word(out, CONTEXT_OFFSET + 152, trap.error);
+        put_word(out, CONTEXT_OFFSET + 160, trap.vector);
+        if trap.vector == knix_x86_exception::PAGE_FAULT { put_word(out, CONTEXT_OFFSET + 176, trap.address); }
+        put_word(out, INFO_OFFSET + 8, trap.code);
+        put_word(out, INFO_OFFSET + 16, trap.address);
+    } else {
+        put_word(out, INFO_OFFSET + 8, delivered.code);
+        put_word(out, INFO_OFFSET + 16, (1000 as u64) << 32 | 1); // uid and pid inside the guest
+    }
 }
 
 fn read_registers(frame: const u8[:], regs: u64[:]) {

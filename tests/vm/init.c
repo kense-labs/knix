@@ -221,6 +221,24 @@ static int check_profile(void) {
         snprintf(label, sizeof(label), "%s guest", exceptions[i].program + 1);
         ok &= check(label, guest, exceptions[i].status, -1);
     }
+    const struct { char *program; int status; } caught[] = {
+        {"/sync_invalid_opcode", 42}, {"/sync_divide", 42}, {"/sync_protection", 42},
+        {"/sync_unmapped_page", 42}, {"/sync_repair_page", 42}, {"/sync_missing_stack", 42},
+        {"/sync_blocked_fault", 132}, {"/sync_ignored_fault", 132},
+    };
+    for (size_t i = 0; i < sizeof(caught) / sizeof(caught[0]); ++i) {
+        char *native[] = {caught[i].program, NULL};
+        char *guest[] = {"/knix", "run", "--", caught[i].program, NULL};
+        char label[64];
+        snprintf(label, sizeof(label), "%s native", caught[i].program + 1);
+        ok &= check(label, native, caught[i].status, -1);
+        snprintf(label, sizeof(label), "%s guest", caught[i].program + 1);
+        ok &= check(label, guest, caught[i].status, -1);
+    }
+    char *bus_native[] = {"/sync_file_hole", "/data", NULL};
+    char *bus_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/sync_file_hole", "/input", NULL};
+    ok &= check("caught file fault native", bus_native, 42, -1);
+    ok &= check("caught file fault guest", bus_guest, 42, -1);
     ok &= check("deadline", loop, 124, -1);
     ok &= check("malformed", bad, 126, -1);
     ok &= check("SNP invalid challenge", snp_short, 2, -1);

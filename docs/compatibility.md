@@ -121,9 +121,11 @@ pages, fixed replacement, permission changes and unmapping. K denies
 simultaneous write and execute permissions and supports sealing writable ELF
 pages as read-only. Single-threaded guests can send signals within their
 process. The profile includes signal actions, masks, pending signals,
-alternate stacks and `rt_sigreturn`. Signal delivery occurs at syscall
-boundaries. Caught synchronous CPU faults, job control, `SS_AUTODISARM` and
-guest threads remain pending.
+alternate stacks and `rt_sigreturn`. Guest sends are delivered at syscall
+boundaries. Registered handlers can also catch divide errors, invalid
+opcodes, general protection faults and architectural page faults. Debug and
+floating-point trap handlers, job control, `SS_AUTODISARM` and guest threads
+remain pending.
 
 The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
 K-generated partition image, including user arguments, BSS, the syscall
@@ -144,6 +146,10 @@ output and exit status, and checks the loader and libc grant requirements.
 Signal fixtures verify pending signal coalescing, nested alternate-stack
 delivery, restoration of GPR and legacy x87/SSE context, default termination,
 and rejection of signal frames with an invalid instruction pointer or MXCSR.
+Synchronous signal fixtures compare `siginfo` and `ucontext` against Linux
+x86-64. They also retry a faulting load after the handler grants access with
+`mprotect`, recover on an alternate stack when the original stack is
+unmapped, and verify termination when the fault signal is blocked or ignored.
 
 ```sh
 make windows-x64 K="$(sh scripts/toolchain.sh)"

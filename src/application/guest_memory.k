@@ -27,17 +27,15 @@ fn write(pid: i32, address: u64, bytes: const u8[:]) -> i64 {
     return knix_partition::copy_guest(length, physical(pid), address, empty[..], bytes, true);
 }
 
-fn fault_status(pid: i32, frame: const u64[:]) -> i64 {
-    let vector = frame[0];
-    let error = frame[2];
-    if vector == knix_x86_exception::PAGE_FAULT && frame[3] == 1 &&
-       (error & knix_x86_exception::PAGE_PRESENT) == 0 {
+fn fault_signal(pid: i32, fault: knix_x86_exception::Fault) -> i64 {
+    if fault.vector == knix_x86_exception::PAGE_FAULT && fault.has_error &&
+       (fault.error & knix_x86_exception::PAGE_PRESENT) == 0 {
         let length = knix_platform::knix_partition_memory(pid, 0);
-        let writing = (error & knix_x86_exception::PAGE_WRITE) != 0;
-        let executing = (error & knix_x86_exception::PAGE_FETCH) != 0;
-        if length > 0 && knix_partition::file_hole(length, physical(pid), frame[1], writing, executing) {
-            return 128 + knix_x86_exception::BUS_SIGNAL;
+        let writing = (fault.error & knix_x86_exception::PAGE_WRITE) != 0;
+        let executing = (fault.error & knix_x86_exception::PAGE_FETCH) != 0;
+        if length > 0 && knix_partition::file_hole(length, physical(pid), fault.address, writing, executing) {
+            return knix_x86_exception::BUS_SIGNAL;
         }
     }
-    return 128 + knix_x86_exception::signal(vector);
+    return knix_x86_exception::signal(fault.vector);
 }
