@@ -1,0 +1,138 @@
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.execution.signal_mask;
+import platform.native;
+import shim.linux_x86_64.elf;
+import shim.linux_x86_64.syscall;
+
+namespace knix_signals;
+
+let ACTION: i32 = 0;
+let PENDING: i32 = 1;
+let ALT_STACK: i32 = 2;
+let RETURN: i32 = 3;
+let SA_RESTORER: u64 = 0x04000000;
+let SS_DISABLE: u32 = 2;
+
+fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:],
+            deadline: i64) -> i64, i32 {
+    let call = frame[0];
+    if call == knix_abi::SYS_RT_SIGACTION { return action(pid, memory, frame, deadline); }
+    if call == knix_abi::SYS_RT_SIGPROCMASK { return mask(pid, memory, frame); }
+    if call == knix_abi::SYS_RT_SIGPENDING {
+        if frame[2] != 8 { return knix_abi::ERR_INVAL, 0; }
+        if frame[1] == 0 || !window(memory, frame[1], 8, knix_execution::CAN_WRITE) {
+            return knix_abi::ERR_FAULT, 0;
+        }
+        return worker_op(pid, PENDING, frame, deadline);
+    }
+    if call == knix_abi::SYS_SIGALTSTACK { return alternate_stack(pid, memory, frame, deadline); }
+    return send(pid, frame), 0;
+}
+
+fn is_signal_call(number: u64) -> bool {
+    return number == knix_abi::SYS_RT_SIGACTION || number == knix_abi::SYS_RT_SIGPROCMASK ||
+           number == knix_abi::SYS_RT_SIGPENDING || number == knix_abi::SYS_SIGALTSTACK ||
+           number == knix_abi::SYS_KILL || number == knix_abi::SYS_TKILL || number == knix_abi::SYS_TGKILL;
+}
+
+fn worker_op(pid: i32, operation: i32, frame: const u64[:], deadline: i64) -> i64, i32 {
+    var result: i64 = 0;
+    let status = knix_platform::knix_native_signal_op(pid, operation, frame[1..7], deadline, result);
+    return result, status;
+}
+
+fn sigreturn(pid: i32, deadline: i64) -> i32 {
+    let args: u64[6] = [0; 6];
+    var ignored: i64 = 0;
+    return knix_platform::knix_native_signal_op(pid, RETURN, args[..], deadline, ignored);
+}
+
+fn window(memory: const knix_execution::GuestMemory&, address: u64, length: u64, access: u32) -> bool {
+    return address == 0 || knix_execution::accessible(
+        memory, knix_execution::GuestAddress { address }, access) >= length;
+}
+
+fn action(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:],
+          deadline: i64) -> i64, i32 {
+    let number = frame[1] & 0xffffffff;
+    let input = frame[2];
+    let output = frame[3];
+    if frame[4] != 8 || number == 0 || number > knix_execution::SIGNAL_COUNT ||
+       (input != 0 && !knix_execution::can_catch(number)) { return knix_abi::ERR_INVAL, 0; }
+    if !window(memory, input, 32, knix_execution::CAN_READ) ||
+       !window(memory, output, 32, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT, 0; }
+    if input != 0 {
+        var data: u8[32] = [0; 32];
+        if knix_platform::knix_native_read(pid, input, data[..]) != 32 { return knix_abi::ERR_FAULT, 0; }
+        let handler = knix_elf::le64(data[..], 0);
+        if handler > 1 {
+            let flags = knix_elf::le64(data[..], 8);
+            let restorer = knix_elf::le64(data[..], 16);
+            if (flags & SA_RESTORER) == 0 || restorer == 0 { return knix_abi::ERR_INVAL, 0; }
+            if !window(memory, handler, 1, knix_execution::CAN_EXEC) ||
+               !window(memory, restorer, 1, knix_execution::CAN_EXEC) { return knix_abi::ERR_FAULT, 0; }
+        }
+    }
+    return worker_op(pid, ACTION, frame, deadline);
+}
+
+fn mask(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> i64, i32 {
+    let operation = frame[1] & 0xffffffff;
+    let input = frame[2];
+    let output = frame[3];
+    if frame[4] != 8 || (input != 0 && operation > knix_execution::SET_MASK) {
+        return knix_abi::ERR_INVAL, 0;
+    }
+    if !window(memory, input, 8, knix_execution::CAN_READ) ||
+       !window(memory, output, 8, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT, 0; }
+    var current: u64 = 0;
+    let queried = knix_platform::knix_native_get_mask(pid, current);
+    if queried < 0 { return 0, queried; }
+    var value: u8[8] = [0; 8];
+    if input != 0 {
+        if knix_platform::knix_native_read(pid, input, value[..]) != 8 { return knix_abi::ERR_FAULT, 0; }
+        let requested = knix_elf::le64(value[..], 0);
+        let selected = knix_execution::signal_mask_after(current, requested, operation);
+        let changed = knix_platform::knix_native_set_mask(pid, selected);
+        if changed < 0 { return 0, changed; }
+    }
+    if output != 0 {
+        for i in 8 { value[i] = ((current >> (i * 8)) & 255) as u8; }
+        if knix_platform::knix_native_write(pid, output, value[..]) != 8 { return knix_abi::ERR_FAULT, 0; }
+    }
+    return 0, 0;
+}
+
+fn alternate_stack(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:],
+                   deadline: i64) -> i64, i32 {
+    let input = frame[1];
+    let output = frame[2];
+    if !window(memory, input, 24, knix_execution::CAN_READ) ||
+       !window(memory, output, 24, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT, 0; }
+    if input != 0 {
+        var data: u8[24] = [0; 24];
+        if knix_platform::knix_native_read(pid, input, data[..]) != 24 { return knix_abi::ERR_FAULT, 0; }
+        let flags = knix_elf::le32(data[..], 8);
+        if (flags & SS_DISABLE) == 0 {
+            let base = knix_elf::le64(data[..], 0);
+            let length = knix_elf::le64(data[..], 16);
+            if base == 0 || !window(memory, base, length, knix_execution::CAN_WRITE) {
+                return knix_abi::ERR_FAULT, 0;
+            }
+        }
+    }
+    return worker_op(pid, ALT_STACK, frame, deadline);
+}
+
+fn send(pid: i32, frame: const u64[:]) -> i64 {
+    let target = frame[1] & 0xffffffff;
+    var number = frame[2] & 0xffffffff;
+    if frame[0] == knix_abi::SYS_TGKILL {
+        if (frame[2] & 0xffffffff) != 1 { return knix_abi::ERR_SRCH; }
+        number = frame[3] & 0xffffffff;
+    }
+    if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
+    if target != 1 { return knix_abi::ERR_SRCH; }
+    return knix_platform::knix_native_signal(pid, pid, number as i32);
+}

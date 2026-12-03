@@ -9,6 +9,7 @@ filesystem and network operations.
 | --- | --- |
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
 | Process | One guest thread with a virtual PID, startup auxiliary vector and FS base setup for static musl TLS |
+| Signals | Guest-local delivery, action queries, masks, pending signals and alternate stacks. Linux restores the interrupted context when a handler returns |
 | File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and basic `fstat` and `newfstatat` |
 | Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. An x86-64 glibc fixture loads an explicitly granted libc, applies relocations and sets RELRO and TLS |
 | Runtime pages | Anonymous and sealed file-backed private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
@@ -18,12 +19,12 @@ Guest execution requires Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
 seccomp and procfs. Use a dedicated Linux VM for guest validation. The worker
 begins with an independent address space, an empty environment and only the
 sealed backing files for explicit read grants. Kernel calls from the worker are
-restricted to controller-approved changes within the page arena and making
-originally writable image pages read-only. File and stream operations use a
-K controller with explicit grants.
+restricted to controller-approved changes within the page arena, image page
+protection reductions and signal operations on the worker. File and stream
+operations use a K controller with explicit grants.
 
-The dynamic runtime profile is verified with the glibc fixture. Guest
-signal delivery, multiple guest threads and futexes are planned.
+The dynamic runtime profile is verified with the glibc fixture. Multiple
+guest threads, futexes and job control are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 

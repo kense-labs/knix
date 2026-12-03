@@ -8,12 +8,16 @@ extern fn knix_native_available() -> i32;
 extern fn knix_monotonic_ms() -> i64;
 extern fn knix_native_start(image: const u8[:], plan: const u64[:], stack: const u8[:],
                             files: const u8[:], file_layout: const u64[:], deadline: i64) -> i64;
-extern fn knix_native_next(pid: i32, deadline: i64, frame: u64[:]) -> i32;
+extern fn knix_native_next(pid: i32, deadline: i64, frame: u64[:], delivery: i32) -> i32;
 extern fn knix_native_reply(pid: i32, value: i64) -> i32;
 extern fn knix_native_set_fs(pid: i32, address: u64) -> i32;
 extern fn knix_native_pages(pid: i32, action: i32, address: u64, length: u64, protection: u64,
                             file: i32, offset: u64, replace: i32, deadline: i64, out: i64&) -> i32;
 extern fn knix_native_stop(pid: i32);
+extern fn knix_native_signal_op(pid: i32, operation: i32, args: const u64[:], deadline: i64, result: i64&) -> i32;
+extern fn knix_native_get_mask(pid: i32, mask: u64&) -> i32;
+extern fn knix_native_set_mask(pid: i32, mask: u64) -> i32;
+extern fn knix_native_signal(pid: i32, thread: i32, number: i32) -> i32;
 extern fn knix_native_read(pid: i32, address: u64, bytes: u8[:]) -> i64;
 extern fn knix_native_write(pid: i32, address: u64, bytes: const u8[:]) -> i64;
 extern fn knix_native_stream(fd: i32, data: const u8[:], deadline: i64) -> i64;

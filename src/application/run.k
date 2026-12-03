@@ -3,6 +3,7 @@ import os;
 import application.guest_io;
 import application.page_calls;
 import application.program_image;
+import application.signal_calls;
 import domain.execution.address_space;
 import domain.execution.guest_process;
 import domain.execution.page_arena;
@@ -114,9 +115,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var table = knix_resources::DescriptorTable {};
     var memory = knix_execution::GuestMemory { image: plan };
     var output_left = grants.output_limit;
+    var delivery: i32 = 0;
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
-        let event = knix_platform::knix_native_next(pid, deadline, frame[..]);
+        let event = knix_platform::knix_native_next(pid, deadline, frame[..], delivery);
+        delivery = 0;
         if event == knix_abi::ERR_TIMEDOUT {
             report("guest timed out");
             knix_execution::finish_process(process, 124);
@@ -125,12 +128,20 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_execution::finish_process(process, 125);
         } else if event == 2 || event == 3 {
             knix_execution::finish_process(process, frame[0] as i64);
+        } else if event == 4 {
+            delivery = frame[0] as i32;
         } else if frame[0] == knix_abi::SYS_EXIT || frame[0] == knix_abi::SYS_EXIT_GROUP {
             knix_execution::finish_process(process, knix_abi::exit_status(frame[1]));
         } else {
             var result = 0;
             var backend_status: i32 = 0;
-            if frame[0] == knix_abi::SYS_ARCH_PRCTL {
+            if frame[0] == knix_abi::SYS_RT_SIGRETURN {
+                backend_status = knix_signals::sigreturn(pid, deadline);
+            } else if knix_signals::is_signal_call(frame[0]) {
+                let response, status = knix_signals::dispatch(pid, memory, frame[..], deadline);
+                result = response;
+                backend_status = status;
+            } else if frame[0] == knix_abi::SYS_ARCH_PRCTL {
                 result = arch_prctl(pid, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS || frame[0] == knix_abi::SYS_GETPID ||
                       frame[0] == knix_abi::SYS_GETTID {
@@ -147,9 +158,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 report("guest timed out");
                 knix_execution::finish_process(process, 124);
             } else if backend_status < 0 {
-                report_backend("guest memory operation lost synchronization", backend_status);
+                report_backend("guest operation lost synchronization", backend_status);
                 knix_execution::finish_process(process, 125);
-            } else {
+            } else if frame[0] != knix_abi::SYS_RT_SIGRETURN {
                 let reply = knix_platform::knix_native_reply(pid, result);
                 if reply < 0 {
                     report_backend("cannot reply to guest process", reply);

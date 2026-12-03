@@ -14,7 +14,7 @@ GLIBC_LOADER = "lib64/ld-linux-x86-64.so.2"
 GLIBC_LIBRARY = "lib/x86_64-linux-gnu/libc.so.6"
 ASSEMBLY = (
     "hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages",
-    "protected_page", "file_pages",
+    "protected_page", "file_pages", "signals",
 )
 
 

@@ -195,6 +195,11 @@ if __name__ == "__main__":
     assert native_mapping.returncode == guest_mapping.returncode == 0, (native_mapping, guest_mapping)
     assert native_mapping.stdout == guest_mapping.stdout == b"private file mapping passed\n"
     assert contents.read_bytes() == b"abcdef"
+    signals = build_fixture("signals")
+    native_signals = subprocess.run([signals], capture_output=True, timeout=5)
+    guest_signals = invoke("run", "--", signals)
+    assert native_signals.returncode == guest_signals.returncode == 42, (native_signals, guest_signals)
+    assert native_signals.stdout == guest_signals.stdout == b"guest signal delivery passed\n"
     policy = invoke("run", "--ro", "/input", contents, "--", build_fixture("policy"))
     assert policy.returncode == 0 and policy.stderr == b"", policy
     check_controller_exit(loop)

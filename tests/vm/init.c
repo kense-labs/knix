@@ -82,6 +82,8 @@ int main(void) {
     char *protected_guest[] = {"/knix", "run", "--", "/protected_page", NULL};
     char *file_pages_native[] = {"/file_pages", "/data", NULL};
     char *file_pages_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/file_pages", "/input", NULL};
+    char *signals_native[] = {"/signals", NULL};
+    char *signals_guest[] = {"/knix", "run", "--", "/signals", NULL};
 
     setbuf(stdout, NULL);
     int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
@@ -120,6 +122,8 @@ int main(void) {
     ok &= check("page protection guest", protected_guest, 139, -1);
     ok &= check("file mapping native", file_pages_native, 0, -1);
     ok &= check("file mapping guest", file_pages_guest, 0, -1);
+    ok &= check("signals native", signals_native, 42, -1);
+    ok &= check("signals guest", signals_guest, 42, -1);
     if (access("/dynamic-glibc", X_OK) == 0) {
         const char *loader = "/lib64/ld-linux-x86-64.so.2";
         const char *library = "/lib/x86_64-linux-gnu/libc.so.6";
