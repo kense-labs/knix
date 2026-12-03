@@ -7,7 +7,7 @@
 #include <winhvplatform.h>
 
 enum {
-    GUEST = 1, MAX_RANGES = 33, MAX_RAM = 68 * 1024 * 1024, PAGE_SIZE = 4096,
+    GUEST = 1, MAX_RAM = 68 * 1024 * 1024, PAGE_SIZE = 4096,
     SYSCALL_PORT = 0xf4, LINUX_EIO = 5, LINUX_EBADF = 9, LINUX_ENOMEM = 12,
     LINUX_EFAULT = 14, LINUX_EINVAL = 22, LINUX_EPIPE = 32, LINUX_ETIMEDOUT = 110,
     LINUX_EPROTO = 71,
@@ -26,22 +26,15 @@ struct vcpu_layout {
     uint64_t stack;
 };
 
-struct mapped_range {
-    uint64_t address;
-    uint64_t offset;
-    uint64_t length;
-    uint64_t writable;
-};
-
 _Static_assert(sizeof(struct vcpu_layout) == 7 * sizeof(uint64_t), "vCPU layout");
-_Static_assert(sizeof(struct mapped_range) == 4 * sizeof(uint64_t), "range layout");
+
+int64_t knix_partition_read(struct knix_bytes ram, uint64_t address, struct knix_bytes out);
+int64_t knix_partition_write(struct knix_bytes ram, uint64_t address, struct knix_bytes data);
 
 static struct {
     WHV_PARTITION_HANDLE partition;
-    uint8_t *ram;
+    struct knix_bytes ram;
     uint64_t gateway;
-    struct mapped_range ranges[MAX_RANGES];
-    size_t count;
     uint64_t return_ip;
     uint64_t return_flags;
     bool awaiting_reply;
@@ -92,7 +85,7 @@ int32_t knix_native_machine(void) {
 void knix_native_stop(int32_t pid) {
     if (pid != GUEST) return;
     if (guest.partition && FAILED(WHvDeletePartition(guest.partition))) return;
-    if (guest.ram) VirtualFree(guest.ram, 0, MEM_RELEASE);
+    if (guest.ram.data) VirtualFree(guest.ram.data, 0, MEM_RELEASE);
     memset(&guest, 0, sizeof(guest));
 }
 
@@ -120,29 +113,19 @@ static HRESULT initialize_vcpu(const struct vcpu_layout *layout) {
     return WHvSetVirtualProcessorRegisters(guest.partition, 0, names, ARRAYSIZE(names), values);
 }
 
-int64_t knix_partition_start(struct knix_bytes ram, struct knix_words ranges,
-                            struct knix_words registers, int64_t deadline) {
-    if (guest.partition || guest.ram || !ram.data || ram.len <= 0 || ram.len > MAX_RAM ||
-        ram.len % PAGE_SIZE || !registers.data || registers.len != 7 || !ranges.data || ranges.len < 4 ||
-        ranges.len > 4 * MAX_RANGES || ranges.len % 4) return -LINUX_EINVAL;
+int64_t knix_partition_start(struct knix_bytes ram, struct knix_words registers, int64_t deadline) {
+    if (guest.partition || guest.ram.data || !ram.data || ram.len <= 0 || ram.len > MAX_RAM ||
+        ram.len % PAGE_SIZE || !registers.data || registers.len != 7) return -LINUX_EINVAL;
     if (knix_monotonic_ms() >= deadline) return -LINUX_ETIMEDOUT;
 
     struct vcpu_layout layout;
     memcpy(&layout, registers.data, sizeof(layout));
     if (layout.page_table % PAGE_SIZE || layout.page_table > UINT32_MAX || layout.gdt_limit > UINT16_MAX ||
         layout.entry >= user_end || layout.stack >= user_end) return -LINUX_EINVAL;
-    const size_t count = (size_t)ranges.len / 4;
-    for (size_t i = 0; i < count; ++i) {
-        struct mapped_range range;
-        memcpy(&range, ranges.data + 4 * i, sizeof(range));
-        if (range.address >= user_end || range.offset >= (uint64_t)ram.len || range.length == 0 ||
-            range.length > user_end - range.address || range.length > (uint64_t)ram.len - range.offset ||
-            (range.address | range.offset | range.length) % PAGE_SIZE || range.writable > 2) return -LINUX_EINVAL;
-        guest.ranges[i] = range;
-    }
-    guest.ram = VirtualAlloc(NULL, (size_t)ram.len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!guest.ram) return -LINUX_ENOMEM;
-    memcpy(guest.ram, ram.data, (size_t)ram.len);
+    guest.ram.data = VirtualAlloc(NULL, (size_t)ram.len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!guest.ram.data) return -LINUX_ENOMEM;
+    guest.ram.len = ram.len;
+    memcpy(guest.ram.data, ram.data, (size_t)ram.len);
     const UINT32 processors = 1;
     const WHV_EXTENDED_VM_EXITS exits = {.ExceptionExit = 1};
     const UINT64 exceptions = UINT64_C(0xffffffff);
@@ -154,13 +137,12 @@ int64_t knix_partition_start(struct knix_bytes ram, struct knix_words ranges,
         FAILED(WHvSetPartitionProperty(guest.partition, WHvPartitionPropertyCodeExceptionExitBitmap,
                                        &exceptions, sizeof(exceptions))) ||
         FAILED(WHvSetupPartition(guest.partition)) ||
-        FAILED(WHvMapGpaRange(guest.partition, guest.ram, layout.page_table, (uint64_t)ram.len,
+        FAILED(WHvMapGpaRange(guest.partition, guest.ram.data, layout.page_table, (uint64_t)ram.len,
                              WHvMapGpaRangeFlagRead | WHvMapGpaRangeFlagWrite | WHvMapGpaRangeFlagExecute)) ||
         FAILED(WHvCreateVirtualProcessor(guest.partition, 0, 0)) || FAILED(initialize_vcpu(&layout))) {
         knix_native_stop(GUEST);
         return -LINUX_EIO;
     }
-    guest.count = count;
     guest.gateway = layout.syscall_entry;
     return GUEST;
 }
@@ -231,38 +213,14 @@ int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
     return SUCCEEDED(WHvSetVirtualProcessorRegisters(guest.partition, 0, &name, 1, &value)) ? 0 : -LINUX_EIO;
 }
 
-static int64_t copy_guest(int32_t pid, uint64_t address, struct knix_bytes bytes, bool write) {
-    if (!guest.awaiting_reply || pid != GUEST || bytes.len < 0 || address >= user_end ||
-        (uint64_t)bytes.len > user_end - address) return -LINUX_EFAULT;
-    size_t transferred = 0;
-    while (transferred < (size_t)bytes.len) {
-        const uint64_t current = address + transferred;
-        const struct mapped_range *range = NULL;
-        for (size_t i = 0; i < guest.count; ++i) {
-            const struct mapped_range *candidate = &guest.ranges[i];
-            if (current >= candidate->address && current - candidate->address < candidate->length) {
-                range = candidate;
-                break;
-            }
-        }
-        if (!range || (write && !range->writable)) break;
-        const uint64_t offset = current - range->address;
-        size_t count = (size_t)bytes.len - transferred;
-        if (count > range->length - offset) count = (size_t)(range->length - offset);
-        uint8_t *mapped = guest.ram + range->offset + offset;
-        if (write) memcpy(mapped, bytes.data + transferred, count);
-        else memcpy(bytes.data + transferred, mapped, count);
-        transferred += count;
-    }
-    return transferred || bytes.len == 0 ? (int64_t)transferred : -LINUX_EFAULT;
-}
-
 int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
-    return copy_guest(pid, address, out, false);
+    if (!guest.awaiting_reply || pid != GUEST || out.len < 0) return -LINUX_EFAULT;
+    return knix_partition_read(guest.ram, address, out);
 }
 
 int64_t knix_native_write(int32_t pid, uint64_t address, struct knix_bytes data) {
-    return copy_guest(pid, address, data, true);
+    if (!guest.awaiting_reply || pid != GUEST || data.len < 0) return -LINUX_EFAULT;
+    return knix_partition_write(guest.ram, address, data);
 }
 
 int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {

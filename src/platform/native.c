@@ -18,9 +18,8 @@
 #if !defined(KNIX_WINDOWS_PARTITION)
 int32_t knix_native_partition(void) { return 0; }
 
-int64_t knix_partition_start(struct knix_bytes ram, struct knix_words ranges,
-                            struct knix_words registers, int64_t deadline) {
-    (void)ram; (void)ranges; (void)registers; (void)deadline;
+int64_t knix_partition_start(struct knix_bytes ram, struct knix_words registers, int64_t deadline) {
+    (void)ram; (void)registers; (void)deadline;
     return -ENOSYS;
 }
 #endif

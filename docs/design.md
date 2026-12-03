@@ -57,8 +57,10 @@ by K for one x86-64 virtual processor. Guest ELF segments and the initial
 stack are user pages with their Linux permissions. Page tables and the
 syscall entry use supervisor pages. The adapter accepts a system call only
 at the supervisor entry and sends the Linux register arguments to the common
-K dispatcher. Replies restore user privilege. Host file snapshots stay in
-the controller and enter guest memory through the existing resource grants.
+K dispatcher. Replies restore user privilege. K walks the same page tables
+when copying from or to a stopped guest, checking user access and write
+permissions for each page. Host file snapshots stay in the controller and
+enter guest memory through the existing resource grants.
 
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,

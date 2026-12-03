@@ -106,7 +106,7 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
         let registers: u64[7] = [knix_partition::PHYSICAL_BASE, knix_partition::SYSCALL_ENTRY,
                                  knix_partition::GDT_ADDRESS, knix_partition::TSS_ADDRESS,
                                  knix_partition::GDT_LIMIT, program.transfer.value, stack_pointer];
-        child = knix_platform::knix_partition_start(layout.ram, layout.ranges, registers[..], deadline);
+        child = knix_platform::knix_partition_start(layout.ram, registers[..], deadline);
     } else {
         child = start_traced(program, image, stack, stack_pointer, files, deadline);
     }

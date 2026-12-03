@@ -7,6 +7,21 @@ import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import knix_core.shim.x86_64.partition;
 
+fn check_guest_memory(ram: u8[:], entry: u64) {
+    var out: u8[4] = [0; 4];
+    var empty: u8[0] = [];
+    let input: u8[4] = [12, 34, 56, 78];
+    let boundary = knix_execution::STACK_BASE + knix_execution::PAGE_SIZE - 2;
+    assert(knix_partition::copy_guest(ram, boundary, empty[..], input[..], true) == 4);
+    assert(knix_partition::copy_guest(ram, boundary, out[..], empty[..], false) == 4);
+    for i in input.len { assert(out[i] == input[i]); }
+    assert(knix_partition::copy_guest(ram, knix_execution::STACK_TOP - 2, out[..], empty[..], false) == 2);
+    assert(knix_partition::copy_guest(ram, entry, out[..], empty[..], false) == 4);
+    assert(knix_partition::copy_guest(ram, entry, empty[..], input[..], true) == -14);
+    assert(knix_partition::copy_guest(ram, knix_partition::SYSCALL_ENTRY, out[..], empty[..], false) == -14);
+    assert(knix_partition::copy_guest(ram, knix_execution::STACK_BASE - 1, out[..], empty[..], false) == -14);
+}
+
 fn main() {
     let arguments = args();
     assert(arguments.len == 4);
@@ -26,6 +41,7 @@ fn main() {
     assert(stack_pointer != 0);
     var image = knix_partition::PartitionImage {};
     assert(knix_partition::build(image, plan, elf, stack));
+    check_guest_memory(image.ram, plan.entry.value);
 
     // Supervisor-only identity mappings for the Multiboot test driver and its inputs.
     assert(knix_partition::map_page(image, 0x100000, 0x100000, 0));

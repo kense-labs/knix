@@ -10,15 +10,17 @@ let TSS_ADDRESS: u64 = GDT_ADDRESS + knix_execution::PAGE_SIZE;
 let PRESENT: u64 = 1;
 let WRITE: u64 = 2;
 let USER: u64 = 4;
+let LARGE_PAGE: u64 = 128;
 let NX: u64 = 0x8000000000000000;
+let PAGE_MASK: u64 = knix_execution::PAGE_SIZE - 1;
 let ADDRESS_MASK: u64 = 0x000ffffffffff000;
 let PAGE: i64 = knix_execution::PAGE_SIZE as i64;
+let ERR_FAULT: i64 = -14;
 let GDT: u64[7] = [0, 0x00af9b000000ffff, 0x00cf93000000ffff, 0x00cff3000000ffff,
                    0x00affb000000ffff, 0x00008b0020000067, TSS_ADDRESS >> 32];
 let GDT_LIMIT: u64 = (8 * GDT.len - 1) as u64;
 
 struct PartitionImage {
-    ranges: u64[..132] = [],
     ram: u8[>..] = [],
 }
 
@@ -27,6 +29,53 @@ fn store_word(ram: u8[:], offset: i64, value: u64) {
 }
 
 fn page_index(address: u64, shift: i64) -> i64 { return ((address >> shift) & 511) as i64; }
+
+fn backing_offset(ram: const u8[:], entry: u64) -> i64 {
+    let physical = entry & ADDRESS_MASK;
+    if physical < PHYSICAL_BASE || physical - PHYSICAL_BASE > (ram.len - PAGE) as u64 { return -1; }
+    return (physical - PHYSICAL_BASE) as i64;
+}
+
+fn leaf_slot(ram: const u8[:], address: u64, required: u64) -> i64 {
+    if ram.len < PAGE { return -1; }
+    var table: i64 = 0;
+    for level in 3 {
+        let entry = knix_elf::le64(ram, table + 8 * page_index(address, 39 - 9 * level));
+        if (entry & required) != required || (entry & LARGE_PAGE) != 0 { return -1; }
+        table = backing_offset(ram, entry);
+        if table < 0 { return -1; }
+    }
+    return table + 8 * page_index(address, 12);
+}
+
+fn copy_guest(ram: u8[:], address: u64, out: u8[:], input: const u8[:], write: bool) -> i64 {
+    let length = if write { input.len } else { out.len };
+    if length < 0 || address >= knix_execution::USER_END ||
+       !knix_execution::within(knix_execution::GuestAddress { address },
+                               length as u64, 0, knix_execution::USER_END) { return ERR_FAULT; }
+    var required = PRESENT | USER;
+    if write { required |= WRITE; }
+    var count: i64 = 0;
+    while count < length {
+        let current = address + count as u64;
+        let slot = leaf_slot(ram, current, required);
+        if slot < 0 { break; }
+        let entry = knix_elf::le64(ram, slot);
+        if (entry & required) != required { break; }
+        let backing = backing_offset(ram, entry);
+        if backing < 0 { break; }
+        let offset = (current & PAGE_MASK) as i64;
+        var chunk = PAGE - offset;
+        if chunk > length - count { chunk = length - count; }
+        for i in chunk {
+            if write { ram[backing + offset + i] = input[count + i]; }
+            else { out[count + i] = ram[backing + offset + i]; }
+        }
+        count += chunk;
+    }
+    if count == 0 && length != 0 { return ERR_FAULT; }
+    return count;
+}
 
 fn map_page(image: PartitionImage&, address: u64, physical: u64, attributes: u64) -> bool {
     var table: i64 = 0;
@@ -60,19 +109,12 @@ fn map_region(image: PartitionImage&, range: knix_execution::PageRange,
             return false;
         }
     }
-    if (attributes & USER) != 0 {
-        image.ranges.push(range.start);
-        image.ranges.push(backing as u64);
-        image.ranges.push(length as u64);
-        image.ranges.push(attributes & WRITE);
-    }
     return true;
 }
 
 fn build(image: PartitionImage&, plan: const knix_execution::LoadPlan&, elf: const u8[:],
          stack: const u8[:]) -> bool {
     image.ram.clear();
-    image.ranges.clear();
     image.ram.resize(PAGE, 0);
 
     // OUT 0xf4, AL exits the vCPU at the syscall entry. UD2 terminates any fallthrough.
