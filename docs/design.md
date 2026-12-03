@@ -26,6 +26,10 @@ The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.
 Serializing execution gives futex compare-and-park and guest memory
 validation a single ordering with respect to guest writes.
+On Linux, a SIGCHLD notification wakes the tracer while the selected task's
+`waitpid` status determines the next action. Each wait retains its monotonic
+deadline and periodically rechecks the status. The transport preserves the
+caller's SIGCHLD disposition and any inherited signal mask.
 
 ## Validation sequence
 

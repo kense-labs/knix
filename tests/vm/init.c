@@ -32,6 +32,14 @@ static int check(const char *name, char *const argv[], int wanted, int stdout_fd
     return observed == wanted;
 }
 
+static int check_blocked_sigchld(char *const argv[]) {
+    sigset_t blocked, previous;
+    if (sigemptyset(&blocked) < 0 || sigaddset(&blocked, SIGCHLD) < 0 ||
+        sigprocmask(SIG_BLOCK, &blocked, &previous) < 0) return 0;
+    const int ok = check("guest with inherited SIGCHLD mask", argv, 42, -1);
+    return sigprocmask(SIG_SETMASK, &previous, NULL) == 0 && ok;
+}
+
 static int check_cleanup(char *const argv[], int expected_threads) {
     pid_t controller = launch(argv, -1);
     if (controller < 0) return 0;
@@ -106,6 +114,7 @@ static int check_profile(void) {
     int ok = check("AArch64 inspect", inspect, 0, -1);
     ok &= check("AArch64 native", native, 42, -1);
     ok &= check("AArch64 guest", guest, 42, -1);
+    ok &= check_blocked_sigchld(guest);
     ok &= check("AArch64 file without grant", denied, 98, -1);
     ok &= check("AArch64 network native", network_native, 0, -1);
     ok &= check("AArch64 network denied", network_guest, 42, -1);
@@ -194,6 +203,7 @@ static int check_profile(void) {
     int pipe_fd[2];
     int ok = check("inspect", inspect, 0, -1);
     ok &= check("hello", hello, 42, -1);
+    ok &= check_blocked_sigchld(hello);
     ok &= check("fault", fault, 132, -1);
     ok &= check("deadline", loop, 124, -1);
     ok &= check("malformed", bad, 126, -1);

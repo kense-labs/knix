@@ -147,16 +147,43 @@ int64_t knix_monotonic_ms(void) {
 }
 
 static int wait_before(pid_t pid, int *status, int64_t deadline) {
+    sigset_t notifications, previous;
+    struct sigaction disposition;
+    // Block before checking waitpid so a stop between the check and the wait
+    // leaves a pending notification. Preserve inherited SIGCHLD handling.
+    const int blocked_here = sigaction(SIGCHLD, NULL, &disposition) == 0 &&
+        disposition.sa_handler == SIG_DFL && !(disposition.sa_flags & (SA_NOCLDSTOP | SA_NOCLDWAIT)) &&
+        sigemptyset(&notifications) == 0 && sigaddset(&notifications, SIGCHLD) == 0 &&
+        sigprocmask(SIG_BLOCK, &notifications, &previous) == 0 && sigismember(&previous, SIGCHLD) == 0;
+    int use_notifications = blocked_here;
+    int result;
+    const struct timespec pause = {0, 1000000};
     for (;;) {
         pid_t observed = waitpid(pid, status, WNOHANG | __WALL);
-        if (observed == pid) return 0;
-        if (observed < 0 && errno != EINTR) return -errno;
+        if (observed == pid) {
+            result = 0;
+            break;
+        }
+        if (observed < 0 && errno != EINTR) {
+            result = -errno;
+            break;
+        }
         int64_t now = knix_monotonic_ms();
-        if (now < 0) return (int)now;
-        if (now >= deadline) return -ETIMEDOUT;
-        const struct timespec pause = {0, 1000000};
-        (void)nanosleep(&pause, NULL);
+        if (now < 0 || now >= deadline) {
+            result = now < 0 ? (int)now : -ETIMEDOUT;
+            break;
+        }
+        if (use_notifications) {
+            // Recheck periodically if Linux delivers SIGCHLD to another host thread.
+            if (sigtimedwait(&notifications, NULL, &pause) < 0 && errno != EAGAIN && errno != EINTR)
+                use_notifications = 0;
+        } else {
+            (void)nanosleep(&pause, NULL);
+        }
     }
+    if (blocked_here && sigprocmask(SIG_UNBLOCK, &notifications, NULL) < 0 && result == 0)
+        result = -errno;
+    return result;
 }
 
 void knix_native_stop(int32_t pid) {
