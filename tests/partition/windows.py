@@ -35,7 +35,6 @@ def main():
             subprocess.run(
                 [*static, fixtures / f"{name}.S", "-o", work / name], check=True,
             )
-        subprocess.run([*static, "-DREAD_BEYOND_EOF", fixtures / "file_pages.S", "-o", work / "file_eof"], check=True)
         contents = work / "data"
         contents.write_bytes(b"abcdef")
         grants = ["--ro", "/input", contents]
@@ -46,9 +45,16 @@ def main():
         check("anonymous pages", ["run", "--", work / "pages"], 0, b"ok")
         check("private file pages", ["run", *grants, "--", work / "file_pages", "/input"],
               0, b"private file mapping passed\n")
-        check("private page beyond EOF", ["run", *grants, "--", work / "file_eof", "/input"], 135)
+        for define, status in (("READ_BEYOND_EOF", 135), ("WRITE_BEYOND_EOF", 139)):
+            program = work / define.lower()
+            subprocess.run([*static, f"-D{define}", fixtures / "file_pages.S", "-o", program], check=True)
+            check(program.name, ["run", *grants, "--", program, "/input"], status)
         check("revoked page write permission", ["run", "--", work / "protected_page"], 139)
-        check("guest exception", ["run", "--", work / "fault"], 132)
+        check("invalid opcode", ["run", "--", work / "fault"], 132)
+        for define, status in (("DIVIDE_ZERO", 136), ("SIMD_INVALID", 136), ("BREAKPOINT", 133), ("SINGLE_STEP", 133)):
+            program = work / define.lower()
+            subprocess.run([*static, f"-D{define}", fixtures / "fault.S", "-o", program], check=True)
+            check(program.name, ["run", "--", program], status)
         check("CPU deadline", ["run", "--", work / "loop"], 124)
 
         interpreter = work / "interpreter.so"

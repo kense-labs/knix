@@ -132,9 +132,11 @@ permission. The Windows platform APIs still need native qualification.
 
 The end-to-end QEMU workload test boots the K-generated partition and runs
 the same K CLI and syscall dispatcher used by the Windows build. It exercises
-anonymous pages, private file pages and a single-threaded program linked
-against a real glibc shared library. The glibc case verifies TLS, output and
-exit status. Startup requires explicit grants for both the ELF loader and libc.
+anonymous and private file pages. It captures CPU exception vectors and error
+codes for divide-by-zero, debug traps, invalid instructions, denied access
+and file pages beyond EOF, then checks the exit statuses returned by K. With
+`--glibc-root` it also exercises a real glibc shared library, verifies TLS,
+output and exit status, and checks the loader and libc grant requirements.
 
 ```sh
 make windows-x64 K="$(sh scripts/toolchain.sh)"
@@ -144,8 +146,9 @@ python3 tests/partition/workloads.py "$(sh scripts/toolchain.sh)" --glibc-root /
 
 Run `py -3 tests/partition/windows.py build/windows-x64/knix.exe` on an x64
 Windows host with the Windows Hypervisor Platform enabled to exercise the
-native syscall, file, policy, interpreter handoff, page changes and deadline
-fixtures. Pass `--glibc-root` to also run the native glibc startup case.
+native syscall, file, policy, interpreter handoff, page changes, CPU exception
+and deadline fixtures. The SIMD floating-point exception still requires a
+native run. Pass `--glibc-root` to also run the native glibc case.
 
 ## OP-TEE secure-world admission and execution
 

@@ -22,6 +22,10 @@ _start:
     movabsq $0xffff800000000000, %rax
     movb (%rax), %al
     jmp fail
+#elif defined(UNMAPPED)
+    xorl %eax, %eax
+    movb (%rax), %al
+    jmp fail
 #elif defined(IMAGE_WRITE)
     movb $0, _start(%rip)
     jmp fail

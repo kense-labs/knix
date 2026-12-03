@@ -30,6 +30,10 @@ long_mode:
     movw $0x28, %ax
     ltr %ax
     lgdt final_gdtr(%rip)
+    cmpq $0, 0x200020
+    je idt_ready
+    lidt capture_idtr(%rip)
+idt_ready:
 
     movl $0xc0000081, %ecx
     xorl %eax, %eax
@@ -83,6 +87,30 @@ boot_gdtr:
 final_gdtr:
     .word 55
     .quad 0xffff800000001000
+capture_idtr:
+    .word 32 * 16 - 1
+    .quad 0x202000
+
+.section .fault,"ax"
+.code64
+fault_stubs:
+    // Sixteen bytes per IDT gate target. Normalize hardware and no-error frames.
+    .irp vector,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    .org (\vector * 16), 0xcc
+    .if (\vector == 8) || (\vector >= 10 && \vector <= 14) || (\vector == 17) || (\vector == 21) || (\vector == 29) || (\vector == 30)
+    pushq $1
+    .else
+    pushq $0
+    pushq $0
+    .endif
+    pushq $\vector
+    jmp fault_report
+    .endr
+    .org (32 * 16), 0xcc
+fault_report:
+    movq %cr2, %rax
+    // The test transport stops here and reads the supervisor exception frame.
+    ud2
 
 .section .data
 .balign 8

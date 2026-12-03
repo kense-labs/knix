@@ -170,16 +170,17 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
     if (FAILED(run)) return -LINUX_EIO;
     const unsigned privilege = exit.VpContext.Cs.DescriptorPrivilegeLevel;
     if (exit.ExitReason == WHvRunVpExitReasonException && privilege == 3) {
-        const unsigned vector = exit.VpException.ExceptionType;
-        frame.data[0] = vector == 6 ? 132 : vector == 0 ? 136 : vector == 3 ? 133 : 139;
+        frame.data[0] = exit.VpException.ExceptionType;
         frame.data[1] = exit.VpException.ExceptionParameter;
         frame.data[2] = exit.VpException.ErrorCode;
-        frame.data[3] = vector == 14 && exit.VpException.ExceptionInfo.ErrorCodeValid && !(exit.VpException.ErrorCode & 1);
+        frame.data[3] = exit.VpException.ExceptionInfo.ErrorCodeValid;
         guest.faulted = true;
         return 3;
     }
     if (exit.ExitReason == WHvRunVpExitReasonMemoryAccess && privilege == 3) {
-        frame.data[0] = 139;
+        frame.data[0] = 14; // Report a memory fault without a CPU page-fault error code.
+        frame.data[1] = 0;
+        frame.data[2] = 0;
         frame.data[3] = 0;
         guest.faulted = true;
         return 3;

@@ -15,6 +15,7 @@ ASSEMBLY = (
     "hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages",
     "protected_page", "file_pages", "signals", "threads", "thread_exit", "futex", "futex_signal",
 )
+X86_EXCEPTIONS = ("DIVIDE_ZERO", "BREAKPOINT", "SINGLE_STEP")
 
 
 def run(*args):
@@ -58,7 +59,10 @@ def compile_guest(out, arch, compiler, glibc_root):
 
     for fixture in ASSEMBLY:
         run(*cc, *raw, SOURCE / f"{fixture}.S", "-o", out / fixture)
+    for exception in X86_EXCEPTIONS:
+        run(*cc, *raw, f"-D{exception}", SOURCE / "fault.S", "-o", out / exception.lower())
     run(*cc, *raw, "-DREAD_BEYOND_EOF", SOURCE / "file_pages.S", "-o", out / "file_eof")
+    run(*cc, *raw, "-DWRITE_BEYOND_EOF", SOURCE / "file_pages.S", "-o", out / "file_eof_write")
 
     run(compiler, "-o", out / "knix-snp-report.c", "--standalone", "--offline", ROOT / "snp_report.k")
     run(*cc, *native, out / "knix-snp-report.c", ROOT / "src" / "platform" / "native.c",
@@ -67,7 +71,8 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(*cc, "-nostdlib", "-shared", "-Wl,-e,_start", SOURCE / "interpreter.S", "-o", interpreter)
     run(*cc, "-nostdlib", "-no-pie", "-Wl,-e,_start", "-Wl,--dynamic-linker,/interpreter",
         SOURCE / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", out / "dynamic-entry")
-    return ("static-c", "pthread-musl", "dynamic-entry", "knix-snp-report", "file_eof", *ASSEMBLY)
+    return ("static-c", "pthread-musl", "dynamic-entry", "knix-snp-report", "file_eof", "file_eof_write",
+            *ASSEMBLY, *(exception.lower() for exception in X86_EXCEPTIONS))
 
 
 def initramfs(out, arch, fixtures, glibc_root):

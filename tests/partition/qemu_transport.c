@@ -18,7 +18,7 @@ static struct {
     struct knix_bytes ram;
     int channel;
     int64_t deadline;
-    bool stopped;
+    int stop_event;
     bool pages_changed;
 } guest;
 
@@ -94,39 +94,39 @@ int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct kni
 
 int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
                          int32_t delivery, int32_t quantum_ms) {
-    if (group != GUEST || pid != GUEST || guest.stopped || frame.len != 7 || delivery || quantum_ms)
+    if (group != GUEST || pid != GUEST || guest.stop_event || frame.len != 7 || delivery || quantum_ms)
         return -LINUX_EPROTO;
     guest.deadline = deadline;
     struct response response;
     const uint64_t unused = 0;
     const int status = exchange(NEXT, &unused, 0, &response);
-    if (status == 1) {
+    if (status == 1 || status == 3) {
         memcpy(frame.data, response.frame, sizeof(response.frame));
-        guest.stopped = true;
+        guest.stop_event = status;
     }
     return status;
 }
 
 int32_t knix_native_reply(int32_t pid, int64_t result) {
-    if (pid != GUEST || !guest.stopped) return -LINUX_EPROTO;
+    if (pid != GUEST || guest.stop_event != 1) return -LINUX_EPROTO;
     struct response response;
     const uint64_t args[] = {(uint64_t)result, guest.pages_changed};
     const int status = exchange(REPLY, args, 2, &response);
     if (status == 0) {
-        guest.stopped = false;
+        guest.stop_event = 0;
         guest.pages_changed = false;
     }
     return status;
 }
 
 int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
-    if (pid != GUEST || !guest.stopped) return -LINUX_EPROTO;
+    if (pid != GUEST || guest.stop_event != 1) return -LINUX_EPROTO;
     struct response response;
     return exchange(SET_FS, &address, 1, &response);
 }
 
 int64_t knix_partition_memory(int32_t pid, int32_t change_pages) {
-    if (pid != GUEST || !guest.stopped) return -LINUX_EPROTO;
+    if (pid != GUEST || !guest.stop_event || (change_pages && guest.stop_event != 1)) return -LINUX_EPROTO;
     if (change_pages) guest.pages_changed = true;
     return guest.ram.len;
 }
@@ -134,7 +134,7 @@ int64_t knix_partition_memory(int32_t pid, int32_t change_pages) {
 int32_t knix_partition_transfer(int32_t pid, int64_t offset, struct knix_bytes out,
                                 struct knix_bytes input, int32_t writing) {
     const struct knix_bytes bytes = writing ? input : out;
-    if (pid != GUEST || !guest.stopped || offset < 0 || offset > guest.ram.len ||
+    if (pid != GUEST || !guest.stop_event || (writing && guest.stop_event != 1) || offset < 0 || offset > guest.ram.len ||
         bytes.len < 0 || bytes.len > guest.ram.len - offset) return -LINUX_EPROTO;
     if (bytes.len && writing) memcpy(guest.ram.data + offset, bytes.data, (size_t)bytes.len);
     if (bytes.len && !writing) memcpy(bytes.data, guest.ram.data + offset, (size_t)bytes.len);

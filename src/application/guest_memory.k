@@ -1,3 +1,4 @@
+import shim.linux_x86_64.exception;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.partition;
 import platform.native;
@@ -27,12 +28,16 @@ fn write(pid: i32, address: u64, bytes: const u8[:]) -> i64 {
 }
 
 fn fault_status(pid: i32, frame: const u64[:]) -> i64 {
-    if frame[3] == 1 {
+    let vector = frame[0];
+    let error = frame[2];
+    if vector == knix_x86_exception::PAGE_FAULT && frame[3] == 1 &&
+       (error & knix_x86_exception::PAGE_PRESENT) == 0 {
         let length = knix_platform::knix_partition_memory(pid, 0);
-        if length > 0 &&
-           knix_partition::file_hole(length, physical(pid), frame[1], (frame[2] & 2) != 0, (frame[2] & 16) != 0) {
-            return 135;
+        let writing = (error & knix_x86_exception::PAGE_WRITE) != 0;
+        let executing = (error & knix_x86_exception::PAGE_FETCH) != 0;
+        if length > 0 && knix_partition::file_hole(length, physical(pid), frame[1], writing, executing) {
+            return 128 + knix_x86_exception::BUS_SIGNAL;
         }
     }
-    return frame[0] as i64;
+    return 128 + knix_x86_exception::signal(vector);
 }

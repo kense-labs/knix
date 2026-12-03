@@ -67,6 +67,11 @@ arena decides allocation and permission changes. K applies the result to
 the stopped partition's page tables, using a bounded backing region with a
 fixed physical slot per arena page. When permissions change, the supervisor
 reloads CR3 before returning to user mode with the syscall result.
+When the partition stops on a CPU exception, the transport forwards the x86
+vector, fault address and error code validity. K applies Linux exit status
+semantics. A page fault beyond the end of a private file snapshot becomes
+`SIGBUS` when the mapped access was permitted. Invalid accesses become
+`SIGSEGV`.
 
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,

@@ -185,6 +185,8 @@ static int check_profile(void) {
     char *file_pages_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/file_pages", "/input", NULL};
     char *file_eof_native[] = {"/file_eof", "/data", NULL};
     char *file_eof_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/file_eof", "/input", NULL};
+    char *eof_write_native[] = {"/file_eof_write", "/data", NULL};
+    char *eof_write_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/file_eof_write", "/input", NULL};
     char *signals_native[] = {"/signals", NULL};
     char *signals_guest[] = {"/knix", "run", "--", "/signals", NULL};
     char *threads_native[] = {"/threads", NULL};
@@ -207,6 +209,18 @@ static int check_profile(void) {
     ok &= check("hello", hello, 42, -1);
     ok &= check_blocked_sigchld(hello);
     ok &= check("fault", fault, 132, -1);
+    const struct { char *program; int status; } exceptions[] = {
+        {"/divide_zero", 136}, {"/breakpoint", 133}, {"/single_step", 133},
+    };
+    for (size_t i = 0; i < sizeof(exceptions) / sizeof(exceptions[0]); ++i) {
+        char *native[] = {exceptions[i].program, NULL};
+        char *guest[] = {"/knix", "run", "--", exceptions[i].program, NULL};
+        char label[64];
+        snprintf(label, sizeof(label), "%s native", exceptions[i].program + 1);
+        ok &= check(label, native, exceptions[i].status, -1);
+        snprintf(label, sizeof(label), "%s guest", exceptions[i].program + 1);
+        ok &= check(label, guest, exceptions[i].status, -1);
+    }
     ok &= check("deadline", loop, 124, -1);
     ok &= check("malformed", bad, 126, -1);
     ok &= check("SNP invalid challenge", snp_short, 2, -1);
@@ -240,6 +254,8 @@ static int check_profile(void) {
     ok &= check("file mapping guest", file_pages_guest, 0, -1);
     ok &= check("file page beyond EOF native", file_eof_native, 135, -1);
     ok &= check("file page beyond EOF guest", file_eof_guest, 135, -1);
+    ok &= check("forbidden file write beyond EOF native", eof_write_native, 139, -1);
+    ok &= check("forbidden file write beyond EOF guest", eof_write_guest, 139, -1);
     ok &= check("signals native", signals_native, 42, -1);
     ok &= check("signals guest", signals_guest, 42, -1);
     ok &= check("threads native", threads_native, 42, -1);

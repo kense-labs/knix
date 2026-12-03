@@ -19,6 +19,9 @@ RESPONSE = struct.Struct("<q7Q")
 WORD = struct.Struct("<Q")
 MEMORY_MIB = 192
 CR3_RELOAD_SIZE = 6
+FAULT_TABLE = 0x202000
+FAULT_STUBS = 0x100400
+FAULT_REPORT = FAULT_STUBS + 32 * 16 + 3
 START, NEXT, REPLY, SET_FS = range(1, 5)
 
 
@@ -53,27 +56,10 @@ class Debugger:
 
 class Partition:
     def __init__(self, resources, directory, memory, layout, log):
-        root, self.gateway, _, _, _, entry, stack, self.flush, result_offset = layout
+        root, self.gateway, _, tss, _, entry, stack, self.flush, result_offset = layout
         self.memory = memory
         self.result = root + result_offset
-        # The Multiboot loader needs three supervisor pages before entering the K image.
-        # Keep its temporary tables outside the controller's guest physical region.
-        next_table = 0x400000
-        for address, flags in ((0x100000, 1), (0x101000, 1 | 2 | 1 << 63), (0x200000, 1 | 1 << 63)):
-            table = root
-            for shift in (39, 30, 21):
-                slot = table + 8 * ((address >> shift) & 511)
-                pointer, = WORD.unpack_from(memory, slot)
-                if not pointer:
-                    pointer = next_table | 7
-                    next_table += 4096
-                    WORD.pack_into(memory, slot, pointer)
-                table = pointer & 0x000FFFFFFFFFF000
-            slot = table + 8 * ((address >> 12) & 511)
-            if WORD.unpack_from(memory, slot) != (0,):
-                raise RuntimeError("The workload overlaps the test's supervisor bootstrap")
-            WORD.pack_into(memory, slot, address | flags)
-        struct.pack_into("<4Q", memory, 0x200000, entry, stack, 0, 0)
+        self.prepare_boot(root, tss, entry, stack)
         debugger_path = directory / "gdb"
         qemu = subprocess.Popen(
             ["qemu-system-x86_64", "-machine", "q35,accel=tcg,memory-backend=ram", "-cpu", "max",
@@ -98,13 +84,56 @@ class Partition:
         resources.callback(self.debug.incoming.close)
         self.debug.expect("qXfer:features:read:target.xml:0,1000", "l<?xml")
         self.debug.expect(f"Z1,{self.gateway:x},1")
+        self.debug.expect(f"Z1,{FAULT_REPORT:x},1")
+
+    def prepare_boot(self, root, tss, entry, stack):
+        # Keep the bootstrap's supervisor mappings outside the controller's physical region.
+        memory = self.memory
+        next_table = 0x400000
+
+        def leaf(address, allocate=False):
+            nonlocal next_table
+            table = root
+            for shift in (39, 30, 21):
+                slot = table + 8 * ((address >> shift) & 511)
+                pointer, = WORD.unpack_from(memory, slot)
+                if not pointer:
+                    if not allocate:
+                        raise RuntimeError("Missing test task state segment mapping")
+                    pointer = next_table | 7
+                    next_table += 4096
+                    WORD.pack_into(memory, slot, pointer)
+                table = pointer & 0x000FFFFFFFFFF000
+            return table + 8 * ((address >> 12) & 511)
+
+        nx = 1 << 63
+        for address, flags in ((0x100000, 1), (0x101000, 1 | 2 | nx), (0x200000, 1 | nx), (FAULT_TABLE, 1 | nx)):
+            slot = leaf(address, allocate=True)
+            if WORD.unpack_from(memory, slot) != (0,):
+                raise RuntimeError("The workload overlaps the test's supervisor bootstrap")
+            WORD.pack_into(memory, slot, address | flags)
+        tss_page, = WORD.unpack_from(memory, leaf(tss))
+        # RSP0 is stored at byte four of the task state segment.
+        WORD.pack_into(memory, (tss_page & 0x000FFFFFFFFFF000) + 4, 0x102000)
+        for vector in range(32):
+            handler = FAULT_STUBS + 16 * vector
+            gate = 0xEE if vector in (3, 4) else 0x8E
+            struct.pack_into("<HHBBHII", memory, FAULT_TABLE + 16 * vector,
+                             handler & 0xFFFF, 0x08, 0, gate, handler >> 16, 0, 0)
+        struct.pack_into("<5Q", memory, 0x200000, entry, stack, 0, 0, 1)
 
     def request(self, operation, value, pages_changed):
         if operation == NEXT:
             self.debug.expect("c", "T05")
             regs = bytes.fromhex(self.debug.command("g"))
             core = struct.unpack_from("<17QII", regs)
-            rax, _, rcx, rdx, rsi, rdi, _, _, r8, r9, r10, r11, *_, rip, _, cs = core
+            rax, _, rcx, rdx, rsi, rdi, _, rsp, r8, r9, r10, r11, *_, rip, _, cs = core
+            if rip == FAULT_REPORT and cs & 3 == 0:
+                saved = bytes.fromhex(self.debug.command(f"m{rsp:x},28"))
+                vector, error_valid, error, _, guest_cs = struct.unpack("<5Q", saved)
+                if vector >= 32 or error_valid > 1 or guest_cs & 3 != 3:
+                    raise RuntimeError(f"Unexpected exception frame vector={vector}, CS={guest_cs:#x}")
+                return (3, vector, rax if vector == 14 else 0, error, error_valid, 0, 0, 0)
             if rip != self.gateway or cs & 3 or rcx >= 0x800000000000:
                 raise RuntimeError(f"Unexpected partition syscall stop at RIP={rip:#x}, CS={cs:#x}, RCX={rcx:#x}")
             self.flags = (r11 & 0x240FD5) | 2
@@ -140,7 +169,7 @@ def read_request(connection):
     return REQUEST.unpack(request)
 
 
-def check(name, command, code, output, error=b""):
+def check(name, command, code, output, error=b"", fault=None):
     log = OUT / f"{name}.log"
     with ExitStack() as resources:
         # Use a short private socket path on macOS and Linux.
@@ -160,6 +189,7 @@ def check(name, command, code, output, error=b""):
         worker.close()
         controller.settimeout(8)
         partition = None
+        observed_fault = None
         with log.open("w") as trace:
             while (request := read_request(controller)) is not None:
                 operation, *layout = request
@@ -170,7 +200,11 @@ def check(name, command, code, output, error=b""):
                     response = partition.request(operation, layout[0], layout[1])
                 else:
                     raise RuntimeError("Transport did not start the partition first")
-                if operation == NEXT:
+                if operation == NEXT and response[0] == 3:
+                    vector, address, error_code, valid = response[1:5]
+                    observed_fault = (vector, error_code if valid else None)
+                    print(f"fault vector={vector} address={address:#x} error={error_code:#x} valid={valid}", file=trace)
+                elif operation == NEXT:
                     print(f"syscall {response[1]} {response[2:]}", file=trace)
                 elif operation == REPLY:
                     print(f"reply {layout[0]:#x} flush={bool(layout[1])}", file=trace)
@@ -178,6 +212,8 @@ def check(name, command, code, output, error=b""):
         stdout, stderr = runner.communicate(timeout=3)
         if (runner.returncode, stdout, stderr) != (code, output, error):
             raise SystemExit(f"{name}: exit={runner.returncode} stdout={stdout!r} stderr={stderr!r}. See {log}")
+        if observed_fault != fault:
+            raise SystemExit(f"{name}: exception={observed_fault}, expected {fault}. See {log}")
         print(f"partition workload {name}: pass")
 
 
@@ -185,7 +221,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("k", help="K compiler")
     cli.add_argument("--zig", default="zig")
-    cli.add_argument("--glibc-root", type=Path, required=True)
+    cli.add_argument("--glibc-root", type=Path, help="root containing a matching Linux x86-64 loader and libc")
     args = cli.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -198,24 +234,41 @@ def main():
     raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", OUT / "boot")
     fixtures = ROOT / "tests" / "fixtures"
-    for name in ("hello", "pages", "file_pages"):
-        run(*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start", fixtures / f"{name}.S", "-o", OUT / name)
+    linux = (*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start")
+    for name in ("hello", "pages", "file_pages", "fault", "protected_page"):
+        run(*linux, fixtures / f"{name}.S", "-o", OUT / name)
     data = OUT / "input"
     data.write_bytes(b"abcdef")
     check("hello", ["--", OUT / "hello", "x"], 42, b"hello from knix\n")
     check("pages", ["--", OUT / "pages"], 0, b"ok")
     check("file-pages", ["--ro", "/input", data, "--", OUT / "file_pages", "/input"],
           0, b"private file mapping passed\n")
-    glibc = OUT / "dynamic-glibc"
-    run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", fixtures / "static_c.c", "-o", glibc)
-    loader = "/lib64/ld-linux-x86-64.so.2"
-    libc = "/lib/x86_64-linux-gnu/libc.so.6"
-    loader_grant = ["--ro", loader, args.glibc_root / loader.lstrip("/")]
-    libc_grant = ["--ro", libc, args.glibc_root / libc.lstrip("/")]
-    check("missing-loader", ["--", glibc], 126, b"", b"knix: guest interpreter requires a read-only file grant\n")
-    check("missing-libc", [*loader_grant, "--", glibc], 127, b"")
-    check("dynamic-glibc", [*loader_grant, *libc_grant, "--", glibc],
-          42, b"static C with TLS passed\n")
+    check("invalid-opcode", ["--", OUT / "fault"], 132, b"", fault=(6, None))
+    check("revoked-write", ["--", OUT / "protected_page"], 139, b"", fault=(14, 0x07))
+    for define, vector, status in (("DIVIDE_ZERO", 0, 136), ("BREAKPOINT", 3, 133), ("SINGLE_STEP", 1, 133)):
+        program = OUT / define.lower()
+        run(*linux, f"-D{define}", fixtures / "fault.S", "-o", program)
+        check(program.name, ["--", program], status, b"", fault=(vector, None))
+    for define, vector, code in (("UNMAPPED", 14, 0x04), ("DIRECT_PORT", 13, 0), ("SUPERVISOR_READ", 14, 0x05),
+                                 ("IMAGE_WRITE", 14, 0x07), ("STACK_EXECUTE", 14, 0x15)):
+        program = OUT / define.lower()
+        run(*linux, f"-D{define}", HERE / "guest.S", "-o", program)
+        check(program.name, ["--", program, "x"], 139, b"", fault=(vector, code))
+    for define, error, status in (("READ_BEYOND_EOF", 0x04, 135), ("WRITE_BEYOND_EOF", 0x06, 139)):
+        program = OUT / define.lower()
+        run(*linux, f"-D{define}", fixtures / "file_pages.S", "-o", program)
+        check(program.name, ["--ro", "/input", data, "--", program, "/input"], status, b"", fault=(14, error))
+    if args.glibc_root:
+        glibc = OUT / "dynamic-glibc"
+        run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", fixtures / "static_c.c", "-o", glibc)
+        loader = "/lib64/ld-linux-x86-64.so.2"
+        libc = "/lib/x86_64-linux-gnu/libc.so.6"
+        loader_grant = ["--ro", loader, args.glibc_root / loader.lstrip("/")]
+        libc_grant = ["--ro", libc, args.glibc_root / libc.lstrip("/")]
+        check("missing-loader", ["--", glibc], 126, b"", b"knix: guest interpreter requires a read-only file grant\n")
+        check("missing-libc", [*loader_grant, "--", glibc], 127, b"")
+        check("dynamic-glibc", [*loader_grant, *libc_grant, "--", glibc],
+              42, b"static C with TLS passed\n")
 
 
 if __name__ == "__main__":
