@@ -9,6 +9,7 @@ import application.thread_calls;
 import domain.execution.address_space;
 import domain.execution.guest_process;
 import domain.execution.page_arena;
+import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
@@ -119,6 +120,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var memory = knix_execution::GuestMemory { image: plan };
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
+    var actions = knix_execution::SignalActions {};
     knix_execution::add_thread(threads, 0, pid, 0);
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
@@ -134,6 +136,12 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             break;
         }
         knix_execution::expire_futex(threads, now, knix_abi::ERR_TIMEDOUT);
+        let interrupted = knix_signals::wake_interrupted_waiters(threads, actions);
+        if interrupted < 0 {
+            report_backend("cannot inspect guest pending signals", interrupted);
+            knix_execution::finish_process(process, 125);
+            break;
+        }
         let slot = knix_execution::next_thread(threads);
         if slot < 0 {
             if threads.active == 0 {
@@ -156,6 +164,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         }
         var quantum: i32 = 0;
         if threads.active > 1 { quantum = 10; }
+        if thread.delivery != 0 { knix_execution::deliver_signal(actions, thread.delivery); }
         let event = knix_platform::knix_native_next(pid, target, deadline, frame[..], thread.delivery, quantum);
         threads.entries[slot].delivery = 0;
         if event == 5 { continue; }
@@ -196,7 +205,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             if frame[0] == knix_abi::SYS_RT_SIGRETURN {
                 backend_status = knix_signals::sigreturn(target, deadline);
             } else if knix_signals::is_signal_call(frame[0]) {
-                let response, status = knix_signals::dispatch(pid, target, threads, memory, frame[..], deadline);
+                let response, status = knix_signals::dispatch(pid, target, threads, actions, memory, frame[..], deadline);
                 result = response;
                 backend_status = status;
             } else if frame[0] == knix_abi::SYS_CLONE {

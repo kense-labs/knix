@@ -20,6 +20,7 @@ extern fn knix_native_exit_thread(thread: i32, code: i32, deadline: i64) -> i32;
 extern fn knix_native_signal_op(pid: i32, operation: i32, args: const u64[:], deadline: i64, result: i64&) -> i32;
 extern fn knix_native_get_mask(pid: i32, mask: u64&) -> i32;
 extern fn knix_native_set_mask(pid: i32, mask: u64) -> i32;
+extern fn knix_native_pending(thread: i32, shared: i32, pending: u64&) -> i32;
 extern fn knix_native_signal(pid: i32, thread: i32, number: i32) -> i32;
 extern fn knix_native_read(pid: i32, address: u64, bytes: u8[:]) -> i64;
 extern fn knix_native_write(pid: i32, address: u64, bytes: const u8[:]) -> i64;

@@ -10,7 +10,7 @@ filesystem and network operations.
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
 | Process | Up to 32 threads in one guest process, virtual PID and TIDs, kernel TLS, CPU time slicing, thread exit and group cleanup |
 | Signals | Guest-local delivery, action queries, masks, pending signals and alternate stacks. Linux restores the interrupted context when a handler returns |
-| Futex | Guest wait and wake with private keys, bitsets and timeout handling. Static musl and dynamic glibc fixtures exercise mutexes, condition variables and `pthread_join` |
+| Futex | Guest wait and wake with private keys, bitsets and timeout handling. Signals interrupt waits and `SA_RESTART` restarts waits without a timeout. Static musl and dynamic glibc fixtures exercise mutexes, condition variables and `pthread_join` |
 | File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and basic `fstat` and `newfstatat` |
 | Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. An x86-64 glibc fixture loads an explicitly granted libc, applies relocations and sets RELRO and TLS |
 | Runtime pages | Anonymous and sealed file-backed private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
@@ -25,7 +25,7 @@ protection reductions, signal operations and confined thread creation and
 exit. File and stream operations use a K controller with explicit grants.
 
 The scheduler runs one guest thread at a time. Job control, priority
-inheritance futexes, robust mutex recovery and signal restart of blocked
+inheritance futexes, robust mutex recovery and signal restart of timed
 futex waits are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.

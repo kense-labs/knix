@@ -16,9 +16,10 @@ let SA_RESTORER: u64 = 0x04000000;
 let SS_DISABLE: u32 = 2;
 
 fn dispatch(group_pid: i32, pid: i32, threads: const knix_execution::ThreadGroup&,
-            memory: const knix_execution::GuestMemory&, frame: const u64[:], deadline: i64) -> i64, i32 {
+            actions: knix_execution::SignalActions&, memory: const knix_execution::GuestMemory&,
+            frame: const u64[:], deadline: i64) -> i64, i32 {
     let call = frame[0];
-    if call == knix_abi::SYS_RT_SIGACTION { return action(pid, memory, frame, deadline); }
+    if call == knix_abi::SYS_RT_SIGACTION { return action(pid, actions, memory, frame, deadline); }
     if call == knix_abi::SYS_RT_SIGPROCMASK { return mask(pid, memory, frame); }
     if call == knix_abi::SYS_RT_SIGPENDING {
         if frame[2] != 8 { return knix_abi::ERR_INVAL, 0; }
@@ -54,7 +55,8 @@ fn window(memory: const knix_execution::GuestMemory&, address: u64, length: u64,
         memory, knix_execution::GuestAddress { address }, access) >= length;
 }
 
-fn action(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:],
+fn action(pid: i32, actions: knix_execution::SignalActions&,
+          memory: const knix_execution::GuestMemory&, frame: const u64[:],
           deadline: i64) -> i64, i32 {
     let number = frame[1] & 0xffffffff;
     let input = frame[2];
@@ -63,19 +65,62 @@ fn action(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64
        (input != 0 && !knix_execution::can_catch(number)) { return knix_abi::ERR_INVAL, 0; }
     if !window(memory, input, 32, knix_execution::CAN_READ) ||
        !window(memory, output, 32, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT, 0; }
+    var handler: u64 = 0;
+    var flags: u64 = 0;
     if input != 0 {
         var data: u8[32] = [0; 32];
         if knix_platform::knix_native_read(pid, input, data[..]) != 32 { return knix_abi::ERR_FAULT, 0; }
-        let handler = knix_elf::le64(data[..], 0);
+        handler = knix_elf::le64(data[..], 0);
+        flags = knix_elf::le64(data[..], 8);
         if handler > 1 {
-            let flags = knix_elf::le64(data[..], 8);
             let restorer = knix_elf::le64(data[..], 16);
             if (flags & SA_RESTORER) == 0 || restorer == 0 { return knix_abi::ERR_INVAL, 0; }
             if !window(memory, handler, 1, knix_execution::CAN_EXEC) ||
                !window(memory, restorer, 1, knix_execution::CAN_EXEC) { return knix_abi::ERR_FAULT, 0; }
         }
     }
-    return worker_op(pid, ACTION, frame, deadline);
+    let response, status = worker_op(pid, ACTION, frame, deadline);
+    if status == 0 && response == 0 && input != 0 {
+        knix_execution::set_signal_action(actions, number, handler, flags);
+    }
+    return response, status;
+}
+
+fn wake_interrupted_waiters(threads: knix_execution::ThreadGroup&,
+                           actions: const knix_execution::SignalActions&) -> i32 {
+    var first_shared = -1;
+    var shared_signal = 0;
+    for slot in knix_execution::THREAD_LIMIT {
+        let thread = threads.entries[slot];
+        if thread.wait.key.address == 0 { continue; }
+        var pending: u64 = 0;
+        let status = knix_platform::knix_native_pending(thread.kernel_id, 0, pending);
+        if status < 0 { return status; }
+        let number = knix_execution::interrupting_signal(actions, pending);
+        if number != 0 {
+            interrupt_wait(threads, actions, slot, number);
+        } else if first_shared < 0 {
+            let shared = knix_platform::knix_native_pending(thread.kernel_id, 1, pending);
+            if shared < 0 { return shared; }
+            shared_signal = knix_execution::interrupting_signal(actions, pending);
+            if shared_signal != 0 { first_shared = slot; }
+        }
+    }
+    if first_shared >= 0 {
+        interrupt_wait(threads, actions, first_shared, shared_signal);
+        threads.cursor = first_shared;
+    }
+    return 0;
+}
+
+fn interrupt_wait(threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
+                  slot: i64, number: i64) {
+    var result = knix_abi::ERR_INTR;
+    if (actions.flags[number] & knix_execution::RESTART) != 0 &&
+       threads.entries[slot].wait.expires < 0 {
+        result = knix_abi::RESTART_SYSCALL;
+    }
+    knix_execution::ready_futex(threads, slot, result);
 }
 
 fn mask(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> i64, i32 {

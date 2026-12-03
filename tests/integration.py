@@ -221,6 +221,12 @@ if __name__ == "__main__":
     guest_futex = invoke("run", "--", futex)
     assert native_futex.returncode == guest_futex.returncode == 42, (native_futex, guest_futex)
     assert native_futex.stdout == guest_futex.stdout == b"guest futex wait and wake passed\n"
+    futex_signal = build_fixture("futex_signal")
+    for options in ((), ("restart",)):
+        native_interrupt = subprocess.run([futex_signal, *options], capture_output=True, timeout=5)
+        guest_interrupt = invoke("run", "--", futex_signal, *options)
+        assert native_interrupt.returncode == guest_interrupt.returncode == 42, (native_interrupt, guest_interrupt)
+        assert native_interrupt.stdout == guest_interrupt.stdout == b"guest futex signal passed\n"
     policy = invoke("run", "--ro", "/input", contents, "--", build_fixture("policy"))
     assert policy.returncode == 0 and policy.stderr == b"", policy
     check_controller_exit(loop)

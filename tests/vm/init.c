@@ -109,6 +109,10 @@ int main(void) {
     char *thread_loop[] = {"/knix", "run", "--", "/thread_exit", "loop", NULL};
     char *futex_native[] = {"/futex", NULL};
     char *futex_guest[] = {"/knix", "run", "--", "/futex", NULL};
+    char *futex_signal_native[] = {"/futex_signal", NULL};
+    char *futex_signal_guest[] = {"/knix", "run", "--", "/futex_signal", NULL};
+    char *futex_restart_native[] = {"/futex_signal", "restart", NULL};
+    char *futex_restart_guest[] = {"/knix", "run", "--", "/futex_signal", "restart", NULL};
     char *pthread_native[] = {"/pthread-musl", NULL};
     char *pthread_guest[] = {"/knix", "run", "--", "/pthread-musl", NULL};
 
@@ -158,6 +162,10 @@ int main(void) {
     ok &= check_cleanup(thread_loop, 2);
     ok &= check("futex native", futex_native, 42, -1);
     ok &= check("futex guest", futex_guest, 42, -1);
+    ok &= check("futex interruption native", futex_signal_native, 42, -1);
+    ok &= check("futex interruption guest", futex_signal_guest, 42, -1);
+    ok &= check("futex restart native", futex_restart_native, 42, -1);
+    ok &= check("futex restart guest", futex_restart_guest, 42, -1);
     ok &= check("musl pthread native", pthread_native, 42, -1);
     ok &= check("musl pthread guest", pthread_guest, 42, -1);
     if (access("/dynamic-glibc", X_OK) == 0) {
