@@ -183,6 +183,11 @@ initialized and zero-filled TLS, `getpid`, `write`, and exit status 42. Broader
 glibc workloads, thread groups, and native Windows qualification with hardware
 virtualization disabled remain milestones.
 
+On the hosted Windows Server 2025 runner, the AppContainer and glibc fixture
+suites passed with VM monitor mode extensions and second-level address
+translation unavailable to the runner. Windows reported a host hypervisor
+and firmware virtualization enabled. [Runtime verification](https://github.com/kense-labs/knix/actions/runs/47203234696/job/144601305682)
+
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory
 containing the built artifacts.
