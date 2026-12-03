@@ -14,6 +14,6 @@ check: build
 	$(K) build check.k $(KFLAGS) --debug -o build/contracts
 	./build/contracts
 	python3 tests/architecture.py
-	@if [ "$$(uname -s)/$$(uname -m)" = Linux/x86_64 ]; then \
-		CC="$(CC)" python3 tests/integration.py; \
-	fi
+	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
+		CC="$(CC)" python3 tests/integration.py ;; \
+	esac

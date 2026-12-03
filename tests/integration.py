@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import platform
 import resource
 import select
 import shlex
@@ -18,13 +19,15 @@ C_FIXTURES = (
     ("tls", "static_c.c", b"static C with TLS passed\n", ()),
     ("pthread", "pthread_c.c", b"guest pthread condition and join passed\n", ("-pthread",)),
 )
+if platform.machine() == "aarch64":
+    C_FIXTURES += (("signals", "signals_c.c", b"guest caught and returned from its signal\n", ()),)
 
 
-def build_fixture(name):
+def build_fixture(name, source=None, flags=()):
     executable = FIXTURES / name
     subprocess.run(
-        [*CC, "-nostdlib", "-static", "-no-pie", "-Wl,-e,_start",
-         ROOT / "tests" / "fixtures" / f"{name}.S", "-o", executable],
+        [*CC, "-nostdlib", "-static", "-no-pie", "-Wl,-e,_start", *flags,
+         ROOT / "tests" / "fixtures" / f"{source or name}.S", "-o", executable],
         check=True,
     )
     return executable
@@ -124,6 +127,7 @@ def check_dynamic_glibc():
     ldd = shutil.which("ldd")
     if not ldd:
         return
+    loader = "ld-linux-aarch64.so.1" if platform.machine() == "aarch64" else "ld-linux-x86-64.so.2"
     for name, source, output, options in C_FIXTURES:
         binary = FIXTURES / f"glibc-{name}"
         subprocess.run(
@@ -138,7 +142,7 @@ def check_dynamic_glibc():
                 libraries[Path(fields[0]).name] = fields[0]
             elif len(fields) >= 3 and fields[1] == "=>" and fields[2].startswith("/"):
                 libraries[fields[0]] = fields[2]
-        if not {"ld-linux-x86-64.so.2", "libc.so.6"}.issubset(libraries):
+        if not {loader, "libc.so.6"}.issubset(libraries):
             print("dynamic glibc check skipped because the C compiler uses a different runtime")
             return
         grants = [word for path in libraries.values() for word in ("--ro", path, path)]
@@ -149,9 +153,7 @@ def check_dynamic_glibc():
         assert native.stderr == guest.stderr == b"", (native, guest)
 
 
-if __name__ == "__main__":
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    FIXTURES.mkdir(parents=True, exist_ok=True)
+def check_x86_64():
     hello = build_fixture("hello")
     inspected = invoke("inspect", hello)
     assert inspected.returncode == 0, inspected
@@ -231,7 +233,43 @@ if __name__ == "__main__":
     assert policy.returncode == 0 and policy.stderr == b"", policy
     check_controller_exit(loop)
     check_output_limits()
-    check_static_musl()
     check_interpreter()
+
+
+def check_aarch64():
+    hello = build_fixture("hello-arm64", "hello_arm64")
+    inspected = invoke("inspect", hello)
+    assert inspected.returncode == 0 and b"machine=aarch64" in inspected.stdout, inspected
+
+    contents = FIXTURES / "data"
+    contents.write_bytes(b"abcdef")
+    native = subprocess.run([hello, contents], capture_output=True, timeout=5)
+    guest = invoke("run", "--ro", "/input", contents, "--", hello, "/input")
+    assert native.returncode == guest.returncode == 42, (native, guest)
+    assert native.stdout == guest.stdout == b"hello from knix on aarch64\n", (native, guest)
+    denied = invoke("run", "--", hello, contents)
+    assert denied.returncode == 98, denied
+    network = build_fixture("network-arm64", "hello_arm64", ("-DNETWORK=1",))
+    native_network = subprocess.run([network], capture_output=True, timeout=5)
+    guest_network = invoke("run", "--", network)
+    assert native_network.returncode == 0 and guest_network.returncode == 42, (native_network, guest_network)
+
+    fault = build_fixture("fault-arm64", "hello_arm64", ("-DFAULT=1",))
+    signaled = invoke("run", "--", fault)
+    assert signaled.returncode == 132, signaled
+    loop = build_fixture("loop-arm64", "hello_arm64", ("-DLOOP=1",))
+    timed = invoke("run", "--", loop)
+    assert timed.returncode == 124 and b"timed out" in timed.stderr, timed
+    check_controller_exit(loop)
+
+
+if __name__ == "__main__":
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    if platform.machine() == "aarch64":
+        check_aarch64()
+    else:
+        check_x86_64()
+    check_static_musl()
     check_dynamic_glibc()
     print("Linux ELF runner integration passed")

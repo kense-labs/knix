@@ -39,3 +39,20 @@ validation a single ordering with respect to guest writes.
    a dedicated validation VM.
 5. **Compatibility.** Extend the profile through reproducible workloads,
    recording implemented flags, errors and intentional restrictions.
+
+## Platform qualification
+
+The transport controls guest entry, syscall stops, checked memory access,
+execution limits and teardown. A new transport must establish those controls
+before it shares Knix's Linux compatibility profile. Each new host exercises
+the original positive fixtures and the denied-resource and crash cases.
+
+| Planned environment | First platform-specific qualification |
+| --- | --- |
+| Windows | Start an isolated Linux ELF workload, deliver a guest syscall request to the controller, and verify teardown of the full guest after host controller exit. |
+| OP-TEE | Bind the request boundary to trusted code and verify the guest can access only its private mappings and explicitly shared buffers. Validate on a secure-world test platform. |
+| SEV-SNP | Verify the launch measurement and attestation policy on SNP-capable hardware before making a confidentiality claim. Validate the shared-page and host I/O boundaries separately. |
+
+The release decision also requires a review independent of implementation
+and performance measurements on native hardware. VM compatibility results
+report behavior for their tested kernel and architecture.

@@ -36,9 +36,10 @@ release gates.
 
 The 4 KiB-page AArch64 backend starts little-endian ELF programs. The
 verified profile covers initial arguments and BSS, read-only file grants,
-file metadata, private mappings, fault status, deadlines and controller crash
-cleanup. Static musl and dynamic glibc fixtures exercise ELF TLS. The glibc
-fixture uses explicit read grants for its interpreter and libc.
+file metadata, private mappings and protection faults, denied network access,
+deadlines and controller crash cleanup. Static musl and dynamic glibc fixtures
+exercise ELF TLS. The glibc fixture uses explicit read grants for its
+interpreter and libc.
 
 The worker suppresses guest syscalls at the Linux entry stop and awaits the
 matching exit stop. K validates page changes before the worker applies them.
@@ -51,8 +52,11 @@ limits and unsupported futex modes also apply.
 ## Run verification
 
 Run `make check K="$(sh scripts/toolchain.sh)"` on macOS or Linux for the
-portable K and architecture contracts. Linux x86-64 also runs the local
-guest suite, including the static C fixtures when `musl-gcc` is installed.
+portable K and architecture contracts. On supported Linux hosts it also
+runs the local guest suite, including the static C fixtures when `musl-gcc`
+is installed.
+The pinned native AArch64 K bundle requires glibc 2.38 and a C++ runtime that
+provides `GLIBCXX_3.4.31`.
 
 On macOS arm64 or Linux, Zig and QEMU can also exercise the x86-64 kernel
 interfaces with a disposable VM. Supply a Linux x86-64 bzImage with initramfs

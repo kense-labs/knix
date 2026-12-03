@@ -5,7 +5,7 @@
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
-static _Thread_local volatile int thread_local = 3;
+static _Thread_local volatile int tls_value = 3;
 static atomic_int started;
 static atomic_int spin;
 static int step;
@@ -14,15 +14,15 @@ static void *worker(void *unused) {
     (void)unused;
     atomic_store(&started, 1);
     while (atomic_load(&spin)) { }
-    if (thread_local != 3 || pthread_mutex_lock(&lock) != 0) return NULL;
-    thread_local = 79;
+    if (tls_value != 3 || pthread_mutex_lock(&lock) != 0) return NULL;
+    tls_value = 79;
     step = 1;
     if (pthread_cond_signal(&changed) != 0) return NULL;
     while (step == 1) {
         if (pthread_cond_wait(&changed, &lock) != 0) return NULL;
     }
     if (pthread_mutex_unlock(&lock) != 0) return NULL;
-    return (void *)(uintptr_t)thread_local;
+    return (void *)(uintptr_t)tls_value;
 }
 
 int main(int argc, char **argv) {
@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
     step = 2;
     if (pthread_cond_signal(&changed) != 0 || pthread_mutex_unlock(&lock) != 0) return 98;
     void *result = NULL;
-    if (pthread_join(other, &result) != 0 || (uintptr_t)result != 79 || thread_local != 3) {
+    if (pthread_join(other, &result) != 0 || (uintptr_t)result != 79 || tls_value != 3) {
         return 99;
     }
     const char message[] = "guest pthread condition and join passed\n";

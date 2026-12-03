@@ -1,4 +1,4 @@
-#if !FAULT && !LOOP
+#if !FAULT && !LOOP && !NETWORK
 .section .rodata
 message:
     .ascii "hello from knix on aarch64\n"
@@ -12,6 +12,28 @@ _start:
     udf #0
 #elif LOOP
     b _start
+#elif NETWORK
+    mov x0, #2
+    mov x1, #1
+    mov x2, #0
+    mov x8, #198
+    svc #0
+    cmn x0, #38
+    b.eq network_denied
+    cmp x0, #0
+    b.lt network_error
+    mov x8, #57
+    svc #0
+    b network_exit
+network_denied:
+    mov x0, #42
+    b network_exit
+network_error:
+    mov x0, #99
+network_exit:
+    mov x8, #93
+    svc #0
+    udf #0
 #else
     mov x9, sp
     tst x9, #15

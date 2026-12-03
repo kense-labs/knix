@@ -4,7 +4,7 @@
 #include <unistd.h>
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 91;
+    if (argc != 2 && argc != 3) return 91;
     int file = open(argv[1], O_RDONLY);
     if (file < 0) return 92;
     struct stat info;
@@ -17,6 +17,7 @@ int main(int argc, char **argv) {
     char first;
     if (pread(file, &first, 1, 0) != 1 || first != 'a' || close(file) < 0) return 96;
     if (mprotect((void *)data, 4096, PROT_READ) < 0 || data[0] != 'z') return 97;
+    if (argc == 3) data[0] = 'y';
     if (munmap((void *)data, 4096) < 0) return 98;
     static const char message[] = "file stat and private pages passed\n";
     if (write(STDOUT_FILENO, message, sizeof(message) - 1) != sizeof(message) - 1) return 99;

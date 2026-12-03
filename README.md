@@ -5,9 +5,9 @@ ELF programs on x86-64 and AArch64.
 
 ```sh
 make check K="$(sh scripts/toolchain.sh)"
-./build/knix inspect /path/to/static-x86-64-program
-./build/knix run -- ./build/fixtures/hello x
-./build/knix run --ro /input ./build/fixtures/data -- ./build/fixtures/files /input
+./build/knix inspect /path/to/program
+./build/knix run -- /path/to/program
+./build/knix run --ro /input /path/to/data -- /path/to/reader /input
 ```
 
 Inspection runs on macOS and Linux. Guest execution requires a matching Linux

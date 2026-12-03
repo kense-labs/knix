@@ -40,6 +40,7 @@ def compile_guest(out, arch, compiler, glibc_root):
         run(*cc, *raw, SOURCE / "hello_arm64.S", "-o", out / "hello-arm64")
         run(*cc, *raw, "-DFAULT=1", SOURCE / "hello_arm64.S", "-o", out / "fault-arm64")
         run(*cc, *raw, "-DLOOP=1", SOURCE / "hello_arm64.S", "-o", out / "loop-arm64")
+        run(*cc, *raw, "-DNETWORK=1", SOURCE / "hello_arm64.S", "-o", out / "network-arm64")
         run("zig", "cc", "-target", "x86_64-linux-musl", *raw,
             SOURCE / "hello.S", "-o", out / "hello-x86")
         run(*cc, *native, "-no-pie", SOURCE / "pages_c.c", "-o", out / "pages-c")
@@ -47,7 +48,7 @@ def compile_guest(out, arch, compiler, glibc_root):
         run(*cc, *native, "-no-pie", "-pthread", SOURCE / "futex_signal_c.c", "-o", out / "futex-signals-c")
         if glibc_root:
             run(*gnu, SOURCE / "signals_c.c", "-o", out / "signals-glibc")
-        return ("static-c", "hello-arm64", "fault-arm64", "loop-arm64", "hello-x86", "pages-c",
+        return ("static-c", "hello-arm64", "fault-arm64", "loop-arm64", "network-arm64", "hello-x86", "pages-c",
                 "pthread-musl", "signals-musl", "futex-signals-c")
 
     for fixture in ASSEMBLY:

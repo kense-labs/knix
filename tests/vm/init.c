@@ -85,10 +85,15 @@ static int check_profile(void) {
     char *other[] = {"/knix", "run", "--", "/hello-x86", NULL};
     char *fault[] = {"/knix", "run", "--", "/fault-arm64", NULL};
     char *loop[] = {"/knix", "run", "--", "/loop-arm64", NULL};
+    char *network_native[] = {"/network-arm64", NULL};
+    char *network_guest[] = {"/knix", "run", "--", "/network-arm64", NULL};
     char *static_native[] = {"/static-c", NULL};
     char *static_guest[] = {"/knix", "run", "--", "/static-c", NULL};
     char *pages_native[] = {"/pages-c", "/data", NULL};
     char *pages_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/pages-c", "/input", NULL};
+    char *protected_native[] = {"/pages-c", "/data", "readonly", NULL};
+    char *protected_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/pages-c", "/input",
+                              "readonly", NULL};
     char *signals_native[] = {"/signals-musl", NULL};
     char *signals_guest[] = {"/knix", "run", "--", "/signals-musl", NULL};
     char *pthread_native[] = {"/pthread-musl", NULL};
@@ -102,6 +107,8 @@ static int check_profile(void) {
     ok &= check("AArch64 native", native, 42, -1);
     ok &= check("AArch64 guest", guest, 42, -1);
     ok &= check("AArch64 file without grant", denied, 98, -1);
+    ok &= check("AArch64 network native", network_native, 0, -1);
+    ok &= check("AArch64 network denied", network_guest, 42, -1);
     ok &= check("AArch64 architecture mismatch", other, 126, -1);
     ok &= check("AArch64 fault", fault, 132, -1);
     ok &= check("AArch64 deadline", loop, 124, -1);
@@ -110,6 +117,8 @@ static int check_profile(void) {
     ok &= check("AArch64 static C guest", static_guest, 42, -1);
     ok &= check("AArch64 stat and pages native", pages_native, 42, -1);
     ok &= check("AArch64 stat and pages guest", pages_guest, 42, -1);
+    ok &= check("AArch64 page protection native", protected_native, 139, -1);
+    ok &= check("AArch64 page protection guest", protected_guest, 139, -1);
     ok &= check("AArch64 musl signals native", signals_native, 42, -1);
     ok &= check("AArch64 musl signals guest", signals_guest, 42, -1);
     ok &= check("AArch64 musl pthread native", pthread_native, 42, -1);
