@@ -2,6 +2,7 @@ import std;
 import os;
 import application.futex;
 import application.guest_io;
+import application.file_calls;
 import application.page_calls;
 import application.program_image;
 import application.signal_calls;

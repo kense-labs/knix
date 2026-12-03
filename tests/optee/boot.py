@@ -8,20 +8,24 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / "build" / "optee"
 FIP_OFFSET = 256 * 1024
+EXECUTION_FIXTURES = ("run", "unmapped", "code_write", "stack_exec", "shared_read", "cpu_loop", "syscall_loop")
+RESOURCE_FIXTURES = ("resource_io", "resource_denied", "resource_empty", "resource_timeout", "resource_fault")
 
 
 def build_execution(zig):
     directory = OUT / "runner"
     directory.mkdir(exist_ok=True)
     embedded = ['.section .rodata,"a"']
-    for name in ("run", "unmapped", "code_write", "stack_exec", "shared_read", "cpu_loop", "syscall_loop"):
+    for name in (*EXECUTION_FIXTURES, *RESOURCE_FIXTURES):
         image = directory / f"{name}.elf"
+        source = "execution_guest.S" if name in EXECUTION_FIXTURES else "resource_guest.S"
         subprocess.run([zig, "cc", "-target", "aarch64-linux-musl", "-nostdlib", "-fPIE", "-pie",
                         "-Wl,--no-dynamic-linker", "-Wl,--build-id=none", "-Wl,-e,_start",
-                        f"-DTEST_{name.upper()}", HERE / "execution_guest.S", "-o", image], check=True)
-        symbol = f"guest_{name}"
-        embedded.extend([".balign 8", f".global {symbol}_start, {symbol}_end", f"{symbol}_start:",
-                         f'.incbin "{image.name}"', f"{symbol}_end:"])
+                        f"-DTEST_{name.upper()}", HERE / source, "-o", image], check=True)
+        if name in EXECUTION_FIXTURES:
+            symbol = f"guest_{name}"
+            embedded.extend([".balign 8", f".global {symbol}_start, {symbol}_end", f"{symbol}_start:",
+                             f'.incbin "{image.name}"', f"{symbol}_end:"])
     embedded.extend(['.section .note.GNU-stack,"",%progbits', ""])
     (directory / "embedded.S").write_text("\n".join(embedded))
 
@@ -48,6 +52,9 @@ def main():
             sources.extend(["-DKNIX_EXECUTION",
                             f'-DKNIX_RUN_IMAGE="{OUT / "runner" / "run.elf"}"',
                             f'-DKNIX_LOOP_IMAGE="{OUT / "runner" / "cpu_loop.elf"}"'])
+            for name in RESOURCE_FIXTURES:
+                image = OUT / "runner" / f"{name}.elf"
+                sources.append(f'-DKNIX_{name.upper()}="{image}"')
         elf = OUT / f"{probe}.elf"
         binary = OUT / f"{probe}.bin"
         subprocess.run([args.zig, "cc", "-target", "aarch64-freestanding-none", "-nostdlib", "-static", "-O2",

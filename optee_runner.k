@@ -1,4 +1,5 @@
 import knix_core from "./src";
+import knix_core.application.optee_io;
 import knix_core.domain.execution.address_space;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
@@ -13,6 +14,13 @@ let MAX_RUNNER_MAPPED_BYTES: u64 = 1024 * 1024;
 
 export fn knix_tee_budget_ms() -> u32 { return 50; }
 export fn knix_tee_image_limit() -> i64 { return MAX_RUNNER_IMAGE_BYTES; }
+export fn knix_tee_io_limit() -> i64 { return knix_optee_io::IO_LIMIT; }
+
+export fn knix_tee_configure_io(input: bool, output: bool) {
+    knix_optee_io::configure(input, output);
+}
+
+export fn knix_tee_output_size() -> i64 { return knix_optee_io::output_size(); }
 
 export fn knix_tee_prepare(image: const u8[:], user_base: u64, stack_base: u64,
                            stack_top: u64, entropy: const u8[:], stack: u8[:],
@@ -51,16 +59,17 @@ export fn knix_tee_prepare(image: const u8[:], user_base: u64, stack_base: u64,
     return plan.segments.len;
 }
 
-export fn knix_tee_syscall(number: u64, argument: u64, reply: u64[:]) -> bool {
-    let operation = knix_arm64::operation(number);
+export fn knix_tee_syscall(frame: const u64[:], input: const u8[:], output: u8[:],
+                           scratch: u8[:], reply: u64[:]) -> bool {
+    let operation = knix_arm64::operation(frame[0]);
     if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
-        reply[0] = argument & 255;
+        reply[0] = knix_abi::exit_status(frame[1]) as u64;
         return false;
     }
     if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID {
         reply[0] = 1;
     } else {
-        reply[0] = (-38) as u64;
+        reply[0] = knix_optee_io::dispatch(operation, frame[1..], input, output, scratch) as u64;
     }
     return true;
 }

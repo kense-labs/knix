@@ -3,7 +3,7 @@
 
 enum {
     OPEN_SESSION = 0, INVOKE = 1, CLOSE_SESSION = 2,
-    META_VALUE_INPUT = 0x101, VALUE_OUTPUT = 2, TMEM_INPUT = 9,
+    META_VALUE_INPUT = 0x101, VALUE_OUTPUT = 2, TMEM_INPUT = 9, TMEM_OUTPUT = 10,
 };
 static const uint32_t get_shared_memory = 0xb2000007;
 static const uint32_t call_with_arg = 0x32000004;
@@ -28,7 +28,7 @@ struct parameter {
 
 struct request {
     uint32_t command, function, session, cancel_id, padding, status, origin, count;
-    struct parameter params[2];
+    struct parameter params[4];
 };
 
 extern void call_monitor(uint64_t function, uint64_t a, uint64_t b, struct values *result);
@@ -92,6 +92,11 @@ static uint64_t read_entry(const uint8_t *elf) {
 #ifdef KNIX_EXECUTION
 extern const uint8_t run_image_start[], run_image_end[];
 extern const uint8_t loop_image_start[], loop_image_end[];
+extern const uint8_t resource_io_start[], resource_io_end[];
+extern const uint8_t resource_denied_start[], resource_denied_end[];
+extern const uint8_t resource_empty_start[], resource_empty_end[];
+extern const uint8_t resource_timeout_start[], resource_timeout_end[];
+extern const uint8_t resource_fault_start[], resource_fault_end[];
 
 static uint32_t launch(volatile struct request *request, uint32_t session, uint32_t fixture, uint64_t type) {
     clear_request(request);
@@ -150,6 +155,76 @@ static int verify_supplied_image(volatile struct request *request, uint32_t sess
     return 0;
 }
 
+static uint32_t run_with_resources(volatile struct request *request, uint32_t session,
+                                   const struct parameter memory[3]) {
+    clear_request(request);
+    request->command = INVOKE;
+    request->function = 0x101;
+    request->session = session;
+    request->count = 4;
+    for (unsigned int i = 0; i < 3; ++i) request->params[i] = memory[i];
+    request->params[3].attributes = VALUE_OUTPUT;
+    return invoke(request);
+}
+
+static int verify_resources(volatile struct request *request, uint32_t session,
+                            volatile uint8_t *shared, size_t capacity) {
+    enum { IMAGE_BYTES = 65536, IO_BYTES = 16384, OBSERVED_BYTES = 8 };
+    static const uint8_t contents[] = "abcdef";
+    static const struct resource_case {
+        const uint8_t *start, *end;
+        uint64_t input_type, output_type;
+        size_t input_size, output_size, written;
+        uint32_t expected;
+    } cases[] = {
+        { resource_io_start, resource_io_end, TMEM_INPUT, TMEM_OUTPUT, 6, 4, 4, 0 },
+        { resource_denied_start, resource_denied_end, 0, 0, 0, 0, 0, 0 },
+        { resource_empty_start, resource_empty_end, TMEM_INPUT, TMEM_OUTPUT, 0, 0, 0, 0 },
+        { resource_timeout_start, resource_timeout_end, TMEM_INPUT, TMEM_OUTPUT, 6, 4, 0, 0xffff0002 },
+        { resource_fault_start, resource_fault_end, TMEM_INPUT, TMEM_OUTPUT, 6, 4, 0, 0xffff3024 },
+        { resource_io_start, resource_io_end, TMEM_INPUT, TMEM_OUTPUT, 6, 4, 4, 0 },
+    };
+
+    if (capacity < IMAGE_BYTES + 2 * IO_BYTES + OBSERVED_BYTES + 1) return 34;
+    volatile uint8_t *input = shared + IMAGE_BYTES;
+    volatile uint8_t *output = input + IO_BYTES + OBSERVED_BYTES;
+    for (unsigned int i = 0; i < sizeof(contents) - 1; ++i) input[i] = contents[i];
+
+    for (unsigned int c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c) {
+        const struct resource_case *test = &cases[c];
+        const size_t size = (uintptr_t)test->end - (uintptr_t)test->start;
+        if (size < 64 || size > IMAGE_BYTES) return 35;
+        for (size_t i = 0; i < size; ++i) shared[i] = test->start[i];
+        for (size_t i = 0; i < OBSERVED_BYTES; ++i) output[i] = 0xa5;
+        const struct parameter memory[3] = {
+            { TMEM_INPUT, { (uintptr_t)shared, size, 0 } },
+            { test->input_type, { (uintptr_t)input, test->input_size, 0 } },
+            { test->output_type, { (uintptr_t)output, test->output_size, 0 } },
+        };
+        if (run_with_resources(request, session, memory) != test->expected ||
+            (test->expected == 0 && request->params[3].value[0] != 42) ||
+            (test->output_type && request->params[2].value[1] != test->written)) return 36 + (int)c;
+        for (size_t i = 0; i < OBSERVED_BYTES; ++i) {
+            const uint8_t expected = i < test->written ? contents[i] : 0xa5;
+            if (output[i] != expected) return 42 + (int)c;
+        }
+    }
+
+    const size_t size = (uintptr_t)resource_io_end - (uintptr_t)resource_io_start;
+    struct parameter invalid[3] = {
+        { TMEM_INPUT, { (uintptr_t)shared, size, 0 } },
+        { VALUE_OUTPUT, { 0, 0, 0 } },
+        { TMEM_OUTPUT, { (uintptr_t)output, 4, 0 } },
+    };
+    if (run_with_resources(request, session, invalid) != error_bad_parameters) return 48;
+    invalid[1] = (struct parameter){ TMEM_INPUT, { (uintptr_t)input, IO_BYTES + 1, 0 } };
+    if (run_with_resources(request, session, invalid) != error_bad_parameters) return 49;
+    invalid[1].value[1] = 6;
+    invalid[2].value[1] = IO_BYTES + 1;
+    if (run_with_resources(request, session, invalid) != error_bad_parameters) return 50;
+    return 0;
+}
+
 static int verify_execution(volatile struct request *request, volatile uint8_t *input, size_t capacity) {
     static const uint8_t execution_uuid[16] = {
         0x61, 0xad, 0x73, 0xa8, 0xa0, 0xe7, 0x44, 0xbe,
@@ -174,6 +249,8 @@ static int verify_execution(volatile struct request *request, volatile uint8_t *
     if (launch(request, session, 0, VALUE_OUTPUT) != 0 || request->params[0].value[0] != 42) return 21;
     const int supplied = verify_supplied_image(request, session, input, capacity);
     if (supplied) return supplied;
+    const int resources = verify_resources(request, session, input, capacity);
+    if (resources) return resources;
     return close_session(request, session) != 0 ? 22 : 0;
 }
 #endif

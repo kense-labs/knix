@@ -113,5 +113,19 @@ run_image_end:
 loop_image_start:
     .incbin KNIX_LOOP_IMAGE
 loop_image_end:
+
+.macro resource_image name, path
+    .balign 8
+    .global \name\()_start, \name\()_end
+\name\()_start:
+    .incbin "\path"
+\name\()_end:
+.endm
+
+resource_image resource_io, KNIX_RESOURCE_IO
+resource_image resource_denied, KNIX_RESOURCE_DENIED
+resource_image resource_empty, KNIX_RESOURCE_EMPTY
+resource_image resource_timeout, KNIX_RESOURCE_TIMEOUT
+resource_image resource_fault, KNIX_RESOURCE_FAULT
 #endif
 #endif

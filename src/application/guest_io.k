@@ -1,10 +1,9 @@
 import std;
+import application.file_calls;
 import domain.execution.address_space;
 import domain.execution.page_arena;
-import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
-import shim.elf64;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;
 import platform.native;
@@ -12,15 +11,6 @@ import platform.native;
 namespace knix_io;
 
 let MAX_IO: u64 = 65536;
-
-fn install_streams(table: knix_resources::DescriptorTable&, grants: knix_policy::GrantSet) {
-    for i in 2 {
-        let fd = i + 1;
-        if knix_policy::permits_stream(grants, fd as u64) {
-            knix_resources::install_at(table, knix_resources::GuestFd { fd }, .Stream, fd);
-        }
-    }
-}
 
 fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
             table: knix_resources::DescriptorTable&, frame: const u64[:], buffer: u8[:],
@@ -82,19 +72,11 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     return transferred;
 }
 
-fn fd_result(result: i64) -> i64 {
-    if result == knix_resources::INVALID_FD { return knix_abi::ERR_BADF; }
-    if result == knix_resources::TABLE_FULL { return knix_abi::ERR_MFILE; }
-    return result;
-}
-
 fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
            table: knix_resources::DescriptorTable&, directory: u64, address: u64, flags: u64, buffer: u8[:],
            machine: u16) -> i64 {
-    if (flags & 0x243) != 0 { return knix_abi::ERR_ROFS; }
-    var largefile: u64 = 0x8000;
-    if machine == knix_elf::AARCH64 { largefile = 0x20000; }
-    if (flags & ~(0x80000 | largefile)) != 0 { return knix_abi::ERR_INVAL; }
+    let access = readonly_flags(flags, machine);
+    if access < 0 { return access; }
 
     let length = read_path(pid, memory, address, buffer[..knix_resources::MAX_PATH]);
     if length < 0 { return length; }
@@ -104,10 +86,8 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
 }
 
 fn find_path(files: const knix_resources::VirtualFiles&, directory: u64, path: const u8[:]) -> i64 {
-    if path.len == 0 { return knix_abi::ERR_NOENT; }
-    if path[0] != 47 && (directory & 0xffffffff) != 0xffffff9c {
-        return knix_abi::ERR_BADF;
-    }
+    let access = rooted_path(directory, path);
+    if access < 0 { return access; }
     var key: u8[>..] = [];
     if !knix_resources::path_key(path, key) { return knix_abi::ERR_NOENT; }
     let id = knix_resources::find_file(files, key);
@@ -133,25 +113,6 @@ fn read_path(pid: i32, memory: const knix_execution::GuestMemory&, address: u64,
         length += copied;
     }
     return knix_abi::ERR_NAMETOOLONG;
-}
-
-fn seek_file(table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
-             current: u64, size: i64, delta: u64, origin: u64) -> i64 {
-    var base: u64 = 0;
-    if origin == 1 { base = current; }
-    else if origin == 2 { base = size as u64; }
-    else if origin != 0 { return knix_abi::ERR_INVAL; }
-    let maximum: u64 = 0x7fffffffffffffff;
-    if delta > maximum {
-        let magnitude = (~delta) + 1;
-        if magnitude > base { return knix_abi::ERR_INVAL; }
-        base -= magnitude;
-    } else {
-        if delta > maximum - base { return knix_abi::ERR_OVERFLOW; }
-        base += delta;
-    }
-    knix_resources::seek(table, fd, base);
-    return base as i64;
 }
 
 fn stat_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,

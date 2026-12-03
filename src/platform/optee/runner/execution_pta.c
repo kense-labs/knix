@@ -21,6 +21,7 @@
 enum {
     NORMAL_SHARED_READ = 4,
     EXECUTE_IMAGE = 0x100,
+    EXECUTE_WITH_IO = 0x101,
     MAX_SEGMENTS = 32,
     INITIAL_STACK_BYTES = 512,
     STACK_PAGES = 4,
@@ -45,6 +46,9 @@ struct execution {
     struct guest_deadline deadline;
     union mapping mapping;
     uint8_t stack[INITIAL_STACK_BYTES];
+    sl_u8 input;
+    sl_u8 output;
+    uint8_t path[4096];
 };
 
 extern const struct ts_ops user_ta_ops;
@@ -68,12 +72,31 @@ static const struct fixture {
     { guest_syscall_loop_start, guest_syscall_loop_end },
 };
 
+int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes);
+int32_t knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes);
+
+int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes) {
+    if (bytes.len < 0 || (uint64_t)bytes.len > UINT64_MAX - address)
+        return -1;
+    return copy_from_user_private(bytes.data, (const void *)address, bytes.len) ? -1 : 0;
+}
+
+int32_t knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes) {
+    if (bytes.len < 0 || (uint64_t)bytes.len > UINT64_MAX - address)
+        return -1;
+    return copy_to_user_private((void *)address, bytes.data, bytes.len) ? -1 : 0;
+}
+
 static bool guest_syscall(struct thread_scall_regs *regs) {
+    struct execution *run = ts_get_current_session()->user_ctx;
+    uint64_t frame[] = { regs->x8, regs->x0, regs->x1, regs->x2, regs->x3 };
     uint64_t reply = 0;
     bool resume = false;
 
     if (!guest_deadline_expired())
-        resume = knix_tee_syscall(regs->x8, regs->x0, (sl_u64){ &reply, 1 });
+        resume = knix_tee_syscall((sl_u64){ frame, ARRAY_SIZE(frame) },
+                                  run->input, run->output, (sl_u8){ run->path, sizeof(run->path) },
+                                  (sl_u64){ &reply, 1 });
 
     regs->x0 = reply;
     if (!resume)
@@ -145,6 +168,7 @@ static TEE_Result enter_guest(struct execution *run, const uint8_t *image, size_
     service->uuid = (TEE_UUID)RUNNER_UUID;
     session->ctx = service;
     session->handle_scall = guest_syscall;
+    session->user_ctx = run;
     res = vm_info_init(ctx, service);
     if (res)
         return res;
@@ -202,9 +226,37 @@ cleanup:
     return res;
 }
 
+static TEE_Result prepare_io(struct execution *run, TEE_Param params[4], bool input, bool output) {
+    const size_t input_size = input ? params[1].memref.size : 0;
+    const size_t output_size = output ? params[2].memref.size : 0;
+    const size_t limit = knix_tee_io_limit();
+
+    if (input_size > limit || (input_size && !params[1].memref.buffer) ||
+        output_size > limit || (output_size && !params[2].memref.buffer))
+        return TEE_ERROR_BAD_PARAMETERS;
+    if (input_size) {
+        run->input.data = malloc(input_size);
+        if (!run->input.data)
+            return TEE_ERROR_OUT_OF_MEMORY;
+        memcpy(run->input.data, params[1].memref.buffer, input_size);
+        run->input.len = input_size;
+    }
+    if (output_size) {
+        run->output.data = malloc(output_size);
+        if (!run->output.data)
+            return TEE_ERROR_OUT_OF_MEMORY;
+        run->output.len = output_size;
+    }
+    knix_tee_configure_io(input, output);
+    return TEE_SUCCESS;
+}
+
 static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
-    const bool supplied = command == EXECUTE_IMAGE;
-    const unsigned int output = supplied ? 1 : 0;
+    const bool io = command == EXECUTE_WITH_IO;
+    const bool supplied = io || command == EXECUTE_IMAGE;
+    const bool input = io && TEE_PARAM_TYPE_GET(types, 1) == TEE_PARAM_TYPE_MEMREF_INPUT;
+    const bool output = io && TEE_PARAM_TYPE_GET(types, 2) == TEE_PARAM_TYPE_MEMREF_OUTPUT;
+    const unsigned int result_index = io ? 3 : supplied ? 1 : 0;
     const uint8_t *image = NULL;
     size_t image_size = 0;
     uint8_t *snapshot = NULL;
@@ -216,10 +268,15 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
     if (!supplied && command >= ARRAY_SIZE(fixtures))
         return TEE_ERROR_NOT_SUPPORTED;
     if (supplied) {
+        const uint32_t expected = io ? TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT,
+            input ? TEE_PARAM_TYPE_MEMREF_INPUT : TEE_PARAM_TYPE_NONE,
+            output ? TEE_PARAM_TYPE_MEMREF_OUTPUT : TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_VALUE_OUTPUT) :
+            TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_VALUE_OUTPUT,
+                            TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE);
+
         if (ts_get_calling_session())
             return TEE_ERROR_ACCESS_DENIED;
-        if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_VALUE_OUTPUT,
-                                    TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE) ||
+        if (types != expected ||
             !params[0].memref.buffer || !params[0].memref.size)
             return TEE_ERROR_BAD_PARAMETERS;
     } else {
@@ -255,15 +312,33 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
         memcpy(snapshot, params[0].memref.buffer, image_size);
         image = snapshot;
     }
+    if (io) {
+        res = prepare_io(run, params, input, output);
+        if (res)
+            goto cleanup;
+    }
     res = enter_guest(run, image, image_size, argument, &status);
 
 cleanup:
+    if (output) {
+        const int64_t written = knix_tee_output_size();
+
+        params[2].memref.size = 0;
+        if (!res && (written < 0 || written > run->output.len))
+            res = TEE_ERROR_BAD_STATE;
+        if (!res && written > 0) {
+            memcpy(params[2].memref.buffer, run->output.data, written);
+            params[2].memref.size = written;
+        }
+    }
     k_exit();
     free(snapshot);
+    free(run->input.data);
+    free(run->output.data);
     free(run);
     if (!res) {
-        params[output].value.a = status;
-        params[output].value.b = 0;
+        params[result_index].value.a = status;
+        params[result_index].value.b = 0;
     }
     return res;
 }

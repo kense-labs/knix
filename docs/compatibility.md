@@ -132,8 +132,8 @@ QEMU writes normal and secure console logs under `build/optee`.
 The execution profile adds an opt-in service to OP-TEE core. It runs
 single-threaded AArch64 ELFs without an interpreter in private S-EL0 contexts.
 The K stack builder supplies the Linux entry layout, and the dedicated SVC
-handler translates `getpid`, `gettid`, `exit` and `exit_group`. Other calls
-return `ENOSYS`, including the number assigned to the TA return call in
+handler translates `getpid`, `gettid`, `exit` and `exit_group`. Unsupported
+calls return `ENOSYS`, including the number assigned to the TA return call in
 OP-TEE's ABI. The test checks normal exit, guard faults for unmapped memory,
 normal-world shared memory, writes to code and execution from the stack.
 It runs the positive fixture after each fault and repeats the independent
@@ -160,7 +160,29 @@ On success, parameter 1 field `a` contains the guest exit status. Guest faults
 return `TEE_ERROR_TARGET_DEAD` and timeouts return `TEE_ERROR_CANCEL`.
 The probe checks malformed images, the input size boundary, successful
 execution, and recovery after a caller-supplied CPU-only loop times out.
-The additional Linux syscall surface and hardware qualification remain pending.
+
+Command `0x101` on the same pseudo TA adds explicit I/O grants.
+
+| Parameter | Type | Use |
+| --- | --- | --- |
+| 0 | Input memory reference | ELF image with the same execution limits as command `0x100` |
+| 1 | Input memory reference or none | Up to 16 KiB, snapshotted as descriptor 0 and the read-only file `/input` |
+| 2 | Output memory reference or none | Up to 16 KiB of captured standard output on descriptor 1 |
+| 3 | Output value | Guest exit status in field `a` |
+
+An empty input reference grants an empty file. A zero-capacity output
+reference grants descriptor 1 with no remaining write quota. The I/O profile
+supports `openat`, `read`, `pread64`, `write`, `lseek`, `fstat`, `dup` and
+`close`. `openat` resolves the granted virtual file within the guest root.
+`dup` shares the open-file cursor, and writing past the output quota returns
+a short write or `EFBIG`. Guest copies require private mappings with the
+requested permissions. The service publishes the captured bytes and their
+length after a normal guest exit. Guest faults and timeouts leave the caller's
+output bytes untouched.
+
+The QEMU probe checks grants, file and cursor behavior, invalid guest
+addresses, quota handling, and output isolation across runs and failures.
+Broader Linux ABI coverage and hardware qualification remain pending.
 
 ## SEV-SNP report collection
 

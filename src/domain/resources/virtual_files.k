@@ -21,22 +21,36 @@ root struct VirtualFiles {
     storage: u8[>..] = [],
 }
 
-fn path_key(path: const u8[:], out: u8[>..]&) -> bool {
-    out.clear();
-    if path.len == 0 || path.len >= MAX_PATH || path[path.len - 1] == 47 { return false; }
+fn path_key_into(path: const u8[:], out: u8[:]) -> i64 {
+    if path.len == 0 || path.len >= MAX_PATH || path[path.len - 1] == 47 { return 0; }
 
     var start = 0;
+    var size = 0;
     for end in path.len + 1 {
-        if end < path.len && path[end] == 0 { return false; }
+        if end < path.len && path[end] == 0 { return 0; }
         if end < path.len && path[end] != 47 { continue; }
         let component = path[start..end];
         start = end + 1;
         if component.len == 0 || component == "." { continue; }
-        if component == ".." { return false; }
-        out.push(47);
-        out.append(component);
+        if component == ".." || component.len >= out.len - size { return 0; }
+        out[size] = 47;
+        size += 1;
+        for byte in component {
+            out[size] = byte;
+            size += 1;
+        }
     }
-    return out.len > 0 && out.len < MAX_PATH;
+    if size >= MAX_PATH { return 0; }
+    return size;
+}
+
+fn path_key(path: const u8[:], out: u8[>..]&) -> bool {
+    out.clear();
+    if path.len == 0 || path.len >= MAX_PATH { return false; }
+    out.resize(path.len + 1, 0);
+    let size = path_key_into(path, out[..]);
+    out.resize(size, 0);
+    return size > 0;
 }
 
 fn find_file(files: const VirtualFiles&, key: const u8[:]) -> FileId {

@@ -64,7 +64,10 @@ ELFs into private secure memory and also runs firmware test fixtures. K builds
 the segment plan and initial stack from the bounded image. The OP-TEE adapter
 allocates a fresh secure user context, copies the contents to private pages and
 seals their permissions before entry at S-EL0. The session installs a Knix SVC
-handler and only the exit result returns to the caller.
+handler. The I/O entry snapshots a separately granted input and captures output
+in per-run secure memory. K owns descriptors, shared open-file cursors and the
+write quota. OP-TEE validates each guest copy against its private mappings.
+The service commits captured output to the caller after normal guest exit.
 On the QEMU execution profile, the adapter arms one secure physical timer on
 the executing CPU. An interrupt from S-EL0 redirects execution to a fixed
 read-execute page in that guest's mapping. Its SVC returns through the Knix
