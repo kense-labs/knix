@@ -42,9 +42,9 @@ segment from a granted file.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional profiles have independent entry points. OP-TEE runs ELF workloads on
-private secure-world pages. The offline SEV-SNP verifier authenticates reports
-and applies a K policy for launch measurements and the trusted computing base
-(TCB). [Domain model](docs/design.md)
+private secure-world pages. The K offline SEV-SNP verifier uses OpenSSL to
+authenticate reports and applies admission policy for launch measurements and
+the trusted computing base (TCB). [Domain model](docs/design.md)
 
 ## Quick start
 

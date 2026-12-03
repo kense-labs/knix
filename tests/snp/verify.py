@@ -54,9 +54,15 @@ def replay(binary, evidence, chain, other_chain, crl, debug):
         check("changed endorsement signature", 1, "invalid report signature", (1, flipped(report, 0x2a0)))
         check("untrusted product root", 1, "untrusted AMD root", (4, other_chain))
         check("changed revocation list", 1, "invalid, expired or revoking AMD CRL", (6, flipped(crl, -1)))
+        check("trailing bytes after CRL", 1, "invalid, expired or revoking AMD CRL",
+              (6, write("extra-crl.der", crl.read_bytes() + b"\0")))
         check("wrong privilege level", 1, "unexpected challenge or VMPL", (7, "1"))
         check("minimum TCB not met", 1, "below the configured minimum", (10, "30"))
         check("malformed endorsement", 1, "malformed endorsement certificates", (5, flipped(leaf, 0)))
+        check("trailing bytes after endorsement", 1, "malformed endorsement certificates",
+              (5, write("extra-endorsement.der", leaf.read_bytes() + b"\0")))
+        check("extra certificate in chain", 1, "malformed endorsement certificates",
+              (4, write("extra-chain.pem", chain.read_bytes() * 2)))
         if debug:
             old_report, old_leaf = debug
             old = old_report.read_bytes()

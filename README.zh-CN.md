@@ -14,7 +14,7 @@ Linux 上，K 写入并密封启动快照、启动隔离工作进程并调度来
 
 工作进程先清理来宾线程，再通过本地 IPC 发送回复。代理校验并转发来宾输出。解释器、来宾文件访问和私有文件映射使用同一张虚拟文件表。Windows 用户态构建使用 Win32 API，无需虚拟机监控程序或硬件虚拟化。运行时的可执行映射须来自通过校验的授权 ELF 代码段。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
 
-可选模式各有独立入口。OP-TEE 在安全世界的私有页中运行 ELF 程序。SEV-SNP 离线验证器验证报告的真实性，并应用由 K 实现的准入策略，检查启动度量和可信计算基（TCB）。[领域模型](docs/design.md)
+可选模式各有独立入口。OP-TEE 在安全世界的私有页中运行 ELF 程序。K 实现的 SEV-SNP 离线验证器通过 OpenSSL 验证报告，并按准入策略检查启动度量和可信计算基（TCB）。[领域模型](docs/design.md)
 
 ## 快速开始
 

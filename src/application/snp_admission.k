@@ -31,11 +31,11 @@ fn tcb_at(report: const u8[:], start: i64) -> knix_attestation::TcbVersion {
 }
 
 fn trust_error(code: i32) -> const u8[:] {
-    if code == 2 { return "untrusted AMD root"; }
-    if code == 3 { return "invalid endorsement certificate chain"; }
-    if code == 4 { return "invalid, expired or revoking AMD CRL"; }
-    if code == 5 { return "invalid report signature"; }
-    if code == 6 { return "invalid VCEK certificate claims"; }
+    if code == knix_snp_crypto::UNTRUSTED_ROOT { return "untrusted AMD root"; }
+    if code == knix_snp_crypto::INVALID_CHAIN { return "invalid endorsement certificate chain"; }
+    if code == knix_snp_crypto::INVALID_CRL { return "invalid, expired or revoking AMD CRL"; }
+    if code == knix_snp_crypto::INVALID_SIGNATURE { return "invalid report signature"; }
+    if code == knix_snp_crypto::INVALID_CLAIMS { return "invalid VCEK certificate claims"; }
     return "malformed endorsement certificates";
 }
 
@@ -48,24 +48,20 @@ fn verify(report: const u8[:], chain: const u8[:], vcek: const u8[:], crl: const
     }
     if (knix_snp_report::word(report, 0x48) & 0x1e) != 0 { return "report does not identify a VCEK signer"; }
 
-    var claims: u8[knix_snp_crypto::CERTIFICATE_CLAIMS_SIZE] = [0; knix_snp_crypto::CERTIFICATE_CLAIMS_SIZE];
-    let verified = knix_snp_crypto::knix_snp_verify_crypto(report, chain, vcek, crl, pin, claims[..]);
+    var claims = knix_snp_crypto::Claims {};
+    let verified = knix_snp_crypto::verify(report, chain, vcek, crl, pin, claims);
     if verified != 0 { return trust_error(verified); }
 
-    let model_start = knix_snp_crypto::MODEL_OFFSET + 1;
-    let model_size = claims[knix_snp_crypto::MODEL_OFFSET] as i64;
-    if model_size <= policy.product.len + 1 || model_size > claims.len - model_start ||
-       claims[model_start..model_start + policy.product.len] != policy.product ||
-       claims[model_start + policy.product.len] != '-' {
+    if claims.model_length <= policy.product.len + 1 || claims.model_length > claims.model.len ||
+       claims.model[..policy.product.len] != policy.product || claims.model[policy.product.len] != '-' {
         return "VCEK product does not match the expected AMD product";
     }
-    if claims[..knix_snp_crypto::CHIP_ID_SIZE] != report[CHIP_ID..CHIP_ID + knix_snp_crypto::CHIP_ID_SIZE] {
+    if claims.chip_id[..] != report[CHIP_ID..CHIP_ID + knix_snp_crypto::CHIP_ID_SIZE] {
         return "VCEK chip ID does not match the report";
     }
     let masked: u8[64] = [0; 64];
-    if claims[..knix_snp_crypto::CHIP_ID_SIZE] == masked[..] { return "missing VCEK chip ID"; }
-    if claims[knix_snp_crypto::CHIP_ID_SIZE..knix_snp_crypto::MODEL_OFFSET] !=
-       report[REPORTED_TCB..REPORTED_TCB + knix_snp_crypto::TCB_SIZE] {
+    if claims.chip_id[..] == masked[..] { return "missing VCEK chip ID"; }
+    if claims.tcb[..] != report[REPORTED_TCB..REPORTED_TCB + knix_snp_crypto::TCB_SIZE] {
         return "VCEK security versions do not match the reported TCB";
     }
     if report[knix_snp_report::MEASUREMENT..knix_snp_report::MEASUREMENT + knix_snp_report::MEASUREMENT_SIZE] !=

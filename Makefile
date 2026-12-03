@@ -103,4 +103,4 @@ snp-verify:
 	mkdir -p build
 	$(K) -o build/snp_verify.c --standalone $(KFLAGS) snp_verify.k
 	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c src/platform/native.c src/platform/linux_file.c \
-		src/platform/snp_crypto.c $(LDFLAGS) -lcrypto -lm -o build/knix-snp-verify
+		$(LDFLAGS) -lcrypto -lm -o build/knix-snp-verify

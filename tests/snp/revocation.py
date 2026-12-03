@@ -1,21 +1,15 @@
 """Exercise signed revocation lists with an isolated synthetic CA hierarchy."""
 
 import argparse
-import ctypes
 import datetime
 import hashlib
 import os
 from pathlib import Path
 import shlex
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-class Bytes(ctypes.Structure):
-    _fields_ = [("data", ctypes.c_void_p), ("length", ctypes.c_int64)]
 
 
 def run(*command, cwd):
@@ -25,18 +19,14 @@ def run(*command, cwd):
     return result.stdout
 
 
-def test(openssl, work):
-    suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    shared = "-dynamiclib" if sys.platform == "darwin" else "-shared"
-    library = work / f"crypto{suffix}"
+def test(openssl, k, work):
+    program = work / "crypto.c"
+    binary = work / "verify-fixture"
     compiler = shlex.split(os.environ.get("CC", "cc"))
-    cppflags = shlex.split(os.environ.get("CPPFLAGS", ""))
     linkflags = shlex.split(os.environ.get("LDFLAGS", ""))
-    run(*compiler, *cppflags, shared, "-fPIC", ROOT / "src/platform/snp_crypto.c",
-        *linkflags, "-lcrypto", "-o", library, cwd=work)
-    verify = ctypes.CDLL(str(library)).knix_snp_verify_crypto
-    verify.argtypes = [Bytes] * 6
-    verify.restype = ctypes.c_int32
+    run(k, "-o", program, "--standalone", "--offline", ROOT / "tests/snp/crypto.k", cwd=ROOT)
+    run(*compiler, "-O2", "-pthread", program, ROOT / "src/platform/native.c", ROOT / "src/platform/linux_file.c",
+        *linkflags, "-lcrypto", "-lm", "-o", binary, cwd=work)
 
     def crypto(*args):
         return run(openssl, *args, cwd=work)
@@ -70,6 +60,12 @@ commonName=supplied
 [issuer]
 basicConstraints=critical,CA:TRUE,pathlen:0
 keyUsage=critical,keyCertSign,cRLSign
+[restricted]
+issuingDistributionPoint=@scope
+[scope]
+onlyuser=yes
+[delta]
+2.5.29.27=ASN1:INTEGER:1
 """)
     crypto("ca", "-config", "ca.cnf", "-batch", "-notext", "-in", "issuer.csr", "-out", "issuer.pem")
     request("leaf", "ec", "-pkeyopt", "ec_paramgen_curve:secp384r1")
@@ -81,18 +77,25 @@ keyUsage=critical,keyCertSign,cRLSign
         crypto("ca", "-config", "ca.cnf", "-gencrl", *options, "-out", "crl.pem")
         return crypto("crl", "-in", "crl.pem", "-outform", "DER")
 
+    root = crypto("x509", "-in", "root.pem", "-outform", "DER")
+    chain = (work / "issuer.pem").read_bytes() + (work / "root.pem").read_bytes()
+    files = [work / filename for filename in ("report.bin", "chain.pem", "leaf.der", "crl.der", "root.pin")]
+    files[0].write_bytes(bytes(1184))
+    files[1].write_bytes(chain)
+    files[4].write_bytes(hashlib.sha256(root).digest())
+
     def verify_result(name, crl, expected):
-        root = crypto("x509", "-in", "root.pem", "-outform", "DER")
-        chain = (work / "issuer.pem").read_bytes() + (work / "root.pem").read_bytes()
-        values = (bytes(1184), chain, (work / "leaf.der").read_bytes(), crl, hashlib.sha256(root).digest(), bytes(105))
-        buffers = [ctypes.create_string_buffer(value) for value in values]
-        result = verify(*(Bytes(ctypes.addressof(buf), len(value)) for buf, value in zip(buffers, values)))
-        if result != expected:
-            raise SystemExit(f"SNP {name}: status={result} expected={expected}")
+        files[3].write_bytes(crl)
+        result = subprocess.run([binary, *files], capture_output=True, timeout=10)
+        if result.returncode != expected:
+            raise SystemExit(f"SNP {name}: status={result.returncode} expected={expected}\n"
+                             f"{result.stderr.decode(errors='replace')}")
         print(f"SNP {name}: pass")
 
     # A fresh CRL allows this unsigned fixture to reach signature verification.
     verify_result("fresh CRL", revocation_list(), 5)
+    verify_result("scoped CRL", revocation_list("-crlexts", "restricted"), 4)
+    verify_result("delta CRL", revocation_list("-crlexts", "delta"), 4)
     now = datetime.datetime.now(datetime.timezone.utc)
     start = (now - datetime.timedelta(days=2)).strftime("%Y%m%d%H%M%SZ")
     end = (now - datetime.timedelta(days=1)).strftime("%Y%m%d%H%M%SZ")
@@ -104,9 +107,13 @@ keyUsage=critical,keyCertSign,cRLSign
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--openssl", default="openssl")
+    cli.add_argument("--k", default=os.environ.get("KNIX_K"))
     args = cli.parse_args()
+    compiler = args.k or run("sh", ROOT / "scripts/toolchain.sh", cwd=ROOT).decode().strip()
+    if os.sep in compiler:
+        compiler = Path(compiler).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="knix-crl-") as fixture:
-        test(args.openssl, Path(fixture))
+        test(args.openssl, compiler, Path(fixture))
 
 
 if __name__ == "__main__":

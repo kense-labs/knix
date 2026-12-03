@@ -233,8 +233,13 @@ Interrupts during S-EL1 leave the kernel stack intact. Teardown disarms the
 timer before foreign interrupts and the caller's mappings are restored.
 
 The SEV-SNP collector binds the caller's challenge to the requested report.
-The verifier uses OpenSSL for X.509 signatures and returns authenticated
-certificate claims to K. The K admission policy checks the hardware identity,
+The K verifier calls OpenSSL 3 through its native ABI for certificate and CRL
+parsing, chain verification, and signature verification. K checks the pinned
+root and revocation policy and returns typed VCEK claims to the admission
+context. DER inputs must be consumed completely by the parser.
+[OpenSSL DER decoder](https://docs.openssl.org/3.0/man3/d2i_X509/)
+
+The K admission policy checks the hardware identity,
 guest policy, reported TCB and expected launch measurement. A deployment needs
 measured boot artifacts that bind the Knix runner and workload configuration
 to the accepted launch. The direct-boot fixture puts the K runner, its
