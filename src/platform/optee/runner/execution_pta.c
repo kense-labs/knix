@@ -19,12 +19,12 @@
 
 #define RUNNER_UUID { 0x61ad73a8, 0xa0e7, 0x44be, { 0x84, 0x81, 0xab, 0x3e, 0xc2, 0x29, 0x52, 0x65 } }
 
-enum {
-    NORMAL_SHARED_READ = 4,
-    READ = 4, WRITE = 2, EXECUTE = 1,
-};
+enum { NORMAL_SHARED_READ = 4 };
 
 _Static_assert(SMALL_PAGE_SIZE == 4096, "Knix requires 4 KiB guest pages");
+_Static_assert(TEE_MATTR_PR == (1U << 4) && TEE_MATTR_PW == (1U << 5) &&
+               TEE_MATTR_UR == (1U << 7) && TEE_MATTR_UW == (1U << 8) &&
+               TEE_MATTR_UX == (1U << 9), "K OP-TEE mapping attribute bits");
 _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_t) == 8 &&
                offsetof(TEE_Param, memref.buffer) == 0 && offsetof(TEE_Param, memref.size) == 8 &&
                offsetof(TEE_Param, value.a) == 0 && offsetof(TEE_Param, value.b) == 4 &&
@@ -62,8 +62,11 @@ static const struct fixture {
 
 int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes);
 TEE_Result knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes);
-TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size);
-TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t flags);
+uint64_t knix_tee_new_mapping(uint64_t count);
+void knix_tee_put_mapping(uint64_t mapping);
+TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size, uint32_t attributes, uint64_t mapping);
+TEE_Result knix_tee_clear_guest(uint64_t address, uint64_t size);
+TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t attributes);
 uint64_t knix_tee_new_execution(void);
 uint64_t knix_tee_allocate(uint64_t size);
 void knix_tee_release(uint64_t address);
@@ -129,35 +132,34 @@ static bool guest_syscall(struct thread_scall_regs *regs) {
     return resume;
 }
 
-TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t flags) {
+TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t attributes) {
     struct execution *run = ts_get_current_session()->user_ctx;
-    uint32_t prot = TEE_MATTR_PR;
 
-    if (flags & READ)
-        prot |= TEE_MATTR_UR;
-    if (flags & WRITE)
-        prot |= TEE_MATTR_URW | TEE_MATTR_PW;
-    if (flags & EXECUTE)
-        prot |= TEE_MATTR_UX;
-    return vm_set_prot(&run->user.uctx, address, size, prot);
+    return vm_set_prot(&run->user.uctx, address, size, attributes);
 }
 
-TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size) {
-    struct execution *run = ts_get_current_session()->user_ctx;
-    struct fobj *pages = fobj_ta_mem_alloc(size / SMALL_PAGE_SIZE);
+uint64_t knix_tee_new_mapping(uint64_t count) {
+    struct fobj *pages = fobj_ta_mem_alloc(count);
     struct mobj *object = NULL;
-    TEE_Result res = TEE_SUCCESS;
 
     if (!pages)
-        return TEE_ERROR_OUT_OF_MEMORY;
+        return 0;
     object = mobj_with_fobj_alloc(pages, NULL, TEE_MATTR_MEM_TYPE_TAGGED);
     fobj_put(pages);
-    if (!object)
-        return TEE_ERROR_OUT_OF_MEMORY;
-    res = vm_map(&run->user.uctx, &address, size, TEE_MATTR_URW | TEE_MATTR_PRW, 0, object, 0);
-    mobj_put(object);
-    if (res)
-        return res;
+    return (uintptr_t)object;
+}
+
+void knix_tee_put_mapping(uint64_t mapping) { mobj_put((void *)(uintptr_t)mapping); }
+
+TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size, uint32_t attributes, uint64_t mapping) {
+    struct execution *run = ts_get_current_session()->user_ctx;
+    vaddr_t base = address;
+    TEE_Result res = vm_map(&run->user.uctx, &base, size, attributes, 0, (void *)(uintptr_t)mapping, 0);
+
+    return !res && base != address ? TEE_ERROR_BAD_STATE : res;
+}
+
+TEE_Result knix_tee_clear_guest(uint64_t address, uint64_t size) {
     return clear_user((void *)address, size);
 }
 

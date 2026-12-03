@@ -178,6 +178,7 @@ fn check_contracts() {
     check_snp_report();
     check_tee_deadline();
     check_tee_caller();
+    check_tee_page_attributes();
     check_descriptors();
     check_directories();
     check_page_arena();
@@ -255,6 +256,15 @@ fn check_tee_caller() {
     assert(knix_tee_guest::command_shape(0x100, 0x25, 7, true, result_index) == knix_tee_abi::ACCESS_DENIED);
     assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, true, result_index) == knix_tee_abi::ACCESS_DENIED);
     assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, false, result_index) == 0 && result_index == 3);
+}
+
+fn check_tee_page_attributes() {
+    assert(knix_tee_abi::page_attributes(0) == 0x10);
+    assert(knix_tee_abi::page_attributes(knix_execution::CAN_READ) == 0x90);
+    assert(knix_tee_abi::page_attributes(knix_execution::CAN_WRITE) == knix_tee_abi::PRIVATE_WRITABLE);
+    assert(knix_tee_abi::PRIVATE_WRITABLE == 0x1b0);
+    assert(knix_tee_abi::page_attributes(knix_execution::CAN_EXEC) == 0x210);
+    assert(knix_tee_abi::page_attributes(knix_execution::CAN_READ | knix_execution::CAN_EXEC) == 0x290);
 }
 
 fn check_directories() {

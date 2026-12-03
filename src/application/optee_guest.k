@@ -55,6 +55,15 @@ fn finish(counter: u64, deadline: u64, fault: bool) -> u32 {
     return 0;
 }
 
+fn map_zeroed(address: u64, size: u64) -> u32 {
+    let mapping = knix_tee_platform::knix_tee_new_mapping(size / knix_execution::PAGE_SIZE);
+    if mapping == 0 { return knix_tee_abi::OUT_OF_MEMORY; }
+    let status = knix_tee_platform::knix_tee_map_guest(address, size, knix_tee_abi::PRIVATE_WRITABLE, mapping);
+    knix_tee_platform::knix_tee_put_mapping(mapping);
+    if status != 0 { return status; }
+    return knix_tee_platform::knix_tee_clear_guest(address, size);
+}
+
 fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:],
         entry: u64&, stack_pointer: u64&, deadline_pc: u64&) -> u32 {
     let page = knix_execution::PAGE_SIZE;
@@ -84,7 +93,7 @@ fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:]
     for segment in plan.segments {
         let range = knix_execution::page_range(segment.address, segment.memory_size);
         let size = range.limit - range.start;
-        var status = knix_tee_platform::knix_tee_map_guest(range.start, size);
+        var status = map_zeroed(range.start, size);
         if status != 0 { return status; }
         if segment.file_size != 0 {
             let start = segment.file_offset as i64;
@@ -92,23 +101,24 @@ fn load(image: const u8[:], user_base: u64, user_size: u64, entropy: const u8[:]
             status = knix_tee_platform::knix_tee_copy_to_guest(segment.address.value, image[start..end]);
             if status != 0 { return status; }
         }
-        status = knix_tee_platform::knix_tee_protect_guest(range.start, size, segment.permissions);
+        let attributes = knix_tee_abi::page_attributes(segment.permissions);
+        status = knix_tee_platform::knix_tee_protect_guest(range.start, size, attributes);
         if status != 0 { return status; }
     }
 
-    var status = knix_tee_platform::knix_tee_map_guest(stack_base, stack_top - stack_base);
+    var status = map_zeroed(stack_base, stack_top - stack_base);
     if status != 0 { return status; }
     status = knix_tee_platform::knix_tee_copy_to_guest(pointer, stack[..(stack_top - pointer) as i64]);
     if status != 0 { return status; }
 
     // AArch64 SVC #0 and BRK #0 unwind a deadline without reading the guest stack.
     let trap: u8[8] = [0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x20, 0xd4];
-    status = knix_tee_platform::knix_tee_map_guest(continuation, page);
+    status = map_zeroed(continuation, page);
     if status != 0 { return status; }
     status = knix_tee_platform::knix_tee_copy_to_guest(continuation, trap[..]);
     if status != 0 { return status; }
-    status = knix_tee_platform::knix_tee_protect_guest(
-        continuation, page, knix_execution::CAN_READ | knix_execution::CAN_EXEC);
+    let executable = knix_tee_abi::page_attributes(knix_execution::CAN_READ | knix_execution::CAN_EXEC);
+    status = knix_tee_platform::knix_tee_protect_guest(continuation, page, executable);
     if status != 0 { return status; }
 
     entry = plan.entry.value;
