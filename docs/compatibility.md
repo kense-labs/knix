@@ -83,3 +83,10 @@ python3 tests/vm/run.py /path/to/linux-arm64-Image --arch aarch64
 
 For AArch64 dynamic glibc verification, supply `--glibc-root` with
 `lib/ld-linux-aarch64.so.1` and `lib/aarch64-linux-gnu/libc.so.6`.
+
+## Windows build preview
+
+With Zig and K, `make windows-inspect K="$(sh scripts/toolchain.sh)"` cross
+builds the ELF inspection CLI as `build/windows/knix.exe`. The x86-64 PE
+build is verified by cross compilation. Running it on Windows and validating
+guest execution through a Windows transport are pending.

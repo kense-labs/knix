@@ -1,10 +1,17 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#include <io.h>
+#include <stdio.h>
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 struct knix_bytes {
     uint8_t *data;
@@ -27,22 +34,56 @@ int32_t knix_image_open(struct knix_bytes path) {
     }
     memcpy(terminated, path.data, (size_t)path.len);
     terminated[path.len] = 0;
+#if defined(_WIN32)
+    HANDLE file = CreateFileA(terminated, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? -ENOENT : -EACCES;
+    }
+    if (GetFileType(file) != FILE_TYPE_DISK) {
+        CloseHandle(file);
+        return -EINVAL;
+    }
+    int fd = _open_osfhandle((intptr_t)file, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+    if (fd < 0) {
+        int error = errno;
+        CloseHandle(file);
+        return -error;
+    }
+#else
     int fd = open(terminated, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
-    return fd < 0 ? -errno : fd;
+    if (fd < 0) return -errno;
+#endif
+    return fd;
 }
 
 int64_t knix_image_size(int32_t fd) {
+#if defined(_WIN32)
+    struct _stat64 stat;
+    if (_fstat64(fd, &stat) < 0) return -errno;
+    if ((stat.st_mode & _S_IFMT) != _S_IFREG) return -EINVAL;
+#else
     struct stat stat;
     if (fstat(fd, &stat) < 0) return -errno;
     if (!S_ISREG(stat.st_mode)) return -EINVAL;
+#endif
     return stat.st_size;
 }
 
 int64_t knix_image_read(int32_t fd, struct knix_bytes bytes) {
     size_t consumed = 0;
+#if defined(_WIN32)
+    if (bytes.len < 0 || bytes.len > INT_MAX) return -EINVAL;
+    if (_lseeki64(fd, 0, SEEK_SET) < 0) return -errno;
+#endif
     while (consumed < (size_t)bytes.len) {
+#if defined(_WIN32)
+        int n = _read(fd, bytes.data + consumed, (unsigned int)((size_t)bytes.len - consumed));
+#else
         ssize_t n = pread(fd, bytes.data + consumed, (size_t)bytes.len - consumed,
                           (off_t)consumed);
+#endif
         if (n == 0) break;
         if (n < 0) {
             if (errno == EINTR) continue;
@@ -54,13 +95,16 @@ int64_t knix_image_read(int32_t fd, struct knix_bytes bytes) {
 }
 
 void knix_image_close(int32_t fd) {
+#if defined(_WIN32)
+    (void)_close(fd);
+#else
     (void)close(fd);
+#endif
 }
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include "startup.h"
 
-#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>

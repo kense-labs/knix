@@ -1,7 +1,8 @@
 K ?= k
 KFLAGS ?= --offline
+ZIG ?= zig
 
-.PHONY: build check
+.PHONY: build check windows-inspect
 
 build:
 	mkdir -p build
@@ -17,3 +18,9 @@ check: build
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		CC="$(CC)" python3 tests/integration.py ;; \
 	esac
+
+windows-inspect:
+	mkdir -p build/windows
+	$(K) -o build/windows/knix.c --standalone $(KFLAGS) knix.k
+	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows/knix.c src/platform/native.c \
+		-lws2_32 -lbcrypt -o build/windows/knix.exe
