@@ -1,4 +1,3 @@
-import platform.host_file;
 import platform.linux_kernel;
 
 namespace knix_linux_host_signal;
@@ -23,7 +22,7 @@ fn action(signal: i32, next: u64, previous: u64 = 0) -> i32 {
 
 fn reset(signal: i32) -> i32 {
     let defaults: Action[1] = [Action {}];
-    return action(signal, knix_host_file::knix_host_buffer_address(bytes_of(defaults)));
+    return action(signal, knix_linux_kernel::buffer_address(bytes_of(defaults)));
 }
 
 fn change_mask(mode: u64, next: u64, previous: u64 = 0) -> i32 {
@@ -32,6 +31,6 @@ fn change_mask(mode: u64, next: u64, previous: u64 = 0) -> i32 {
 
 fn clear_mask() -> i32 {
     let empty: u64[1] = [0];
-    let address = knix_host_file::knix_host_buffer_address(bytes_of(empty));
+    let address = knix_linux_kernel::buffer_address(bytes_of(empty));
     return change_mask(SET_MASK, address);
 }

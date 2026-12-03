@@ -1,5 +1,4 @@
 import os;
-import platform.host_file;
 import platform.linux_kernel;
 import platform.linux_ptrace;
 
@@ -83,7 +82,7 @@ fn pending(thread: i32, shared: i32, out: u64&) -> i32 {
             flags: if shared != 0 { PEEK_SHARED } else { 0 },
             count: PENDING_BATCH as i32,
         }];
-        let address = knix_host_file::knix_host_buffer_address(bytes_of(request));
+        let address = knix_linux_kernel::buffer_address(bytes_of(request));
         let count = knix_ptrace::with_data(knix_ptrace::PEEKSIGINFO, thread, address, bytes_of(signals));
         if count < 0 { return count as i32; }
         if count > PENDING_BATCH { return ERR_PROTO; }

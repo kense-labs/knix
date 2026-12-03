@@ -1,5 +1,4 @@
 import os;
-import platform.host_file;
 import platform.linux_file;
 import platform.linux_host_signal;
 import platform.linux_kernel;
@@ -58,8 +57,8 @@ extern fn knix_linux_worker_fork() -> i32;
 extern fn exit_child(code: i32) = "_Exit";
 
 fn worker_path(path: u8[:]) -> i32 {
-    let executable = knix_host_file::knix_host_buffer_address("/proc/self/exe\x00");
-    let output = knix_host_file::knix_host_buffer_address(path);
+    let executable = knix_linux_kernel::buffer_address("/proc/self/exe\x00");
+    let output = knix_linux_kernel::buffer_address(path);
     let length = knix_linux_kernel::invoke(knix_linux_kernel::number(267, 78), AT_FDCWD as! u64,
                                             executable, output, (path.len - 1) as u64);
     if length < 0 { return length as i32; }
@@ -95,17 +94,17 @@ fn exec_child(path: const u8[:], input: i32) {
     if !knix_linux_kernel::set_limit(knix_linux_kernel::number(302, 261), RLIMIT_CORE, 0) ||
        knix_linux_kernel::invoke(knix_linux_kernel::number(157, 167), SET_NO_NEW_PRIVS, 1) < 0 { return; }
 
-    let executable = knix_host_file::knix_host_buffer_address(path);
+    let executable = knix_linux_kernel::buffer_address(path);
     let arguments: u64[2] = [executable, 0];
     let environment: u64[1] = [0];
-    let argv = knix_host_file::knix_host_buffer_address(bytes_of(arguments));
-    let envp = knix_host_file::knix_host_buffer_address(bytes_of(environment));
+    let argv = knix_linux_kernel::buffer_address(bytes_of(arguments));
+    let envp = knix_linux_kernel::buffer_address(bytes_of(environment));
     knix_linux_kernel::invoke(knix_linux_kernel::number(59, 221), executable, argv, envp);
 }
 
 fn spawn(path: const u8[:], request: const Startup&, image: const u8[:], stack: const u8[:],
          files: const u8[:]) -> i32 {
-    let input = knix_linux_file::knix_linux_memfd("knix-startup\x00");
+    let input = knix_linux_file::memfd("knix-startup\x00");
     if input < 0 { return input; }
     defer knix_platform::knix_host_close(input);
 
@@ -114,7 +113,7 @@ fn spawn(path: const u8[:], request: const Startup&, image: const u8[:], stack: 
         let written = knix_linux_file::write_all(input, data);
         if written < 0 { return written; }
     }
-    let sealed = knix_linux_file::knix_linux_add_seals(input, knix_linux_file::SNAPSHOT_SEALS);
+    let sealed = knix_linux_file::add_seals(input, knix_linux_file::SNAPSHOT_SEALS);
     if sealed < 0 { return sealed; }
     let pid = knix_linux_worker_fork();
     if pid == 0 {

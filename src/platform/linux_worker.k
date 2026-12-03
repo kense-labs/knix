@@ -37,12 +37,12 @@ extern fn get_parent_pid() -> i32 = "getppid";
 extern fn knix_worker_restrict(filter: const knix_seccomp::Instruction[:]);
 
 fn bootstrap_abi(machine: i32) -> BootstrapAbi {
-    if machine == knix_linux_file::X86_64 {
+    if machine == knix_linux_kernel::X86_64 {
         return BootstrapAbi {
             filter: knix_seccomp::linux_abi(knix_linux_audit::X86_64), pread: 17, sendfile: 40, prlimit: 302, prctl: 157,
         };
     }
-    if machine == knix_linux_file::AARCH64 {
+    if machine == knix_linux_kernel::AARCH64 {
         return BootstrapAbi {
             filter: knix_seccomp::linux_abi(knix_linux_audit::AARCH64), pread: 67, sendfile: 71, prlimit: 261, prctl: 167,
         };
@@ -51,17 +51,17 @@ fn bootstrap_abi(machine: i32) -> BootstrapAbi {
 }
 
 fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u64) -> bool {
-    var fd = knix_linux_file::knix_linux_memfd("knix-backing\x00");
+    var fd = knix_linux_file::memfd("knix-backing\x00");
     if fd < 0 { return false; }
     defer { if fd >= 0 { knix_platform::knix_host_close(fd); } }
 
     let copy = fn[number: u32, fd: i32, source: i32, offset: u64](position: u64, size: u64) -> i64 {
         var position_in_source: u64[1] = [offset + position];
-        let address = knix_host_file::knix_host_buffer_address(bytes_of(position_in_source));
+        let address = knix_linux_kernel::buffer_address(bytes_of(position_in_source));
         return knix_linux_kernel::invoke(number, fd as u64, source as u64, address, size);
     };
     if !knix_host_file::transfer_all(length, copy) { return false; }
-    if knix_linux_file::knix_linux_add_seals(fd, knix_linux_file::SNAPSHOT_SEALS) < 0 { return false; }
+    if knix_linux_file::add_seals(fd, knix_linux_file::SNAPSHOT_SEALS) < 0 { return false; }
     if fd == target { fd = -1; return true; }
     if knix_linux_kernel::duplicate(fd, target, knix_linux_kernel::CLOSE_ON_EXEC) < 0 { return false; }
     let source_fd = fd;
@@ -137,13 +137,13 @@ fn prepare(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startup&
 }
 
 fn run(user_limit: u64, arena: u64, arena_size: u32) {
-    let abi = bootstrap_abi(knix_linux_file::knix_linux_machine());
+    let abi = bootstrap_abi(knix_linux_kernel::machine());
     if abi.filter.architecture == 0 ||
        knix_linux_kernel::invoke(abi.prctl, SET_PARENT_DEATH_SIGNAL, knix_linux_signal::KILL as u64) < 0 { return; }
     let parent = get_parent_pid();
     if parent <= 0 { return; }
     let input = knix_linux_startup::INPUT_FD;
-    let seals = knix_linux_file::knix_linux_get_seals(input);
+    let seals = knix_linux_file::get_seals(input);
     if seals < 0 || (seals & knix_linux_file::SNAPSHOT_SEALS) != knix_linux_file::SNAPSHOT_SEALS { return; }
 
     var header: knix_linux_startup::Startup[1] = [knix_linux_startup::Startup {}];
@@ -154,7 +154,7 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     if knix_host_file::knix_host_fstat(input, mode, source_size) < 0 || source_size < header_bytes { return; }
     let payload = (source_size - header_bytes) as u64;
     if payload > maximum_payload { return; }
-    let header_address = knix_host_file::knix_host_buffer_address(bytes_of(header));
+    let header_address = knix_linux_kernel::buffer_address(bytes_of(header));
     let read = fn[number: u32 = abi.pread, input: i32, header_address: u64](offset: u64, size: u64) -> i64 {
         return knix_linux_kernel::invoke(number, input as u64, header_address + offset, size, offset);
     };

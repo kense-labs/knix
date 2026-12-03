@@ -28,9 +28,10 @@ Each context exposes operations that preserve its own invariants.
 
 On Linux, the application translates the load plan and granted file snapshots
 into a fixed-layout K startup header. The K adapter resolves the sibling worker
-path, supplies the parent PID and byte lengths, then writes and seals the
-startup memfd. After `fork`, K prepares the process group, inherited descriptors,
-signal state, and privilege settings for the child. It builds the `execve`
+path, supplies the parent PID and byte lengths, then creates, writes, and seals
+the startup memfd using the shared Linux syscall binding. After `fork`, K
+prepares the process group, inherited descriptors, signal state, and privilege
+settings for the child. It builds the `execve`
 argument and environment vectors with fixed-size values and invokes the separate
 K bootstrap through the shared Linux syscall binding. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
 
@@ -241,7 +242,7 @@ timer before foreign interrupts and the caller's mappings are restored.
 
 The K SEV-SNP collector encodes the caller's challenge in the kernel request,
 checks the device descriptor, and validates the challenge in the returned
-report. A Linux ABI binding issues the report ioctl.
+report. It issues the report ioctl through the shared Linux syscall binding.
 The K verifier calls OpenSSL 3 through its native ABI for certificate and CRL
 parsing, chain verification, and signature verification. K checks the pinned
 root and revocation policy and returns typed VCEK claims to the admission

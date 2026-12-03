@@ -1,5 +1,6 @@
 import platform.host_file;
 import platform.linux_file;
+import platform.linux_kernel;
 import platform.native;
 
 namespace knix_snp_platform;
@@ -8,7 +9,7 @@ let CHALLENGE_BYTES: i64 = 64;
 let RESPONSE_BYTES: i64 = 4000;
 let MESSAGE_VERSION: u8 = 1;
 let REPORT_IOCTL: u64 = 0xc0205300;
-let OPEN_DEVICE: i32 = 2 | 0x20000 | 0x80000; // O_RDWR | O_NOFOLLOW | O_CLOEXEC on Linux x86-64.
+let OPEN_DEVICE: u64 = 2 | 0x20000 | 0x80000; // O_RDWR | O_NOFOLLOW | O_CLOEXEC on Linux x86-64.
 let ERR_INVAL: i32 = -22;
 let ERR_NODEV: i32 = -19;
 let ERR_NOSYS: i32 = -38;
@@ -38,19 +39,19 @@ fn report_ioctl(request_address: u64, response_address: u64) -> u8[32] {
 }
 
 fn get_report(fd: i32, request: const u8[:], reply: u8[:]) -> i32 {
-    let request_address = knix_host_file::knix_host_buffer_address(request);
-    let response_address = knix_host_file::knix_host_buffer_address(reply);
+    let request_address = knix_linux_kernel::buffer_address(request);
+    let response_address = knix_linux_kernel::buffer_address(reply);
     var arguments = report_ioctl(request_address, response_address);
-    return knix_linux_file::knix_linux_ioctl(fd, REPORT_IOCTL, arguments[..]);
+    return knix_linux_file::ioctl(fd, REPORT_IOCTL, arguments[..]);
 }
 
 fn request_report(challenge: const u8[:], response: u8[:]) -> i32 {
     var requests: ReportRequest[1] = [ReportRequest {}];
     if response.len != RESPONSE_BYTES || !prepare_request(challenge, requests[0]) { return ERR_INVAL; }
 
-    if knix_linux_file::knix_linux_machine() != knix_linux_file::X86_64 { return ERR_NOSYS; }
+    if knix_linux_kernel::machine() != knix_linux_kernel::X86_64 { return ERR_NOSYS; }
     let path = "/dev/sev-guest\x00";
-    let fd = knix_linux_file::knix_linux_open(path[0], OPEN_DEVICE);
+    let fd = knix_linux_file::open(path, OPEN_DEVICE);
     if fd < 0 { return fd; }
     defer knix_platform::knix_host_close(fd);
     let mode = knix_host_file::descriptor_type(fd);

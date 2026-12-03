@@ -64,60 +64,16 @@ int64_t knix_linux_syscall(uint32_t number, uint64_t first, uint64_t second, uin
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include <fcntl.h>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
+#include <linux/memfd.h>
+#include <sys/syscall.h>
 
-int32_t knix_linux_open(const uint8_t *path, int32_t flags) {
-    int fd = open((const char *)path, flags, 0);
-    return fd < 0 ? -errno : fd;
-}
-
-int32_t knix_linux_ioctl(int32_t fd, uint64_t request, struct knix_bytes argument) {
-    int result = ioctl(fd, (unsigned long)request, argument.data);
-    return result < 0 ? -errno : result;
-}
-
-int32_t knix_linux_memfd(struct knix_bytes name) {
-    int fd = memfd_create((const char *)name.data, MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    return fd < 0 ? -errno : fd;
-}
-
-int32_t knix_linux_add_seals(int32_t fd, int32_t seals) {
-    return fcntl(fd, F_ADD_SEALS, seals) < 0 ? -errno : 0;
-}
-
-int32_t knix_linux_get_seals(int32_t fd) {
-    int seals = fcntl(fd, F_GET_SEALS);
-    return seals < 0 ? -errno : seals;
-}
-
-int64_t knix_linux_write(int32_t fd, struct knix_bytes data) {
-    ssize_t count = write(fd, data.data, (size_t)data.len);
-    return count < 0 ? -errno : count;
-}
+_Static_assert(AT_FDCWD == -100 && F_ADD_SEALS == 1033 && F_GET_SEALS == 1034 &&
+               MFD_CLOEXEC == 1 && MFD_ALLOW_SEALING == 2, "K Linux file syscall arguments");
+#if defined(__x86_64__)
+_Static_assert(SYS_openat == 257 && SYS_ioctl == 16 && SYS_memfd_create == 319 &&
+               SYS_fcntl == 72 && SYS_write == 1, "K x86-64 file syscall numbers");
 #else
-int32_t knix_linux_open(const uint8_t *path, int32_t flags) {
-    (void)path; (void)flags;
-    return -ENOSYS;
-}
-
-int32_t knix_linux_ioctl(int32_t fd, uint64_t request, struct knix_bytes argument) {
-    (void)fd; (void)request; (void)argument;
-    return -ENOSYS;
-}
-
-int32_t knix_linux_memfd(struct knix_bytes name) {
-    (void)name;
-    return -ENOSYS;
-}
-
-int32_t knix_linux_add_seals(int32_t fd, int32_t seals) {
-    (void)fd; (void)seals;
-    return -ENOSYS;
-}
-
-int64_t knix_linux_write(int32_t fd, struct knix_bytes data) {
-    (void)fd; (void)data;
-    return -ENOSYS;
-}
+_Static_assert(SYS_openat == 56 && SYS_ioctl == 29 && SYS_memfd_create == 279 &&
+               SYS_fcntl == 25 && SYS_write == 64, "K AArch64 file syscall numbers");
+#endif
 #endif

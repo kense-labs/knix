@@ -26,8 +26,8 @@ struct PollFd {
 fn poll_output(fd: i32, remaining_ms: i64) -> i64 {
     var descriptors: PollFd[1] = [PollFd { fd }];
     var timeout: i64[2] = [remaining_ms / 1000, (remaining_ms % 1000) * 1000000];
-    let descriptor_address = knix_host_file::knix_host_buffer_address(bytes_of(descriptors));
-    let duration = knix_host_file::knix_host_buffer_address(bytes_of(timeout));
+    let descriptor_address = knix_linux_kernel::buffer_address(bytes_of(descriptors));
+    let duration = knix_linux_kernel::buffer_address(bytes_of(timeout));
     return knix_linux_kernel::invoke(knix_linux_kernel::number(271, 73), descriptor_address, 1, duration);
 }
 
@@ -42,12 +42,12 @@ fn relay(fd: i32, data: const u8[:], deadline: i64) -> i64 {
     if kind == knix_host_file::FIFO {
         var pipe: i32[2] = [-1, -1];
         let created = knix_linux_kernel::invoke(knix_linux_kernel::number(293, 59),
-                                                knix_host_file::knix_host_buffer_address(bytes_of(pipe)),
+                                                knix_linux_kernel::buffer_address(bytes_of(pipe)),
                                                 NONBLOCK | knix_linux_kernel::CLOSE_ON_EXEC);
         if created < 0 { return created; }
         staging = pipe[0];
         let sink = pipe[1];
-        let queued = knix_linux_file::knix_linux_write(sink, data);
+        let queued = knix_linux_file::write(sink, data);
         knix_platform::knix_host_close(sink);
         if queued < 0 { return queued; }
         length = queued;
@@ -55,10 +55,10 @@ fn relay(fd: i32, data: const u8[:], deadline: i64) -> i64 {
 
     let ignore: knix_linux_host_signal::Action[1] = [knix_linux_host_signal::Action { handler: IGNORE_SIGNAL }];
     var previous: knix_linux_host_signal::Action[1] = [knix_linux_host_signal::Action {}];
-    let ignored = knix_linux_host_signal::action(SIGPIPE, knix_host_file::knix_host_buffer_address(bytes_of(ignore)),
-                                                  knix_host_file::knix_host_buffer_address(bytes_of(previous)));
+    let ignored = knix_linux_host_signal::action(SIGPIPE, knix_linux_kernel::buffer_address(bytes_of(ignore)),
+                                                  knix_linux_kernel::buffer_address(bytes_of(previous)));
     if ignored < 0 { return ignored; }
-    defer { knix_linux_host_signal::action(SIGPIPE, knix_host_file::knix_host_buffer_address(bytes_of(previous))); }
+    defer { knix_linux_host_signal::action(SIGPIPE, knix_linux_kernel::buffer_address(bytes_of(previous))); }
 
     var sent = ERR_AGAIN;
     while sent == ERR_AGAIN || sent == ERR_INTR {
@@ -75,9 +75,9 @@ fn relay(fd: i32, data: const u8[:], deadline: i64) -> i64 {
             knix_linux_kernel::invoke(knix_linux_kernel::number(275, 76), staging as u64, 0,
                                      fd as u64, 0, length as u64, SPLICE_NONBLOCK)
         } else if kind == knix_host_file::SOCKET {
-            let address = knix_host_file::knix_host_buffer_address(data);
+            let address = knix_linux_kernel::buffer_address(data);
             knix_linux_kernel::invoke(knix_linux_kernel::number(44, 206), fd as u64, address, data.len as u64, SEND_FLAGS)
-        } else { knix_linux_file::knix_linux_write(fd, data) };
+        } else { knix_linux_file::write(fd, data) };
     }
     return sent;
 }

@@ -1,4 +1,3 @@
-import platform.host_file;
 import platform.linux_audit;
 import platform.linux_host_signal;
 import platform.linux_kernel;
@@ -83,14 +82,14 @@ fn read_syscall(pid: i32, arm64: bool, info: SyscallInfo&) -> i32 {
 
 fn block_child_notifications() -> bool {
     var disposition: knix_linux_host_signal::Action[1] = [knix_linux_host_signal::Action {}];
-    let action_address = knix_host_file::knix_host_buffer_address(bytes_of(disposition));
+    let action_address = knix_linux_kernel::buffer_address(bytes_of(disposition));
     if knix_linux_host_signal::action(SIGCHLD, 0, action_address) < 0 || disposition[0].handler != 0 ||
        (disposition[0].flags & SUPPRESS_CHILD_STOPS) != 0 { return false; }
 
     let mask: u64[1] = [SIGCHLD_MASK];
     var previous: u64[1] = [0];
-    let mask_address = knix_host_file::knix_host_buffer_address(bytes_of(mask));
-    let previous_address = knix_host_file::knix_host_buffer_address(bytes_of(previous));
+    let mask_address = knix_linux_kernel::buffer_address(bytes_of(mask));
+    let previous_address = knix_linux_kernel::buffer_address(bytes_of(previous));
     return knix_linux_host_signal::change_mask(knix_linux_host_signal::BLOCK, mask_address, previous_address) == 0 &&
            (previous[0] & SIGCHLD_MASK) == 0;
 }
@@ -101,7 +100,7 @@ fn wait(pid: i32, deadline: i64, status: i32&) -> i32 {
     let result = wait_until(pid, deadline, status, blocked_here);
     if blocked_here {
         let mask: u64[1] = [SIGCHLD_MASK];
-        let address = knix_host_file::knix_host_buffer_address(bytes_of(mask));
+        let address = knix_linux_kernel::buffer_address(bytes_of(mask));
         let restored = knix_linux_host_signal::change_mask(knix_linux_host_signal::UNBLOCK, address);
         if result == 0 && restored < 0 { return restored; }
     }
@@ -110,7 +109,7 @@ fn wait(pid: i32, deadline: i64, status: i32&) -> i32 {
 
 fn observe(pid: i32, blocking: i32, status: i32&) -> i32 {
     var result: i32[1] = [0];
-    let address = knix_host_file::knix_host_buffer_address(bytes_of(result));
+    let address = knix_linux_kernel::buffer_address(bytes_of(result));
     let options = WAIT_ALL_THREADS | (if blocking != 0 { 0 } else { WAIT_NONBLOCKING });
     let observed = knix_linux_kernel::invoke(knix_linux_kernel::number(61, 260), pid as! u64, address, options) as i32;
     if observed > 0 { status = result[0]; }
@@ -119,11 +118,11 @@ fn observe(pid: i32, blocking: i32, status: i32&) -> i32 {
 
 fn pause(notifications: bool) -> i64 {
     let interval: i64[2] = [0, WAIT_PAUSE_NS];
-    let duration = knix_host_file::knix_host_buffer_address(bytes_of(interval));
+    let duration = knix_linux_kernel::buffer_address(bytes_of(interval));
     if !notifications { return knix_linux_kernel::invoke(knix_linux_kernel::number(35, 101), duration); }
 
     let mask: u64[1] = [SIGCHLD_MASK];
-    let address = knix_host_file::knix_host_buffer_address(bytes_of(mask));
+    let address = knix_linux_kernel::buffer_address(bytes_of(mask));
     return knix_linux_kernel::invoke(knix_linux_kernel::number(128, 137), address, 0, duration,
                                      knix_linux_host_signal::MASK_BYTES);
 }

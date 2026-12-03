@@ -1,3 +1,5 @@
+import platform.linux_kernel;
+
 namespace knix_linux_file;
 
 // Linux F_SEAL_SEAL, F_SEAL_SHRINK, F_SEAL_GROW, and F_SEAL_WRITE.
@@ -5,21 +7,44 @@ let SNAPSHOT_SEALS: i32 = 0xf;
 let ERR_INTR: i64 = -4;
 let ERR_IO: i32 = -5;
 
-let X86_64: i32 = 62;
-let AARCH64: i32 = 183;
+let AT_FDCWD: i32 = -100;
+let MFD_CLOEXEC: u64 = 1;
+let MFD_ALLOW_SEALING: u64 = 2;
+let F_ADD_SEALS: u64 = 1033;
+let F_GET_SEALS: u64 = 1034;
 
-extern fn knix_linux_machine() -> i32;
-extern fn knix_linux_open(path: const u8&, flags: i32) -> i32;
-extern fn knix_linux_ioctl(fd: i32, request: u64, argument: u8[:]) -> i32;
-extern fn knix_linux_memfd(name: const u8[:]) -> i32;
-extern fn knix_linux_add_seals(fd: i32, seals: i32) -> i32;
-extern fn knix_linux_get_seals(fd: i32) -> i32;
-extern fn knix_linux_write(fd: i32, data: const u8[:]) -> i64;
+fn open(path: const u8[:], flags: u64) -> i32 {
+    let address = knix_linux_kernel::buffer_address(path);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(257, 56), AT_FDCWD as! u64, address, flags) as i32;
+}
+
+fn ioctl(fd: i32, request: u64, argument: u8[:]) -> i32 {
+    let address = knix_linux_kernel::buffer_address(argument);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(16, 29), fd as! u64, request, address) as i32;
+}
+
+fn memfd(name: const u8[:]) -> i32 {
+    let address = knix_linux_kernel::buffer_address(name);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(319, 279), address, MFD_CLOEXEC | MFD_ALLOW_SEALING) as i32;
+}
+
+fn add_seals(fd: i32, seals: i32) -> i32 {
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), fd as! u64, F_ADD_SEALS, seals as! u64) as i32;
+}
+
+fn get_seals(fd: i32) -> i32 {
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), fd as! u64, F_GET_SEALS) as i32;
+}
+
+fn write(fd: i32, data: const u8[:]) -> i64 {
+    let address = knix_linux_kernel::buffer_address(data);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(1, 64), fd as! u64, address, data.len as u64);
+}
 
 fn write_all(fd: i32, data: const u8[:]) -> i32 {
     var offset: i64 = 0;
     while offset < data.len {
-        let count = knix_linux_write(fd, data[offset..]);
+        let count = write(fd, data[offset..]);
         if count == ERR_INTR { continue; }
         if count < 0 { return count as i32; }
         if count == 0 { return ERR_IO; }

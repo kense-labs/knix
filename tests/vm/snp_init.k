@@ -33,9 +33,9 @@ fn prepare_console() -> bool {
        mount_fs(dev[0], dev_path[0], dev[0], MOUNT_NOSUID | MOUNT_NOEXEC, 0) < 0 { return false; }
 
     var settings: u8[TTY_SETTINGS_SIZE] = [0; TTY_SETTINGS_SIZE];
-    if knix_linux_file::knix_linux_ioctl(0, READ_TERMINAL, settings[..]) < 0 { return false; }
+    if knix_linux_file::ioctl(0, READ_TERMINAL, settings[..]) < 0 { return false; }
     settings[TTY_LOCAL_FLAGS] &= ~(ECHO | ICANON);
-    return knix_linux_file::knix_linux_ioctl(0, FLUSH_AND_SET_TERMINAL, settings[..]) == 0;
+    return knix_linux_file::ioctl(0, FLUSH_AND_SET_TERMINAL, settings[..]) == 0;
 }
 
 fn nibble(byte: u8) -> i32 {
