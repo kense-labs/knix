@@ -185,6 +185,29 @@ fn check_atomic_memory(knix: const u8[:], template: const u8[:]) -> bool {
     return replace_text(program[..], text, code[..]) && write_file(path, program[..]) && check(knix, "run", path, 42);
 }
 
+fn check_fx_state(knix: const u8[:], template: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    var program: u8[>..] = [];
+    if !temp_dir(directory) || !read_file(template, program) { return false; }
+    let text = entry_segment(program[..]);
+    var code: u8[>..] = [];
+    code.append("\x48\x81\xec\x10\x02\x00\x00\x48\xb8abcdefgh\x66\x48\x0f\x6e\xc0");
+    // Save XMM0 with a sentinel in the software-owned part of the FX area, clobber it, and restore it.
+    code.append("\xc6\x84\x24\xff\x01\x00\x00\x7a\x0f\xae\x04\x24\x66\x0f\xef\xc0\x0f\xae\x0c\x24");
+    code.append("\x66\x48\x0f\x7e\xc0\x48\xbaabcdefgh\x48\x39\xd0\x75\x00");
+    let register_failed = code.len - 1;
+    code.append("\x80\xbc\x24\xff\x01\x00\x00\x7a\x75\x00");
+    let sentinel_failed = code.len - 1;
+    code.append("\xbf\x2a\x00\x00\x00\xeb\x05");
+    let failed = code.len;
+    code.append("\xbf\x63\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b");
+    code[register_failed] = (failed - register_failed - 1) as u8;
+    code[sentinel_failed] = (failed - sentinel_failed - 1) as u8;
+    let path = str(directory[..], "/knix-fx-", getpid(), "-", random_seed(), ".elf");
+    defer delete_file(path);
+    return replace_text(program[..], text, code[..]) && write_file(path, program[..]) && check(knix, "run", path, 42);
+}
+
 fn mapped_call(program: u8[>..]&, text_offset: u64, revoke: bool) {
     program.clear();
     // Open argv[1] and keep the descriptor in R8D for mmap.
@@ -311,7 +334,8 @@ fn main() {
        !check_output(knix, argv[5], "static C with TLS passed\n") ||
        !check_snapshot(knix, argv[7]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
-       !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) || !check_atomic_memory(knix, argv[2]) ||
+       !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
+       !check_atomic_memory(knix, argv[2]) || !check_fx_state(knix, argv[2]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

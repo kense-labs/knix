@@ -4,6 +4,8 @@ namespace knix_windows_gate;
 
 let CONTEXT_REGISTER_OFFSET: u64 = 120;
 let CONTEXT_EFLAGS_OFFSET: u64 = 68;
+let CONTEXT_MXCSR_OFFSET: u64 = 52;
+let CONTEXT_SAVED_MXCSR_OFFSET: u64 = 280;
 let CONTEXT_XMM_OFFSET: u64 = 416;
 let REGISTER_WORDS: i64 = 17;
 let RAX: i64 = 0;
@@ -89,8 +91,10 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     var bytes: u8[>..] = [];
     // Keep native RSP for exception delivery. The K dispatcher owns Linux RSP.
     bytes.append("\x53\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57"); // Save nonvolatile GPRs.
-    bytes.append("\x48\x81\xec\xa0\x00\x00\x00"); // Reserve slots for XMM6 through XMM15.
+    bytes.append("\x48\x81\xec\xb0\x00\x00\x00"); // Reserve slots for XMM6 through XMM15 and MXCSR.
     thread_vectors(bytes, false);
+    bytes.append("\x0f\xae\x9c\x24\xa0\x00\x00\x00"); // Save the thread launcher's MXCSR.
+    bytes.append("\xc7\x84\x24\xa4\x00\x00\x00\x80\x1f\x00\x00\x0f\xae\x94\x24\xa4\x00\x00\x00"); // Install the guest reset MXCSR.
     bytes.append("\x31\xc0\x31\xc9\x31\xd2\x31\xdb\x31\xed\x31\xf6\x31\xff");
     for reg in 8 { bytes.append([0x45, 0x31, (0xc0 + reg * 9) as u8]); }
     for reg in 16 {
@@ -103,7 +107,8 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     // An exit resumes here after Windows has finished exception delivery.
     gate.finish = gate.code + (bytes.len as u64);
     thread_vectors(bytes, true);
-    bytes.append("\x48\x81\xc4\xa0\x00\x00\x00\x41\x5f\x41\x5e\x41\x5d\x41\x5c\x5f\x5e\x5d\x5b\xc3");
+    bytes.append("\x0f\xae\x94\x24\xa0\x00\x00\x00"); // Restore the thread launcher's MXCSR.
+    bytes.append("\x48\x81\xc4\xb0\x00\x00\x00\x41\x5f\x41\x5e\x41\x5d\x41\x5c\x5f\x5e\x5d\x5b\xc3");
 
     // Win64 VEH receives EXCEPTION_POINTERS in RCX. Check the sealed code ranges.
     let handler_offset = bytes.len as u64;

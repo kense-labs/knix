@@ -90,6 +90,8 @@ stack, and page arena, and rejects transfers into a known instruction interior.
 While the guest is parked, K can handle a bounded sequence of already prepared
 traps before returning to native execution. Read-modify-write instructions on
 private guest pages execute while the sole guest thread is parked.
+Legacy floating-point state transfers use guest-owned x87 state and copy vector
+registers and validated MXCSR through the stopped thread's Windows context.
 Guest data reads from code segments use the original bytes. After the dispatcher
 sets an exit status, the exception handler resumes at the native thread's return
 path. That path restores Windows nonvolatile registers before returning to the

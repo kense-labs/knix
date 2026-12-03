@@ -11,12 +11,28 @@ import shim.x86_64.user_mode;
 namespace knix_windows_instructions;
 
 let MAX_TRAP_BATCH: i64 = 32;
+let FX_AREA: i64 = 512;
+let FX_SOFTWARE_OFFSET: i64 = 464;
+let FX_XMM_OFFSET: i64 = 160;
+let FX_XMM_BYTES: i64 = 256;
+let FX_MXCSR_OFFSET: i64 = 24;
+let FX_MXCSR_MASK: u64 = 0xffbf;
 
 struct State {
     stack_pointer: u64,
     fs_base: u64 = 0,
     fault: i64 = 139,
     backward: bool = false,
+    legacy_fx: u8[FX_XMM_OFFSET] = [0; FX_XMM_OFFSET],
+}
+
+fn initial_state(sp: u64) -> State {
+    var state = State { stack_pointer: sp };
+    state.legacy_fx[0] = 0x7f;
+    state.legacy_fx[1] = 0x03;
+    state.legacy_fx[FX_MXCSR_OFFSET] = 0x80;
+    state.legacy_fx[FX_MXCSR_OFFSET + 1] = 0x1f;
+    return state;
 }
 
 fn check_access(memory: const knix_execution::GuestMemory&, state: State&, address: u64, size: u64, permission: u32) -> bool {
@@ -212,6 +228,31 @@ fn exchange(memory: const knix_execution::GuestMemory&, state: State&, code: con
            move_to(memory, state, insn.src, regs, next_ip, old);
 }
 
+fn fx_state(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&,
+            insn: knix_x64_user::Instruction, regs: const u64[:], next_ip: u64, context: u64) -> bool {
+    let address = knix_x64_user::effective_address(insn.dst, regs, next_ip, state.fs_base);
+    let permission = if insn.store { knix_execution::CAN_WRITE } else { knix_execution::CAN_READ };
+    if (address & 15) != 0 || !check_access(memory, state, address, FX_AREA as u64, permission) { return false; }
+    var bytes: u8[FX_SOFTWARE_OFFSET] = [0; FX_SOFTWARE_OFFSET];
+    let xmm = context + knix_windows_gate::CONTEXT_XMM_OFFSET;
+    if insn.store {
+        for i in FX_XMM_OFFSET { bytes[i] = state.legacy_fx[i]; }
+        for i in 4 { bytes[FX_MXCSR_OFFSET + 4 + i] = ((FX_MXCSR_MASK >> (8 * i)) & 255) as u8; }
+        knix_win::read_native_bytes(bytes[FX_XMM_OFFSET], xmm, FX_XMM_BYTES as u64);
+        knix_win::copy_native_bytes(address, bytes[0], bytes.len as u64);
+        return true;
+    }
+    knix_windows_code::read(code, address, bytes[..FX_XMM_OFFSET + FX_XMM_BYTES]);
+    let mxcsr = knix_x64_user::unsigned_imm(bytes[FX_MXCSR_OFFSET..], 4);
+    if (mxcsr & ~FX_MXCSR_MASK) != 0 { return false; }
+    // x87 state and its pointer fields belong to the guest. Only XMM and checked MXCSR enter CONTEXT.
+    for i in FX_XMM_OFFSET { state.legacy_fx[i] = bytes[i]; }
+    knix_win::copy_native_bytes(context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, bytes[FX_MXCSR_OFFSET], 4);
+    knix_win::copy_native_bytes(context + knix_windows_gate::CONTEXT_SAVED_MXCSR_OFFSET, bytes[FX_MXCSR_OFFSET], 4);
+    knix_win::copy_native_bytes(xmm, bytes[FX_XMM_OFFSET], FX_XMM_BYTES as u64);
+    return true;
+}
+
 fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&, insn: knix_x64_user::Instruction,
              regs: u64[:], next_ip: u64, context: u64, flags: u64&) -> bool {
     if insn.op == .CpuId { cpu_id(regs); return true; }
@@ -219,6 +260,7 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     if insn.op == .ReadShadowStack { return true; }
     if insn.op == .StringDirection { state.backward = insn.store; return true; }
     if insn.op == .Exchange || insn.op == .CompareExchange { return exchange(memory, state, code, insn, regs, next_ip, flags); }
+    if insn.op == .FxState { return fx_state(memory, state, code, insn, regs, next_ip, context); }
     if insn.op == .ReadClock {
         let cycle = knix_win::tick_count() * 1000000;
         regs[knix_windows_gate::RAX] = cycle & 0xffffffff;

@@ -120,7 +120,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
              output: u64, used: u64&) -> i64 {
     let handles: u64[2] = [gate.ready, gate.thread];
     let deadline = knix_win::tick_count() + 4000;
-    var state = knix_windows_instructions::State { stack_pointer: sp };
+    var state = knix_windows_instructions::initial_state(sp);
     var memory = knix_execution::GuestMemory { image: plan };
     var table = knix_resources::DescriptorTable {};
     knix_io::install_streams(table, knix_policy::GrantSet { stdout: true, stderr: true });

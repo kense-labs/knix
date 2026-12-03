@@ -10,7 +10,7 @@ enum Op {
     None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate,
     Exchange, CompareExchange,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, Push, Pop, Leave, LoadString, MoveString, StoreString,
-    StringDirection, CpuId, ReadClock, ReadShadowStack
+    StringDirection, CpuId, ReadClock, ReadShadowStack, FxState
 }
 enum Location { None, Register, HighByte, Memory, Immediate }
 
@@ -274,6 +274,7 @@ fn decode(input: const u8[:]) -> Instruction {
     if repeat != 0 && !vector && !qword_load { return Instruction {}; }
     let set_condition = opcode == 0x0f && second >= 0x90 && second <= 0x9f;
     let compare_exchange = opcode == 0x0f && (second == 0xb0 || second == 0xb1);
+    let fx_state = opcode == 0x0f && second == 0xae && group <= 1 && !word && (rex & 8) == 0;
     let stack_push = opcode == 0xff && group == 6;
     let transfer = opcode == 0xff && (group == 2 || group == 4);
     let byte_shift = opcode == 0xc0 || opcode == 0xd0 || opcode == 0xd2;
@@ -288,6 +289,9 @@ fn decode(input: const u8[:]) -> Instruction {
     var reg = register(group + (((rex >> 2) & 1) as i64) * 8, width, rex != 0);
     var rm = next_operand(code, offset, rex, width, fs);
     if rm.location == .None { return Instruction {}; }
+    if fx_state && rm.location == .Memory {
+        return Instruction { length: offset, op: .FxState, dst: rm, store: group == 0, intercept: true };
+    }
 
     if stack_push && !word {
         return Instruction { length: offset, op: .Push, src: rm, intercept: true };
