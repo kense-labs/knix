@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="736" viewBox="0 0 1000 736" role="img" aria-labelledby="title description">
   <title id="title">Knix core architecture</title>
-  <desc id="description">A K controller uses ELF and syscall shims and coordinates the guest execution, virtual resources and isolation policy domains. The controller runs through Linux and Windows adapters. OP-TEE execution and SEV-SNP attestation have separate entry points.</desc>
+  <desc id="description">Knix runs Linux ELF workloads through a K controller. The Windows x64 target prepares executable images before launch, runs the guest in a restricted process, and brokers host resources through local IPC. Linux uses a traced worker. Optional profiles cover OP-TEE and offline attestation.</desc>
   <rect width="1000" height="736" rx="14" fill="#F8F6F0"/>
   <g font-family="Menlo, SFMono-Regular, Consolas, monospace">
     <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413"/>
@@ -19,8 +19,8 @@
     </g>
     <g>
       <rect x="668" y="115" width="296" height="72" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
-      <text x="816" y="145" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">Trusted inputs</text>
-      <text x="816" y="167" fill="#645F56" font-size="14.5" text-anchor="middle">TA requests · SNP reports</text>
+      <text x="816" y="145" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">Windows image admission</text>
+      <text x="816" y="167" fill="#645F56" font-size="14.5" text-anchor="middle">verified ELF · syscall gates</text>
     </g>
     <path d="M184 187V222" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
     <polyline points="180,215 184,222 188,215" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
@@ -31,7 +31,7 @@
     <rect x="36" y="222" width="612" height="276" rx="8" fill="#FDFCF9" stroke="#141413" stroke-width="1.15"/>
     <rect x="668" y="222" width="296" height="442" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
     <text x="54" y="253" fill="#141413" font-size="17" text-anchor="start" font-weight="700">K EXECUTION CONTROLLER</text>
-    <text x="686" y="253" fill="#141413" font-size="17" text-anchor="start" font-weight="700">TRUSTED ENVIRONMENTS</text>
+    <text x="686" y="253" fill="#141413" font-size="17" text-anchor="start" font-weight="700">WINDOWS X64 · TARGET</text>
     <g>
       <rect x="54" y="272" width="252" height="76" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="180" y="295" fill="#141413" font-size="15" text-anchor="middle" font-weight="700">ELF &amp; ABI shims</text>
@@ -60,7 +60,7 @@
       <rect x="250" y="392" width="184" height="86" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="342" y="419" fill="#141413" font-size="15" text-anchor="middle" font-weight="700">Virtual resources</text>
       <text x="342" y="441" fill="#645F56" font-size="13.5" text-anchor="middle">file descriptors</text>
-      <text x="342" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">open files · offsets</text>
+      <text x="342" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">directories · cursors</text>
     </g>
     <g>
       <rect x="446" y="392" width="184" height="86" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
@@ -68,9 +68,8 @@
       <text x="538" y="441" fill="#645F56" font-size="13.5" text-anchor="middle">launch grants</text>
       <text x="538" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">access rules · quotas</text>
     </g>
-    <path d="M342 498V523M184 548V523H500V548" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
+    <path d="M342 498V523H184V548" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
     <polyline points="180,541 184,548 188,541" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
-    <polyline points="496,541 500,548 504,541" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
     <g>
       <rect x="36" y="548" width="296" height="116" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="184" y="584" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">Linux</text>
@@ -78,29 +77,33 @@
       <text x="184" y="633" fill="#645F56" font-size="14.5" text-anchor="middle">ptrace · seccomp worker</text>
     </g>
     <g>
-      <rect x="352" y="548" width="296" height="116" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
-      <text x="500" y="584" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">Windows x64</text>
-      <text x="500" y="609" fill="#645F56" font-size="14.5" text-anchor="middle">WHP · one virtual CPU</text>
-      <text x="500" y="633" fill="#645F56" font-size="14.5" text-anchor="middle">K page tables · guest threads</text>
+      <rect x="352" y="548" width="296" height="116" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
+      <text x="500" y="584" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Optional trusted profiles</text>
+      <text x="500" y="609" fill="#645F56" font-size="14" text-anchor="middle">OP-TEE secure execution</text>
+      <text x="500" y="633" fill="#645F56" font-size="14" text-anchor="middle">Offline SEV-SNP verification</text>
     </g>
     <g>
-      <rect x="686" y="272" width="260" height="140" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
-      <text x="816" y="301" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">OP-TEE</text>
-      <text x="816" y="326" fill="#645F56" font-size="14" text-anchor="middle">AArch64 · secure EL0</text>
-      <text x="816" y="348" fill="#645F56" font-size="14" text-anchor="middle">private ELF mappings</text>
-      <text x="816" y="370" fill="#645F56" font-size="14" text-anchor="middle">K syscall handling</text>
-      <text x="816" y="392" fill="#645F56" font-size="14" text-anchor="middle">bounded input and output</text>
+      <rect x="686" y="272" width="260" height="104" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
+      <text x="816" y="303" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Restricted guest runner</text>
+      <text x="816" y="329" fill="#645F56" font-size="14" text-anchor="middle">x86-64 · K syscall dispatch</text>
+      <text x="816" y="353" fill="#645F56" font-size="14" text-anchor="middle">AppContainer · Job Object</text>
     </g>
     <g>
-      <rect x="686" y="432" width="260" height="140" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
-      <text x="816" y="461" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">AMD SEV-SNP</text>
-      <text x="816" y="486" fill="#645F56" font-size="14" text-anchor="middle">challenge-bound reports</text>
-      <text x="816" y="508" fill="#645F56" font-size="14" text-anchor="middle">offline signature verifier</text>
-      <text x="816" y="530" fill="#645F56" font-size="14" text-anchor="middle">K admission policy</text>
-      <text x="816" y="552" fill="#645F56" font-size="14" text-anchor="middle">launch measurement · TCB</text>
+      <rect x="686" y="442" width="260" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
+      <text x="816" y="476" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Host resource broker</text>
+      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">grant checks · snapshots</text>
+      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">streams · worker lifecycle</text>
     </g>
-    <text x="816" y="624" fill="#645F56" font-size="14" text-anchor="middle">Separate entry points</text>
+    <path d="M686 310H648" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
+    <polyline points="655,306 648,310 655,314" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+    <path d="M648 465H686" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
+    <polyline points="679,461 686,465 679,469" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+    <path d="M764 376V442" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
+    <polyline points="760,435 764,442 768,435" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+    <text x="832" y="413" fill="#645F56" font-size="13" text-anchor="middle">Local IPC</text>
+    <text x="816" y="601" fill="#141413" font-size="14" text-anchor="middle" font-weight="700">Native Windows qualification</text>
+    <text x="816" y="625" fill="#645F56" font-size="14" text-anchor="middle">Hardware virtualization off</text>
     <rect x="36" y="684" width="928" height="38" rx="8" fill="#394DF2"/>
-    <text x="500" y="708" fill="#FDFCF9" font-size="14" text-anchor="middle">Knix exposes host files granted with --ro as read-only snapshots.</text>
+    <text x="500" y="708" fill="#FDFCF9" font-size="14" text-anchor="middle">Windows target execution uses restricted user-mode processes and explicit resource grants.</text>
   </g>
 </svg>

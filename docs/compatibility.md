@@ -92,8 +92,8 @@ The root must contain `lib64/ld-linux-x86-64.so.2` and
 The VM log lands in `build/vm/console.log`.
 
 For AArch64, supply a 4 KiB-page Linux `Image` with initramfs and procfs
-support. The log lands in `build/vm-aarch64/console.log`. Apple silicon hosts
-can add `--accel hvf`.
+support. The log lands in `build/vm-aarch64/console.log`. The harness defaults
+to QEMU TCG software execution.
 
 ```sh
 python3 tests/vm/run.py /path/to/linux-arm64-Image --arch aarch64
@@ -127,11 +127,18 @@ comparing builds. Label a virtualized Linux run `virtual-machine`. Release
 performance qualification requires measurements on bare-metal Linux for the
 architecture being qualified.
 
-## Windows build preview
+## Windows user-mode target
+
+The target runs admitted x86-64 Linux ELF code in an AppContainer worker and
+uses a separate host resource broker. Native qualification will run with
+hardware virtualization disabled. The worker and broker are planned.
+[Execution design](design.md#windows-user-mode-execution-target)
+
+## Windows partition preview
 
 With Zig and K, `make windows-inspect K="$(sh scripts/toolchain.sh)"` builds the
-ELF inspector as `build/windows/knix.exe`. The `windows-x64` target builds
-`build/windows-x64/knix.exe` with a Windows Hypervisor Platform transport for
+ELF inspector as `build/windows/knix.exe`. For migration comparison,
+`windows-x64` builds `build/windows-x64/knix.exe` with a Windows Hypervisor Platform transport for
 Linux x86-64 ELF programs. The profile includes guest exit
 status, read-only files, snapshot directories and standard streams. A
 `PT_INTERP` loader supplied through an explicit read-only grant can transfer

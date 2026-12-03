@@ -3,7 +3,9 @@
 [简体中文](README.zh-CN.md)
 
 Knix is an independently implemented library OS written in K. It runs Linux
-ELF programs on x86-64 and AArch64.
+ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 target runs
+Linux ELF programs in restricted user-mode processes with hardware
+virtualization disabled.
 
 ## Core architecture
 
@@ -12,15 +14,21 @@ ELF programs on x86-64 and AArch64.
 The ELF and ABI shims build the load plan and initial stack and translate Linux
 syscalls. The K controller coordinates three bounded contexts. Guest execution
 owns threads, signals, futexes, and memory mappings. Virtual resources owns file
-descriptors and shared file offsets. Isolation policy owns launch grants and
-limits.
+descriptors, snapshot directories, and shared cursors. Isolation policy owns
+launch grants and limits.
 
-Platform adapters drive Linux tasks through ptrace and seccomp or an x86-64
-partition through Windows Hypervisor Platform (WHP). Trusted environments have
-their own entry points. OP-TEE runs ELF workloads on private secure-world pages.
-The SEV-SNP verifier authenticates reports and applies a K policy for launch
-measurements and the trusted computing base (TCB).
-[Domain model](docs/design.md)
+Linux uses a ptrace and seccomp worker. The **Windows x64 target** prepares and
+verifies the ELF program, its interpreter, and shared libraries before launch.
+An AppContainer worker in a Job Object executes the admitted code and hosts the
+K Linux ABI dispatcher. Prepared syscall sites hand control to that dispatcher.
+A separate host broker supervises the worker, checks grants over local IPC,
+and supplies approved read-only snapshots and streams.
+[Windows execution design](docs/design.md#windows-user-mode-execution-target)
+
+Optional profiles have independent entry points. OP-TEE runs ELF workloads on
+private secure-world pages. The offline SEV-SNP verifier authenticates reports
+and applies a K policy for launch measurements and the trusted computing base
+(TCB). [Domain model](docs/design.md)
 
 ## Quick start
 
@@ -37,7 +45,7 @@ from the build. Use a dedicated VM for guest validation. Both Linux profiles
 cover a read-only virtual filesystem, static musl and explicit glibc
 interpreter handoff, guest signals, and pthread synchronization.
 
-The Windows x64 runner is a cross-built preview. QEMU exercises the partition
-image and the OP-TEE execution profile. SEV-SNP report verification is tested
-offline. Native WHP execution and end-to-end SEV-SNP hardware verification are
-pending. [Compatibility and verification](docs/compatibility.md)
+The Windows user-mode worker and broker are planned. The existing Windows
+cross-build is a partition preview used as a migration baseline. QEMU TCG
+exercises the partition image and the OP-TEE execution profile. SEV-SNP report
+verification is tested offline. [Compatibility and verification](docs/compatibility.md)
