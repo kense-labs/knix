@@ -315,6 +315,10 @@ int main(void) {
     int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
     const struct rlimit no_core = {0, 0};
     ok &= setrlimit(RLIMIT_CORE, &no_core) == 0;
+    char *clone_native[] = {"/clone3", NULL};
+    char *clone_guest[] = {"/knix", "run", "--", "/clone3", NULL};
+    ok &= check("clone3 native", clone_native, 42, -1);
+    ok &= check("clone3 guest", clone_guest, 42, -1);
     ok &= check_profile();
     puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
     reboot(RB_POWER_OFF);

@@ -303,6 +303,10 @@ def main():
           0, b"private file mapping passed\n")
     check("signals", ["--", OUT / "signals"], 42, b"guest signal delivery passed\n")
     check("threads", ["--", OUT / "threads"], 42, b"guest threads and TLS passed\n", preempt=True)
+    clone3 = OUT / "clone3"
+    run(args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie",
+        fixtures / "clone3_c.c", "-o", clone3)
+    check("clone3", ["--", clone3], 42, b"guest clone3 threads and ABI passed\n")
     check("thread-exit", ["--", OUT / "thread_exit"], 17, b"guest group outlived its leader\n")
     check("futex", ["--", OUT / "futex"], 42, b"guest futex wait and wake passed\n")
     check("futex-interrupted", ["--", OUT / "futex_signal"], 42, b"guest futex signal passed\n")

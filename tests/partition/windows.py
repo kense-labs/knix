@@ -57,6 +57,10 @@ def main():
         check("revoked write on another thread", ["run", "--", revoked], 139, b"")
         check("guest signal delivery", ["run", "--", work / "signals"], 42, b"guest signal delivery passed\n")
         check("guest threads and TLS", ["run", "--", work / "threads"], 42, b"guest threads and TLS passed\n")
+        clone3 = work / "clone3"
+        subprocess.run([args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie",
+                        fixtures / "clone3_c.c", "-o", clone3], check=True)
+        check("clone3", ["run", "--", clone3], 42, b"guest clone3 threads and ABI passed\n")
         check("guest thread exit", ["run", "--", work / "thread_exit"], 17, b"guest group outlived its leader\n")
         check("futex wait and wake", ["run", "--", work / "futex"], 42, b"guest futex wait and wake passed\n")
         check("interrupted futex", ["run", "--", work / "futex_signal"], 42, b"guest futex signal passed\n")

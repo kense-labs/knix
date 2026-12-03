@@ -88,7 +88,8 @@ def check_static_musl():
     if not compiler:
         print("static musl check skipped because musl-gcc is unavailable")
         return
-    for name, source, output, options in C_FIXTURES:
+    clone3 = ("clone3", "clone3_c.c", b"guest clone3 threads and ABI passed\n", ())
+    for name, source, output, options in (*C_FIXTURES, clone3):
         binary = FIXTURES / f"musl-{name}"
         subprocess.run(
             [*shlex.split(compiler), "-O2", "-static", "-no-pie", *options,
@@ -97,9 +98,11 @@ def check_static_musl():
         )
         native = subprocess.run([binary], capture_output=True, timeout=5)
         guest = invoke("run", "--", binary)
-        assert native.returncode == guest.returncode == 42, (native, guest)
-        assert native.stderr == guest.stderr == b"", (native, guest)
-        assert native.stdout == guest.stdout == output, (native, guest)
+        assert guest.returncode == 42 and guest.stdout == output and not guest.stderr, guest
+        if name == "clone3" and native.returncode == 77:
+            print("native clone3 comparison skipped because the syscall is unavailable")
+        else:
+            assert native.returncode == 42 and native.stdout == output and not native.stderr, native
 
 
 def check_interpreter():

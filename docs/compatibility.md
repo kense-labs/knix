@@ -10,7 +10,7 @@ filesystem and network operations.
 | Surface | Profile covered by fixtures |
 | --- | --- |
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
-| Process | Up to 32 threads in one guest process, virtual PID and TIDs, kernel TLS, CPU time slicing, thread exit and group cleanup |
+| Process | Up to 32 threads in one guest process through `clone` or `clone3`, virtual PID and TIDs, kernel TLS, CPU time slicing, thread exit and group cleanup |
 | Signals | Guest-local delivery, action queries, masks, pending signals and alternate stacks. Linux restores the interrupted context when a handler returns |
 | Futex | Guest wait and wake with private keys, bitsets and timeout handling. Signals interrupt waits and `SA_RESTART` restarts waits without a timeout. Static musl and dynamic glibc fixtures exercise mutexes, condition variables and `pthread_join` |
 | File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and basic `fstat` and `newfstatat` |
@@ -25,6 +25,13 @@ sealed backing files for explicit read grants. Kernel calls from the worker are
 restricted to controller-approved changes within the page arena, image page
 protection reductions, signal operations and confined thread creation and
 exit. File and stream operations use a K controller with explicit grants.
+
+The K controller reads the versioned `clone3` argument block from guest memory,
+validates the stack range and creates a thread in the same guest address space.
+The profile covers TLS setup, virtual TID writes and clear-on-exit wakeups.
+Arguments for process creation, PID selection, pidfds and cgroups are outside
+the thread profile. The Linux worker receives the same restricted host `clone`
+call for either guest entry point.
 
 The scheduler runs one guest thread at a time. Job control, priority
 inheritance futexes, robust mutex recovery and signal restart of timed
@@ -46,8 +53,8 @@ matching exit stop. K validates page changes before the worker applies them.
 The worker's seccomp filter confines those calls to the same address windows
 as on x86-64. The AArch64 suite covers masked signals, alternate stacks and
 handler return, pthread TLS, condition variables, CPU-only scheduling,
-and interrupted and restarted untimed futex waits. The common scheduler
-limits and unsupported futex modes also apply.
+and interrupted and restarted untimed futex waits. The common thread creation
+profile, scheduler limits and unsupported futex modes also apply.
 
 ## Run verification
 
@@ -127,10 +134,10 @@ opcodes, general protection faults and architectural page faults. Debug and
 floating-point trap handlers, job control and `SS_AUTODISARM` remain pending.
 
 The controller supports up to 32 threads in a shared address space. The
-thread profile includes `clone`, TLS, `futex` wait and wake, signal
+thread profile includes `clone` and `clone3`, TLS, `futex` wait and wake, signal
 interruption, and exit-time clearing of the child TID. The native transport
-multiplexes the threads on one virtual CPU. Robust futex lists, `rseq` and
-`clone3` remain unsupported. glibc uses its `clone` fallback.
+multiplexes the threads on one virtual CPU. Robust futex lists and `rseq`
+remain unsupported.
 
 The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
 K-generated partition image, including user arguments, BSS, the syscall

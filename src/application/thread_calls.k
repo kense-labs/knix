@@ -3,6 +3,7 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
 import platform.native;
+import shim.elf64;
 import shim.linux_x86_64.syscall;
 
 namespace knix_threads;
@@ -13,49 +14,94 @@ let PARENT_SET: u64 = 0x100000;
 let CHILD_CLEAR: u64 = 0x200000;
 let DETACHED: u64 = 0x400000;
 let CHILD_SET: u64 = 0x01000000;
+let CLONE_ARGS_MIN: u64 = 64;
+let CLONE_ARGS_SIZE: i64 = 88;
 
-fn clone(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
-          frame: const u64[:], deadline: i64) -> i64, i32 {
-    let flags = frame[1];
-    let parent_tid = frame[3];
-    let child_tid = frame[4];
-    let tls = frame[5];
-    let validated = validate_clone(memory, frame);
-    if validated < 0 { return validated, 0; }
+struct CloneRequest {
+    flags: u64 = 0,
+    stack_pointer: u64 = 0,
+    parent_tid: u64 = 0,
+    child_tid: u64 = 0,
+    tls: u64 = 0,
+}
 
+fn decode_clone(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> CloneRequest, i64 {
+    var request = CloneRequest { frame[1], frame[2], frame[3], frame[4], frame[5] };
+    if frame[0] == knix_abi::SYS_CLONE3 {
+        let decoded, status = decode_clone3(pid, memory, frame[1], frame[2]);
+        if status < 0 { return decoded, status; }
+        request = decoded;
+    }
+    return request, validate_clone(memory, request);
+}
+
+fn decode_clone3(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, size: u64) -> CloneRequest, i64 {
+    if size < CLONE_ARGS_MIN { return CloneRequest {}, knix_abi::ERR_INVAL; }
+    if size > knix_execution::PAGE_SIZE { return CloneRequest {}, knix_abi::ERR_2BIG; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < size {
+        return CloneRequest {}, knix_abi::ERR_FAULT;
+    }
+    var args: u8[knix_execution::PAGE_SIZE] = [0; knix_execution::PAGE_SIZE];
+    let count = size as i64;
+    if knix_memory::read(pid, address, args[..count]) != count { return CloneRequest {}, knix_abi::ERR_FAULT; }
+    if count > CLONE_ARGS_SIZE {
+        for byte in args[CLONE_ARGS_SIZE..count] {
+            if byte != 0 { return CloneRequest {}, knix_abi::ERR_2BIG; }
+        }
+    }
+
+    let flags = knix_elf::le64(args[..], 0);
+    let exit_signal = knix_elf::le64(args[..], 32);
+    let stack = knix_elf::le64(args[..], 40);
+    let stack_size = knix_elf::le64(args[..], 48);
+    let set_tid = knix_elf::le64(args[..], 64);
+    let set_tid_size = knix_elf::le64(args[..], 72);
+    if (flags & DETACHED) != 0 || exit_signal != 0 || set_tid != 0 || set_tid_size != 0 ||
+       stack == 0 || stack_size == 0 ||
+       !knix_execution::within(knix_execution::GuestAddress { stack }, stack_size, 0, knix_execution::USER_END - 1) {
+        return CloneRequest {}, knix_abi::ERR_INVAL;
+    }
+    // The declared range can contain guard pages. The shared validation checks the initial stack pointer.
+    return CloneRequest { flags, stack + stack_size, knix_elf::le64(args[..], 24),
+                          knix_elf::le64(args[..], 16), knix_elf::le64(args[..], 56) }, 0;
+}
+
+fn clone(group: knix_execution::ThreadGroup&, slot: i64, request: CloneRequest, deadline: i64) -> i64, i32 {
     let location = knix_execution::free_thread(group);
     if location < 0 { return knix_abi::ERR_AGAIN, 0; }
     let caller = group.entries[slot].kernel_id;
     var native: i64 = 0;
-    let status = knix_platform::knix_native_clone(caller, flags & (SHARED | SET_TLS),
-                                                   frame[2], tls, deadline, native);
+    let status = knix_platform::knix_native_clone(caller, request.flags & (SHARED | SET_TLS),
+                                                   request.stack_pointer, request.tls, deadline, native);
     if status < 0 { return 0, status; }
     if native < 0 { return native, 0; }
 
-    return publish_clone(group, location, caller, native as i32, flags, parent_tid, child_tid);
+    return publish_clone(group, location, caller, native as i32, request);
 }
 
-fn validate_clone(memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> i64 {
-    let flags = frame[1];
+fn validate_clone(memory: const knix_execution::GuestMemory&, request: CloneRequest) -> i64 {
+    let flags = request.flags;
     if (flags & SHARED) != SHARED ||
        (flags & ~(SHARED | SET_TLS | PARENT_SET | CHILD_CLEAR | DETACHED | CHILD_SET)) != 0 {
         return knix_abi::ERR_INVAL;
     }
-    if frame[2] == 0 || frame[2] >= knix_execution::USER_END || !writable(memory, frame[2] - 1, 1) ||
-       ((flags & SET_TLS) != 0 && frame[5] != 0 && !writable(memory, frame[5], 1)) ||
-       ((flags & PARENT_SET) != 0 && !writable(memory, frame[3], 4)) ||
-       ((flags & (CHILD_SET | CHILD_CLEAR)) != 0 && !writable(memory, frame[4], 4)) {
+    let stack = request.stack_pointer;
+    if stack == 0 || stack >= knix_execution::USER_END || !writable(memory, stack - 1, 1) ||
+       ((flags & SET_TLS) != 0 && request.tls != 0 && !writable(memory, request.tls, 1)) ||
+       ((flags & PARENT_SET) != 0 && !writable(memory, request.parent_tid, 4)) ||
+       ((flags & (CHILD_SET | CHILD_CLEAR)) != 0 && !writable(memory, request.child_tid, 4)) {
         return knix_abi::ERR_FAULT;
     }
     return 0;
 }
 
 fn publish_clone(group: knix_execution::ThreadGroup&, location: i64, caller: i32, worker: i32,
-                  flags: u64, parent_tid: u64, child_tid: u64) -> i64, i32 {
-    let clear = if (flags & CHILD_CLEAR) != 0 { child_tid } else { 0 };
+                  request: CloneRequest) -> i64, i32 {
+    let flags = request.flags;
+    let clear = if (flags & CHILD_CLEAR) != 0 { request.child_tid } else { 0 };
     let id = knix_execution::add_thread(group, location, worker, clear);
-    if ((flags & PARENT_SET) != 0 && !write_tid(caller, parent_tid, id)) ||
-       ((flags & CHILD_SET) != 0 && !write_tid(caller, child_tid, id)) {
+    if ((flags & PARENT_SET) != 0 && !write_tid(caller, request.parent_tid, id)) ||
+       ((flags & CHILD_SET) != 0 && !write_tid(caller, request.child_tid, id)) {
         return 0, knix_abi::ERR_FAULT as i32;
     }
     return id, 0;

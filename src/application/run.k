@@ -34,7 +34,7 @@ let PARTITION_CALLS = [
     knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT,
     knix_abi::SYS_RT_SIGACTION, knix_abi::SYS_RT_SIGPROCMASK, knix_abi::SYS_RT_SIGPENDING,
     knix_abi::SYS_RT_SIGRETURN, knix_abi::SYS_SIGALTSTACK, knix_abi::SYS_KILL, knix_abi::SYS_TKILL, knix_abi::SYS_TGKILL,
-    knix_abi::SYS_CLONE, knix_abi::SYS_FUTEX,
+    knix_abi::SYS_CLONE, knix_abi::SYS_CLONE3, knix_abi::SYS_FUTEX,
 ];
 
 fn report(message: const u8[:]) {
@@ -309,13 +309,16 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     result = response;
                     backend_status = status;
                 }
-            } else if frame[0] == knix_abi::SYS_CLONE {
-                if partition {
-                    let response, status = knix_partition_threads::clone(target, contexts, threads, slot, memory, frame[..]);
+            } else if frame[0] == knix_abi::SYS_CLONE || frame[0] == knix_abi::SYS_CLONE3 {
+                let request, validation = knix_threads::decode_clone(target, memory, frame[..]);
+                if validation < 0 {
+                    result = validation;
+                } else if partition {
+                    let response, status = knix_partition_threads::clone(target, contexts, threads, slot, request);
                     result = response;
                     backend_status = status;
                 } else {
-                    let response, status = knix_threads::clone(threads, slot, memory, frame[..], deadline);
+                    let response, status = knix_threads::clone(threads, slot, request, deadline);
                     result = response;
                     backend_status = status;
                 }

@@ -31,9 +31,7 @@ fn capture(pid: i32, thread: ThreadContext&) -> i32 {
 }
 
 fn clone(pid: i32, contexts: PartitionThreads&, threads: knix_execution::ThreadGroup&, slot: i64,
-          memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> i64, i32 {
-    let validated = knix_threads::validate_clone(memory, frame);
-    if validated < 0 { return validated, 0; }
+          request: knix_threads::CloneRequest) -> i64, i32 {
     let location = knix_execution::free_thread(threads);
     if location < 0 { return knix_abi::ERR_AGAIN, 0; }
 
@@ -41,10 +39,10 @@ fn clone(pid: i32, contexts: PartitionThreads&, threads: knix_execution::ThreadG
     let status = capture(pid, child);
     if status < 0 { return 0, status; }
     child.regs[knix_x86_signal::RAX] = 0;
-    child.regs[knix_x86_signal::RSP] = frame[2];
-    if (frame[1] & knix_threads::SET_TLS) != 0 { child.regs[knix_x86_signal::FS_BASE] = frame[5]; }
+    child.regs[knix_x86_signal::RSP] = request.stack_pointer;
+    if (request.flags & knix_threads::SET_TLS) != 0 { child.regs[knix_x86_signal::FS_BASE] = request.tls; }
     child.signals.blocked = contexts.entries[slot].signals.blocked;
-    let id, published = knix_threads::publish_clone(threads, location, pid, pid, frame[1], frame[3], frame[4]);
+    let id, published = knix_threads::publish_clone(threads, location, pid, pid, request);
     if published < 0 { return 0, published; }
     contexts.entries[location] = child;
     return id, 0;
