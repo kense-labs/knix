@@ -1,15 +1,12 @@
 import platform.host_file;
 import platform.linux_audit;
+import platform.linux_host_signal;
 import platform.linux_kernel;
 import platform.linux_ptrace;
 import platform.linux_signal;
 import platform.native;
 
 namespace knix_linux_trace;
-
-extern fn knix_trace_begin_wait() -> i32;
-extern fn knix_trace_end_wait() -> i32;
-extern fn knix_trace_pause(notifications: i32, nanoseconds: i64) -> i32;
 
 // Linux ptrace_syscall_info through the final syscall entry argument.
 struct PtraceSyscallRecord {
@@ -45,6 +42,9 @@ let SIGNAL_SYS: u64 = 31;
 let WAIT_PAUSE_NS: i64 = 1000000;
 let WAIT_ALL_THREADS: u64 = 0x40000000;
 let WAIT_NONBLOCKING: u64 = 1;
+let SIGCHLD: i32 = 17;
+let SIGCHLD_MASK: u64 = 1 << (SIGCHLD - 1);
+let SUPPRESS_CHILD_STOPS: u64 = 1 | 2; // SA_NOCLDSTOP | SA_NOCLDWAIT.
 
 fn stopped(status: i32) -> bool { return (status & 255) == 127; }
 fn stop_signal(status: i32) -> i32 { return (status >> 8) & 255; }
@@ -81,12 +81,28 @@ fn read_syscall(pid: i32, arm64: bool, info: SyscallInfo&) -> i32 {
     return decode_syscall(size, architecture, record[0], info);
 }
 
+fn block_child_notifications() -> bool {
+    var disposition: knix_linux_host_signal::Action[1] = [knix_linux_host_signal::Action {}];
+    let action_address = knix_host_file::knix_host_buffer_address(bytes_of(disposition));
+    if knix_linux_host_signal::action(SIGCHLD, 0, action_address) < 0 || disposition[0].handler != 0 ||
+       (disposition[0].flags & SUPPRESS_CHILD_STOPS) != 0 { return false; }
+
+    let mask: u64[1] = [SIGCHLD_MASK];
+    var previous: u64[1] = [0];
+    let mask_address = knix_host_file::knix_host_buffer_address(bytes_of(mask));
+    let previous_address = knix_host_file::knix_host_buffer_address(bytes_of(previous));
+    return knix_linux_host_signal::change_mask(knix_linux_host_signal::BLOCK, mask_address, previous_address) == 0 &&
+           (previous[0] & SIGCHLD_MASK) == 0;
+}
+
 fn wait(pid: i32, deadline: i64, status: i32&) -> i32 {
     // Block SIGCHLD before the first check so an intervening stop stays observable.
-    let blocked_here = knix_trace_begin_wait();
+    let blocked_here = block_child_notifications();
     let result = wait_until(pid, deadline, status, blocked_here);
-    if blocked_here != 0 {
-        let restored = knix_trace_end_wait();
+    if blocked_here {
+        let mask: u64[1] = [SIGCHLD_MASK];
+        let address = knix_host_file::knix_host_buffer_address(bytes_of(mask));
+        let restored = knix_linux_host_signal::change_mask(knix_linux_host_signal::UNBLOCK, address);
         if result == 0 && restored < 0 { return restored; }
     }
     return result;
@@ -101,7 +117,18 @@ fn observe(pid: i32, blocking: i32, status: i32&) -> i32 {
     return observed;
 }
 
-fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: i32) -> i32 {
+fn pause(notifications: bool) -> i64 {
+    let interval: i64[2] = [0, WAIT_PAUSE_NS];
+    let duration = knix_host_file::knix_host_buffer_address(bytes_of(interval));
+    if !notifications { return knix_linux_kernel::invoke(knix_linux_kernel::number(35, 101), duration); }
+
+    let mask: u64[1] = [SIGCHLD_MASK];
+    let address = knix_host_file::knix_host_buffer_address(bytes_of(mask));
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(128, 137), address, 0, duration,
+                                     knix_linux_host_signal::MASK_BYTES);
+}
+
+fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: bool) -> i32 {
     var mode = notifications;
     var observed = observe(pid, 0, status);
     while observed != pid {
@@ -110,8 +137,8 @@ fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: i32) -> i32 
         if now < 0 { return now as i32; }
         if now >= deadline { return ERR_TIMEDOUT; }
         // Recheck periodically if Linux delivers SIGCHLD to another host thread.
-        let pause = knix_trace_pause(mode, WAIT_PAUSE_NS);
-        if pause < 0 && pause != ERR_AGAIN && pause != ERR_INTR { mode = 0; }
+        let waited = pause(mode);
+        if waited < 0 && waited != ERR_AGAIN && waited != ERR_INTR { mode = false; }
         observed = observe(pid, 0, status);
     }
     return 0;

@@ -81,8 +81,6 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
 }
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_QEMU_TEST_TRANSPORT)
-#define KNIX_LINUX_TRACER 1
-
 #include <elf.h>
 #include <poll.h>
 #include <signal.h>
@@ -107,6 +105,7 @@ _Static_assert(SYS_readlinkat == 267 && SYS_setpgid == 109 && SYS_fcntl == 72 &&
                SYS_rt_sigaction == 13 && SYS_rt_sigprocmask == 14 && SYS_execve == 59, "K x86-64 child syscall numbers");
 _Static_assert(SYS_pipe2 == 293 && SYS_ppoll == 271 && SYS_sendto == 44 && SYS_splice == 275,
                "K x86-64 output syscall numbers");
+_Static_assert(SYS_nanosleep == 35 && SYS_rt_sigtimedwait == 128, "K x86-64 wait syscall numbers");
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
@@ -116,6 +115,7 @@ _Static_assert(SYS_readlinkat == 78 && SYS_setpgid == 154 && SYS_fcntl == 25 && 
                SYS_rt_sigaction == 134 && SYS_rt_sigprocmask == 135 && SYS_execve == 221, "K AArch64 child syscall numbers");
 _Static_assert(SYS_pipe2 == 59 && SYS_ppoll == 73 && SYS_sendto == 206 && SYS_splice == 76,
                "K AArch64 output syscall numbers");
+_Static_assert(SYS_nanosleep == 101 && SYS_rt_sigtimedwait == 137, "K AArch64 wait syscall numbers");
 typedef struct user_pt_regs guest_registers;
 #endif
 
@@ -131,6 +131,8 @@ _Static_assert(sizeof(unsigned long) == 8 && NT_PRSTATUS == 1 && NT_ARM_TLS == 0
 _Static_assert(sizeof(struct iovec) == 16 && offsetof(struct iovec, iov_base) == 0 &&
                offsetof(struct iovec, iov_len) == 8, "K Linux iovec layout");
 _Static_assert(__WALL == 0x40000000 && WNOHANG == 1, "K wait4 options");
+_Static_assert(SIGCHLD == 17 && SIG_BLOCK == 0 && SIG_UNBLOCK == 1 && SA_NOCLDSTOP == 1 && SA_NOCLDWAIT == 2,
+               "K child notification constants");
 _Static_assert(SYS_close_range == 436 && AT_FDCWD == -100 && F_SETFD == 2 && SIG_SETMASK == 2 && RLIMIT_CORE == 4 &&
                PR_SET_NO_NEW_PRIVS == 38, "K child startup constants");
 _Static_assert(O_NONBLOCK == 0x800 && O_CLOEXEC == 0x80000 && POLLOUT == 4 && MSG_DONTWAIT == 0x40 &&
@@ -179,35 +181,6 @@ int64_t knix_monotonic_ms(void) {
     return now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
 }
 
-static int sigchld_set(sigset_t *signals) {
-    if (sigemptyset(signals) < 0 || sigaddset(signals, SIGCHLD) < 0) return -errno;
-    return 0;
-}
-
-int32_t knix_trace_begin_wait(void) {
-    struct sigaction disposition;
-    sigset_t notifications, previous;
-    return sigaction(SIGCHLD, NULL, &disposition) == 0 && disposition.sa_handler == SIG_DFL &&
-           !(disposition.sa_flags & (SA_NOCLDSTOP | SA_NOCLDWAIT)) && sigchld_set(&notifications) == 0 &&
-           sigprocmask(SIG_BLOCK, &notifications, &previous) == 0 && sigismember(&previous, SIGCHLD) == 0;
-}
-
-int32_t knix_trace_end_wait(void) {
-    sigset_t notifications;
-    int status = sigchld_set(&notifications);
-    if (status < 0) return status;
-    return sigprocmask(SIG_UNBLOCK, &notifications, NULL) < 0 ? -errno : 0;
-}
-
-int32_t knix_trace_pause(int32_t notifications, int64_t nanoseconds) {
-    const struct timespec pause = {0, nanoseconds};
-    if (!notifications) return nanosleep(&pause, NULL) < 0 ? -errno : 0;
-    sigset_t signals;
-    int status = sigchld_set(&signals);
-    if (status < 0) return status;
-    return sigtimedwait(&signals, NULL, &pause) < 0 ? -errno : 0;
-}
-
 int32_t knix_linux_worker_fork(void) {
     pid_t pid = fork();
     return pid < 0 ? -errno : pid;
@@ -254,21 +227,7 @@ int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct kn
     (void)group; (void)pid; (void)deadline; (void)frame; (void)delivery; (void)quantum_ms;
     return -ENOSYS;
 }
-#endif
 
-#if !defined(KNIX_LINUX_TRACER)
-int32_t knix_trace_begin_wait(void) { return 0; }
-int32_t knix_trace_end_wait(void) { return -ENOSYS; }
-
-int32_t knix_trace_pause(int32_t notifications, int64_t nanoseconds) {
-    (void)notifications; (void)nanoseconds;
-    return -ENOSYS;
-}
-
-
-#endif
-
-#if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
     (void)fd; (void)data; (void)deadline;
     return -ENOSYS;
