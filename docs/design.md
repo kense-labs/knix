@@ -17,9 +17,10 @@ original test programs in this project.
 - **Isolation policy** owns the launch-time grant set. Standard streams and
   future virtual resources are authorized separately.
 
-The Linux shim translates input bytes and guest ABI values. The application
-owns use case sequencing and cleanup. The Linux platform owns native resource
-acquisition and process mechanics. Domain modules use K values and functions.
+The ELF and syscall shims translate input bytes and guest ABI values. The
+application owns use case sequencing and cleanup. Platform adapters own native
+resource acquisition and process or virtual processor mechanics. Domain
+modules use K values and functions.
 Each context exposes operations that preserve its own invariants.
 The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.
@@ -46,6 +47,14 @@ The transport controls guest entry, syscall stops, checked memory access,
 execution limits and teardown. A new transport must establish those controls
 before it shares Knix's Linux compatibility profile. Each new host exercises
 the original positive fixtures and the denied-resource and crash cases.
+
+The Windows adapter receives the memory image and register layout generated
+by K for one x86-64 virtual processor. Guest ELF segments and the initial
+stack are user pages with their Linux permissions. Page tables and the
+syscall entry use supervisor pages. The adapter accepts a system call only
+at the supervisor entry and sends the Linux register arguments to the common
+K dispatcher. Replies restore user privilege. Host file snapshots stay in
+the controller and enter guest memory through the existing resource grants.
 
 | Planned environment | First platform-specific qualification |
 | --- | --- |

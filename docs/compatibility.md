@@ -86,7 +86,23 @@ For AArch64 dynamic glibc verification, supply `--glibc-root` with
 
 ## Windows build preview
 
-With Zig and K, `make windows-inspect K="$(sh scripts/toolchain.sh)"` cross
-builds the ELF inspection CLI as `build/windows/knix.exe`. The x86-64 PE
-build is verified by cross compilation. Running it on Windows and validating
-guest execution through a Windows transport are pending.
+With Zig and K, `make windows-inspect K="$(sh scripts/toolchain.sh)"` builds the
+ELF inspector as `build/windows/knix.exe`. The `windows-x64` target builds
+`build/windows-x64/knix.exe` with a Windows Hypervisor Platform transport for
+single-threaded Linux x86-64 ELF programs without an interpreter. The initial
+profile includes guest exit status, read-only files and standard streams.
+Dynamic linking, runtime mapping changes, signals and threads remain pending.
+
+The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
+K-generated partition image, including user arguments, BSS, the syscall
+entry, and rejection of user port I/O, supervisor reads, text writes and
+stack execution. The Windows platform APIs still need native qualification.
+
+```sh
+make windows-x64 K="$(sh scripts/toolchain.sh)"
+python3 tests/partition/run.py "$(sh scripts/toolchain.sh)"
+```
+
+Run `py -3 tests/partition/windows.py build/windows-x64/knix.exe` on an x64
+Windows host with the Windows Hypervisor Platform enabled to exercise the
+native syscall, file, policy, execution and output deadline fixtures.

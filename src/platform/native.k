@@ -5,9 +5,11 @@ extern fn knix_image_size(fd: i32) -> i64;
 extern fn knix_image_read(fd: i32, bytes: u8[:]) -> i64;
 extern fn knix_image_close(fd: i32);
 extern fn knix_native_machine() -> i32;
+extern fn knix_native_partition() -> i32;
 extern fn knix_monotonic_ms() -> i64;
 extern fn knix_native_start(image: const u8[:], plan: const u64[:], stack: const u8[:],
                             files: const u8[:], file_layout: const u64[:], deadline: i64) -> i64;
+extern fn knix_partition_start(ram: const u8[:], ranges: const u64[:], registers: const u64[:], deadline: i64) -> i64;
 extern fn knix_native_next(group: i32, pid: i32, deadline: i64, frame: u64[:],
                            delivery: i32, quantum_ms: i32) -> i32;
 extern fn knix_native_reply(pid: i32, value: i64) -> i32;

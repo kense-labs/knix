@@ -1,0 +1,59 @@
+"""Qualify the hypervisor transport on an x64 Windows host."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("knix", type=Path, help="path to the Windows guest runner")
+    parser.add_argument("--zig", default="zig")
+    args = parser.parse_args()
+    if os.name != "nt":
+        raise SystemExit("This test requires x64 Windows with the hypervisor platform enabled")
+    knix = args.knix.resolve(strict=True)
+
+    def check(name, command, code, output=None):
+        result = subprocess.run([knix, *command], capture_output=True, timeout=12)
+        if result.returncode != code or (output is not None and result.stdout != output):
+            raise SystemExit(f"{name}: {result}")
+        print(f"Windows {name}: pass")
+        return result
+
+    with TemporaryDirectory(prefix="knix-") as directory:
+        work = Path(directory)
+        for name in ("hello", "files", "policy", "fault", "loop", "quota"):
+            subprocess.run(
+                [args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-static", "-no-pie",
+                 "-Wl,-e,_start", ROOT / "tests" / "fixtures" / f"{name}.S", "-o", work / name],
+                check=True,
+            )
+        contents = work / "data"
+        contents.write_bytes(b"abcdef")
+        grants = ["--ro", "/input", contents]
+        check("inspect", ["inspect", work / "hello"], 0)
+        check("syscall and return", ["run", "--", work / "hello", "x"], 42, b"hello from knix\n")
+        check("read-only file", ["run", *grants, "--", work / "files", "/input"], 0, b"file contracts passed\n")
+        check("policy", ["run", *grants, "--", work / "policy"], 0, b"")
+        check("guest exception", ["run", "--", work / "fault"], 132)
+        check("CPU deadline", ["run", "--", work / "loop"], 124)
+
+        with subprocess.Popen([knix, "run", "--", work / "quota"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as runner:
+            try:
+                if runner.wait(timeout=12) != 124 or b"timed out" not in runner.stderr.read():
+                    raise SystemExit("Windows blocked output missed the guest deadline")
+                print("Windows blocked output deadline: pass")
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+                    runner.wait(timeout=3)
+
+
+if __name__ == "__main__":
+    main()

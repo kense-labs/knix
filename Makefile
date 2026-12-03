@@ -2,7 +2,7 @@ K ?= k
 KFLAGS ?= --offline
 ZIG ?= zig
 
-.PHONY: build check windows-inspect
+.PHONY: build check windows-inspect windows-x64
 
 build:
 	mkdir -p build
@@ -24,3 +24,10 @@ windows-inspect:
 	$(K) -o build/windows/knix.c --standalone $(KFLAGS) knix.k
 	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows/knix.c src/platform/native.c \
 		-lws2_32 -lbcrypt -o build/windows/knix.exe
+
+windows-x64:
+	mkdir -p build/windows-x64
+	$(K) -o build/windows-x64/knix.c --standalone $(KFLAGS) knix.k
+	$(ZIG) cc -target x86_64-windows-gnu -O2 -DKNIX_WINDOWS_PARTITION build/windows-x64/knix.c \
+		src/platform/native.c src/platform/windows_x64.c -lwinhvplatform -lws2_32 -lbcrypt \
+		-o build/windows-x64/knix.exe

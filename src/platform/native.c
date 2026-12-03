@@ -13,18 +13,17 @@
 #include <unistd.h>
 #endif
 
-struct knix_bytes {
-    uint8_t *data;
-    int64_t len;
-};
+#include "slices.h"
 
-struct knix_words {
-    uint64_t *data;
-    int64_t len;
-};
+#if !defined(KNIX_WINDOWS_PARTITION)
+int32_t knix_native_partition(void) { return 0; }
 
-_Static_assert(sizeof(struct knix_bytes) == 16, "K slice layout");
-_Static_assert(sizeof(struct knix_words) == 16, "K slice layout");
+int64_t knix_partition_start(struct knix_bytes ram, struct knix_words ranges,
+                            struct knix_words registers, int64_t deadline) {
+    (void)ram; (void)ranges; (void)registers; (void)deadline;
+    return -ENOSYS;
+}
+#endif
 
 int32_t knix_image_open(struct knix_bytes path) {
     char terminated[4096];
@@ -751,8 +750,10 @@ int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline)
 }
 
 #else
+#if !defined(KNIX_WINDOWS_PARTITION)
 int32_t knix_native_machine(void) { return 0; }
 int64_t knix_monotonic_ms(void) { return -ENOSYS; }
+#endif
 
 int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
                          struct knix_bytes stack, struct knix_bytes files,
@@ -761,6 +762,7 @@ int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
     return -ENOSYS;
 }
 
+#if !defined(KNIX_WINDOWS_PARTITION)
 int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
                          int32_t delivery, int32_t quantum_ms) {
     (void)group; (void)pid; (void)deadline; (void)frame; (void)delivery; (void)quantum_ms;
@@ -773,6 +775,7 @@ int32_t knix_native_reply(int32_t pid, int64_t value) {
 }
 
 void knix_native_stop(int32_t pid) { (void)pid; }
+#endif
 
 int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
     (void)pid; (void)mask;
@@ -794,6 +797,7 @@ int32_t knix_native_signal(int32_t pid, int32_t thread, int32_t number) {
     return -ENOSYS;
 }
 
+#if !defined(KNIX_WINDOWS_PARTITION)
 int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
     (void)pid; (void)address; (void)out;
     return -ENOSYS;
@@ -809,6 +813,7 @@ int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline)
     return -ENOSYS;
 }
 #endif
+#endif
 
 #if !defined(__linux__) || (!defined(__x86_64__) && !defined(__aarch64__))
 int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
@@ -820,7 +825,7 @@ int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_
 }
 #endif
 
-#if !defined(__linux__) || !defined(__x86_64__)
+#if (!defined(__linux__) || !defined(__x86_64__)) && !defined(KNIX_WINDOWS_PARTITION)
 int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
     (void)pid; (void)address;
     return -ENOSYS;

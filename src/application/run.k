@@ -19,6 +19,7 @@ import shim.elf64;
 import shim.initial_stack;
 import shim.linux_aarch64.syscall;
 import shim.linux_x86_64.syscall;
+import shim.x86_64.partition;
 
 namespace knix_run;
 
@@ -35,7 +36,7 @@ fn report_backend(message: const u8[:], result: i64) {
 fn run_with_standard_streams(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
     let machine = knix_platform::knix_native_machine();
     if machine == 0 {
-        report("run requires a Linux x86-64 or 4 KiB-page AArch64 backend");
+        report("no supported guest execution backend is available");
         return 125;
     }
     var files = knix_resources::VirtualFiles {};
@@ -55,13 +56,14 @@ fn run_with_standard_streams(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
 
 fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
           machine: u16) -> i64 {
+    let partition = knix_platform::knix_native_partition() != 0;
     var image: u8[>..] = [];
     if !knix_platform::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
         return 126;
     }
     var program = knix_program::ProgramImage {};
-    let problem = knix_program::prepare_program(image, files, machine, program);
+    let problem = knix_program::prepare_program(image, files, machine, !partition, program);
     if problem.len != 0 {
         report(problem);
         return 126;
@@ -79,43 +81,68 @@ fn launch(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resou
         return 126;
     }
 
-    var words: u64[>..] = [];
-    words.push(program.transfer.value);
-    words.push(knix_execution::STACK_BASE);
-    words.push(knix_execution::STACK_SIZE);
-    words.push(stack_pointer);
-    for segment in plan.segments {
-        words.push(segment.address.value);
-        words.push(segment.memory_size);
-        words.push(segment.file_offset);
-        words.push(segment.file_size);
-        words.push(segment.permissions);
-    }
     let started = knix_platform::knix_monotonic_ms();
     if started < 0 {
         report_backend("cannot read monotonic clock", started);
         return 125;
     }
     let deadline = started + grants.timeout_ms;
-    var file_layout: u64[>..] = [];
-    for i in knix_resources::snapshot_count(files) {
-        let id = knix_resources::FileId { i };
-        file_layout.push(knix_resources::snapshot_offset(files, id) as u64);
-        file_layout.push(knix_resources::file_size(files, id) as u64);
+    var child: i64 = 0;
+    if partition {
+        var layout = knix_partition::PartitionImage {};
+        if !knix_partition::build(layout, plan, image, stack) {
+            report("unsupported partition image layout");
+            return 126;
+        }
+        let registers: u64[7] = [knix_partition::PHYSICAL_BASE, knix_partition::SYSCALL_ENTRY,
+                                 knix_partition::GDT_ADDRESS, knix_partition::TSS_ADDRESS,
+                                 knix_partition::GDT_LIMIT, program.transfer.value, stack_pointer];
+        child = knix_platform::knix_partition_start(layout.ram, layout.ranges, registers[..], deadline);
+    } else {
+        child = start_traced(program, image, stack, stack_pointer, files, deadline);
     }
-    let child = knix_platform::knix_native_start(image, words, stack, knix_resources::snapshot_bytes(files),
-                                                 file_layout, deadline);
     if child < 0 {
         report_backend("cannot prepare guest process", child);
         return 125;
     }
     let pid = child as i32;
     defer knix_platform::knix_native_stop(pid);
-    return execute(pid, deadline, plan, grants, files, machine);
+    return execute(pid, deadline, plan, grants, files, machine, partition);
+}
+
+fn start_traced(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
+                stack_pointer: u64, files: const knix_resources::VirtualFiles&, deadline: i64) -> i64 {
+    var words: u64[>..] = [];
+    words.push(program.transfer.value);
+    words.push(knix_execution::STACK_BASE);
+    words.push(knix_execution::STACK_SIZE);
+    words.push(stack_pointer);
+    for segment in program.plan.segments {
+        words.push(segment.address.value);
+        words.push(segment.memory_size);
+        words.push(segment.file_offset);
+        words.push(segment.file_size);
+        words.push(segment.permissions);
+    }
+    var file_layout: u64[>..] = [];
+    for i in knix_resources::snapshot_count(files) {
+        let id = knix_resources::FileId { i };
+        file_layout.push(knix_resources::snapshot_offset(files, id) as u64);
+        file_layout.push(knix_resources::file_size(files, id) as u64);
+    }
+    return knix_platform::knix_native_start(image, words, stack, knix_resources::snapshot_bytes(files),
+                                            file_layout, deadline);
+}
+
+fn partition_supports(call: u64) -> bool {
+    return call != knix_abi::SYS_RT_SIGRETURN && !knix_signals::is_signal_call(call) &&
+           call != knix_abi::SYS_CLONE && call != knix_abi::SYS_FUTEX &&
+           call != knix_abi::SYS_MMAP && call != knix_abi::SYS_MPROTECT && call != knix_abi::SYS_MUNMAP;
 }
 
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
-           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&, machine: u16) -> i64 {
+           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&, machine: u16,
+           partition: bool) -> i64 {
     var process = knix_execution::GuestProcess {};
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
@@ -173,6 +200,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         threads.entries[slot].delivery = 0;
         if event == 1 && machine == knix_elf::AARCH64 {
             knix_arm64::decode(frame[..]);
+        }
+        if event == 1 && partition && !partition_supports(frame[0]) {
+            frame[0] = 0xffffffffffffffff;
         }
         if event == 5 { continue; }
         if event == knix_abi::ERR_TIMEDOUT {
