@@ -1,3 +1,4 @@
+import application.futex;
 import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
@@ -100,8 +101,8 @@ fn publish_clone(group: knix_execution::ThreadGroup&, location: i64, caller: i32
     let flags = request.flags;
     let clear = if (flags & CHILD_CLEAR) != 0 { request.child_tid } else { 0 };
     let id = knix_execution::add_thread(group, location, worker, clear);
-    if ((flags & PARENT_SET) != 0 && !write_tid(caller, request.parent_tid, id)) ||
-       ((flags & CHILD_SET) != 0 && !write_tid(caller, request.child_tid, id)) {
+    if ((flags & PARENT_SET) != 0 && !knix_futex::write_word(caller, request.parent_tid, id as u32)) ||
+       ((flags & CHILD_SET) != 0 && !knix_futex::write_word(caller, request.child_tid, id as u32)) {
         return 0, knix_abi::ERR_FAULT as i32;
     }
     return id, 0;
@@ -112,16 +113,10 @@ fn writable(memory: const knix_execution::GuestMemory&, address: u64, count: u64
                                       knix_execution::CAN_WRITE) >= count;
 }
 
-fn write_tid(pid: i32, address: u64, id: i32) -> bool {
-    var data: u8[4] = [0; 4];
-    for i in 4 { data[i] = (((id as u32) >> (i * 8)) & 255) as u8; }
-    return knix_memory::write(pid, address, data[..]) == 4;
-}
-
 fn clear_on_exit(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
                  memory: const knix_execution::GuestMemory&) {
     if thread.clear_tid != 0 && writable(memory, thread.clear_tid, 4) {
-        if write_tid(thread.kernel_id, thread.clear_tid, 0) {
+        if knix_futex::write_word(thread.kernel_id, thread.clear_tid, 0) {
             let key = knix_execution::FutexKey { thread.clear_tid, false };
             knix_execution::wake_futex(group, key, 0xffffffff, 1);
         }

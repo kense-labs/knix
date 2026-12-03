@@ -316,6 +316,13 @@ def main():
     run(args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie", "-pthread",
         fixtures / "pthread_c.c", "-o", pthread_musl)
     check("pthread-musl", ["--", pthread_musl], 42, pthread_output)
+    robust_output = b"guest robust futex recovery passed\n"
+    robust_musl = OUT / "robust-musl"
+    run(args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie", "-pthread",
+        fixtures / "robust_futex_c.c", "-o", robust_musl)
+    check("robust-musl", ["--", robust_musl], 42, robust_output)
+    check("robust-pending-lock", ["--", robust_musl, "pending"], 42, robust_output)
+    check("robust-pending-unlock", ["--", robust_musl, "unlocked"], 42, robust_output)
     for define, status, output in (("NESTED_DELIVERY", 42, b"guest signal delivery passed\n"),
                                    ("TERMINATE_SIGNAL", 143, b""),
                                    ("BAD_SIGNAL_RIP", 139, b""), ("BAD_SIGNAL_MXCSR", 139, b"")):
@@ -363,6 +370,10 @@ def main():
         run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
             fixtures / "pthread_c.c", "-o", pthread_glibc)
         check("pthread-glibc", [*loader_grant, *libc_grant, "--", pthread_glibc], 42, pthread_output)
+        robust_glibc = OUT / "robust-glibc"
+        run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
+            fixtures / "robust_futex_c.c", "-o", robust_glibc)
+        check("robust-glibc", [*loader_grant, *libc_grant, "--", robust_glibc], 42, robust_output)
 
 
 if __name__ == "__main__":

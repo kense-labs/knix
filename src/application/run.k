@@ -6,6 +6,7 @@ import application.file_calls;
 import application.page_calls;
 import application.partition_threads;
 import application.program_image;
+import application.robust_futex;
 import application.signal_calls;
 import application.thread_calls;
 import domain.execution.address_space;
@@ -35,6 +36,7 @@ let PARTITION_CALLS = [
     knix_abi::SYS_RT_SIGACTION, knix_abi::SYS_RT_SIGPROCMASK, knix_abi::SYS_RT_SIGPENDING,
     knix_abi::SYS_RT_SIGRETURN, knix_abi::SYS_SIGALTSTACK, knix_abi::SYS_KILL, knix_abi::SYS_TKILL, knix_abi::SYS_TGKILL,
     knix_abi::SYS_CLONE, knix_abi::SYS_CLONE3, knix_abi::SYS_FUTEX,
+    knix_abi::SYS_SET_ROBUST_LIST, knix_abi::SYS_GET_ROBUST_LIST,
 ];
 
 fn report(message: const u8[:]) {
@@ -284,6 +286,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_execution::finish_process(process, knix_abi::exit_status(frame[1]));
         } else if frame[0] == knix_abi::SYS_EXIT {
             let code = knix_abi::exit_status(frame[1]);
+            if threads.active > 1 { knix_robust::cleanup(threads, thread, memory); }
             knix_threads::clear_on_exit(threads, thread, memory);
             if threads.active > 1 && !partition {
                 let status = knix_platform::knix_native_exit_thread(target, code as i32, deadline);
@@ -333,6 +336,10 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS {
                 threads.entries[slot].clear_tid = frame[1];
                 result = thread.id;
+            } else if frame[0] == knix_abi::SYS_SET_ROBUST_LIST {
+                result = knix_robust::set_list(threads.entries[slot], frame[1], frame[2]);
+            } else if frame[0] == knix_abi::SYS_GET_ROBUST_LIST {
+                result = knix_robust::get_list(threads, slot, memory, frame[1], frame[2], frame[3]);
             } else if frame[0] == knix_abi::SYS_FUTEX {
                 let response, waits = knix_futex::dispatch(threads, slot, memory, frame[..], deadline);
                 result = response;

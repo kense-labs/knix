@@ -88,7 +88,11 @@ the interrupted x87 and SSE state. K fills the fault-specific `siginfo` and
 distinguish a mapping with denied access from an absent mapping even when
 both have a non-present hardware entry.
 
-The thread group owns runnable selection, futex waits and clear-on-exit TIDs.
+The thread group owns runnable selection, futex waits, robust-list registrations
+and clear-on-exit TIDs. At thread exit, the K controller walks at most 2,048
+nodes in guest memory, checks each futex owner's virtual TID, and handles the
+pending lock operation. It marks owned non-PI locks as owner-dead and wakes
+waiters before another guest thread runs.
 When several threads are active, the native transport stops the virtual CPU
 at a syscall or a time slice boundary. K retains each thread's user
 registers, FS and GS bases, and legacy floating-point state. The restore

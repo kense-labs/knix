@@ -1,6 +1,7 @@
 namespace knix_execution;
 
 let THREAD_LIMIT: i64 = 32;
+let THREAD_ID_LIMIT: i32 = 0x3fffffff;
 
 struct FutexKey {
     address: u64 = 0,
@@ -22,6 +23,7 @@ struct GuestThread {
     wait: FutexWait = FutexWait {},
     reply_pending: bool = false,
     reply: i64 = 0,
+    robust_head: u64 = 0,
 }
 
 struct ThreadGroup {
@@ -34,7 +36,7 @@ struct ThreadGroup {
 }
 
 fn free_thread(group: const ThreadGroup&) -> i64 {
-    if group.next_id >= 2147483647 { return -1; }
+    if group.next_id >= THREAD_ID_LIMIT { return -1; }
     for slot in THREAD_LIMIT {
         if group.entries[slot].id == 0 { return slot; }
     }
@@ -61,7 +63,7 @@ fn next_thread(group: ThreadGroup&) -> i64 {
 }
 
 fn thread_slot(group: const ThreadGroup&, id: u64) -> i64 {
-    if id > 2147483647 || id == 0 { return -1; }
+    if id >= (THREAD_ID_LIMIT as u64) || id == 0 { return -1; }
     for slot in THREAD_LIMIT {
         if group.entries[slot].id == (id as i32) { return slot; }
     }

@@ -41,10 +41,12 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", out / "static-c")
     run(*cc, *native, "-no-pie", SOURCE / "clone3_c.c", "-o", out / "clone3")
     run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
+    run(*cc, *native, "-no-pie", "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-musl")
     if glibc_root:
         gnu = ("zig", "cc", "-target", f"{arch}-linux-gnu.2.34", "-O2", "-no-pie")
         run(*gnu, SOURCE / "static_c.c", "-o", out / "dynamic-glibc")
         run(*gnu, "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-glibc")
+        run(*gnu, "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-glibc")
     if arch == "aarch64":
         run(*cc, *raw, SOURCE / "hello_arm64.S", "-o", out / "hello-arm64")
         run(*cc, *raw, "-DFAULT=1", SOURCE / "hello_arm64.S", "-o", out / "fault-arm64")
@@ -58,7 +60,7 @@ def compile_guest(out, arch, compiler, glibc_root):
         if glibc_root:
             run(*gnu, SOURCE / "signals_c.c", "-o", out / "signals-glibc")
         return ("static-c", "clone3", "hello-arm64", "fault-arm64", "loop-arm64", "network-arm64", "hello-x86", "pages-c",
-                "pthread-musl", "signals-musl", "futex-signals-c")
+                "pthread-musl", "robust-musl", "signals-musl", "futex-signals-c")
 
     for fixture in ASSEMBLY:
         run(*cc, *raw, SOURCE / f"{fixture}.S", "-o", out / fixture)
@@ -76,7 +78,7 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(*cc, "-nostdlib", "-shared", "-Wl,-e,_start", SOURCE / "interpreter.S", "-o", interpreter)
     run(*cc, "-nostdlib", "-no-pie", "-Wl,-e,_start", "-Wl,--dynamic-linker,/interpreter",
         SOURCE / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", out / "dynamic-entry")
-    return ("static-c", "clone3", "pthread-musl", "dynamic-entry", "knix-snp-report", "file_eof", "file_eof_write",
+    return ("static-c", "clone3", "pthread-musl", "robust-musl", "dynamic-entry", "knix-snp-report", "file_eof", "file_eof_write",
             *ASSEMBLY, *(exception.lower() for exception in X86_EXCEPTIONS),
             *(f"sync_{exception.lower()}" for exception in CAUGHT_EXCEPTIONS))
 
@@ -108,6 +110,7 @@ def initramfs(out, arch, fixtures, glibc_root):
             entry(library, (glibc_root / library).read_bytes(), stat.S_IFREG | 0o755)
         entry("dynamic-glibc", (out / "dynamic-glibc").read_bytes(), stat.S_IFREG | 0o755)
         entry("pthread-glibc", (out / "pthread-glibc").read_bytes(), stat.S_IFREG | 0o755)
+        entry("robust-glibc", (out / "robust-glibc").read_bytes(), stat.S_IFREG | 0o755)
         if arch == "aarch64":
             entry("signals-glibc", (out / "signals-glibc").read_bytes(), stat.S_IFREG | 0o755)
     return archive.write(out / "initramfs.cpio.gz")

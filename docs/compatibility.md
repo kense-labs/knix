@@ -12,7 +12,7 @@ filesystem and network operations.
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
 | Process | Up to 32 threads in one guest process through `clone` or `clone3`, virtual PID and TIDs, kernel TLS, CPU time slicing, thread exit and group cleanup |
 | Signals | Guest-local delivery, action queries, masks, pending signals and alternate stacks. Linux restores the interrupted context when a handler returns |
-| Futex | Guest wait and wake with private keys, bitsets and timeout handling. Signals interrupt waits and `SA_RESTART` restarts waits without a timeout. Static musl and dynamic glibc fixtures exercise mutexes, condition variables and `pthread_join` |
+| Futex | Guest wait and wake with private keys, bitsets and timeout handling. Signals interrupt waits and `SA_RESTART` restarts untimed waits. Static musl and dynamic glibc fixtures exercise mutexes, condition variables, `pthread_join` and non-PI robust owner recovery |
 | File I/O | Read-only file snapshots, `openat` at the guest root, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and basic `fstat` and `newfstatat` |
 | Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. An x86-64 glibc fixture loads an explicitly granted libc, applies relocations and sets RELRO and TLS |
 | Runtime pages | Anonymous and sealed file-backed private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
@@ -33,9 +33,12 @@ Arguments for process creation, PID selection, pidfds and cgroups are outside
 the thread profile. The Linux worker receives the same restricted host `clone`
 call for either guest entry point.
 
+`set_robust_list` registers the calling thread's list and `get_robust_list`
+queries a thread in the same guest. On thread exit, the controller marks
+non-priority-inheritance locks whose virtual owner has died and wakes a waiter.
+The fixtures cover mutex recovery and exits during a pending lock or unlock.
 The scheduler runs one guest thread at a time. Job control, priority
-inheritance futexes, robust mutex recovery and signal restart of timed
-futex waits are planned.
+inheritance futexes and signal restart of timed futex waits are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -53,8 +56,9 @@ matching exit stop. K validates page changes before the worker applies them.
 The worker's seccomp filter confines those calls to the same address windows
 as on x86-64. The AArch64 suite covers masked signals, alternate stacks and
 handler return, pthread TLS, condition variables, CPU-only scheduling,
-and interrupted and restarted untimed futex waits. The common thread creation
-profile, scheduler limits and unsupported futex modes also apply.
+robust mutex recovery, and interrupted and restarted untimed futex waits.
+The common thread creation profile, scheduler limits and unsupported futex
+modes also apply.
 
 ## Run verification
 
@@ -135,9 +139,9 @@ floating-point trap handlers, job control and `SS_AUTODISARM` remain pending.
 
 The controller supports up to 32 threads in a shared address space. The
 thread profile includes `clone` and `clone3`, TLS, `futex` wait and wake, signal
-interruption, and exit-time clearing of the child TID. The native transport
-multiplexes the threads on one virtual CPU. Robust futex lists and `rseq`
-remain unsupported.
+interruption, exit-time clearing of the child TID, and non-PI robust mutex
+recovery within the guest. The native transport multiplexes the threads on one
+virtual CPU. `rseq` and priority inheritance futexes remain unsupported.
 
 The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
 K-generated partition image, including user arguments, BSS, the syscall
@@ -165,7 +169,8 @@ unmapped, and verify termination when the fault signal is blocked or ignored.
 Thread fixtures verify preemption of CPU-only loops, TLS and x87/SSE state
 isolation, futex interruption and restart, leader exit, and permission
 revocation across a thread switch. The musl and dynamically linked glibc
-pthread fixtures exercise mutexes, condition variables and joins.
+pthread fixtures exercise mutexes, condition variables, joins and robust
+mutex recovery.
 
 ```sh
 make windows-x64 K="$(sh scripts/toolchain.sh)"

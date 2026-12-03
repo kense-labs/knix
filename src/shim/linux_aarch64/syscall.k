@@ -21,6 +21,8 @@ let CALLS = [
     Syscall { 94, knix_abi::SYS_EXIT_GROUP },
     Syscall { 96, knix_abi::SYS_SET_TID_ADDRESS },
     Syscall { 98, knix_abi::SYS_FUTEX },
+    Syscall { 99, knix_abi::SYS_SET_ROBUST_LIST },
+    Syscall { 100, knix_abi::SYS_GET_ROBUST_LIST },
     Syscall { 113, knix_abi::SYS_CLOCK_GETTIME },
     Syscall { 124, knix_abi::SYS_SCHED_YIELD },
     Syscall { 129, knix_abi::SYS_KILL },

@@ -16,6 +16,12 @@ let WAKE_BITSET: u64 = 10;
 let PRIVATE: u64 = 128;
 let REALTIME: u64 = 256;
 
+fn write_word(pid: i32, address: u64, word: u32) -> bool {
+    var data: u8[4] = [0; 4];
+    for i in 4 { data[i] = ((word >> (i * 8)) & 255) as u8; }
+    return knix_memory::write(pid, address, data[..]) == 4;
+}
+
 fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
             frame: const u64[:], deadline: i64) -> i64, bool {
     let flags = frame[2] & 0xffffffff;

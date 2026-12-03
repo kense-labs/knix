@@ -153,6 +153,9 @@ static int check_profile(void) {
         dynamic_native[0] = dynamic_guest[program] = "/pthread-glibc";
         ok &= check("AArch64 glibc pthread native", dynamic_native, 42, -1);
         ok &= check("AArch64 glibc pthread guest", dynamic_guest, 42, -1);
+        dynamic_native[0] = dynamic_guest[program] = "/robust-glibc";
+        ok &= check("AArch64 glibc robust mutex native", dynamic_native, 42, -1);
+        ok &= check("AArch64 glibc robust mutex guest", dynamic_guest, 42, -1);
         dynamic_native[0] = dynamic_guest[program] = "/signals-glibc";
         ok &= check("AArch64 glibc signals native", dynamic_native, 42, -1);
         ok &= check("AArch64 glibc signals guest", dynamic_guest, 42, -1);
@@ -301,10 +304,13 @@ static int check_profile(void) {
         };
         ok &= check("dynamic glibc native", dynamic_native, 42, -1);
         ok &= check("dynamic glibc guest", dynamic_guest, 42, -1);
-        dynamic_native[0] = "/pthread-glibc";
-        dynamic_guest[sizeof(dynamic_guest) / sizeof(dynamic_guest[0]) - 2] = "/pthread-glibc";
+        const size_t program = sizeof(dynamic_guest) / sizeof(dynamic_guest[0]) - 2;
+        dynamic_native[0] = dynamic_guest[program] = "/pthread-glibc";
         ok &= check("glibc pthread native", dynamic_native, 42, -1);
         ok &= check("glibc pthread guest", dynamic_guest, 42, -1);
+        dynamic_native[0] = dynamic_guest[program] = "/robust-glibc";
+        ok &= check("glibc robust mutex native", dynamic_native, 42, -1);
+        ok &= check("glibc robust mutex guest", dynamic_guest, 42, -1);
     }
 #endif
     return ok;
@@ -319,6 +325,16 @@ int main(void) {
     char *clone_guest[] = {"/knix", "run", "--", "/clone3", NULL};
     ok &= check("clone3 native", clone_native, 42, -1);
     ok &= check("clone3 guest", clone_guest, 42, -1);
+    char *robust_native[] = {"/robust-musl", NULL, NULL};
+    char *robust_guest[] = {"/knix", "run", "--", "/robust-musl", NULL, NULL};
+    ok &= check("musl robust mutex native", robust_native, 42, -1);
+    ok &= check("musl robust mutex guest", robust_guest, 42, -1);
+    robust_native[1] = robust_guest[4] = "pending";
+    ok &= check("robust pending lock native", robust_native, 42, -1);
+    ok &= check("robust pending lock guest", robust_guest, 42, -1);
+    robust_native[1] = robust_guest[4] = "unlocked";
+    ok &= check("robust pending unlock native", robust_native, 42, -1);
+    ok &= check("robust pending unlock guest", robust_guest, 42, -1);
     ok &= check_profile();
     puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
     reboot(RB_POWER_OFF);

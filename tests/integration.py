@@ -18,6 +18,7 @@ CC = shlex.split(os.environ.get("CC", "cc"))
 C_FIXTURES = (
     ("tls", "static_c.c", b"static C with TLS passed\n", ()),
     ("pthread", "pthread_c.c", b"guest pthread condition and join passed\n", ("-pthread",)),
+    ("robust-futex", "robust_futex_c.c", b"guest robust futex recovery passed\n", ("-pthread",)),
 )
 if platform.machine() == "aarch64":
     C_FIXTURES += (("signals", "signals_c.c", b"guest caught and returned from its signal\n", ()),)
