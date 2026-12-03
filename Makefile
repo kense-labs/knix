@@ -3,7 +3,7 @@ KFLAGS ?= --offline
 ZIG ?= zig
 BENCH_CC ?= musl-gcc
 
-.PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test windows-partition-preview optee-ta-source optee-runner-source snp-report snp-verify
+.PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test optee-ta-source optee-runner-source snp-report snp-verify
 
 build:
 	mkdir -p build
@@ -32,13 +32,6 @@ benchmark: build
 windows-inspect: windows-x64
 	mkdir -p build/windows
 	cp build/windows-x64/knix.exe build/windows/knix.exe
-
-windows-partition-preview:
-	mkdir -p build/$@
-	$(K) -o build/$@/knix.c --standalone $(KFLAGS) knix.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 -DKNIX_PARTITION_TRANSPORT build/$@/knix.c \
-		src/platform/native.c src/platform/linux_file.c src/platform/windows_x64.c -lwinhvplatform -lws2_32 -lbcrypt \
-		-o build/$@/knix.exe
 
 windows-x64 windows-user-mode:
 	mkdir -p build/$@

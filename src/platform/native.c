@@ -22,7 +22,7 @@ struct knix_signal_entries {
 
 _Static_assert(sizeof(struct knix_signal_entries) == 16, "K signal slice layout");
 
-#if !defined(KNIX_PARTITION_TRANSPORT)
+#if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int32_t knix_native_partition(void) { return 0; }
 
 int64_t knix_partition_start(struct knix_bytes ram, int64_t ram_size, struct knix_words registers, int64_t deadline) {
@@ -102,7 +102,7 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
     return count < 0 ? -errno : count;
 }
 
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_PARTITION_TRANSPORT)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_QEMU_TEST_TRANSPORT)
 #define KNIX_LINUX_TRACER 1
 
 #include <poll.h>
@@ -490,7 +490,7 @@ int64_t knix_stream_splice(int32_t input, int32_t output, int64_t length) {
 }
 
 #else
-#if !defined(KNIX_PARTITION_TRANSPORT)
+#if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int32_t knix_native_machine(void) { return 0; }
 int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 #endif
@@ -585,7 +585,7 @@ int64_t knix_stream_splice(int32_t input, int32_t output, int64_t length) {
 }
 #endif
 
-#if !defined(KNIX_PARTITION_TRANSPORT)
+#if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
                          int32_t delivery, int32_t quantum_ms) {
     (void)group; (void)pid; (void)deadline; (void)frame; (void)delivery; (void)quantum_ms;
@@ -686,7 +686,7 @@ int32_t knix_trace_clear_tls(int32_t pid) {
 
 #endif
 
-#if !defined(KNIX_PARTITION_TRANSPORT)
+#if !defined(KNIX_QEMU_TEST_TRANSPORT)
 int64_t knix_native_stream(int32_t fd, struct knix_bytes data, int64_t deadline) {
     (void)fd; (void)data; (void)deadline;
     return -ENOSYS;

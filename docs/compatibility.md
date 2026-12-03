@@ -194,12 +194,11 @@ containing the built artifacts.
 .\knix.exe run --ro /interpreter .\interpreter.so -- .\dynamic-x86-64.elf
 ```
 
-## Windows partition preview
+## QEMU TCG partition validation
 
-For migration comparison, `make windows-partition-preview` builds
-`build/windows-partition-preview/knix.exe` with the Windows Hypervisor Platform
-transport for Linux x86-64 ELF programs. The profile includes guest exit
-status, read-only files, snapshot directories and standard streams. A
+The QEMU TCG test transport exercises the K x86-64 partition controller with
+software CPU emulation. Test workloads cover guest exit status, read-only
+files, snapshot directories and standard streams. A
 `PT_INTERP` loader supplied through an explicit read-only grant can transfer
 control to the application.
 The runtime address arena supports anonymous and private snapshot-backed
@@ -215,20 +214,19 @@ floating-point trap handlers, job control and `SS_AUTODISARM` remain pending.
 The controller supports up to 32 threads in a shared address space. The
 thread profile includes `clone` and `clone3`, TLS, `futex` wait and wake, signal
 interruption, exit-time clearing of the child TID, and non-PI robust mutex
-recovery within the guest. The native transport multiplexes the threads on one
+recovery within the guest. The test transport multiplexes the threads on one
 virtual CPU. `rseq` and priority inheritance futexes remain unsupported.
 
-The x86-64 PE binaries pass cross compilation. QEMU TCG verifies the same
-K-generated partition image, including user arguments, BSS, the syscall
+QEMU TCG verifies the K-generated partition image, including user arguments, BSS, the syscall
 entry, and interpreter handoff to the application's first system call. It
 also verifies rejection of user port I/O, supervisor reads, text writes and
 stack execution. A runtime permission test warms a writable translation,
 revokes write access and verifies a user-mode fault after the supervisor
-reloads CR3. Its control case skips the reload and detects the stale write
-permission. The Windows platform APIs still need native qualification.
+reloads CR3. Its control case skips the reload and records whether the
+emulator retained the writable translation.
 
 The end-to-end QEMU workload test boots the K-generated partition and runs
-the same K CLI and syscall dispatcher used by the partition preview. It exercises
+the K CLI and syscall dispatcher. It exercises
 anonymous and private file pages. It captures CPU exception vectors and error
 codes for divide-by-zero, debug traps, invalid instructions, denied access
 and file pages beyond EOF, then checks the exit statuses returned by K. With
@@ -248,16 +246,9 @@ pthread fixtures exercise mutexes, condition variables, joins and robust
 mutex recovery.
 
 ```sh
-make windows-partition-preview K="$(sh scripts/toolchain.sh)"
 python3 tests/partition/run.py "$(sh scripts/toolchain.sh)"
 python3 tests/partition/workloads.py "$(sh scripts/toolchain.sh)" --glibc-root /path/to/x86-64-linux-root
 ```
-
-Run `py -3 tests/partition/windows.py build/windows-partition-preview/knix.exe` on an x64
-Windows host with the Windows Hypervisor Platform enabled to exercise the
-native syscall, file, policy, interpreter handoff, page changes, CPU exception
-and deadline fixtures. The SIMD floating-point exception still requires a
-native run. Pass `--glibc-root` to also run the native glibc case.
 
 ## OP-TEE secure-world admission and execution
 

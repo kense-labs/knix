@@ -287,7 +287,7 @@ def main():
         subprocess.run(command, cwd=ROOT, check=True)
 
     run(args.k, "-o", OUT / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
-    run(args.zig, "cc", "-O2", "-DKNIX_PARTITION_TRANSPORT", OUT / "knix.c",
+    run(args.zig, "cc", "-O2", "-DKNIX_QEMU_TEST_TRANSPORT", OUT / "knix.c",
         ROOT / "src" / "platform" / "native.c", ROOT / "src" / "platform" / "linux_file.c",
         HERE / "qemu_transport.c", "-o", OUT / "knix")
     raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
