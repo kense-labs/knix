@@ -1,4 +1,10 @@
+#if defined(KNIX_OPTEE_CORE)
+#include <kernel/panic.h>
+#include <stddef.h>
+#include <stdint.h>
+#else
 #include <tee_internal_api.h>
+#endif
 
 #include "runtime_version.h"
 
@@ -17,16 +23,20 @@ void K_START(KNIX_K_RUNTIME_VERSION)(int argc, char **argv, uint64_t reserve, ui
     (void)reserve;
     (void)gap;
     (void)budget;
-    // This TA links only K code with fixed storage and one synchronous entry.
-    if (argc || argv || main_regions || worker_regions) TEE_Panic(TEE_ERROR_BAD_STATE);
+    // Firmware exports use fixed storage and synchronous entry only.
+    if (argc || argv || main_regions || worker_regions) k_panic("unsupported Knix runtime configuration");
 }
 
 void k_rt_stop(void) { }
 
 _Noreturn void k_panic(const char *message) {
+#if defined(KNIX_OPTEE_CORE)
+    panic(message);
+#else
     (void)message;
     TEE_Panic(TEE_ERROR_BAD_STATE);
     __builtin_unreachable();
+#endif
 }
 
 _Noreturn void k_abort(int error, const char *file, int line) {

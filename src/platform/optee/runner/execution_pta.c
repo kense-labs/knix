@@ -1,0 +1,209 @@
+#include <crypto/crypto.h>
+#include <kernel/arch_scall.h>
+#include <kernel/pseudo_ta.h>
+#include <kernel/user_access.h>
+#include <kernel/user_mode_ctx.h>
+#include <mm/core_mmu.h>
+#include <mm/mobj.h>
+#include <mm/vm.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "runner_k.h"
+
+#if !defined(ARM64) || defined(CFG_TA_PAUTH) || defined(CFG_TA_GPROF_SUPPORT)
+#error The Knix OP-TEE runner currently requires the AArch64 QEMU firmware profile
+#endif
+
+#define RUNNER_UUID { 0x61ad73a8, 0xa0e7, 0x44be, { 0x84, 0x81, 0xab, 0x3e, 0xc2, 0x29, 0x52, 0x65 } }
+
+enum {
+    NORMAL_SHARED_READ = 4,
+    MAX_SEGMENTS = 32,
+    INITIAL_STACK_BYTES = 512,
+    STACK_PAGES = 4,
+    READ = 4, WRITE = 2, EXECUTE = 1,
+};
+
+struct segment {
+    uint64_t base, size, page_offset, file_offset, file_size, permissions;
+};
+
+union mapping {
+    struct {
+        uint64_t entry, stack_pointer;
+        struct segment segments[MAX_SEGMENTS];
+    } layout;
+    uint64_t words[2 + 6 * MAX_SEGMENTS];
+};
+
+struct execution {
+    struct user_ta_ctx user;
+    struct tee_ta_session session;
+    union mapping mapping;
+    uint8_t stack[INITIAL_STACK_BYTES];
+};
+
+extern const struct ts_ops user_ta_ops;
+extern const uint8_t guest_run_start[], guest_run_end[];
+extern const uint8_t guest_unmapped_start[], guest_unmapped_end[];
+extern const uint8_t guest_code_write_start[], guest_code_write_end[];
+extern const uint8_t guest_stack_exec_start[], guest_stack_exec_end[];
+extern const uint8_t guest_shared_read_start[], guest_shared_read_end[];
+
+static const struct fixture {
+    const uint8_t *start, *end;
+} fixtures[] = {
+    { guest_run_start, guest_run_end },
+    { guest_unmapped_start, guest_unmapped_end },
+    { guest_code_write_start, guest_code_write_end },
+    { guest_stack_exec_start, guest_stack_exec_end },
+    [NORMAL_SHARED_READ] = { guest_shared_read_start, guest_shared_read_end },
+};
+
+static bool guest_syscall(struct thread_scall_regs *regs) {
+    uint64_t reply = 0;
+    const bool resume = knix_tee_syscall(regs->x8, regs->x0, (sl_u64){ &reply, 1 });
+
+    regs->x0 = reply;
+    if (!resume)
+        scall_set_sys_return_regs(regs, false, 0);
+    return resume;
+}
+
+static uint32_t guest_permissions(uint64_t flags) {
+    uint32_t prot = TEE_MATTR_PR;
+
+    if (flags & READ)
+        prot |= TEE_MATTR_UR;
+    if (flags & WRITE)
+        prot |= TEE_MATTR_URW | TEE_MATTR_PW;
+    if (flags & EXECUTE)
+        prot |= TEE_MATTR_UX;
+    return prot;
+}
+
+static TEE_Result map_zeroed(struct user_mode_ctx *ctx, vaddr_t address, size_t size) {
+    struct fobj *pages = fobj_ta_mem_alloc(size / SMALL_PAGE_SIZE);
+    struct mobj *object = NULL;
+    TEE_Result res = TEE_SUCCESS;
+
+    if (!pages)
+        return TEE_ERROR_OUT_OF_MEMORY;
+    object = mobj_with_fobj_alloc(pages, NULL, TEE_MATTR_MEM_TYPE_TAGGED);
+    fobj_put(pages);
+    if (!object)
+        return TEE_ERROR_OUT_OF_MEMORY;
+    res = vm_map(ctx, &address, size, TEE_MATTR_URW | TEE_MATTR_PRW, 0, object, 0);
+    mobj_put(object);
+    if (res)
+        return res;
+    return clear_user((void *)address, size);
+}
+
+static TEE_Result enter_guest(struct execution *run, const struct fixture *fixture,
+                              vaddr_t argument, uint32_t *status) {
+    struct user_mode_ctx *ctx = &run->user.uctx;
+    struct ts_ctx *service = &run->user.ta_ctx.ts_ctx;
+    struct ts_session *session = &run->session.ts_sess;
+    vaddr_t base = 0;
+    vaddr_t stack_top = 0, stack_base = 0;
+    size_t size = 0;
+    int64_t count = 0;
+    uint8_t entropy[16] = { 0 };
+    uint32_t fault = 0, panic_code = 0;
+    TEE_Result res = crypto_rng_read(entropy, sizeof(entropy));
+
+    if (res)
+        return res;
+    core_mmu_get_user_va_range(&base, &size);
+    stack_top = base + size - SMALL_PAGE_SIZE;
+    stack_base = stack_top - STACK_PAGES * SMALL_PAGE_SIZE;
+    count = knix_tee_prepare(
+        (sl_u8){ (uint8_t *)fixture->start, fixture->end - fixture->start }, base, stack_base, stack_top,
+        (sl_u8){ entropy, sizeof(entropy) }, (sl_u8){ run->stack, sizeof(run->stack) },
+        (sl_u64){ run->mapping.words, ARRAY_SIZE(run->mapping.words) });
+
+    if (count <= 0 || count > MAX_SEGMENTS)
+        return TEE_ERROR_BAD_FORMAT;
+    /* Use OP-TEE's private user-context storage and install Knix's handler on the only guest session. */
+    service->ops = &user_ta_ops;
+    service->uuid = (TEE_UUID)RUNNER_UUID;
+    session->ctx = service;
+    session->handle_scall = guest_syscall;
+    res = vm_info_init(ctx, service);
+    if (res)
+        return res;
+
+    ts_push_current_session(session);
+    for (int64_t i = 0; i < count; i++) {
+        const struct segment *segment = &run->mapping.layout.segments[i];
+
+        res = map_zeroed(ctx, segment->base, segment->size);
+        if (res)
+            goto cleanup;
+        if (segment->file_size) {
+            res = copy_to_user_private((void *)(segment->base + segment->page_offset),
+                                       fixture->start + segment->file_offset, segment->file_size);
+            if (res)
+                goto cleanup;
+        }
+        res = vm_set_prot(ctx, segment->base, segment->size, guest_permissions(segment->permissions));
+        if (res)
+            goto cleanup;
+    }
+    res = map_zeroed(ctx, stack_base, stack_top - stack_base);
+    if (res)
+        goto cleanup;
+    res = copy_to_user_private((void *)run->mapping.layout.stack_pointer, run->stack,
+                               stack_top - run->mapping.layout.stack_pointer);
+    if (res)
+        goto cleanup;
+
+    *status = thread_enter_user_mode(argument, 0, 0, 0, run->mapping.layout.stack_pointer,
+                                     run->mapping.layout.entry, false, &fault, &panic_code);
+    thread_user_clear_vfp(ctx);
+    if (fault)
+        res = TEE_ERROR_TARGET_DEAD;
+
+cleanup:
+    ts_pop_current_session();
+    vm_info_final(ctx);
+    return res;
+}
+
+static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
+    struct execution *run = NULL;
+    TEE_Result res = TEE_SUCCESS;
+    uint32_t status = 0;
+    vaddr_t argument = 0;
+
+    if (command >= ARRAY_SIZE(fixtures))
+        return TEE_ERROR_NOT_SUPPORTED;
+    if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_OUTPUT, TEE_PARAM_TYPE_NONE,
+                                TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE))
+        return TEE_ERROR_BAD_PARAMETERS;
+    if (command == NORMAL_SHARED_READ) {
+        vaddr_t end = 0;
+
+        core_mmu_get_mem_by_type(MEM_AREA_NSEC_SHM, &argument, &end);
+        if (!argument || end <= argument)
+            return TEE_ERROR_NOT_SUPPORTED;
+    }
+    run = calloc(1, sizeof(*run));
+    if (!run)
+        return TEE_ERROR_OUT_OF_MEMORY;
+    /* The pseudo TA uses OP-TEE's serialized invocation mode. */
+    k_init(0, NULL);
+    res = enter_guest(run, fixtures + command, argument, &status);
+    k_exit();
+    free(run);
+    if (!res) {
+        params[0].value.a = status;
+        params[0].value.b = 0;
+    }
+    return res;
+}
+
+pseudo_ta_register(.uuid = RUNNER_UUID, .name = "knix-guest-fixtures", .flags = PTA_DEFAULT_FLAGS,
+                   .invoke_command_entry_point = invoke);

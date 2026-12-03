@@ -34,7 +34,12 @@ _start:
 #if defined(KNIX_ADMISSION)
 admission_failed:
     mov x9, #0x09000000
-    add w11, w0, #'0'
+    adr x10, hex_digits
+    ubfx w11, w0, #4, #4
+    ldrb w11, [x10, w11, uxtw]
+    str w11, [x9]
+    and w11, w0, #15
+    ldrb w11, [x10, w11, uxtw]
     str w11, [x9]
     adr x10, admission_failed_message
     b log
@@ -65,9 +70,15 @@ failed_message:
 
 #if defined(KNIX_ADMISSION)
 admission_passed_message:
+#if defined(KNIX_EXECUTION)
+    .asciz "KNIX_OPTEE_EXECUTION_PASS\n"
+#else
     .asciz "KNIX_OPTEE_ADMISSION_PASS\n"
+#endif
 admission_failed_message:
     .asciz "KNIX_OPTEE_ADMISSION_FAIL\n"
+hex_digits:
+    .ascii "0123456789abcdef"
 
 .section .text
 .balign 4

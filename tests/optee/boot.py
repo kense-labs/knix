@@ -10,21 +10,42 @@ OUT = HERE.parents[1] / "build" / "optee"
 FIP_OFFSET = 256 * 1024
 
 
+def build_execution(zig):
+    directory = OUT / "runner"
+    directory.mkdir(exist_ok=True)
+    embedded = ['.section .rodata,"a"']
+    for name in ("run", "unmapped", "code_write", "stack_exec", "shared_read"):
+        image = directory / f"{name}.elf"
+        subprocess.run([zig, "cc", "-target", "aarch64-linux-musl", "-nostdlib", "-fPIE", "-pie",
+                        "-Wl,--no-dynamic-linker", "-Wl,--build-id=none", "-Wl,-e,_start",
+                        f"-DTEST_{name.upper()}", HERE / "execution_guest.S", "-o", image], check=True)
+        symbol = f"guest_{name}"
+        embedded.extend([".balign 8", f".global {symbol}_start, {symbol}_end", f"{symbol}_start:",
+                         f'.incbin "{image.name}"', f"{symbol}_end:"])
+    embedded.extend(['.section .note.GNU-stack,"",%progbits', ""])
+    (directory / "embedded.S").write_text("\n".join(embedded))
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("firmware", type=Path, nargs="?", help="TF-A output with bl1.bin and fip.bin")
     cli.add_argument("--zig", default="zig", help="Zig compiler for the BL33 probe")
-    cli.add_argument("--admission", action="store_true", help="include or verify the trusted ELF admission test")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--admission", action="store_true", help="include or verify the trusted ELF admission test")
+    mode.add_argument("--execution", action="store_true", help="include or verify admission and secure guest execution")
     args = cli.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     if args.firmware is None:
-        probe = "admission" if args.admission else "probe"
+        probe = "execution" if args.execution else "admission" if args.admission else "probe"
         sources = [HERE / "probe.S"]
-        if args.admission:
+        if args.admission or args.execution:
             fixture = OUT / "hello-arm64"
             subprocess.run([args.zig, "cc", "-target", "aarch64-linux-musl", "-nostdlib", "-static", "-no-pie",
                             "-Wl,-e,_start", HERE.parent / "fixtures" / "hello_arm64.S", "-o", fixture], check=True)
             sources.extend([f'-DKNIX_FIXTURE="{fixture}"', "-DKNIX_ADMISSION", HERE / "admission_probe.c"])
+        if args.execution:
+            build_execution(args.zig)
+            sources.append("-DKNIX_EXECUTION")
         elf = OUT / f"{probe}.elf"
         binary = OUT / f"{probe}.bin"
         subprocess.run([args.zig, "cc", "-target", "aarch64-freestanding-none", "-nostdlib", "-static", "-O2",
@@ -56,7 +77,8 @@ def main():
         raise SystemExit(f"OP-TEE boot timed out. Console logs are in {OUT}") from None
     output = normal_log.read_text(errors="replace")
     print(output, end="")
-    expected = "KNIX_OPTEE_ADMISSION_PASS" if args.admission else "KNIX_OPTEE_ABI_PASS"
+    expected = ("KNIX_OPTEE_EXECUTION_PASS" if args.execution else
+                "KNIX_OPTEE_ADMISSION_PASS" if args.admission else "KNIX_OPTEE_ABI_PASS")
     if result.returncode != 0 or expected not in output or re.search(r"KNIX_OPTEE_[A-Z]+_FAIL", output):
         raise SystemExit(f"OP-TEE ABI check failed. Console logs are in {OUT}")
 

@@ -50,6 +50,25 @@ static uint32_t invoke(volatile struct request *request) {
     return outcome.a == 0 ? request->status : (uint32_t)outcome.a;
 }
 
+static uint32_t open_session(volatile struct request *request, const uint8_t id[16]) {
+    clear_request(request);
+    request->command = OPEN_SESSION;
+    request->count = 2;
+    request->params[0].attributes = META_VALUE_INPUT;
+    request->params[1].attributes = META_VALUE_INPUT;
+    volatile uint8_t *uuid = (volatile uint8_t *)request->params[0].value;
+    for (size_t i = 0; i < 16; ++i) uuid[i] = id[i];
+    if (invoke(request) != 0) return 0;
+    return request->session;
+}
+
+static uint32_t close_session(volatile struct request *request, uint32_t session) {
+    clear_request(request);
+    request->command = CLOSE_SESSION;
+    request->session = session;
+    return invoke(request);
+}
+
 static uint32_t admit(volatile struct request *request, uint32_t session, uint32_t function,
                       uint64_t attributes, uintptr_t input, size_t length) {
     clear_request(request);
@@ -70,6 +89,36 @@ static uint64_t read_entry(const uint8_t *elf) {
     return entry;
 }
 
+#ifdef KNIX_EXECUTION
+static uint32_t launch(volatile struct request *request, uint32_t session, uint32_t fixture, uint64_t type) {
+    clear_request(request);
+    request->command = INVOKE;
+    request->function = fixture;
+    request->session = session;
+    request->count = 1;
+    request->params[0].attributes = type;
+    return invoke(request);
+}
+
+static int verify_execution(volatile struct request *request) {
+    static const uint8_t execution_uuid[16] = {
+        0x61, 0xad, 0x73, 0xa8, 0xa0, 0xe7, 0x44, 0xbe,
+        0x84, 0x81, 0xab, 0x3e, 0xc2, 0x29, 0x52, 0x65,
+    };
+    const uint32_t target_dead = 0xffff3024;
+    const uint32_t session = open_session(request, execution_uuid);
+    if (session == 0) return 10;
+    if (launch(request, session, 5, VALUE_OUTPUT) != error_not_supported) return 11;
+    if (launch(request, session, 0, 1) != error_bad_parameters) return 12;
+    if (launch(request, session, 0, VALUE_OUTPUT) != 0 || request->params[0].value[0] != 42) return 13;
+    for (uint32_t fixture = 1; fixture <= 4; ++fixture) {
+        if (launch(request, session, fixture, VALUE_OUTPUT) != target_dead) return 13 + (int)fixture;
+        if (launch(request, session, 0, VALUE_OUTPUT) != 0 || request->params[0].value[0] != 42) return 18;
+    }
+    return close_session(request, session) != 0 ? 19 : 0;
+}
+#endif
+
 int verify_admission(void) {
     const size_t length = (uintptr_t)fixture_end - (uintptr_t)fixture_start;
     const struct values memory = smc(get_shared_memory, 0, 0);
@@ -79,16 +128,8 @@ int verify_admission(void) {
     volatile struct request *request = (volatile struct request *)(uintptr_t)memory.b;
     volatile uint8_t *input = (volatile uint8_t *)(uintptr_t)(memory.b + 4096);
     for (size_t i = 0; i < length; ++i) input[i] = fixture_start[i];
-    clear_request(request);
-    request->command = OPEN_SESSION;
-    request->count = 2;
-    request->params[0].attributes = META_VALUE_INPUT;
-    request->params[1].attributes = META_VALUE_INPUT;
-    volatile uint8_t *uuid = (volatile uint8_t *)request->params[0].value;
-    for (size_t i = 0; i < sizeof(knix_uuid); ++i) uuid[i] = knix_uuid[i];
-    if (invoke(request) != 0 || request->session == 0) return 2;
-
-    const uint32_t session = request->session;
+    const uint32_t session = open_session(request, knix_uuid);
+    if (session == 0) return 2;
     if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, 4) != error_bad_format) return 3;
     input[18] = 62; // x86-64 instead of the AArch64 fixture.
     if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, length) != error_bad_format) return 4;
@@ -99,8 +140,10 @@ int verify_admission(void) {
     const uint64_t entry = (request->params[1].value[0] << 32) | request->params[1].value[1];
     if (entry != read_entry(fixture_start)) return 8;
 
-    clear_request(request);
-    request->command = CLOSE_SESSION;
-    request->session = session;
-    return invoke(request) != 0 ? 9 : 0;
+#ifdef KNIX_EXECUTION
+    const int execution = verify_execution(request);
+    if (execution) return execution;
+    if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, length) != 0) return 20;
+#endif
+    return close_session(request, session) != 0 ? 9 : 0;
 }

@@ -59,8 +59,13 @@ the controller and enter guest memory through the existing resource grants.
 The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,
 and applies the same K ELF invariants there. Only the resulting entry address
-leaves the service. The execution milestone requires a separate secure user
-address space and a system-call path that is bound to the Knix controller.
+leaves the service. The separate execution test service selects fixed ELFs
+embedded in the firmware. K builds the segment plan and initial stack. The
+OP-TEE adapter allocates a fresh secure user context, copies the contents to
+private pages and seals their permissions before entry at S-EL0. The session
+installs a Knix SVC handler and only the exit result returns to the caller.
+Accepting a caller-supplied executable requires secure preemption for code
+that never makes a system call.
 
 The SEV-SNP collector binds the caller's challenge to the requested report.
 The verifier uses OpenSSL for X.509 signatures and returns authenticated

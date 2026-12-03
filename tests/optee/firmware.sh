@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 3 ]; then
-    printf 'Usage: %s OPTEE_OS_SOURCE TF_A_SOURCE BUILD_DIRECTORY\n' "$0" >&2
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ] || { [ "$#" -eq 4 ] && [ "$4" != --execution ]; }; then
+    printf 'Usage: %s OPTEE_OS_SOURCE TF_A_SOURCE BUILD_DIRECTORY [--execution]\n' "$0" >&2
     exit 2
 fi
 
@@ -12,14 +12,24 @@ build=$(CDPATH= cd -- "$3" && pwd)
 cross=${CROSS_COMPILE:-aarch64-linux-gnu-}
 jobs=${KNIX_BUILD_JOBS:-4}
 early_ta=ec7c55b1-f48f-4129-b102-27954988f3bc.stripped.elf
+probe=admission.bin
+runner=
+if [ "$#" -eq 4 ]; then
+    probe=execution.bin
+    runner="$build/runner"
+    if [ ! -f "$runner/libknix_runner.a" ] || [ ! -f "$runner/embedded.S" ]; then
+        printf '%s requires the generated Knix runner and embedded execution fixtures\n' "$build" >&2
+        exit 2
+    fi
+fi
 
-if [ ! -f "$build/ta/libadmission.a" ] || [ ! -f "$build/admission.bin" ]; then
+if [ ! -f "$build/ta/libadmission.a" ] || [ ! -f "$build/$probe" ]; then
     printf '%s requires the generated TA sources and BL33 admission probe\n' "$build" >&2
     exit 2
 fi
 
 build_optee() {
-    make -C "$optee" "-j$jobs" "O=$build/optee-os" PLATFORM=vexpress-qemu_armv8a \
+    env "core-platform-subdirs=$runner" make -C "$optee" "-j$jobs" "O=$build/optee-os" PLATFORM=vexpress-qemu_armv8a \
         "CROSS_COMPILE64=$cross" CFG_ARM64_core=y CFG_ARM_GICV3=y CFG_USER_TA_TARGETS=ta_arm64 "$@"
 }
 
@@ -32,4 +42,4 @@ make -C "$tfa" "-j$jobs" "BUILD_BASE=$build/tfa" "CROSS_COMPILE=$cross" PLAT=qem
     "BL32=$build/optee-os/core/tee-header_v2.bin" \
     "BL32_EXTRA1=$build/optee-os/core/tee-pager_v2.bin" \
     "BL32_EXTRA2=$build/optee-os/core/tee-pageable_v2.bin" \
-    "BL33=$build/admission.bin" all fip
+    "BL33=$build/$probe" all fip
