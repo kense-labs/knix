@@ -12,7 +12,10 @@ fn inspect_image(path: const u8[:]) -> i64 {
         write_stderr("knix: cannot read ELF image\n");
         return 2;
     }
+    return inspect_bytes(image[..]);
+}
 
+fn inspect_bytes(image: const u8[:]) -> i64 {
     var plan = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
     let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS);

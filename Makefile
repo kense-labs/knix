@@ -3,7 +3,7 @@ KFLAGS ?= --offline
 ZIG ?= zig
 BENCH_CC ?= musl-gcc
 
-.PHONY: build check benchmark windows-inspect windows-x64 optee-ta-source optee-runner-source snp-report snp-verify
+.PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test optee-ta-source optee-runner-source snp-report snp-verify
 
 build:
 	mkdir -p build
@@ -36,6 +36,26 @@ windows-x64:
 	$(ZIG) cc -target x86_64-windows-gnu -O2 -DKNIX_PARTITION_TRANSPORT build/windows-x64/knix.c \
 		src/platform/native.c src/platform/windows_x64.c -lwinhvplatform -lws2_32 -lbcrypt \
 		-o build/windows-x64/knix.exe
+
+windows-user-mode:
+	mkdir -p build/windows-user-mode
+	$(K) -o build/windows-user-mode/knix.c --standalone $(KFLAGS) windows_user_mode.k
+	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows-user-mode/knix.c -lws2_32 -lbcrypt \
+		-o build/windows-user-mode/knix.exe
+
+windows-admission-test: windows-user-mode
+	$(K) -o build/windows-user-mode/admission-test.c --standalone $(KFLAGS) tests/windows_admission.k
+	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows-user-mode/admission-test.c -lws2_32 -lbcrypt \
+		-o build/windows-user-mode/windows-admission-test.exe
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		tests/fixtures/hello.S -o build/windows-user-mode/hello-x86-64.elf
+	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		tests/fixtures/hello_arm64.S -o build/windows-user-mode/hello-aarch64.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -shared -Wl,-e,_start \
+		tests/fixtures/interpreter.S -o build/windows-user-mode/interpreter.so
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -no-pie -Wl,-e,_start -Wl,--dynamic-linker,/interpreter \
+		tests/fixtures/dynamic_entry.S -Wl,--no-as-needed build/windows-user-mode/interpreter.so \
+		-o build/windows-user-mode/dynamic-x86-64.elf
 
 optee-ta-source:
 	mkdir -p build/optee/ta

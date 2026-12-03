@@ -45,7 +45,9 @@ from the build. Use a dedicated VM for guest validation. Both Linux profiles
 cover a read-only virtual filesystem, static musl and explicit glibc
 interpreter handoff, guest signals, and pthread synchronization.
 
-The Windows user-mode worker and broker are planned. The existing Windows
-cross-build is a partition preview used as a migration baseline. QEMU TCG
-exercises the partition image and the OP-TEE execution profile. SEV-SNP report
-verification is tested offline. [Compatibility and verification](docs/compatibility.md)
+The Windows user-mode build provides `knix admit ELF`. A K broker starts a
+restricted AppContainer worker and passes a read-only ELF snapshot for K layout
+validation. Native guest execution through this worker remains planned. The
+Windows partition preview supplies the migration baseline. QEMU TCG exercises
+the partition and OP-TEE profiles. SEV-SNP report verification is tested
+offline. [Compatibility and verification](docs/compatibility.md)

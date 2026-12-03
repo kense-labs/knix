@@ -1,0 +1,151 @@
+namespace knix_win;
+
+// Win64 layouts used by the operating system calls below.
+struct SecurityAttributes {
+    size: u32 = 24,
+    alignment: u32 = 0,
+    descriptor: u64 = 0,
+    inherit: i32 = 0,
+    tail: u32 = 0,
+}
+
+struct SecurityCapabilities {
+    sid: u64 = 0,
+    capabilities: u64 = 0,
+    count: u32 = 0,
+    reserved: u32 = 0,
+}
+
+struct StartupInfo {
+    size: u32 = 112,
+    reserved: u8[56] = [0; 56],
+    flags: u32 = 0x100,
+    display_and_reserved: u8[16] = [0; 16],
+    input: u64 = 0,
+    output: u64 = 0,
+    diagnostics: u64 = 0,
+    attributes: u64 = 0,
+}
+
+struct ProcessInformation {
+    process: u64 = 0,
+    thread: u64 = 0,
+    pid: u32 = 0,
+    tid: u32 = 0,
+}
+
+struct JobLimits {
+    user_time: u64[2] = [0; 2],
+    flags: u32 = 0x2008,
+    first_alignment: u32 = 0,
+    working_set: u64[2] = [0; 2],
+    active_processes: u32 = 1,
+    second_alignment: u32 = 0,
+    affinity: u64 = 0,
+    priority_class: u32 = 0,
+    scheduling_class: u32 = 0,
+    io_counts: u64[6] = [0; 6],
+    memory_limits_and_peaks: u64[4] = [0; 4],
+}
+
+struct MemoryInfo {
+    base: u64 = 0,
+    allocation: u64 = 0,
+    allocation_protection: u32 = 0,
+    partition_and_alignment: u32 = 0,
+    size: u64 = 0,
+    state: u32 = 0,
+    protection: u32 = 0,
+    kind: u32 = 0,
+    tail: u32 = 0,
+}
+
+struct TokenSid {
+    sid: u64 = 0,
+    data: u8[80] = [0; 80],
+}
+
+extern "kernel32.dll" {
+    fn last_error() -> u32 = "GetLastError";
+    fn current_process() -> u64 = "GetCurrentProcess";
+    fn close_handle(handle: u64) -> i32 = "CloseHandle";
+    fn heap() -> u64 = "GetProcessHeap";
+    fn heap_alloc(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc";
+    fn heap_free(heap: u64, flags: u32, memory: u64) -> i32 = "HeapFree";
+    fn local_free(memory: u64) -> u64 = "LocalFree";
+    fn wide_length(text: u64) -> i32 = "lstrlenW";
+    fn utf8_to_wide(page: u32, flags: u32, input: const u8&, length: i32,
+                     output: u16&, capacity: i32) -> i32 = "MultiByteToWideChar";
+    fn open_file(path: const u16&, access: u32, share: u32, security: u64,
+                 creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
+    fn open_inherited_file(path: const u16&, access: u32, share: u32, security: const SecurityAttributes&,
+                           creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
+    fn file_type(file: u64) -> u32 = "GetFileType";
+    fn file_size(file: u64, size: i64&) -> i32 = "GetFileSizeEx";
+    fn read_bytes(file: u64, buffer: u8&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
+    fn read_words(file: u64, buffer: u64&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
+    fn write_words(file: u64, buffer: const u64&, size: u32, written: u32&, overlapped: u64) -> i32 = "WriteFile";
+    fn peek_pipe(pipe: u64, buffer: u64, capacity: u32, read: u64, available: u32&, remaining: u64) -> i32 = "PeekNamedPipe";
+    fn create_pipe(read: u64&, write: u64&, security: const SecurityAttributes&, size: u32) -> i32 = "CreatePipe";
+    fn set_handle_information(handle: u64, mask: u32, flags: u32) -> i32 = "SetHandleInformation";
+    fn standard_handle(which: i32) -> u64 = "GetStdHandle";
+    fn temp_path(capacity: u32, output: u16&) -> u32 = "GetTempPathW";
+    fn module_path(module: u64, output: u16&, capacity: u32) -> u32 = "GetModuleFileNameW";
+    fn create_directory(path: const u16&, security: const SecurityAttributes&) -> i32 = "CreateDirectoryW";
+    fn remove_directory(path: const u16&) -> i32 = "RemoveDirectoryW";
+    fn copy_file(source: const u16&, target: const u16&, exclusive: i32) -> i32 = "CopyFileW";
+    fn delete_file(path: const u16&) -> i32 = "DeleteFileW";
+    fn create_file_mapping(file: u64, security: u64, protection: u32, size_high: u32,
+                           size_low: u32, name: u64) -> u64 = "CreateFileMappingW";
+    fn map_view(mapping: u64, access: u32, offset_high: u32, offset_low: u32, size: u64) -> u64 = "MapViewOfFile";
+    fn unmap_view(address: u64) -> i32 = "UnmapViewOfFile";
+    fn query_memory(address: u64, info: MemoryInfo&, length: u64) -> u64 = "VirtualQuery";
+    fn duplicate_handle(parent: u64, source: u64, target: u64, out: u64&, access: u32,
+                        inherit: i32, options: u32) -> i32 = "DuplicateHandle";
+    fn create_job(security: u64, name: u64) -> u64 = "CreateJobObjectW";
+    fn set_job_limits(job: u64, kind: i32, limits: const JobLimits&, size: u32) -> i32 = "SetInformationJobObject";
+    fn process_in_job(process: u64, job: u64, result: i32&) -> i32 = "IsProcessInJob";
+    fn initialize_attributes(list: u64, count: u32, flags: u32, bytes: u64&) -> i32 = "InitializeProcThreadAttributeList";
+    fn delete_attributes(list: u64) = "DeleteProcThreadAttributeList";
+    fn set_capabilities(list: u64, flags: u32, kind: u64, value: const SecurityCapabilities&, size: u64,
+                        previous: u64, returned: u64) -> i32 = "UpdateProcThreadAttribute";
+    fn set_handle_list(list: u64, flags: u32, kind: u64, first: const u64&, bytes: u64,
+                       previous: u64, returned: u64) -> i32 = "UpdateProcThreadAttribute";
+    fn environment_value(name: const u16&, value: u16&, capacity: u32) -> u32 = "GetEnvironmentVariableW";
+    fn windows_directory(buffer: u16&, capacity: u32) -> u32 = "GetWindowsDirectoryW";
+    fn create_process(image: const u16&, command: u16&, process_security: u64, thread_security: u64,
+                      inherit: i32, flags: u32, environment: const u16&, directory: const u16&,
+                      startup: const StartupInfo&, result: ProcessInformation&) -> i32 = "CreateProcessW";
+    fn resume_thread(thread: u64) -> u32 = "ResumeThread";
+    fn wait(handle: u64, timeout: u32) -> u32 = "WaitForSingleObject";
+    fn exit_code(process: u64, result: u32&) -> i32 = "GetExitCodeProcess";
+}
+
+extern "advapi32.dll" {
+    fn open_process_token(process: u64, access: u32, token: u64&) -> i32 = "OpenProcessToken";
+    fn token_value(token: u64, class: i32, value: i32&, size: u32, needed: u32&) -> i32 = "GetTokenInformation";
+    fn token_sid(token: u64, class: i32, value: TokenSid&, size: u32, needed: u32&) -> i32 = "GetTokenInformation";
+    fn equal_sid(left: u64, right: u64) -> i32 = "EqualSid";
+    fn free_sid(sid: u64) -> u64 = "FreeSid";
+    fn sid_string(sid: u64, output: u64&) -> i32 = "ConvertSidToStringSidW";
+    fn security_descriptor(sddl: const u16&, revision: u32, descriptor: u64&, size: u64) -> i32 = "ConvertStringSecurityDescriptorToSecurityDescriptorW";
+    fn set_file_security(path: const u16&, information: u32, descriptor: u64) -> i32 = "SetFileSecurityW";
+}
+
+extern "userenv.dll" {
+    fn create_profile(name: const u16&, display: const u16&, description: const u16&,
+                      capabilities: u64, count: u32, sid: u64&) -> i32 = "CreateAppContainerProfile";
+    fn delete_profile(name: const u16&) -> i32 = "DeleteAppContainerProfile";
+}
+
+extern "bcrypt.dll" {
+    fn random(provider: u64, buffer: u8&, count: u32, options: u32) -> i32 = "BCryptGenRandom";
+}
+
+extern "msvcrt.dll" {
+    fn copy_native_bytes(destination: u64, source: const u8&, size: u64) -> u64 = "memcpy";
+    fn copy_native_words(destination: u64, source: const u64&, size: u64) -> u64 = "memcpy";
+    fn read_native_bytes(destination: u8&, source: u64, size: u64) -> u64 = "memcpy";
+    fn read_native_words(destination: u64&, source: u64, size: u64) -> u64 = "memcpy";
+    fn read_native_wide(destination: u16&, source: u64, size: u64) -> u64 = "memcpy";
+}

@@ -1,0 +1,329 @@
+import std;
+import platform.windows_api;
+
+namespace knix_windows_admission;
+
+let PATH_CAPACITY: i64 = 32768;
+let REPLY_WORDS: i64 = 4;
+let SNAPSHOT_HEADER_SIZE: u64 = 16;
+let PROTOCOL_VERSION: u64 = 0x4b4e495800000001;
+
+let INVALID_HANDLE: u64 = 0xffffffffffffffff;
+let READ_ACCESS: u32 = 0x80000000;
+let WRITE_ACCESS: u32 = 0x40000000;
+let FILE_SHARE_READ: u32 = 1;
+let FILE_SHARE_WRITE: u32 = 2;
+let OPEN_EXISTING: u32 = 3;
+let FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+let FILE_TYPE_DISK: u32 = 1;
+let FILE_MAP_READ: u32 = 4;
+let FILE_MAP_WRITE: u32 = 2;
+let PAGE_READONLY: u32 = 2;
+let PAGE_READWRITE: u32 = 4;
+let MEM_MAPPED: u32 = 0x40000;
+
+let TOKEN_QUERY: u32 = 8;
+let TOKEN_USER: i32 = 1;
+let TOKEN_IS_APPCONTAINER: i32 = 29;
+let TOKEN_CAPABILITIES: i32 = 30;
+let TOKEN_APPCONTAINER_SID: i32 = 31;
+let TOKEN_BUFFER_SIZE: u32 = 88;
+let ATTRIBUTE_HANDLE_LIST: u64 = 0x20002;
+let ATTRIBUTE_SECURITY_CAPABILITIES: u64 = 0x20009;
+let ATTRIBUTE_JOB_LIST: u64 = 0x2000d;
+let EXTENDED_JOB_LIMITS: i32 = 9;
+let CREATE_SUSPENDED: u32 = 0x4;
+let CREATE_UNICODE_ENVIRONMENT: u32 = 0x400;
+let EXTENDED_STARTUPINFO_PRESENT: u32 = 0x80000;
+let CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn win_error() -> i64 {
+    let code = knix_win::last_error();
+    return if code != 0 { code } else { 31 };
+}
+
+fn append_ascii(out: u16[:], offset: i64&, text: const u8[:]) {
+    for byte in text {
+        out[offset] = byte;
+        offset += 1;
+    }
+    out[offset] = 0;
+}
+
+fn append_wide(out: u16[:], offset: i64&, text: const u16[:]) {
+    for code in text {
+        out[offset] = code;
+        offset += 1;
+    }
+    out[offset] = 0;
+}
+
+fn append_native_wide(out: u16[:], offset: i64&, text: u64) -> bool {
+    let len = knix_win::wide_length(text) as i64;
+    if len <= 0 || len >= out.len - offset { return false; }
+    knix_win::read_native_wide(out[offset], text, (len as u64) * 2);
+    offset += len;
+    out[offset] = 0;
+    return true;
+}
+
+fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+    if path.len <= 0 || path.len >= PATH_CAPACITY || limit < 0 { return false; }
+    for byte in path { if byte == 0 { return false; } }
+    var wide: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], (wide.len - 1) as i32) <= 0 { return false; }
+    let file = knix_win::open_file(wide[0], READ_ACCESS, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if file == INVALID_HANDLE { return false; }
+    defer knix_win::close_handle(file);
+    var size: i64 = 0;
+    if knix_win::file_type(file) != FILE_TYPE_DISK || knix_win::file_size(file, size) == 0 ||
+       size < 0 || size > limit { return false; }
+    image.resize(size, 0);
+    var offset: i64 = 0;
+    while offset < size {
+        let length = min(65536, size - offset) as u32;
+        var count: u32 = 0;
+        if knix_win::read_bytes(file, image[offset], length, count, 0) == 0 || count == 0 { return false; }
+        offset += count;
+    }
+    return true;
+}
+
+fn appcontainer_token(process: u64, expected: u64) -> bool {
+    var token: u64 = 0;
+    if knix_win::open_process_token(process, TOKEN_QUERY, token) == 0 { return false; }
+    defer knix_win::close_handle(token);
+    var present: i32 = 0;
+    var returned: u32 = 0;
+    var capabilities = knix_win::TokenSid {};
+    if knix_win::token_value(token, TOKEN_IS_APPCONTAINER, present, 4, returned) == 0 || present == 0 ||
+       knix_win::token_sid(token, TOKEN_CAPABILITIES, capabilities, TOKEN_BUFFER_SIZE, returned) == 0 ||
+       (capabilities.sid & 0xffffffff) != 0 { return false; }
+    if expected == 0 { return true; }
+    var identity = knix_win::TokenSid {};
+    return knix_win::token_sid(token, TOKEN_APPCONTAINER_SID, identity, TOKEN_BUFFER_SIZE, returned) != 0 &&
+           identity.sid != 0 && knix_win::equal_sid(expected, identity.sid) != 0;
+}
+
+fn profile_name(out: u16[:]) -> i64 {
+    var random: u8[16] = [0; 16];
+    if knix_win::random(0, random[0], 16, 2) != 0 { return 0; }
+    var offset: i64 = 0;
+    append_ascii(out, offset, "knix.admit.");
+    let hex = "0123456789abcdef";
+    for byte in random {
+        out[offset] = hex[(byte >> 4) as i64];
+        out[offset + 1] = hex[(byte & 15) as i64];
+        offset += 2;
+    }
+    out[offset] = 0;
+    return offset;
+}
+
+fn staging_descriptor(sandbox: u64) -> u64 {
+    var token: u64 = 0;
+    if knix_win::open_process_token(knix_win::current_process(), TOKEN_QUERY, token) == 0 { return 0; }
+    defer knix_win::close_handle(token);
+    var owner = knix_win::TokenSid {};
+    var returned: u32 = 0;
+    if knix_win::token_sid(token, TOKEN_USER, owner, TOKEN_BUFFER_SIZE, returned) == 0 { return 0; }
+    var owner_string: u64 = 0;
+    if knix_win::sid_string(owner.sid, owner_string) == 0 { return 0; }
+    defer knix_win::local_free(owner_string);
+    var sandbox_string: u64 = 0;
+    if knix_win::sid_string(sandbox, sandbox_string) == 0 { return 0; }
+    defer knix_win::local_free(sandbox_string);
+
+    var sddl: u16[512] = [0; 512];
+    var offset: i64 = 0;
+    append_ascii(sddl[..], offset, "D:P(A;OICI;FA;;;");
+    if !append_native_wide(sddl[..], offset, owner_string) { return 0; }
+    append_ascii(sddl[..], offset, ")(A;OICI;FA;;;SY)(A;OICI;GRGX;;;");
+    if !append_native_wide(sddl[..], offset, sandbox_string) { return 0; }
+    append_ascii(sddl[..], offset, ")");
+    var descriptor: u64 = 0;
+    if knix_win::security_descriptor(sddl[0], 1, descriptor, 0) == 0 { return 0; }
+    return descriptor;
+}
+
+fn snapshot(image: const u8[:]) -> u64 {
+    let size = SNAPSHOT_HEADER_SIZE + (image.len as u64);
+    let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
+    if section == 0 { return 0; }
+    defer knix_win::close_handle(section);
+    let view = knix_win::map_view(section, FILE_MAP_WRITE, 0, 0, size);
+    if view == 0 { return 0; }
+    let header: u64[2] = [PROTOCOL_VERSION, image.len as u64];
+    knix_win::copy_native_words(view, header[0], SNAPSHOT_HEADER_SIZE);
+    knix_win::copy_native_bytes(view + SNAPSHOT_HEADER_SIZE, image[0], image.len as u64);
+    if knix_win::unmap_view(view) == 0 { return 0; }
+    var inherited: u64 = 0;
+    let process = knix_win::current_process();
+    if knix_win::duplicate_handle(process, section, process, inherited, FILE_MAP_READ, 1, 0) == 0 { return 0; }
+    return inherited;
+}
+
+fn worker_read_image(limit: i64, image: u8[>..]&) -> bool {
+    if !appcontainer_token(knix_win::current_process(), 0) { return false; }
+    let section = knix_win::standard_handle(-10);
+    let view = knix_win::map_view(section, FILE_MAP_READ, 0, 0, 0);
+    if view == 0 { return false; }
+    defer knix_win::unmap_view(view);
+    var info = knix_win::MemoryInfo {};
+    if knix_win::query_memory(view, info, 48) == 0 || info.size < SNAPSHOT_HEADER_SIZE ||
+       info.kind != MEM_MAPPED || info.protection != PAGE_READONLY { return false; }
+    var header: u64[2] = [0; 2];
+    knix_win::read_native_words(header[0], view, SNAPSHOT_HEADER_SIZE);
+    let size = header[1];
+    if header[0] != PROTOCOL_VERSION || size == 0 || size > info.size - SNAPSHOT_HEADER_SIZE ||
+       limit < 0 || size > (limit as u64) { return false; }
+    image.resize(size as i64, 0);
+    knix_win::read_native_bytes(image[0], view + SNAPSHOT_HEADER_SIZE, size);
+    return true;
+}
+
+fn worker_reply(reply: const u64[:]) -> bool {
+    if reply.len != REPLY_WORDS { return false; }
+    var message: u64[1 + REPLY_WORDS] = [PROTOCOL_VERSION, 0, 0, 0, 0];
+    for i in REPLY_WORDS { message[i + 1] = reply[i]; }
+    var written: u32 = 0;
+    let size = (message.len * 8) as u32;
+    return knix_win::write_words(knix_win::standard_handle(-11), message[0], size, written, 0) != 0 && written == size;
+}
+
+fn worker_environment(out: u16[:]) -> bool {
+    var local_name: u16[13] = [0; 13];
+    var key: i64 = 0;
+    append_ascii(local_name[..], key, "LOCALAPPDATA");
+    var offset: i64 = 0;
+    append_ascii(out, offset, "LOCALAPPDATA=");
+    let local = knix_win::environment_value(local_name[0], out[offset], (out.len - offset) as u32) as i64;
+    if local <= 0 || local >= out.len - offset - 13 { return false; }
+    offset += local + 1;
+    append_ascii(out, offset, "SystemRoot=");
+    let available = out.len - offset - 1;
+    let windows = knix_win::windows_directory(out[offset], available as u32) as i64;
+    return windows > 0 && windows < available;
+}
+
+fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:], input: u64,
+                 reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
+    let inherit = knix_win::SecurityAttributes { inherit: 1 };
+    var source: u64 = 0;
+    var output: u64 = 0;
+    if knix_win::create_pipe(source, output, inherit, 4096) == 0 { return win_error(), "creating reply pipe"; }
+    defer knix_win::close_handle(source);
+    defer { if output != 0 { knix_win::close_handle(output); } }
+    if knix_win::set_handle_information(source, 1, 0) == 0 { return win_error(), "setting reply pipe access"; }
+    var nul: u16[4] = [78, 85, 76, 0];
+    let diagnostics = knix_win::open_inherited_file(nul[0], WRITE_ACCESS, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                  inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if diagnostics == INVALID_HANDLE { return win_error(), "opening worker diagnostics sink"; }
+    defer knix_win::close_handle(diagnostics);
+
+    let job = knix_win::create_job(0, 0);
+    if job == 0 { return win_error(), "creating worker job"; }
+    var job_to_close = job;
+    defer { if job_to_close != 0 { knix_win::close_handle(job_to_close); } }
+    let limits = knix_win::JobLimits {};
+    if knix_win::set_job_limits(job, EXTENDED_JOB_LIMITS, limits, 144) == 0 { return win_error(), "setting worker job limits"; }
+
+    var bytes: u64 = 0;
+    knix_win::initialize_attributes(0, 3, 0, bytes);
+    if bytes == 0 { return win_error(), "sizing process attributes"; }
+    let heap = knix_win::heap();
+    let attributes = knix_win::heap_alloc(heap, 0, bytes);
+    if attributes == 0 { return 14, "allocating process attributes"; }
+    defer knix_win::heap_free(heap, 0, attributes);
+    if knix_win::initialize_attributes(attributes, 3, 0, bytes) == 0 { return win_error(), "initializing process attributes"; }
+    defer knix_win::delete_attributes(attributes);
+
+    let capabilities = knix_win::SecurityCapabilities { sid: sandbox };
+    let inherited: u64[3] = [input, output, diagnostics];
+    if knix_win::set_capabilities(attributes, 0, ATTRIBUTE_SECURITY_CAPABILITIES, capabilities, 24, 0, 0) == 0 ||
+       knix_win::set_handle_list(attributes, 0, ATTRIBUTE_HANDLE_LIST, inherited[0], 24, 0, 0) == 0 ||
+       knix_win::set_handle_list(attributes, 0, ATTRIBUTE_JOB_LIST, job, 8, 0, 0) == 0 {
+        return win_error(), "setting worker launch constraints";
+    }
+    let startup = knix_win::StartupInfo { input: input, output: output, diagnostics: diagnostics, attributes: attributes };
+    var process = knix_win::ProcessInformation {};
+    var command: u16[64] = [0; 64];
+    var cursor: i64 = 0;
+    append_ascii(command[..], cursor, "knix.exe --admission-worker");
+    var environment: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    if !worker_environment(environment[..]) { return 10, "preparing worker environment"; }
+    let process_flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
+    if knix_win::create_process(executable[0], command[0], 0, 0, 1, process_flags, environment[0], directory[0],
+                               startup, process) == 0 { return win_error(), "creating AppContainer worker"; }
+    defer {
+        knix_win::close_handle(job_to_close);
+        job_to_close = 0;
+        knix_win::wait(process.process, 5000);
+        knix_win::close_handle(process.thread);
+        knix_win::close_handle(process.process);
+    }
+    knix_win::close_handle(output);
+    output = 0;
+    var in_job: i32 = 0;
+    if !appcontainer_token(process.process, sandbox) || knix_win::process_in_job(process.process, job, in_job) == 0 ||
+       in_job == 0 { return 5, "verifying worker identity and job"; }
+    if knix_win::resume_thread(process.thread) == 0xffffffff { return win_error(), "resuming worker"; }
+    let waited = knix_win::wait(process.process, timeout_ms);
+    if waited == 258 { return 1460, "waiting for worker"; }
+    if waited != 0 { return win_error(), "waiting for worker"; }
+    var exit_status: u32 = 0;
+    if knix_win::exit_code(process.process, exit_status) == 0 { return win_error(), "reading worker exit status"; }
+    if exit_status != 0 { return exit_status, "running worker"; }
+
+    var message: u64[1 + REPLY_WORDS] = [0; 1 + REPLY_WORDS];
+    let expected = (message.len * 8) as u32;
+    var available: u32 = 0;
+    var received: u32 = 0;
+    if knix_win::peek_pipe(source, 0, 0, 0, available, 0) == 0 || available != expected ||
+       knix_win::read_words(source, message[0], expected, received, 0) == 0 || received != expected ||
+       message[0] != PROTOCOL_VERSION { return 13, "validating worker reply"; }
+    for i in REPLY_WORDS { reply[i] = message[i + 1]; }
+    return 0, "";
+}
+
+fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
+    if image.len <= 0 || image.len > 0xffffffff - (SNAPSHOT_HEADER_SIZE as i64) ||
+       reply.len != REPLY_WORDS || timeout_ms == 0 || timeout_ms == 0xffffffff { return 87, "checking launch arguments"; }
+    var name: u16[44] = [0; 44];
+    let name_length = profile_name(name[..]);
+    if name_length == 0 { return 31, "generating AppContainer identity"; }
+    var sandbox: u64 = 0;
+    let profile = knix_win::create_profile(name[0], name[0], name[0], 0, 0, sandbox);
+    if profile < 0 { return profile, "creating AppContainer profile"; }
+    if sandbox == 0 { return 31, "retrieving AppContainer identity"; }
+    defer {
+        knix_win::free_sid(sandbox);
+        knix_win::delete_profile(name[0]);
+    }
+
+    var directory: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    var executable: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    var staged: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    var offset = knix_win::temp_path(PATH_CAPACITY as u32, directory[0]) as i64;
+    let filename = knix_win::module_path(0, executable[0], PATH_CAPACITY as u32) as i64;
+    if offset <= 0 || offset + name_length + 12 >= PATH_CAPACITY || filename <= 0 || filename >= PATH_CAPACITY {
+        return 206, "locating worker staging directory";
+    }
+    append_wide(directory[..], offset, name[..name_length]);
+    let descriptor = staging_descriptor(sandbox);
+    if descriptor == 0 { return 5, "building staging ACL"; }
+    defer knix_win::local_free(descriptor);
+    let security = knix_win::SecurityAttributes { descriptor: descriptor };
+    if knix_win::create_directory(directory[0], security) == 0 { return win_error(), "creating worker staging directory"; }
+    defer knix_win::remove_directory(directory[0]);
+    var length: i64 = 0;
+    append_wide(staged[..], length, directory[..offset]);
+    append_ascii(staged[..], length, "\\knix.exe");
+    defer knix_win::delete_file(staged[0]);
+    if knix_win::copy_file(executable[0], staged[0], 1) == 0 { return win_error(), "staging worker executable"; }
+    if knix_win::set_file_security(staged[0], 0x80000004, descriptor) == 0 { return win_error(), "setting worker executable ACL"; }
+    let input = snapshot(image);
+    if input == 0 { return win_error(), "creating read-only image snapshot"; }
+    defer knix_win::close_handle(input);
+    return launch_worker(sandbox, directory[..], staged[..], input, reply, timeout_ms);
+}

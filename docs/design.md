@@ -75,8 +75,10 @@ Release qualification starts with static musl, then exercises explicitly
 granted glibc images, TLS, threads, signals and futexes. The native Windows x64
 run must pass with hardware virtualization disabled. The negative cases cover
 rejected images, writes to executable pages, ungranted host files and network
-access, and worker cleanup after a broker crash. The user-mode worker and
-broker are implementation targets.
+access, and worker cleanup after a broker crash. The current admission worker
+validates static ELF layouts from a read-only inherited section and returns a
+fixed-size reply over a private pipe. Executable mapping, syscall dispatch for
+running guest code, and the resource proxy remain implementation targets.
 
 ## Platform qualification
 

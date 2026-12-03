@@ -131,8 +131,26 @@ architecture being qualified.
 
 The target runs admitted x86-64 Linux ELF code in an AppContainer worker and
 uses a separate host resource broker. Native qualification will run with
-hardware virtualization disabled. The worker and broker are planned.
+hardware virtualization disabled.
 [Execution design](design.md#windows-user-mode-execution-target)
+
+### Restricted ELF admission
+
+`make windows-user-mode K="$(sh scripts/toolchain.sh)"` builds
+`build/windows-user-mode/knix.exe` from K sources. On an x64 Windows host,
+`knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
+worker. The broker checks the token and Job Object membership before resuming
+the worker, sends a read-only ELF snapshot, and accepts a fixed-size reply.
+This build exposes layout admission and local ELF inspection. Guest execution
+through this worker remains planned.
+
+`make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
+runner and three ELF inputs. On Windows, run this command from the directory
+containing the built artifacts.
+
+```powershell
+.\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf
+```
 
 ## Windows partition preview
 

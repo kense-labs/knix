@@ -25,4 +25,4 @@ make check K="$(sh scripts/toolchain.sh)"
 
 macOS 和 Linux 均支持 ELF 检查。已验证的 Linux 来宾执行要求宿主与来宾架构一致，使用 4 KiB 内存页，并将构建产物 `knix-bootstrap` 与 `knix` 放在同一目录下。请在专用虚拟机中验证来宾程序。两个 Linux 执行后端均覆盖只读虚拟文件系统、静态 musl、显式授权的 glibc 解释器交接、来宾信号及 pthread 同步。
 
-Windows 用户态工作进程与资源代理待实现。现有 Windows 交叉编译产物是用于迁移对照的分区预览。QEMU TCG 已验证分区映像和 OP-TEE 执行模式，SEV-SNP 报告验证已通过离线测试。[兼容性与验证](docs/compatibility.md)
+Windows 用户态构建提供 `knix admit ELF`。K 编写的代理启动受限 AppContainer 进程，传入只读 ELF 快照并由进程内的 K 代码验证布局。该工作进程执行来宾代码的能力仍待实现。Windows 分区预览用于迁移对照。QEMU TCG 已验证分区映像和 OP-TEE 执行模式，SEV-SNP 报告验证已通过离线测试。[兼容性与验证](docs/compatibility.md)
