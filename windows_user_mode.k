@@ -7,6 +7,7 @@ import knix_core.application.windows_run;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.resources.virtual_files;
 import knix_core.platform.windows_admission;
+import knix_core.platform.windows_api;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import std;
@@ -133,7 +134,13 @@ fn run(argv: u8[:][:], inputs: u8[:][:]) -> i64 {
 
 fn main() {
     let argv = args();
-    if argv.len == 2 && argv[1] == "--admission-worker" { exit(worker()); }
+    if argv.len == 2 && argv[1] == "--admission-worker" {
+        // Reply I/O and native guest teardown are complete before the disposable worker stops.
+        let status = worker() as u32;
+        knix_win::terminate_process(knix_win::current_process(), status);
+        knix_win::exit_process(125);
+        return;
+    }
     if argv.len >= 4 && argv[1] == "run" {
         var offset: i64 = 2;
         var inputs: u8[:][>..] = [];

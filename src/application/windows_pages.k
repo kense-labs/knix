@@ -43,8 +43,9 @@ fn protect_backed(holes: const knix_execution::PageArena&, change: knix_pages::P
 fn prepare_executable(file: const u8[:], change: knix_pages::PageChange, code: knix_x64_code::CodeMap&) -> bool {
     var elf = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
+    // An executable file mapping validates a segment and never follows PT_INTERP.
     if knix_elf::plan_elf(file, elf, link, knix_elf::INTERPRETER_BIAS) != 0 ||
-       link.machine != knix_elf::X86_64 || link.load_bias == 0 || link.interpreter_length != 0 {
+       link.machine != knix_elf::X86_64 || link.load_bias == 0 {
         return false;
     }
 

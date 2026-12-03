@@ -147,12 +147,14 @@ The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
 memory access. A runtime executable mapping must cover the pages of a complete,
-verified executable segment from a granted ELF shared object. The worker checks
+verified executable segment from a granted position-independent ELF image. The
+runtime mapping uses only the selected segment. `PT_INTERP` is resolved during
+program launch. The worker checks
 branch targets against the instruction index and updates the index when the
 segment is mapped or removed. Execute permission is established at mapping
 time. Removing it or unmapping code requires covering the complete segment.
 
-Other supported calls cover `write` to stdout or stderr, `getpid`, `gettid`, `exit`,
+Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`, `gettid`, `exit`,
 `exit_group`, the single-thread `set_tid_address` return value, and `arch_prctl`
 for `ARCH_SET_FS` and `ARCH_GET_FS`. Unimplemented syscalls return `ENOSYS`.
 Output is buffered and capped at 4 MiB including record headers. The execution
@@ -167,7 +169,9 @@ shared cursors, metadata, private writes and fixed replacement. A runtime fixtur
 maps and calls code from a granted shared object and checks target revocation
 after unmapping. A deferred-code fixture covers skipping an unsupported
 instruction, reading its original ELF bytes, and rejecting transfers to an
-unsupported instruction or a known instruction interior. Negative cases also
+unsupported instruction or a known instruction interior. Native fixtures also
+exercise checked indirect transfers with the `NOTRACK` prefix and SSE2 memory
+operations, including an unaligned eight-byte store. Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
 pages, and an execution deadline. General glibc workloads, thread groups, and
 native Windows qualification with hardware virtualization disabled remain

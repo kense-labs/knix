@@ -2,7 +2,6 @@ import platform.windows_api;
 
 namespace knix_windows_gate;
 
-let TRAP_OFFSET: u64 = 64;
 let CONTEXT_REGISTER_OFFSET: u64 = 120;
 let CONTEXT_EFLAGS_OFFSET: u64 = 68;
 let CONTEXT_XMM_OFFSET: u64 = 416;
@@ -20,7 +19,6 @@ let R9: i64 = 9;
 let R10: i64 = 10;
 let R11: i64 = 11;
 let RIP: i64 = 16;
-let EXIT_REQUEST_OFFSET: u64 = 8;
 
 enum OpenError { None, Resources, Thread }
 
@@ -31,7 +29,7 @@ struct Gate {
     resume: u64 = 0,
     thread: u64 = 0,
     handler: u64 = 0,
-    exit_thread: u64 = 0,
+    finish: u64 = 0,
 }
 
 fn procedure(module: u64, name: const u8[:]) -> u64 {
@@ -39,15 +37,11 @@ fn procedure(module: u64, name: const u8[:]) -> u64 {
 }
 
 fn open(gate: Gate&) -> OpenError {
-    let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
-    let kernel = knix_win::module_handle(kernel32[0]);
-    if kernel == 0 { return .Resources; }
-    gate.exit_thread = procedure(kernel, "ExitThread\x00");
     gate.code = knix_win::virtual_alloc(0, 4096, 0x3000, 4);
     gate.mailbox = knix_win::virtual_alloc(0, 4096, 0x3000, 4);
     gate.ready = knix_win::create_event(0, 0, 0, 0);
     gate.resume = knix_win::create_event(0, 0, 0, 0);
-    if gate.exit_thread == 0 || gate.code == 0 || gate.mailbox == 0 || gate.ready == 0 || gate.resume == 0 { return .Resources; }
+    if gate.code == 0 || gate.mailbox == 0 || gate.ready == 0 || gate.resume == 0 { return .Resources; }
     // The thread starts at the generated gate after the code page has been sealed.
     gate.thread = knix_win::create_thread(0, 0, gate.code, 0, 4, 0);
     if gate.thread == 0 { return .Thread; }
@@ -74,6 +68,15 @@ fn movabs(bytes: u8[>..]&, reg: u8, value: u64) {
     for i in 8 { bytes.push(((value >> (i * 8)) & 255) as u8); }
 }
 
+fn thread_vectors(bytes: u8[>..]&, restore: bool) {
+    let move: u8 = if restore { 0x10 } else { 0x11 };
+    for slot in 10 {
+        let reg = slot + 6;
+        if reg >= 8 { bytes.push(0x44); }
+        bytes.append([0x0f, move, (0x84 | ((reg & 7) << 3)) as u8, 0x24, (slot * 16) as u8, 0, 0, 0]);
+    }
+}
+
 fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     if ranges.len == 0 || ranges.len > 66 || ranges.len % 2 != 0 { return false; }
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
@@ -85,13 +88,25 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
 
     var bytes: u8[>..] = [];
     // Keep native RSP for exception delivery. The K dispatcher owns Linux RSP.
+    bytes.append("\x53\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57"); // Save nonvolatile GPRs.
+    bytes.append("\x48\x81\xec\xa0\x00\x00\x00"); // Reserve slots for XMM6 through XMM15.
+    thread_vectors(bytes, false);
     bytes.append("\x31\xc0\x31\xc9\x31\xd2\x31\xdb\x31\xed\x31\xf6\x31\xff");
     for reg in 8 { bytes.append([0x45, 0x31, (0xc0 + reg * 9) as u8]); }
+    for reg in 16 {
+        if reg >= 8 { bytes.push(0x45); }
+        bytes.append([0x0f, 0x57, (0xc0 + (reg & 7) * 9) as u8]);
+    }
     bytes.append("\xff\x25\x00\x00\x00\x00"); // JMP through an immutable RIP-relative entry literal.
     for i in 8 { bytes.push(((entry >> (i * 8)) & 255) as u8); }
-    bytes.resize(TRAP_OFFSET as i64, 0xcc);
+
+    // An exit resumes here after Windows has finished exception delivery.
+    gate.finish = gate.code + (bytes.len as u64);
+    thread_vectors(bytes, true);
+    bytes.append("\x48\x81\xc4\xa0\x00\x00\x00\x41\x5f\x41\x5e\x41\x5d\x41\x5c\x5f\x5e\x5d\x5b\xc3");
 
     // Win64 VEH receives EXCEPTION_POINTERS in RCX. Check the sealed code ranges.
+    let handler_offset = bytes.len as u64;
     bytes.append("\x48\x8b\x01\x48\x8b\x40\x10"); // RAX = ExceptionRecord->ExceptionAddress.
     bytes.append("\x48\x8d\x15\x00\x00\x00\x00"); // LEA RDX,[RIP+range_table].
     let table_offset = bytes.len - 4;
@@ -112,16 +127,6 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     bytes.append("\xba\xff\xff\xff\xff"); // Infinite wait, bounded by the broker's job lifetime.
     movabs(bytes, 0, wait_event);
     bytes.append("\xff\xd0");
-    bytes.append("\x85\xc0\x75\x00"); // Skip the exit request if the wait failed.
-    let failed_wait = bytes.len - 1;
-    movabs(bytes, 2, gate.mailbox + EXIT_REQUEST_OFFSET);
-    bytes.append("\x8b\x0a\x85\xc9\x74\x00"); // ECX = status + 1 or zero to resume the guest.
-    let resume_guest = bytes.len - 1;
-    bytes.append("\xff\xc9");
-    movabs(bytes, 0, gate.exit_thread);
-    bytes.append("\xff\xd0\x0f\x0b"); // ExitThread on the handler's native ABI frame.
-    bytes[failed_wait] = (bytes.len - failed_wait - 1) as u8;
-    bytes[resume_guest] = (bytes.len - resume_guest - 1) as u8;
     // Return -1 (CONTINUE_EXECUTION) on a signaled result or zero (CONTINUE_SEARCH).
     bytes.append("\x85\xc0\x0f\x94\xc0\x0f\xb6\xc0\xf7\xd8\x48\x83\xc4\x28\xc3");
     let table_displacement = (bytes.len - table_offset - 4) as u32;
@@ -133,6 +138,6 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     var previous: u32 = 0;
     if knix_win::virtual_protect(gate.code, 4096, 0x20, previous) == 0 ||
        knix_win::flush_instructions(knix_win::current_process(), gate.code, bytes.len as u64) == 0 { return false; }
-    gate.handler = knix_win::add_exception_handler(1, gate.code + TRAP_OFFSET);
+    gate.handler = knix_win::add_exception_handler(1, gate.code + handler_offset);
     return gate.handler != 0 && knix_win::resume_thread(gate.thread) != 0xffffffff;
 }

@@ -34,6 +34,8 @@ let FAILED_INITIAL_STACK: u64 = 7;
 let FAILED_GUEST_START: u64 = 8;
 let FAILED_GUEST_DISPATCH: u64 = 9;
 let FAILED_GUEST_ARENA: u64 = 10;
+let MAX_IOV: u64 = 1024;
+let IOV_SIZE: i64 = 16;
 
 fn failure_reason(code: u64) -> const u8[:] {
     if code == FAILED_IMAGE_MAPPING { return "mapping guest image"; }
@@ -47,9 +49,13 @@ fn failure_reason(code: u64) -> const u8[:] {
     return "dispatching native guest";
 }
 
-fn exit_guest(gate: const knix_windows_gate::Gate&, status: u32) -> i64 {
-    let request = (status as u64) + 1;
-    knix_win::copy_native_words(gate.mailbox + knix_windows_gate::EXIT_REQUEST_OFFSET, request, 8);
+fn exit_guest(gate: const knix_windows_gate::Gate&, context: u64, status: u32) -> i64 {
+    let result = status as u64;
+    let flags: u64 = 0x202;
+    let registers = context + knix_windows_gate::CONTEXT_REGISTER_OFFSET;
+    knix_win::copy_native_words(registers, result, 8);
+    knix_win::copy_native_words(registers + (knix_windows_gate::RIP as u64) * 8, gate.finish, 8);
+    knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
     if knix_win::signal_event(gate.resume) == 0 || knix_win::wait(gate.thread, 1000) != 0 { return -1; }
     var actual: u32 = 0;
     if knix_win::thread_exit_code(gate.thread, actual) == 0 || actual != status { return -1; }
@@ -70,6 +76,34 @@ fn write_guest_stream(memory: const knix_execution::GuestMemory&, code: const kn
     let destination = knix_windows_admission::worker_output_record(output, used, fd, copied);
     knix_windows_code::copy_to_native(code, address, destination, copied);
     return copied as i64;
+}
+
+fn write_guest_vectors(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, output: u64, used: u64&,
+                       fd: u64, address: u64, count: u64) -> i64 {
+    if count > MAX_IOV { return knix_abi::ERR_INVAL; }
+    if count == 0 { return 0; }
+    let bytes = (count as i64) * IOV_SIZE;
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < (bytes as u64) {
+        return knix_abi::ERR_FAULT;
+    }
+    var vectors: u8[>..] = [];
+    vectors.resize(bytes, 0);
+    knix_windows_code::read(code, address, vectors[..]);
+    for i in count as i64 {
+        let size = knix_elf::le64(vectors[..], i * IOV_SIZE + 8);
+        if size > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+    }
+    var total: i64 = 0;
+    for i in count as i64 {
+        let start = i * IOV_SIZE;
+        let base = knix_elf::le64(vectors[..], start);
+        let size = knix_elf::le64(vectors[..], start + 8);
+        let result = write_guest_stream(memory, code, output, used, fd, base, size);
+        if result < 0 { return if total == 0 { result } else { total }; }
+        total += result;
+        if (result as u64) != size { break; }
+    }
+    return total;
 }
 
 fn report_instruction(output: u64, used: u64&, ip: u64) {
@@ -116,7 +150,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             let length = knix_x64_code::prepare_block(code_map, ip);
             if length == 0 {
                 report_instruction(output, used, ip);
-                return exit_guest(gate, 132);
+                return exit_guest(gate, context, 132);
             }
             if !knix_windows_code::publish(code_map, ip, length) { return -1; }
             regs[knix_windows_gate::RIP] = ip;
@@ -127,8 +161,9 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
         let insn = knix_x64_code::instruction_at(code_map, ip);
         if (code != 0xc000001d && code != 0x80000003) || !insn.intercept {
             let status: u32 = if code == 0xc0000005 || code == 0xc0000096 { 139 }
-                              else if code == 0xc0000094 { 136 } else if code == 0x80000003 { 133 } else { 132 };
-            return exit_guest(gate, status);
+                              else if code == 0xc0000094 || code == 0xc0000095 { 136 }
+                              else if code == 0x80000003 { 133 } else { 132 };
+            return exit_guest(gate, context, status);
         }
         if (insn.length == 1) != (code == 0x80000003) { return -1; }
         var flags: u64 = 0;
@@ -139,14 +174,16 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             let arg1 = regs[knix_windows_gate::RSI];
             let arg2 = regs[knix_windows_gate::RDX];
             if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
-                return exit_guest(gate, knix_abi::exit_status(arg0) as u32);
+                return exit_guest(gate, context, knix_abi::exit_status(arg0) as u32);
             }
             var result = knix_abi::ERR_NOSYS;
-            if operation == knix_abi::SYS_WRITE {
+            if operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_WRITEV {
                 let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
                 let description, found = knix_resources::describe(table, fd);
                 result = if found && description.kind == .Stream {
-                    write_guest_stream(memory, code_map, output, used, description.resource as u64, arg1, arg2)
+                    let stream = description.resource as u64;
+                    if operation == knix_abi::SYS_WRITE { write_guest_stream(memory, code_map, output, used, stream, arg1, arg2) }
+                    else { write_guest_vectors(memory, code_map, output, used, stream, arg1, arg2) }
                 } else { knix_abi::ERR_BADF };
             } else if operation == knix_abi::SYS_ARCH_PRCTL {
                 result = knix_windows_instructions::arch_prctl(memory, state, arg0 & 0xffffffff, arg1);
@@ -160,7 +197,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 // A syscall can remove or replace its own executable mapping.
                 if !knix_x64_code::permits_entry(code_map, ip + 2) ||
                    knix_execution::accessible(memory, knix_execution::GuestAddress { ip + 2 }, knix_execution::CAN_EXEC) == 0 {
-                    return exit_guest(gate, 139);
+                    return exit_guest(gate, context, 139);
                 }
                 result = response;
             } else {
@@ -176,7 +213,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             let fault = knix_windows_instructions::step(memory, state, insn, regs[..], ip, context, flags, code_map);
             state.stack_pointer = regs[knix_windows_gate::RSP];
             regs[knix_windows_gate::RSP] = native_sp;
-            if fault != 0 { return exit_guest(gate, fault as u32); }
+            if fault != 0 { return exit_guest(gate, context, fault as u32); }
             knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
         }
         knix_win::copy_native_words(register_address, regs[0], register_bytes);

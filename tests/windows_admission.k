@@ -132,6 +132,31 @@ fn check_deferred_code(knix: const u8[:], template: const u8[:]) -> bool {
     return write_file(path, program[..]) && check(knix, "run", path, 139);
 }
 
+fn check_vector_memory(knix: const u8[:], template: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    var program: u8[>..] = [];
+    if !temp_dir(directory) || !read_file(template, program) { return false; }
+    let text = entry_segment(program[..]);
+    var code: u8[>..] = [];
+    // RDSSP preserves RAX with guest shadow stacks disabled. Write its bytes beside a sentinel.
+    code.append("\x48\xb8abcdefgh\xf3\x48\x0f\x1e\xc8\x66\x48\x0f\x6e\xc0\x48\x83\xec\x40");
+    code.append("\xc6\x44\x24\x09\x7a\x66\x0f\xd6\x44\x24\x01");
+    // Compare XMM0 with the same bytes and a zero upper word stored on the stack.
+    code.append("\x48\x89\x44\x24\x10\x48\xc7\x44\x24\x18\x00\x00\x00\x00");
+    code.append("\x66\x0f\x74\x44\x24\x10\x66\x0f\xd7\xc0\x3d\xff\xff\x00\x00\x75\x00");
+    let compare_failed = code.len - 1;
+    // Use writev with separate vectors for the stored bytes and the sentinel.
+    code.append("\x48\x8d\x74\x24\x01\x48\x89\x74\x24\x20\x48\xc7\x44\x24\x28\x08\x00\x00\x00");
+    code.append("\x48\x8d\x74\x24\x09\x48\x89\x74\x24\x30\x48\xc7\x44\x24\x38\x01\x00\x00\x00");
+    code.append("\xbf\x01\x00\x00\x00\x48\x8d\x74\x24\x20\xba\x02\x00\x00\x00\xb8\x14\x00\x00\x00\x0f\x05");
+    code.append("\xbf\x2a\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b");
+    code[compare_failed] = (code.len - 3 - compare_failed) as u8;
+    let path = str(directory[..], "/knix-vector-", getpid(), "-", random_seed(), ".elf");
+    defer delete_file(path);
+    return replace_text(program[..], text, code[..]) && write_file(path, program[..]) &&
+           check_output(knix, path, "abcdefghz");
+}
+
 fn mapped_call(program: u8[>..]&, text_offset: u64, revoke: bool) {
     program.clear();
     // Open argv[1] and keep the descriptor in R8D for mmap.
@@ -151,12 +176,31 @@ fn mapped_call(program: u8[>..]&, text_offset: u64, revoke: bool) {
     }
     program.append("\x48\x05\x00\x00\x00\x00"); // Add the entry offset within the file page.
     knix_stat::put_field(program[..], program.len - 4, text_offset & 4095, 4);
-    program.append("\xff\xd0\x89\xc7\xeb\x05"); // Call the library and use its result as the status.
+    program.append("\x3e\xff\xd0\x89\xc7\xeb\x05"); // Call with NOTRACK and use the library result as the status.
     let fail = program.len;
     program.append("\xbf\x63\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b");
     program[open_failed] = (fail - open_failed - 1) as u8;
     program[map_failed] = (fail - map_failed - 1) as u8;
     if revoke { program[unmap_failed] = (fail - unmap_failed - 1) as u8; }
+}
+
+fn add_standalone_interpreter(library: u8[>..]&) -> bool {
+    let headers = knix_elf::le64(library[..], 32) as i64;
+    let count = knix_elf::le16(library[..], 56) as i64;
+    for index in count {
+        let header = headers + index * knix_elf::PROGRAM_HEADER_SIZE;
+        if knix_elf::le32(library[..], header) != 0x6474e551 { continue; }
+        let path = "/standalone-loader\0";
+        let offset = library.len as u64;
+        library.append(path);
+        knix_stat::put_field(library[..], header, 3, 4);
+        knix_stat::put_field(library[..], header + 4, 4, 4);
+        knix_stat::put_field(library[..], header + 8, offset, 8);
+        knix_stat::put_field(library[..], header + 32, path.len as u64, 8);
+        knix_stat::put_field(library[..], header + 40, path.len as u64, 8);
+        return true;
+    }
+    return false;
 }
 
 fn check_mapped_library(knix: const u8[:], program_template: const u8[:], library_template: const u8[:]) -> bool {
@@ -166,7 +210,7 @@ fn check_mapped_library(knix: const u8[:], program_template: const u8[:], librar
     if !temp_dir(directory) || !read_file(program_template, program) || !read_file(library_template, library) { return false; }
     let program_text = entry_segment(program[..]);
     let library_text = entry_segment(library[..]);
-    if !replace_text(library[..], library_text, "\xb8\x2a\x00\x00\x00\xc3") { return false; }
+    if !replace_text(library[..], library_text, "\xb8\x2a\x00\x00\x00\xc3") || !add_standalone_interpreter(library) { return false; }
     let prefix = str(directory[..], "/knix-library-", getpid(), "-", random_seed());
     let program_path = str(prefix, ".elf");
     let library_path = str(prefix, ".so");
@@ -239,7 +283,7 @@ fn main() {
        !check_output(knix, argv[5], "static C with TLS passed\n") ||
        !check_snapshot(knix, argv[7]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
-       !check_deferred_code(knix, argv[2]) ||
+       !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

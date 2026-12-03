@@ -25,7 +25,8 @@ Windows exceptions transfer unprepared code, syscalls, guest memory accesses
 and checked branches to K. K validates reached instructions before publishing
 them and keeps the original ELF bytes available for guest reads. K keeps the
 Linux stack and TLS state separate from the Windows thread's stack and segment
-registers. The broker validates and relays guest output over local IPC. The
+registers. The worker tears down the guest thread before sending its reply.
+The broker validates and relays guest output over local IPC. The
 same virtual file table supplies the interpreter, guest file opens and private
 file mappings.
 The Windows user-mode build uses Win32 APIs and requires no hypervisor or

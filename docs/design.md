@@ -86,9 +86,10 @@ A Windows vectored exception handler transfers contexts to the K dispatcher
 within the worker. Register-only instructions and prevalidated direct branches
 run on the native thread. K checks memory accesses against the guest load plan,
 stack, and page arena, and rejects transfers into a known instruction interior.
-Guest data reads from code segments use the original bytes. The handler exits
-the native thread from its Windows stack when the dispatcher supplies an exit
-status.
+Guest data reads from code segments use the original bytes. After the dispatcher
+sets an exit status, the exception handler resumes at the native thread's return
+path. That path restores Windows nonvolatile registers before returning to the
+thread launcher.
 
 The Windows and Linux adapters use the same page policy to plan a change before
 applying it. On Windows, private mappings copy from the granted snapshot into
@@ -102,8 +103,10 @@ before it can resume.
 The dispatcher maintains a separate Linux stack pointer and models the FS base
 for the single guest thread. The native Windows thread retains its own stack for
 exception delivery. The host broker checks the output record descriptor and
-length before relaying bytes to stdout or stderr. The AppContainer token, Job
-Object, and restricted inherited handles establish the process isolation boundary.
+length before relaying bytes to stdout or stderr. The worker sends its reply
+through the inherited pipe after tearing down the guest thread. It then stops
+the disposable process with Win32. The AppContainer token, Job Object, and
+restricted inherited handles establish the process isolation boundary.
 
 Native Windows x64 tests cover static musl TLS, authorized interpreter
 handoff, private snapshot-backed mappings and runtime execution from an authorized

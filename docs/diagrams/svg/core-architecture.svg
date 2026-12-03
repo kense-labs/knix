@@ -93,7 +93,7 @@
       <rect x="686" y="442" width="260" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="816" y="476" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Host resource broker</text>
       <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">read-only file snapshots</text>
-      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">validated output · exit</text>
+      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">validated output · teardown</text>
     </g>
     <path d="M686 310H648" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
     <polyline points="655,306 648,310 655,314" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
