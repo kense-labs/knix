@@ -41,12 +41,6 @@ _Static_assert(SYS_pread64 == 17 && SYS_sendfile == 40 && SYS_prlimit64 == 302 &
 #error Knix bootstrap requires AArch64 or x86-64
 #endif
 
-int64_t knix_worker_syscall(uint32_t number, uint64_t first, uint64_t second, uint64_t third,
-                            uint64_t fourth, uint64_t fifth, uint64_t sixth) {
-    long result = syscall(number, first, second, third, fourth, fifth, sixth);
-    return result == -1 ? -errno : result;
-}
-
 _Noreturn void knix_worker_restrict(struct filter_slice filter) {
     if (filter.len <= 0 || filter.len > BPF_MAXINSNS) _exit(125);
     struct sock_fprog program = {(unsigned short)filter.len, filter.data};

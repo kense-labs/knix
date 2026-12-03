@@ -42,12 +42,23 @@ uint64_t knix_host_buffer_address(struct knix_bytes buffer) {
 }
 
 int32_t knix_linux_machine(void) {
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && defined(__x86_64__) && !defined(KNIX_QEMU_TEST_TRANSPORT)
     return 62;
-#elif defined(__linux__) && defined(__aarch64__)
+#elif defined(__linux__) && defined(__aarch64__) && !defined(KNIX_QEMU_TEST_TRANSPORT)
     return 183;
 #else
     return 0;
+#endif
+}
+
+int64_t knix_linux_syscall(uint32_t number, uint64_t first, uint64_t second, uint64_t third,
+                           uint64_t fourth, uint64_t fifth, uint64_t sixth) {
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_QEMU_TEST_TRANSPORT)
+    long result = syscall(number, first, second, third, fourth, fifth, sixth);
+    return result == -1 ? -errno : result;
+#else
+    (void)number; (void)first; (void)second; (void)third; (void)fourth; (void)fifth; (void)sixth;
+    return -ENOSYS;
 #endif
 }
 

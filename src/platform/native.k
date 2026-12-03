@@ -18,8 +18,6 @@ extern fn knix_native_next(group: i32, pid: i32, deadline: i64, frame: u64[:],
 extern fn knix_native_reply(pid: i32, value: i64) -> i32;
 extern fn knix_native_set_fs(pid: i32, address: u64) -> i32;
 extern fn knix_native_stop(pid: i32);
-extern fn knix_native_read(pid: i32, address: u64, bytes: u8[:]) -> i64;
-extern fn knix_native_write(pid: i32, address: u64, bytes: const u8[:]) -> i64;
 extern fn knix_native_stream(fd: i32, data: const u8[:], deadline: i64) -> i64;
 
 let HOST_PATH_BYTES: i64 = 4096;

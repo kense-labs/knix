@@ -1,6 +1,7 @@
 import platform.host_file;
 import platform.linux_audit;
 import platform.linux_file;
+import platform.linux_kernel;
 import platform.linux_seccomp;
 import platform.linux_signal;
 import platform.linux_startup;
@@ -35,8 +36,6 @@ var launch_filter: knix_seccomp::Instruction[..knix_seccomp::FILTER_CAPACITY] = 
 
 extern fn get_parent_pid() -> i32 = "getppid";
 extern fn dup3(fd: i32, target: i32, flags: i32) -> i32;
-extern fn knix_worker_syscall(number: u32, first: u64, second: u64, third: u64,
-                             fourth: u64, fifth: u64, sixth: u64) -> i64;
 extern fn knix_worker_restrict(filter: const knix_seccomp::Instruction[:]);
 
 fn bootstrap_abi(machine: i32) -> BootstrapAbi {
@@ -56,7 +55,7 @@ fn bootstrap_abi(machine: i32) -> BootstrapAbi {
 fn set_limit(number: u32, resource: u64, limit: u64) -> bool {
     let limits: u64[2] = [limit, limit];
     let address = knix_host_file::knix_host_buffer_address(bytes_of(limits));
-    return knix_worker_syscall(number, 0, resource, address, 0, 0, 0) == 0;
+    return knix_linux_kernel::invoke(number, 0, resource, address) == 0;
 }
 
 fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u64) -> bool {
@@ -67,7 +66,7 @@ fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u
     let copy = fn[number: u32, fd: i32, source: i32, offset: u64](position: u64, size: u64) -> i64 {
         var position_in_source: u64[1] = [offset + position];
         let address = knix_host_file::knix_host_buffer_address(bytes_of(position_in_source));
-        return knix_worker_syscall(number, fd as u64, source as u64, address, size, 0, 0);
+        return knix_linux_kernel::invoke(number, fd as u64, source as u64, address, size);
     };
     if !knix_host_file::transfer_all(length, copy) { return false; }
     if knix_linux_file::knix_linux_add_seals(fd, knix_linux_file::SNAPSHOT_SEALS) < 0 { return false; }
@@ -82,14 +81,14 @@ fn map_pages(abi: const BootstrapAbi&, input: i32, address: u64, length: u64, pr
              destination: u64, source: u64, bytes: u64) -> bool {
     if destination < address || destination - address > length ||
        bytes > length - (destination - address) { return false; }
-    let mapped = knix_worker_syscall(abi.filter.mmap, address, length, READ | WRITE,
-                                    MAP_FLAGS, 0xffffffffffffffff, 0);
+    let mapped = knix_linux_kernel::invoke(abi.filter.mmap, address, length, READ | WRITE,
+                                          MAP_FLAGS, 0xffffffffffffffff);
     if (mapped as! u64) != address { return false; }
     let read = fn[number: u32 = abi.pread, input: i32, destination: u64, source: u64](position: u64, size: u64) -> i64 {
-        return knix_worker_syscall(number, input as u64, destination + position, size, source + position, 0, 0);
+        return knix_linux_kernel::invoke(number, input as u64, destination + position, size, source + position);
     };
     return knix_host_file::transfer_all(bytes, read) &&
-           knix_worker_syscall(abi.filter.mprotect, address, length, protection, 0, 0, 0) == 0;
+           knix_linux_kernel::invoke(abi.filter.mprotect, address, length, protection) == 0;
 }
 
 fn map_image(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startup&, input: i32,
@@ -148,7 +147,7 @@ fn prepare(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startup&
 fn run(user_limit: u64, arena: u64, arena_size: u32) {
     let abi = bootstrap_abi(knix_linux_file::knix_linux_machine());
     if abi.filter.architecture == 0 ||
-       knix_worker_syscall(abi.prctl, SET_PARENT_DEATH_SIGNAL, knix_linux_signal::KILL as u64, 0, 0, 0, 0) < 0 { return; }
+       knix_linux_kernel::invoke(abi.prctl, SET_PARENT_DEATH_SIGNAL, knix_linux_signal::KILL as u64) < 0 { return; }
     let parent = get_parent_pid();
     if parent <= 0 { return; }
     let input = knix_linux_startup::INPUT_FD;
@@ -165,7 +164,7 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     if payload > maximum_payload { return; }
     let header_address = knix_host_file::knix_host_buffer_address(bytes_of(header));
     let read = fn[number: u32 = abi.pread, input: i32, header_address: u64](offset: u64, size: u64) -> i64 {
-        return knix_worker_syscall(number, input as u64, header_address + offset, size, offset, 0, 0);
+        return knix_linux_kernel::invoke(number, input as u64, header_address + offset, size, offset);
     };
     if !knix_host_file::transfer_all(header_bytes as u64, read) || header[0].parent != (parent as u64) { return; }
 

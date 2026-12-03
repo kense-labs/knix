@@ -1,11 +1,12 @@
+import platform.host_file;
 import platform.linux_audit;
+import platform.linux_kernel;
 import platform.linux_ptrace;
 import platform.linux_signal;
 import platform.native;
 
 namespace knix_linux_trace;
 
-extern fn knix_trace_observe(pid: i32, blocking: i32, status: i32&) -> i32;
 extern fn knix_trace_begin_wait() -> i32;
 extern fn knix_trace_end_wait() -> i32;
 extern fn knix_trace_pause(notifications: i32, nanoseconds: i64) -> i32;
@@ -42,6 +43,8 @@ let CLONE_STOP: u32 = 3;
 let EXIT_STOP: u32 = 6;
 let SIGNAL_SYS: u64 = 31;
 let WAIT_PAUSE_NS: i64 = 1000000;
+let WAIT_ALL_THREADS: u64 = 0x40000000;
+let WAIT_NONBLOCKING: u64 = 1;
 
 fn stopped(status: i32) -> bool { return (status & 255) == 127; }
 fn stop_signal(status: i32) -> i32 { return (status >> 8) & 255; }
@@ -89,9 +92,18 @@ fn wait(pid: i32, deadline: i64, status: i32&) -> i32 {
     return result;
 }
 
+fn observe(pid: i32, blocking: i32, status: i32&) -> i32 {
+    var result: i32[1] = [0];
+    let address = knix_host_file::knix_host_buffer_address(bytes_of(result));
+    let options = WAIT_ALL_THREADS | (if blocking != 0 { 0 } else { WAIT_NONBLOCKING });
+    let observed = knix_linux_kernel::invoke(knix_linux_kernel::number(61, 260), pid as! u64, address, options) as i32;
+    if observed > 0 { status = result[0]; }
+    return observed;
+}
+
 fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: i32) -> i32 {
     var mode = notifications;
-    var observed = knix_trace_observe(pid, 0, status);
+    var observed = observe(pid, 0, status);
     while observed != pid {
         if observed < 0 && observed != ERR_INTR { return observed; }
         let now = knix_platform::knix_monotonic_ms();
@@ -100,14 +112,14 @@ fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: i32) -> i32 
         // Recheck periodically if Linux delivers SIGCHLD to another host thread.
         let pause = knix_trace_pause(mode, WAIT_PAUSE_NS);
         if pause < 0 && pause != ERR_AGAIN && pause != ERR_INTR { mode = 0; }
-        observed = knix_trace_observe(pid, 0, status);
+        observed = observe(pid, 0, status);
     }
     return 0;
 }
 
 fn observe_retry(pid: i32, blocking: i32, status: i32&) -> i32 {
-    var observed = knix_trace_observe(pid, blocking, status);
-    while observed == ERR_INTR { observed = knix_trace_observe(pid, blocking, status); }
+    var observed = observe(pid, blocking, status);
+    while observed == ERR_INTR { observed = observe(pid, blocking, status); }
     return observed;
 }
 

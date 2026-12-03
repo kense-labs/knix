@@ -1,5 +1,6 @@
 import os;
 import platform.host_file;
+import platform.linux_kernel;
 import platform.linux_ptrace;
 
 namespace knix_linux_signal;
@@ -36,9 +37,6 @@ struct PeekRequest {
 }
 
 enum Delivery { Ordinary, SchedulingStop, Projected }
-
-extern fn knix_host_signal_process(pid: i32, number: i32) -> i32;
-extern fn knix_host_signal_thread(group: i32, thread: i32, number: i32) -> i32;
 
 fn scheduling_stop(info: const Info&, controller: i32) -> bool {
     return info.number == STOP && info.code == SI_TKILL && info.sender == controller;
@@ -103,6 +101,9 @@ fn pending(thread: i32, shared: i32, out: u64&) -> i32 {
 
 fn send(pid: i32, thread: i32, number: i32) -> i32 {
     if pid <= 0 || thread < 0 || number < 0 || number > SIGNALS { return ERR_INVAL; }
-    return if thread == 0 { knix_host_signal_process(pid, number) }
-           else { knix_host_signal_thread(pid, thread, number) };
+    return if thread == 0 {
+        knix_linux_kernel::invoke(knix_linux_kernel::number(62, 129), pid as u64, number as u64) as i32
+    } else {
+        knix_linux_kernel::invoke(knix_linux_kernel::number(234, 131), pid as u64, thread as u64, number as u64) as i32
+    };
 }

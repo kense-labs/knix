@@ -1,7 +1,7 @@
+import platform.linux_memory;
 import platform.linux_ptrace;
 import platform.linux_signal;
 import platform.linux_trace;
-import platform.native;
 
 namespace knix_linux_syscall;
 
@@ -102,7 +102,7 @@ fn enter(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
     }
     let address = instruction - (opcode.len as u64);
     var bytes: u8[4] = [0; 4];
-    if knix_platform::knix_native_read(pid, address, bytes[..opcode.len]) != opcode.len ||
+    if knix_linux_memory::read(pid, address, bytes[..opcode.len]) != opcode.len ||
        bytes[..opcode.len] != opcode { return knix_linux_trace::ERR_PROTO; }
 
     var registers: u64[REGISTER_WORDS] = saved;

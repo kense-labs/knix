@@ -1,4 +1,5 @@
 import platform.host_file;
+import platform.linux_kernel;
 
 namespace knix_ptrace;
 
@@ -27,19 +28,21 @@ let ERR_PROTO: i32 = -71;
 // PTRACE_O_EXITKILL, PTRACE_O_TRACESYSGOOD, PTRACE_O_TRACECLONE, PTRACE_O_TRACEEXIT.
 let TRACE_OPTIONS: u64 = 0x00100049;
 
-extern fn knix_linux_ptrace(operation: u32, pid: i32, address: u64, data: u64) -> i64;
+fn call(operation: u32, pid: i32, address: u64, data: u64) -> i64 {
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(101, 117), operation, pid as! u64, address, data);
+}
 
 // The typed callers keep request storage alive until the synchronous ptrace call returns.
 fn with_data(operation: u32, pid: i32, address: u64, data: const u8[:]) -> i64 {
-    return knix_linux_ptrace(operation, pid, address, knix_host_file::knix_host_buffer_address(data));
+    return call(operation, pid, address, knix_host_file::knix_host_buffer_address(data));
 }
 
 fn resume(pid: i32, operation: u32, delivery: u64) -> i32 {
-    return knix_linux_ptrace(operation, pid, 0, delivery) as i32;
+    return call(operation, pid, 0, delivery) as i32;
 }
 
 fn set_options(pid: i32) -> i32 {
-    return knix_linux_ptrace(SETOPTIONS, pid, 0, TRACE_OPTIONS) as i32;
+    return call(SETOPTIONS, pid, 0, TRACE_OPTIONS) as i32;
 }
 
 fn event_message(pid: i32, message: u64&) -> i32 {

@@ -47,7 +47,7 @@ The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.
 Serializing execution gives futex compare-and-park and guest memory
 validation a single ordering with respect to guest writes.
-On Linux, K interprets the selected task's `waitpid` status, requests a stop
+On Linux, K interprets the selected task's `wait4` status, requests a stop
 when the time slice expires, and decodes ptrace syscall records after checking
 their byte counts and architecture. K selects syscall emulation on x86-64 and
 sequences syscall entry and exit stops on AArch64. For an approved memory,
@@ -55,10 +55,12 @@ signal, or thread operation, K verifies the
 syscall instruction, prepares native arguments, and checks the kernel's entry
 and exit stops before updating or restoring the guest registers. K also
 initializes registers at startup, writes ordinary syscall results and constructs
-the ptrace requests for registers, events and signal state. The native binding
-invokes ptrace and checks the Linux ABI at build time. K enforces each wait's
-monotonic deadline, rechecks status after SIGCHLD notifications or a short
-pause, and drains the traced process group during teardown. The signal bindings preserve the caller's
+the ptrace requests for registers, events and signal state. K also builds the
+local and remote vectors for memory transfers. The bootstrap and tracer issue
+these calls through a shared Linux syscall binding with ABI checks at build
+time. K enforces each wait's monotonic deadline, rechecks status after SIGCHLD
+notifications or a short pause, and drains the traced process group during
+teardown. The signal bindings preserve the caller's
 SIGCHLD disposition and any inherited signal mask.
 
 K distinguishes scheduler stops from deliverable Linux signals, projects sender
