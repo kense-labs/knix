@@ -1,13 +1,19 @@
 import knix_core from "./src";
-import knix_core.domain.execution.address_space;
-import knix_core.shim.elf64;
+import knix_core.application.optee_admission;
+import knix_core.shim.optee;
 
-export fn knix_tee_admit(bytes: const u8[:]) -> u64 {
-    var plan = knix_execution::LoadPlan {};
-    var link = knix_elf::LinkInfo {};
-    let status = knix_elf::plan_elf(bytes, plan, link, knix_elf::EXECUTABLE_BIAS);
-    if status != 0 || link.machine != knix_elf::AARCH64 || link.interpreter_length != 0 { return 0; }
-    return plan.entry.value;
+export "TA_CreateEntryPoint" fn create() -> u32 { return 0; }
+export "TA_DestroyEntryPoint" fn destroy() {}
+export "TA_CloseSessionEntryPoint" fn close_session(session: u64) {}
+
+export "TA_OpenSessionEntryPoint" fn open_session(types: u32, params: const knix_tee_abi::AdmissionParams&,
+                                                 session: u64&) -> u32 {
+    session = 0;
+    if types != 0 { return knix_tee_abi::BAD_PARAMETERS; }
+    return 0;
 }
 
-fn main() {}
+export "TA_InvokeCommandEntryPoint" fn invoke(session: u64, command: u32, types: u32,
+                                              params: knix_tee_abi::AdmissionParams&) -> u32 {
+    return knix_tee_admission::admit(command, types, params);
+}

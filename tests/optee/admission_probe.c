@@ -256,10 +256,11 @@ static int verify_execution(volatile struct request *request, volatile uint8_t *
 #endif
 
 int verify_admission(void) {
+    const size_t maximum = 1024 * 1024;
     const size_t length = (uintptr_t)fixture_end - (uintptr_t)fixture_start;
     const struct values memory = smc(get_shared_memory, 0, 0);
     if (length < 64 || memory.a != 0 || !memory.b || memory.b % 4096 ||
-        memory.c < 4096 || length > memory.c - 4096) return 1;
+        memory.c < 4096 || memory.c - 4096 <= maximum || length > maximum) return 1;
 
     volatile struct request *request = (volatile struct request *)(uintptr_t)memory.b;
     volatile uint8_t *input = (volatile uint8_t *)(uintptr_t)(memory.b + 4096);
@@ -275,6 +276,13 @@ int verify_admission(void) {
     if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, length) != 0) return 7;
     const uint64_t entry = (request->params[1].value[0] << 32) | request->params[1].value[1];
     if (entry != read_entry(fixture_start)) return 8;
+    if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, 0) != error_bad_parameters) return 51;
+    if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, maximum + 1) != error_bad_parameters) return 52;
+    for (size_t i = length; i < maximum; ++i) input[i] = 0;
+    for (unsigned int run = 0; run < 2; ++run) {
+        if (admit(request, session, 0, TMEM_INPUT, (uintptr_t)input, maximum) != 0 ||
+            ((request->params[1].value[0] << 32) | request->params[1].value[1]) != entry) return 53;
+    }
 
 #ifdef KNIX_EXECUTION
     const int execution = verify_execution(request, input, memory.c - 4096);

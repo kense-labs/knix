@@ -11,6 +11,7 @@ import knix_core.platform.linux_signal;
 import knix_core.platform.snp;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
+import knix_core.shim.optee;
 import knix_core.shim.sev_snp.report;
 import knix_core.shim.x86_64.code_map;
 import knix_core.shim.x86_64.user_mode;
@@ -80,6 +81,28 @@ fn check_elf() {
     assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::INVALID_ELF);
 }
 
+fn check_elf_interpreter() {
+    var bytes: u8[256] = [0; 256];
+    fixture_elf(bytes[..]);
+    put_at(bytes[..], 56, 2, 2);
+    put_at(bytes[..], 96, bytes.len as u64, 8);
+    put_at(bytes[..], 120, 3, 4);
+    put_at(bytes[..], 128, 176, 8);
+    put_at(bytes[..], 152, 65, 8);
+    bytes[176] = 47;
+    for i in 177..240 { bytes[i] = 97; }
+
+    var plan = knix_execution::LoadPlan {};
+    var link = knix_elf::LinkInfo {};
+    assert(knix_elf::plan_elf(bytes[..], plan, link, knix_elf::EXECUTABLE_BIAS) == 0);
+    assert(link.interpreter_start == 176 && link.interpreter_length == 64);
+    bytes[239] = 0;
+    assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::INVALID_ELF);
+    bytes[239] = 97;
+    bytes[240] = 97;
+    assert(knix_elf::plan_load(bytes[..], plan) == knix_elf::INVALID_ELF);
+}
+
 fn check_stack() {
     var stack: u8[>..] = [];
     var filename: u8[..7] = [];
@@ -143,6 +166,7 @@ fn check_contracts() {
     check_signal_queue();
     check_linux_signal_projection();
     check_elf();
+    check_elf_interpreter();
     check_stack();
     check_snp_report();
     check_tee_deadline();
@@ -175,14 +199,14 @@ fn check_tee_deadline() {
     assert(knix_tee_guest::deadline_reached(1, 1));
     assert(knix_tee_guest::deadline_reached(1, 0xffffffffffffffff));
     assert(knix_tee_guest::finish(1, 2, false) == 0);
-    assert(knix_tee_guest::finish(1, 2, true) == knix_tee_guest::TARGET_DEAD);
-    assert(knix_tee_guest::finish(2, 2, true) == knix_tee_guest::CANCELLED);
+    assert(knix_tee_guest::finish(1, 2, true) == knix_tee_abi::TARGET_DEAD);
+    assert(knix_tee_guest::finish(2, 2, true) == knix_tee_abi::CANCELLED);
 }
 
 fn check_tee_caller() {
     var result_index: u32 = 0;
-    assert(knix_tee_guest::command_shape(0x100, 0x25, 7, true, result_index) == knix_tee_guest::ACCESS_DENIED);
-    assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, true, result_index) == knix_tee_guest::ACCESS_DENIED);
+    assert(knix_tee_guest::command_shape(0x100, 0x25, 7, true, result_index) == knix_tee_abi::ACCESS_DENIED);
+    assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, true, result_index) == knix_tee_abi::ACCESS_DENIED);
     assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, false, result_index) == 0 && result_index == 3);
 }
 

@@ -261,12 +261,12 @@ native run. Pass `--glibc-root` to also run the native glibc case.
 
 ## OP-TEE secure-world admission and execution
 
-The OP-TEE trusted application copies an AArch64 ELF image of up to 1 MiB
-from an input memory reference into TA-owned memory. It invokes the shared K
-ELF validator on that copy and returns the entry address of an admitted image.
-The OP-TEE 4.6 and TF-A 2.12 QEMU test exercises a valid image, a truncated
-image, a mismatched architecture, an invalid parameter type and an unsupported
-command in one session. It closes the session after successful admission.
+The K trusted application validates OP-TEE command parameters and snapshots
+an AArch64 ELF image of up to 1 MiB into TA-owned memory. The shared K ELF
+validator reads bounded ranges from the snapshot. K returns the entry address
+and releases the snapshot. The OP-TEE 4.6 and TF-A 2.12 QEMU test exercises
+truncated and wrong-architecture images, invalid parameter types, unsupported
+commands, and repeated admission at the size limit in one session.
 
 Generate the TA materials and the normal-world probe with K and Zig. Assemble
 the firmware on Linux with the AArch64 GNU toolchain, `dtc`, OpenSSL development
