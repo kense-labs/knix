@@ -14,7 +14,7 @@ GLIBC_LOADER = "lib64/ld-linux-x86-64.so.2"
 GLIBC_LIBRARY = "lib/x86_64-linux-gnu/libc.so.6"
 ASSEMBLY = (
     "hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages",
-    "protected_page", "file_pages", "signals",
+    "protected_page", "file_pages", "signals", "threads", "thread_exit", "futex",
 )
 
 
@@ -32,9 +32,12 @@ def compile_guest(compiler, glibc_root):
     run(compiler, "-o", OUT / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
     run(*cc, *native, OUT / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", OUT / "knix")
     run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", OUT / "static-c")
+    run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", OUT / "pthread-musl")
     if glibc_root:
         run("zig", "cc", "-target", "x86_64-linux-gnu", "-O2", "-no-pie", SOURCE / "static_c.c",
             "-o", OUT / "dynamic-glibc")
+        run("zig", "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
+            SOURCE / "pthread_c.c", "-o", OUT / "pthread-glibc")
 
     for fixture in ASSEMBLY:
         run(*cc, "-nostdlib", "-static", "-no-pie", "-Wl,-e,_start",
@@ -62,7 +65,7 @@ def initramfs(glibc_root):
     entry("proc", b"", stat.S_IFDIR | 0o555)
     entry("dev/console", b"", stat.S_IFCHR | 0o600, 5, 1)
     entry("dev/null", b"", stat.S_IFCHR | 0o666, 1, 3)
-    for binary in ("init", "knix", "knix-bootstrap", "static-c", "dynamic-entry", *ASSEMBLY):
+    for binary in ("init", "knix", "knix-bootstrap", "static-c", "pthread-musl", "dynamic-entry", *ASSEMBLY):
         entry(binary, (OUT / binary).read_bytes(), stat.S_IFREG | 0o755)
     entry("interpreter", (OUT / "interpreter.so").read_bytes(), stat.S_IFREG | 0o755)
     entry("bad", b"\x7fELF", stat.S_IFREG | 0o644)
@@ -73,6 +76,7 @@ def initramfs(glibc_root):
         for library in (GLIBC_LOADER, GLIBC_LIBRARY):
             entry(library, (glibc_root / library).read_bytes(), stat.S_IFREG | 0o755)
         entry("dynamic-glibc", (OUT / "dynamic-glibc").read_bytes(), stat.S_IFREG | 0o755)
+        entry("pthread-glibc", (OUT / "pthread-glibc").read_bytes(), stat.S_IFREG | 0o755)
     entry("TRAILER!!!", b"", 0)
     path = OUT / "initramfs.cpio.gz"
     path.write_bytes(gzip.compress(archive, mtime=0))

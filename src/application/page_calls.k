@@ -40,7 +40,7 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
         let flags = frame[4];
         let fixed = (flags & 0x10) != 0;
         let exclusive = (flags & 0x100000) != 0;
-        if (flags & ~0x105832) != 0 || (flags & 0xf) != 2 || (fixed && exclusive) {
+        if (flags & ~0x125832) != 0 || (flags & 0xf) != 2 || (fixed && exclusive) {
             return knix_abi::ERR_INVAL, 0;
         }
         if (flags & 0x20) == 0 {

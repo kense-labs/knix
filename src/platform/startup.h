@@ -2,6 +2,7 @@
 #define KNIX_STARTUP_H
 
 #include <errno.h>
+#include <linux/sched.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -15,6 +16,7 @@ enum {
 };
 #define KNIX_ARENA_BASE UINT64_C(0x500000000000)
 #define KNIX_ARENA_SIZE UINT64_C(67108864)
+#define KNIX_THREAD_FLAGS (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM)
 
 struct knix_mapping {
     uint64_t address;

@@ -32,19 +32,36 @@ static int check(const char *name, char *const argv[], int wanted, int stdout_fd
     return observed == wanted;
 }
 
-static int check_cleanup(char *const argv[]) {
+static int check_cleanup(char *const argv[], int expected_threads) {
     pid_t controller = launch(argv, -1);
     if (controller < 0) return 0;
     char path[128];
     snprintf(path, sizeof(path), "/proc/%d/task/%d/children", controller, controller);
     int worker = 0;
-    for (int i = 0; i < 200 && worker <= 0; ++i) {
-        FILE *children = fopen(path, "r");
-        if (children) {
-            if (fscanf(children, "%d", &worker) != 1) worker = 0;
-            fclose(children);
+    int found = 0;
+    for (int i = 0; i < 200 && !found; ++i) {
+        if (worker <= 0) {
+            FILE *children = fopen(path, "r");
+            if (children) {
+                if (fscanf(children, "%d", &worker) != 1) worker = 0;
+                fclose(children);
+            }
         }
-        if (worker <= 0) usleep(10000);
+        if (worker > 0) {
+            char worker_path[128];
+            snprintf(worker_path, sizeof(worker_path), "/proc/%d/status", worker);
+            FILE *status = fopen(worker_path, "r");
+            if (status) {
+                char line[128];
+                int threads = 0;
+                while (fgets(line, sizeof(line), status)) {
+                    if (sscanf(line, "Threads: %d", &threads) == 1) break;
+                }
+                fclose(status);
+                found = threads >= expected_threads;
+            }
+        }
+        if (!found) usleep(10000);
     }
     int descriptor = worker > 0 ? (int)syscall(SYS_pidfd_open, worker, 0) : -1;
     kill(controller, SIGKILL);
@@ -54,8 +71,9 @@ static int check_cleanup(char *const argv[]) {
     int exited = poll(&event, 1, 3000) == 1;
     close(descriptor);
     if (exited) (void)waitpid(worker, NULL, WNOHANG);
-    printf("VM controller crash cleanup: %s\n", exited ? "pass" : "fail");
-    return exited;
+    printf("VM controller crash cleanup (%d worker tasks): %s\n",
+           expected_threads, exited && found ? "pass" : "fail");
+    return exited && found;
 }
 
 int main(void) {
@@ -84,6 +102,15 @@ int main(void) {
     char *file_pages_guest[] = {"/knix", "run", "--ro", "/input", "/data", "--", "/file_pages", "/input", NULL};
     char *signals_native[] = {"/signals", NULL};
     char *signals_guest[] = {"/knix", "run", "--", "/signals", NULL};
+    char *threads_native[] = {"/threads", NULL};
+    char *threads_guest[] = {"/knix", "run", "--", "/threads", NULL};
+    char *thread_exit_native[] = {"/thread_exit", NULL};
+    char *thread_exit_guest[] = {"/knix", "run", "--", "/thread_exit", NULL};
+    char *thread_loop[] = {"/knix", "run", "--", "/thread_exit", "loop", NULL};
+    char *futex_native[] = {"/futex", NULL};
+    char *futex_guest[] = {"/knix", "run", "--", "/futex", NULL};
+    char *pthread_native[] = {"/pthread-musl", NULL};
+    char *pthread_guest[] = {"/knix", "run", "--", "/pthread-musl", NULL};
 
     setbuf(stdout, NULL);
     int ok = mount("proc", "/proc", "proc", 0, NULL) == 0;
@@ -110,7 +137,7 @@ int main(void) {
     } else {
         ok = 0;
     }
-    ok &= check_cleanup(loop);
+    ok &= check_cleanup(loop, 1);
     ok &= check("interpreter native", dynamic_native, 42, -1);
     ok &= check("interpreter guest", dynamic_guest, 42, -1);
     ok &= check("interpreter denied", dynamic_denied, 126, -1);
@@ -124,6 +151,15 @@ int main(void) {
     ok &= check("file mapping guest", file_pages_guest, 0, -1);
     ok &= check("signals native", signals_native, 42, -1);
     ok &= check("signals guest", signals_guest, 42, -1);
+    ok &= check("threads native", threads_native, 42, -1);
+    ok &= check("threads guest", threads_guest, 42, -1);
+    ok &= check("thread leader exit native", thread_exit_native, 17, -1);
+    ok &= check("thread leader exit guest", thread_exit_guest, 17, -1);
+    ok &= check_cleanup(thread_loop, 2);
+    ok &= check("futex native", futex_native, 42, -1);
+    ok &= check("futex guest", futex_guest, 42, -1);
+    ok &= check("musl pthread native", pthread_native, 42, -1);
+    ok &= check("musl pthread guest", pthread_guest, 42, -1);
     if (access("/dynamic-glibc", X_OK) == 0) {
         const char *loader = "/lib64/ld-linux-x86-64.so.2";
         const char *library = "/lib/x86_64-linux-gnu/libc.so.6";
@@ -136,6 +172,10 @@ int main(void) {
         };
         ok &= check("dynamic glibc native", dynamic_native, 42, -1);
         ok &= check("dynamic glibc guest", dynamic_guest, 42, -1);
+        dynamic_native[0] = "/pthread-glibc";
+        dynamic_guest[sizeof(dynamic_guest) / sizeof(dynamic_guest[0]) - 2] = "/pthread-glibc";
+        ok &= check("glibc pthread native", dynamic_native, 42, -1);
+        ok &= check("glibc pthread guest", dynamic_guest, 42, -1);
     }
     puts(ok ? "KNIX_VM_PASS" : "KNIX_VM_FAIL");
     reboot(RB_POWER_OFF);

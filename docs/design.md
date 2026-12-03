@@ -1,15 +1,16 @@
 # Knix domain and execution model
 
 Knix is a K library OS for explicitly authorized guest programs. The first
-compatibility profile targets single-threaded, little-endian x86-64 static
-ELF executables. Linux ABI behavior and Knix policy are separate contracts.
+compatibility profile targets little-endian Linux x86-64 ELF executables.
+Linux ABI behavior and Knix policy are separate contracts.
 The ELF ABI and Linux manual pages define observable behavior for the
 original test programs in this project.
 
 ## Contexts
 
-- **Guest execution** owns process state, exit status, addresses and mapping
-  rules. All mappings are planned before a guest becomes runnable.
+- **Guest execution** owns process state, the runnable thread group, futex
+  queues, exit statuses and address mappings. The controller translates
+  native task IDs to guest IDs before returning them.
 - **Virtual resources** owns guest descriptor entries and shared open-file
   descriptions. Multiple descriptors can refer to one open file description.
 - **Isolation policy** owns the launch-time grant set. Standard streams and
@@ -19,6 +20,10 @@ The Linux shim translates input bytes and guest ABI values. The application
 owns use case sequencing and cleanup. The Linux platform owns native resource
 acquisition and process mechanics. Domain modules use K values and functions.
 Each context exposes operations that preserve its own invariants.
+The scheduler resumes one traced kernel task per quantum. Guest threads
+share their address space and can be preempted during CPU-only code.
+Serializing execution gives futex compare-and-park and guest memory
+validation a single ordering with respect to guest writes.
 
 ## Validation sequence
 

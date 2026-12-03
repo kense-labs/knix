@@ -1,6 +1,7 @@
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
+import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.shim.linux_x86_64.elf;
@@ -102,6 +103,7 @@ fn check_stack() {
 }
 
 fn check_contracts() {
+    check_threads();
     check_elf();
     check_stack();
     check_descriptors();
@@ -119,6 +121,30 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_threads() {
+    var group = knix_execution::ThreadGroup {};
+    assert(knix_execution::add_thread(group, 0, 800, 0) == 1);
+    assert(knix_execution::add_thread(group, 1, 801, 0) == 2);
+    assert(knix_execution::add_thread(group, 2, 802, 0) == 3);
+    let local = knix_execution::FutexKey { 0x4000, true };
+    let shared = knix_execution::FutexKey { 0x4000, false };
+    knix_execution::park_futex(group, 2, local, 1, -1);
+    knix_execution::park_futex(group, 1, local, 1, 100);
+    assert(knix_execution::next_thread(group) == 0);
+    assert(knix_execution::wake_futex(group, shared, 1, 1) == 0);
+    assert(knix_execution::wake_futex(group, local, 2, 1) == 0);
+    assert(knix_execution::wake_futex(group, local, 1, 1) == 1);
+    assert(group.entries[2].reply_pending && !group.entries[1].reply_pending);
+    knix_execution::expire_futex(group, 99, -110);
+    assert(!group.entries[1].reply_pending);
+    knix_execution::expire_futex(group, 100, -110);
+    assert(group.entries[1].reply_pending && group.entries[1].reply == -110);
+    knix_execution::remove_thread(group, 0, 42);
+    knix_execution::remove_thread(group, 1, 0);
+    knix_execution::remove_thread(group, 2, 17);
+    assert(group.active == 0 && group.last_status == 17);
 }
 
 fn check_page_arena() {

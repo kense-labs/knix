@@ -77,6 +77,8 @@ void knix_image_close(int32_t fd) {
 #include <linux/audit.h>
 #include <linux/ptrace.h>
 
+#define KNIX_PTRACE_OPTIONS (PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT)
+
 int32_t knix_native_available(void) { return 1; }
 
 int64_t knix_monotonic_ms(void) {
@@ -87,7 +89,7 @@ int64_t knix_monotonic_ms(void) {
 
 static int wait_before(pid_t pid, int *status, int64_t deadline) {
     for (;;) {
-        pid_t observed = waitpid(pid, status, WNOHANG);
+        pid_t observed = waitpid(pid, status, WNOHANG | __WALL);
         if (observed == pid) return 0;
         if (observed < 0 && errno != EINTR) return -errno;
         int64_t now = knix_monotonic_ms();
@@ -101,10 +103,22 @@ static int wait_before(pid_t pid, int *status, int64_t deadline) {
 void knix_native_stop(int32_t pid) {
     int status;
     pid_t observed;
-    do { observed = waitpid(pid, &status, WNOHANG); } while (observed < 0 && errno == EINTR);
-    if (observed < 0 || (observed == pid && (WIFEXITED(status) || WIFSIGNALED(status)))) return;
-    (void)kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    do { observed = waitpid(pid, &status, WNOHANG | __WALL); } while (observed < 0 && errno == EINTR);
+    if (observed == 0 || (observed == pid && WIFSTOPPED(status))) {
+        (void)kill(pid, SIGKILL);
+        if (observed == pid) (void)ptrace(PTRACE_CONT, pid, 0, 0);
+    }
+    for (;;) {
+        observed = waitpid(-pid, &status, __WALL);
+        if (observed < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (WIFSTOPPED(status)) (void)ptrace(PTRACE_CONT, observed, 0, 0);
+    }
+    while ((observed = waitpid(pid, &status, __WALL)) > 0 || errno == EINTR) {
+        if (observed == pid && WIFSTOPPED(status)) (void)ptrace(PTRACE_CONT, pid, 0, 0);
+    }
 }
 
 static int get_helper(char *path, size_t size) {
@@ -123,6 +137,7 @@ static pid_t launch_helper(const char *helper, int fd) {
     pid_t pid = fork();
     if (pid != 0) return pid;
 
+    if (setpgid(0, 0) < 0) _exit(125);
     char *const argv[] = {(char *)helper, NULL};
     char *const env[] = {NULL};
     if (fd == 3) {
@@ -197,8 +212,7 @@ int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
     result = wait_before(pid, &status, deadline);
     if (result == 0 && (WIFEXITED(status) || WIFSIGNALED(status))) return -ENOEXEC;
     if (result == 0 && (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGTRAP)) result = -ENOEXEC;
-    if (result == 0 && ptrace(PTRACE_SETOPTIONS, pid, 0,
-                             PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD) < 0) result = -errno;
+    if (result == 0 && ptrace(PTRACE_SETOPTIONS, pid, 0, KNIX_PTRACE_OPTIONS) < 0) result = -errno;
 
     struct user_regs_struct regs;
     if (result == 0 && ptrace(PTRACE_GETREGS, pid, 0, &regs) < 0) result = -errno;
@@ -220,20 +234,48 @@ int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
     return pid;
 }
 
-int32_t knix_native_next(int32_t pid, int64_t deadline, struct knix_words frame, int32_t delivery) {
-    if (frame.len != 7 || delivery < 0 || delivery > 64) return -EINVAL;
+static int finish_exit_stop(pid_t pid, unsigned long *status) {
+    if (ptrace(PTRACE_GETEVENTMSG, pid, 0, status) < 0) return -errno;
+    return ptrace(PTRACE_CONT, pid, 0, 0) < 0 ? -errno : 0;
+}
+
+static int record_exit(int status, struct knix_words frame) {
+    if (!WIFEXITED(status) && !WIFSIGNALED(status)) return -EPROTO;
+    frame.data[0] = WIFEXITED(status) ? (uint64_t)WEXITSTATUS(status)
+                                      : 128U + (uint64_t)WTERMSIG(status);
+    frame.data[1] = WIFSIGNALED(status);
+    return 2;
+}
+
+static int quantum_stop(const siginfo_t *signal) {
+    return signal->si_signo == SIGSTOP && signal->si_code == SI_TKILL && signal->si_pid == getpid();
+}
+
+int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
+                         int32_t delivery, int32_t quantum_ms) {
+    if (group <= 0 || pid <= 0 || frame.len != 7 || delivery < 0 || delivery > 64 ||
+        quantum_ms < 0) return -EINVAL;
     int64_t now = knix_monotonic_ms();
     if (now < 0) return (int32_t)now;
     if (now >= deadline) return -ETIMEDOUT;
     if (ptrace(PTRACE_SYSEMU, pid, 0, (uintptr_t)delivery) < 0) return -errno;
 
     int status;
-    int result = wait_before(pid, &status, deadline);
+    int64_t stop_at = deadline;
+    if (quantum_ms > 0 && quantum_ms < deadline - now) stop_at = now + quantum_ms;
+    int result = wait_before(pid, &status, stop_at);
+    if (result == -ETIMEDOUT && stop_at < deadline) {
+        // Suppress this tracer-generated signal at its delivery stop. It
+        // provides a scheduling point even for code that never calls Linux.
+        if (syscall(SYS_tgkill, group, pid, SIGSTOP) < 0 && errno != ESRCH) return -errno;
+        result = wait_before(pid, &status, deadline);
+    }
     if (result < 0) return result;
-    if (WIFEXITED(status) || WIFSIGNALED(status)) {
-        frame.data[0] = WIFEXITED(status) ? (uint64_t)WEXITSTATUS(status)
-                                         : 128U + (uint64_t)WTERMSIG(status);
-        return 2;
+    if (WIFEXITED(status) || WIFSIGNALED(status)) return record_exit(status, frame);
+    if (WIFSTOPPED(status) && (unsigned int)status >> 16 == PTRACE_EVENT_EXIT) {
+        unsigned long exit_status;
+        result = finish_exit_stop(pid, &exit_status);
+        return result < 0 ? result : record_exit((int)exit_status, frame);
     }
     if (!WIFSTOPPED(status) || WSTOPSIG(status) != (SIGTRAP | 0x80)) {
         frame.data[0] = WIFSTOPPED(status) ? 128U + (uint64_t)WSTOPSIG(status) : 125U;
@@ -242,6 +284,7 @@ int32_t knix_native_next(int32_t pid, int64_t deadline, struct knix_words frame,
         if (ptrace(PTRACE_GETSIGINFO, pid, 0, &signal) < 0) {
             return errno == EINVAL ? 3 : -errno;
         }
+        if (quantum_stop(&signal)) return 5;
         if (signal.si_code == SI_USER || signal.si_code == SI_TKILL || signal.si_code == SI_QUEUE) {
             const int internal = signal.si_pid == getpid();
             signal.si_pid = internal ? 1 : 0;
@@ -280,10 +323,21 @@ int32_t knix_native_set_fs(int32_t pid, uint64_t address) {
     return ptrace(PTRACE_SETREGS, pid, 0, &regs) < 0 ? -errno : 0;
 }
 
+static int advance_syscall(pid_t pid, int64_t deadline, int *status) {
+    for (;;) {
+        if (ptrace(PTRACE_SYSCALL, pid, 0, 0) < 0) return -errno;
+        const int result = wait_before(pid, status, deadline);
+        if (result < 0) return result;
+        if (!WIFSTOPPED(*status) || WSTOPSIG(*status) != SIGSTOP ||
+            (unsigned int)*status >> 16) return 0;
+        siginfo_t signal;
+        if (ptrace(PTRACE_GETSIGINFO, pid, 0, &signal) < 0 || !quantum_stop(&signal)) return 0;
+    }
+}
+
 static int syscall_stop(pid_t pid, int64_t deadline, struct ptrace_syscall_info *info) {
-    if (ptrace(PTRACE_SYSCALL, pid, 0, 0) < 0) return -errno;
     int status;
-    int result = wait_before(pid, &status, deadline);
+    int result = advance_syscall(pid, deadline, &status);
     if (result < 0) return result;
     if (!WIFSTOPPED(status) || WSTOPSIG(status) != (SIGTRAP | 0x80)) return -EPROTO;
     memset(info, 0, sizeof(*info));
@@ -291,19 +345,18 @@ static int syscall_stop(pid_t pid, int64_t deadline, struct ptrace_syscall_info 
     return info->arch == AUDIT_ARCH_X86_64 ? 0 : -EPROTO;
 }
 
-static int run_worker_syscall(pid_t pid, uint64_t number, const uint64_t args[6],
-                              int64_t deadline, int64_t *out) {
-    struct user_regs_struct stopped;
-    if (ptrace(PTRACE_GETREGS, pid, 0, &stopped) < 0) return -errno;
-    if (stopped.rip < 2) return -EPROTO;
+static int enter_worker_syscall(pid_t pid, uint64_t number, const uint64_t args[6],
+                                int64_t deadline, struct user_regs_struct *stopped) {
+    if (ptrace(PTRACE_GETREGS, pid, 0, stopped) < 0) return -errno;
+    if (stopped->rip < 2) return -EPROTO;
     uint8_t instruction[2];
     const struct iovec local = {instruction, sizeof(instruction)};
-    const struct iovec remote = {(void *)(uintptr_t)(stopped.rip - 2), sizeof(instruction)};
+    const struct iovec remote = {(void *)(uintptr_t)(stopped->rip - 2), sizeof(instruction)};
     if (process_vm_readv(pid, &local, 1, &remote, 1, 0) != (ssize_t)sizeof(instruction) ||
         instruction[0] != 0x0f || instruction[1] != 0x05) return -EPROTO;
 
     // Re-enter the verified instruction with the arguments of the approved operation.
-    struct user_regs_struct kernel = stopped;
+    struct user_regs_struct kernel = *stopped;
     kernel.rip -= 2;
     kernel.rax = number;
     kernel.orig_rax = (uint64_t)-1;
@@ -321,9 +374,17 @@ static int run_worker_syscall(pid_t pid, uint64_t number, const uint64_t args[6]
         result = syscall_stop(pid, deadline, &info);
     }
     if (result < 0) return result;
-    if (info.op != PTRACE_SYSCALL_INFO_ENTRY || info.instruction_pointer != stopped.rip ||
+    if (info.op != PTRACE_SYSCALL_INFO_ENTRY || info.instruction_pointer != stopped->rip ||
         info.entry.nr != number || memcmp(info.entry.args, args, sizeof(info.entry.args))) return -EPROTO;
+    return 0;
+}
 
+static int run_worker_syscall(pid_t pid, uint64_t number, const uint64_t args[6],
+                              int64_t deadline, int64_t *out) {
+    struct user_regs_struct stopped;
+    int result = enter_worker_syscall(pid, number, args, deadline, &stopped);
+    if (result < 0) return result;
+    struct ptrace_syscall_info info;
     result = syscall_stop(pid, deadline, &info);
     if (result < 0) return result;
     if (info.op != PTRACE_SYSCALL_INFO_EXIT) return -EPROTO;
@@ -331,6 +392,61 @@ static int run_worker_syscall(pid_t pid, uint64_t number, const uint64_t args[6]
     // Signal return restores the interrupted context through the kernel.
     if (number == SYS_rt_sigreturn) return 0;
     return ptrace(PTRACE_SETREGS, pid, 0, &stopped) < 0 ? -errno : 0;
+}
+
+int32_t knix_native_clone(int32_t thread, uint64_t flags, uint64_t stack, uint64_t tls,
+                         int64_t deadline, int64_t *out) {
+    if (flags != KNIX_THREAD_FLAGS && flags != (KNIX_THREAD_FLAGS | CLONE_SETTLS)) return -EINVAL;
+    const uint64_t args[6] = {flags, stack, 0, 0, tls, 0};
+    struct user_regs_struct stopped;
+    int result = enter_worker_syscall(thread, SYS_clone, args, deadline, &stopped);
+    if (result < 0) return result;
+    int status;
+    if ((result = advance_syscall(thread, deadline, &status)) < 0) return result;
+
+    unsigned long child = 0;
+    struct ptrace_syscall_info info = {0};
+    if (WIFSTOPPED(status) && (unsigned int)status >> 16 == PTRACE_EVENT_CLONE) {
+        if (ptrace(PTRACE_GETEVENTMSG, thread, 0, &child) < 0) return -errno;
+        if (child == 0 || child > INT_MAX) return -EPROTO;
+        if ((result = wait_before((pid_t)child, &status, deadline)) < 0) return result;
+        if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP) return -EPROTO;
+        if (ptrace(PTRACE_SETOPTIONS, (pid_t)child, 0, KNIX_PTRACE_OPTIONS) < 0) return -errno;
+        struct user_regs_struct registers;
+        if (ptrace(PTRACE_GETREGS, (pid_t)child, 0, &registers) < 0) return -errno;
+        if (registers.rip != stopped.rip || registers.rsp != stack || registers.rax != 0) return -EPROTO;
+        // The child inherits the guest arguments rather than the broker's
+        // temporary argument registers. Its stack and TLS stay kernel-created.
+        registers.rdi = stopped.rdi;
+        registers.rsi = stopped.rsi;
+        registers.rdx = stopped.rdx;
+        registers.r10 = stopped.r10;
+        registers.r8 = stopped.r8;
+        registers.r9 = stopped.r9;
+        if (ptrace(PTRACE_SETREGS, (pid_t)child, 0, &registers) < 0) return -errno;
+        if ((result = syscall_stop(thread, deadline, &info)) < 0) return result;
+    } else {
+        if (!WIFSTOPPED(status) || WSTOPSIG(status) != (SIGTRAP | 0x80)) return -EPROTO;
+        if (ptrace(PTRACE_GET_SYSCALL_INFO, thread, sizeof(info), &info) < 0) return -errno;
+    }
+    if (info.op != PTRACE_SYSCALL_INFO_EXIT || info.arch != AUDIT_ARCH_X86_64 ||
+        (child != 0 ? info.exit.rval != (int64_t)child : info.exit.rval >= 0)) return -EPROTO;
+    *out = info.exit.rval;
+    return ptrace(PTRACE_SETREGS, thread, 0, &stopped) < 0 ? -errno : 0;
+}
+
+int32_t knix_native_exit_thread(int32_t thread, int32_t code, int64_t deadline) {
+    const uint64_t args[6] = {(uint64_t)code, 0, 0, 0, 0, 0};
+    struct user_regs_struct stopped;
+    int result = enter_worker_syscall(thread, SYS_exit, args, deadline, &stopped);
+    if (result < 0) return result;
+    int status;
+    if ((result = advance_syscall(thread, deadline, &status)) < 0) return result;
+    if (!WIFSTOPPED(status) || (unsigned int)status >> 16 != PTRACE_EVENT_EXIT) return -EPROTO;
+    unsigned long exit_status;
+    result = finish_exit_stop(thread, &exit_status);
+    if (result < 0) return result;
+    return WIFEXITED((int)exit_status) && WEXITSTATUS((int)exit_status) == code ? 0 : -EPROTO;
 }
 
 int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_t length,
@@ -377,7 +493,8 @@ int32_t knix_native_set_mask(int32_t pid, uint64_t mask) {
 }
 
 int32_t knix_native_signal(int32_t pid, int32_t thread, int32_t number) {
-    if (pid <= 0 || thread <= 0 || number < 0 || number > 64) return -EINVAL;
+    if (pid <= 0 || thread < 0 || number < 0 || number > 64) return -EINVAL;
+    if (thread == 0) return kill(pid, number) < 0 ? -errno : 0;
     return syscall(SYS_tgkill, pid, thread, number) < 0 ? -errno : 0;
 }
 
@@ -464,8 +581,9 @@ int64_t knix_native_start(struct knix_bytes image, struct knix_words plan,
     return -ENOSYS;
 }
 
-int32_t knix_native_next(int32_t pid, int64_t deadline, struct knix_words frame, int32_t delivery) {
-    (void)pid; (void)deadline; (void)frame; (void)delivery;
+int32_t knix_native_next(int32_t group, int32_t pid, int64_t deadline, struct knix_words frame,
+                         int32_t delivery, int32_t quantum_ms) {
+    (void)group; (void)pid; (void)deadline; (void)frame; (void)delivery; (void)quantum_ms;
     return -ENOSYS;
 }
 
@@ -488,6 +606,17 @@ int32_t knix_native_pages(int32_t pid, int32_t action, uint64_t address, uint64_
 }
 
 void knix_native_stop(int32_t pid) { (void)pid; }
+
+int32_t knix_native_clone(int32_t thread, uint64_t flags, uint64_t stack, uint64_t tls,
+                         int64_t deadline, int64_t *out) {
+    (void)thread; (void)flags; (void)stack; (void)tls; (void)deadline; (void)out;
+    return -ENOSYS;
+}
+
+int32_t knix_native_exit_thread(int32_t thread, int32_t code, int64_t deadline) {
+    (void)thread; (void)code; (void)deadline;
+    return -ENOSYS;
+}
 
 int32_t knix_native_signal_op(int32_t pid, int32_t operation, struct knix_words words,
                              int64_t deadline, int64_t *out) {

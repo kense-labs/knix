@@ -1,12 +1,15 @@
 import std;
 import os;
+import application.futex;
 import application.guest_io;
 import application.page_calls;
 import application.program_image;
 import application.signal_calls;
+import application.thread_calls;
 import domain.execution.address_space;
 import domain.execution.guest_process;
 import domain.execution.page_arena;
+import domain.execution.thread_group;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
@@ -115,53 +118,125 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var table = knix_resources::DescriptorTable {};
     var memory = knix_execution::GuestMemory { image: plan };
     var output_left = grants.output_limit;
-    var delivery: i32 = 0;
+    var threads = knix_execution::ThreadGroup {};
+    knix_execution::add_thread(threads, 0, pid, 0);
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
-        let event = knix_platform::knix_native_next(pid, deadline, frame[..], delivery);
-        delivery = 0;
+        let now = knix_platform::knix_monotonic_ms();
+        if now < 0 {
+            report_backend("cannot read monotonic clock", now);
+            knix_execution::finish_process(process, 125);
+            break;
+        }
+        if now >= deadline {
+            report("guest timed out");
+            knix_execution::finish_process(process, 124);
+            break;
+        }
+        knix_execution::expire_futex(threads, now, knix_abi::ERR_TIMEDOUT);
+        let slot = knix_execution::next_thread(threads);
+        if slot < 0 {
+            if threads.active == 0 {
+                knix_execution::finish_process(process, threads.last_status);
+                break;
+            }
+            sleep_ms(1);
+            continue;
+        }
+        let thread = threads.entries[slot];
+        let target = thread.kernel_id;
+        if thread.reply_pending {
+            let reply = knix_platform::knix_native_reply(target, thread.reply);
+            if reply < 0 {
+                report_backend("cannot wake guest thread", reply);
+                knix_execution::finish_process(process, 125);
+                break;
+            }
+            threads.entries[slot].reply_pending = false;
+        }
+        var quantum: i32 = 0;
+        if threads.active > 1 { quantum = 10; }
+        let event = knix_platform::knix_native_next(pid, target, deadline, frame[..], thread.delivery, quantum);
+        threads.entries[slot].delivery = 0;
+        if event == 5 { continue; }
         if event == knix_abi::ERR_TIMEDOUT {
             report("guest timed out");
             knix_execution::finish_process(process, 124);
         } else if event < 0 {
             report_backend("cannot resume guest process", event);
             knix_execution::finish_process(process, 125);
-        } else if event == 2 || event == 3 {
+        } else if event == 2 {
+            if frame[1] != 0 {
+                knix_execution::finish_process(process, frame[0] as i64);
+            } else {
+                knix_execution::remove_thread(threads, slot, frame[0] as i64);
+            }
+        } else if event == 3 {
             knix_execution::finish_process(process, frame[0] as i64);
         } else if event == 4 {
-            delivery = frame[0] as i32;
-        } else if frame[0] == knix_abi::SYS_EXIT || frame[0] == knix_abi::SYS_EXIT_GROUP {
+            threads.entries[slot].delivery = frame[0] as i32;
+        } else if frame[0] == knix_abi::SYS_EXIT_GROUP {
             knix_execution::finish_process(process, knix_abi::exit_status(frame[1]));
+        } else if frame[0] == knix_abi::SYS_EXIT {
+            let code = knix_abi::exit_status(frame[1]);
+            knix_threads::clear_on_exit(threads, thread, memory);
+            if threads.active > 1 {
+                let status = knix_platform::knix_native_exit_thread(target, code as i32, deadline);
+                if status < 0 {
+                    report_backend("cannot finish guest thread", status);
+                    knix_execution::finish_process(process, 125);
+                    break;
+                }
+            }
+            knix_execution::remove_thread(threads, slot, code);
         } else {
             var result = 0;
             var backend_status: i32 = 0;
+            var parked = false;
             if frame[0] == knix_abi::SYS_RT_SIGRETURN {
-                backend_status = knix_signals::sigreturn(pid, deadline);
+                backend_status = knix_signals::sigreturn(target, deadline);
             } else if knix_signals::is_signal_call(frame[0]) {
-                let response, status = knix_signals::dispatch(pid, memory, frame[..], deadline);
+                let response, status = knix_signals::dispatch(pid, target, threads, memory, frame[..], deadline);
+                result = response;
+                backend_status = status;
+            } else if frame[0] == knix_abi::SYS_CLONE {
+                let response, status = knix_threads::clone(threads, slot, memory, frame[..], deadline);
                 result = response;
                 backend_status = status;
             } else if frame[0] == knix_abi::SYS_ARCH_PRCTL {
-                result = arch_prctl(pid, memory, frame[1], frame[2]);
-            } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS || frame[0] == knix_abi::SYS_GETPID ||
-                      frame[0] == knix_abi::SYS_GETTID {
+                result = arch_prctl(target, memory, frame[1], frame[2]);
+            } else if frame[0] == knix_abi::SYS_GETPID {
                 result = 1;
+            } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
+                result = 0;
+            } else if frame[0] == knix_abi::SYS_GETTID {
+                result = thread.id;
+            } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS {
+                threads.entries[slot].clear_tid = frame[1];
+                result = thread.id;
+            } else if frame[0] == knix_abi::SYS_FUTEX {
+                let response, waits = knix_futex::dispatch(threads, slot, memory, frame[..], deadline);
+                result = response;
+                parked = waits;
+            } else if frame[0] == knix_abi::SYS_CLOCK_GETTIME {
+                result = knix_futex::clock_gettime(target, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
-                let response, status = knix_pages::apply(pid, memory, table, frame[..], deadline);
+                let response, status = knix_pages::apply(target, memory, table, frame[..], deadline);
                 result = response;
                 backend_status = status;
             } else {
-                result = knix_io::dispatch(pid, memory, files, table, frame[..], buffer[..], output_left, deadline);
+                result = knix_io::dispatch(target, memory, files, table, frame[..], buffer[..], output_left, deadline);
             }
-            if result == knix_abi::ERR_TIMEDOUT || backend_status == knix_abi::ERR_TIMEDOUT {
+            if (result == knix_abi::ERR_TIMEDOUT && frame[0] != knix_abi::SYS_FUTEX) ||
+               backend_status == knix_abi::ERR_TIMEDOUT {
                 report("guest timed out");
                 knix_execution::finish_process(process, 124);
             } else if backend_status < 0 {
                 report_backend("guest operation lost synchronization", backend_status);
                 knix_execution::finish_process(process, 125);
-            } else if frame[0] != knix_abi::SYS_RT_SIGRETURN {
-                let reply = knix_platform::knix_native_reply(pid, result);
+            } else if !parked && frame[0] != knix_abi::SYS_RT_SIGRETURN {
+                let reply = knix_platform::knix_native_reply(target, result);
                 if reply < 0 {
                     report_backend("cannot reply to guest process", reply);
                     knix_execution::finish_process(process, 125);

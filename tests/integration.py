@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 FIXTURES = BUILD / "fixtures"
 CC = shlex.split(os.environ.get("CC", "cc"))
+C_FIXTURES = (
+    ("tls", "static_c.c", b"static C with TLS passed\n", ()),
+    ("pthread", "pthread_c.c", b"guest pthread condition and join passed\n", ("-pthread",)),
+)
 
 
 def build_fixture(name):
@@ -30,14 +34,14 @@ def invoke(*args):
     return subprocess.run([BUILD / "knix", *args], capture_output=True, timeout=12)
 
 
-def check_controller_exit(loop):
-    with subprocess.Popen([BUILD / "knix", "run", "--", loop]) as controller:
+def check_controller_exit(*args, minimum_threads=1):
+    with subprocess.Popen([BUILD / "knix", "run", "--", *args]) as controller:
         children = Path(f"/proc/{controller.pid}/task/{controller.pid}/children")
         deadline = time.monotonic() + 3
         try:
             while time.monotonic() < deadline:
                 observed = children.read_text().split()
-                if observed:
+                if observed and len(list(Path(f"/proc/{observed[0]}/task").iterdir())) >= minimum_threads:
                     break
                 time.sleep(0.01)
             else:
@@ -81,17 +85,18 @@ def check_static_musl():
     if not compiler:
         print("static musl check skipped because musl-gcc is unavailable")
         return
-    binary = FIXTURES / "static-c"
-    subprocess.run(
-        [*shlex.split(compiler), "-O2", "-static", "-no-pie",
-         ROOT / "tests" / "fixtures" / "static_c.c", "-o", binary],
-        check=True,
-    )
-    native = subprocess.run([binary], capture_output=True, timeout=5)
-    guest = invoke("run", "--", binary)
-    assert native.returncode == guest.returncode == 42, (native, guest)
-    assert native.stderr == guest.stderr == b"", (native, guest)
-    assert native.stdout == guest.stdout == b"static C with TLS passed\n", (native, guest)
+    for name, source, output, options in C_FIXTURES:
+        binary = FIXTURES / f"musl-{name}"
+        subprocess.run(
+            [*shlex.split(compiler), "-O2", "-static", "-no-pie", *options,
+             ROOT / "tests" / "fixtures" / source, "-o", binary],
+            check=True,
+        )
+        native = subprocess.run([binary], capture_output=True, timeout=5)
+        guest = invoke("run", "--", binary)
+        assert native.returncode == guest.returncode == 42, (native, guest)
+        assert native.stderr == guest.stderr == b"", (native, guest)
+        assert native.stdout == guest.stdout == output, (native, guest)
 
 
 def check_interpreter():
@@ -119,29 +124,29 @@ def check_dynamic_glibc():
     ldd = shutil.which("ldd")
     if not ldd:
         return
-    binary = FIXTURES / "dynamic-glibc"
-    subprocess.run(
-        [*CC, "-O2", "-no-pie", ROOT / "tests" / "fixtures" / "static_c.c", "-o", binary],
-        check=True,
-    )
-    libraries = {}
-    result = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=5, check=True)
-    for line in result.stdout.splitlines():
-        fields = line.split()
-        if fields and fields[0].startswith("/"):
-            libraries[Path(fields[0]).name] = fields[0]
-        elif len(fields) >= 3 and fields[1] == "=>" and fields[2].startswith("/"):
-            libraries[fields[0]] = fields[2]
-    needed = ("ld-linux-x86-64.so.2", "libc.so.6")
-    if not all(name in libraries for name in needed):
-        print("dynamic glibc check skipped because the C compiler uses a different runtime")
-        return
-    grants = [word for name in needed for word in ("--ro", libraries[name], libraries[name])]
-    native = subprocess.run([binary], capture_output=True, timeout=5)
-    guest = invoke("run", *grants, "--", binary)
-    assert native.returncode == guest.returncode == 42, (native, guest)
-    assert native.stdout == guest.stdout == b"static C with TLS passed\n", (native, guest)
-    assert native.stderr == guest.stderr == b"", (native, guest)
+    for name, source, output, options in C_FIXTURES:
+        binary = FIXTURES / f"glibc-{name}"
+        subprocess.run(
+            [*CC, "-O2", "-no-pie", *options, ROOT / "tests" / "fixtures" / source, "-o", binary],
+            check=True,
+        )
+        libraries = {}
+        result = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=5, check=True)
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if fields and fields[0].startswith("/"):
+                libraries[Path(fields[0]).name] = fields[0]
+            elif len(fields) >= 3 and fields[1] == "=>" and fields[2].startswith("/"):
+                libraries[fields[0]] = fields[2]
+        if not {"ld-linux-x86-64.so.2", "libc.so.6"}.issubset(libraries):
+            print("dynamic glibc check skipped because the C compiler uses a different runtime")
+            return
+        grants = [word for path in libraries.values() for word in ("--ro", path, path)]
+        native = subprocess.run([binary], capture_output=True, timeout=5)
+        guest = invoke("run", *grants, "--", binary)
+        assert native.returncode == guest.returncode == 42, (native, guest)
+        assert native.stdout == guest.stdout == output, (native, guest)
+        assert native.stderr == guest.stderr == b"", (native, guest)
 
 
 if __name__ == "__main__":
@@ -200,6 +205,22 @@ if __name__ == "__main__":
     guest_signals = invoke("run", "--", signals)
     assert native_signals.returncode == guest_signals.returncode == 42, (native_signals, guest_signals)
     assert native_signals.stdout == guest_signals.stdout == b"guest signal delivery passed\n"
+    threads = build_fixture("threads")
+    native_threads = subprocess.run([threads], capture_output=True, timeout=5)
+    guest_threads = invoke("run", "--", threads)
+    assert native_threads.returncode == guest_threads.returncode == 42, (native_threads, guest_threads)
+    assert native_threads.stdout == guest_threads.stdout == b"guest threads and TLS passed\n"
+    thread_exit = build_fixture("thread_exit")
+    native_exit = subprocess.run([thread_exit], capture_output=True, timeout=5)
+    guest_exit = invoke("run", "--", thread_exit)
+    assert native_exit.returncode == guest_exit.returncode == 17, (native_exit, guest_exit)
+    assert native_exit.stdout == guest_exit.stdout == b"guest group outlived its leader\n"
+    check_controller_exit(thread_exit, "loop", minimum_threads=2)
+    futex = build_fixture("futex")
+    native_futex = subprocess.run([futex], capture_output=True, timeout=5)
+    guest_futex = invoke("run", "--", futex)
+    assert native_futex.returncode == guest_futex.returncode == 42, (native_futex, guest_futex)
+    assert native_futex.stdout == guest_futex.stdout == b"guest futex wait and wake passed\n"
     policy = invoke("run", "--ro", "/input", contents, "--", build_fixture("policy"))
     assert policy.returncode == 0 and policy.stderr == b"", policy
     check_controller_exit(loop)

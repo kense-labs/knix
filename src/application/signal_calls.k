@@ -1,6 +1,7 @@
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
+import domain.execution.thread_group;
 import platform.native;
 import shim.linux_x86_64.elf;
 import shim.linux_x86_64.syscall;
@@ -14,8 +15,8 @@ let RETURN: i32 = 3;
 let SA_RESTORER: u64 = 0x04000000;
 let SS_DISABLE: u32 = 2;
 
-fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:],
-            deadline: i64) -> i64, i32 {
+fn dispatch(group_pid: i32, pid: i32, threads: const knix_execution::ThreadGroup&,
+            memory: const knix_execution::GuestMemory&, frame: const u64[:], deadline: i64) -> i64, i32 {
     let call = frame[0];
     if call == knix_abi::SYS_RT_SIGACTION { return action(pid, memory, frame, deadline); }
     if call == knix_abi::SYS_RT_SIGPROCMASK { return mask(pid, memory, frame); }
@@ -27,7 +28,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u
         return worker_op(pid, PENDING, frame, deadline);
     }
     if call == knix_abi::SYS_SIGALTSTACK { return alternate_stack(pid, memory, frame, deadline); }
-    return send(pid, frame), 0;
+    return send(group_pid, threads, frame), 0;
 }
 
 fn is_signal_call(number: u64) -> bool {
@@ -125,14 +126,23 @@ fn alternate_stack(pid: i32, memory: const knix_execution::GuestMemory&, frame: 
     return worker_op(pid, ALT_STACK, frame, deadline);
 }
 
-fn send(pid: i32, frame: const u64[:]) -> i64 {
+fn send(pid: i32, threads: const knix_execution::ThreadGroup&, frame: const u64[:]) -> i64 {
     let target = frame[1] & 0xffffffff;
     var number = frame[2] & 0xffffffff;
+    var thread: i32 = 0;
     if frame[0] == knix_abi::SYS_TGKILL {
-        if (frame[2] & 0xffffffff) != 1 { return knix_abi::ERR_SRCH; }
+        if target != 1 { return knix_abi::ERR_SRCH; }
+        thread = knix_execution::thread_kernel_id(threads, frame[2] & 0xffffffff);
+        if thread == 0 { return knix_abi::ERR_SRCH; }
         number = frame[3] & 0xffffffff;
+    } else if frame[0] == knix_abi::SYS_TKILL {
+        thread = knix_execution::thread_kernel_id(threads, target);
+        if thread == 0 { return knix_abi::ERR_SRCH; }
+    } else if target != 1 {
+        return knix_abi::ERR_SRCH;
     }
-    if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
-    if target != 1 { return knix_abi::ERR_SRCH; }
-    return knix_platform::knix_native_signal(pid, pid, number as i32);
+    if number > knix_execution::SIGNAL_COUNT || number == knix_execution::SIG_STOP {
+        return knix_abi::ERR_INVAL;
+    }
+    return knix_platform::knix_native_signal(pid, thread, number as i32);
 }
