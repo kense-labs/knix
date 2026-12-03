@@ -6,6 +6,7 @@ import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
+import knix_core.shim.sev_snp.report;
 
 namespace knix_tests;
 
@@ -111,6 +112,7 @@ fn check_contracts() {
     check_threads();
     check_elf();
     check_stack();
+    check_snp_report();
     check_descriptors();
     check_page_arena();
     var process = knix_execution::GuestProcess {};
@@ -126,6 +128,32 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_snp_report() {
+    var response: u8[1216] = [0; 1216];
+    let challenge: u8[64] = [87; 64];
+    put_at(response[..], 4, 0x4a0, 4);
+    put_at(response[..], 0x20, 3, 4);
+    put_at(response[..], 0x20 + 0x34, 1, 4);
+    for i in challenge.len { response[0x20 + 0x50 + i] = challenge[i]; }
+    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
+    response[0x20 + 0x2a0] = 1;
+    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
+    response[0x20 + 0x2a0 + 0x48] = 1;
+    assert(knix_snp_report::from_response(response[..], challenge[..]) == response[0x20..]);
+    response[0x20 + 0x2a0 + 48] = 1;
+    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
+    response[0x20 + 0x2a0 + 48] = 0;
+    assert(knix_snp_report::from_response(response[..1215], challenge[..]).len == 0);
+    put_at(response[..], 0, 0x16, 4);
+    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
+    put_at(response[..], 0, 0, 4);
+    put_at(response[..], 0x20 + 0x30, 0xffffffff, 4);
+    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
+    put_at(response[..], 0x20 + 0x30, 0, 4);
+    response[0x20 + 0x50] = 0;
+    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
 }
 
 fn check_threads() {

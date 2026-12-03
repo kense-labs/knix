@@ -129,3 +129,16 @@ python3 tests/optee/boot.py --admission build/optee/tfa/qemu/release
 ```
 
 QEMU writes normal and secure console logs under `build/optee`.
+
+## SEV-SNP report collection
+
+`make snp-report K="$(sh scripts/toolchain.sh)"` builds `knix-snp-report`. On
+Linux x86-64 inside an SNP guest, it takes a 64-byte challenge file and a
+report destination. It passes the challenge to `/dev/sev-guest`, requests
+VMPL 0, validates the report framing and challenge, and writes the raw
+firmware report.
+
+Portable contracts exercise response parsing and rejection. The x86-64
+QEMU suite checks that an ordinary VM returns an error and leaves the report
+path absent. Hardware collection, signature and certificate validation, and
+launch measurement enforcement are pending.

@@ -160,6 +160,8 @@ static int check_profile(void) {
     char *static_native[] = {"/static-c", NULL};
     char *static_guest[] = {"/knix", "run", "--", "/static-c", NULL};
     char *quota[] = {"/knix", "run", "--", "/quota", NULL};
+    char *snp[] = {"/knix-snp-report", "/challenge", "/tmp/report", NULL};
+    char *snp_short[] = {"/knix-snp-report", "/data", "/tmp/report", NULL};
 
     char *dynamic_native[] = {"/dynamic-entry", NULL};
     char *dynamic_guest[] = {"/knix", "run", "--ro", "/interpreter", "/interpreter", "--", "/dynamic-entry", NULL};
@@ -195,6 +197,9 @@ static int check_profile(void) {
     ok &= check("fault", fault, 132, -1);
     ok &= check("deadline", loop, 124, -1);
     ok &= check("malformed", bad, 126, -1);
+    ok &= check("SNP invalid challenge", snp_short, 2, -1);
+    ok &= check("SNP unavailable in ordinary VM", snp, 125, -1);
+    ok &= access("/tmp/report", F_OK) != 0;
     ok &= check("files native", files_native, 0, -1);
     ok &= check("files guest", files_guest, 0, -1);
     ok &= check("policy", policy, 0, -1);

@@ -2,7 +2,7 @@ K ?= k
 KFLAGS ?= --offline
 ZIG ?= zig
 
-.PHONY: build check windows-inspect windows-x64 optee-ta-source
+.PHONY: build check windows-inspect windows-x64 optee-ta-source snp-report
 
 build:
 	mkdir -p build
@@ -42,3 +42,7 @@ optee-ta-source:
 	$(ZIG) ar rcs build/optee/ta/libadmission.a build/optee/ta/admission.o
 	cp src/platform/optee/Makefile src/platform/optee/sub.mk src/platform/optee/*.c \
 		src/platform/optee/user_ta_header_defines.h build/optee/ta/
+
+snp-report:
+	mkdir -p build
+	$(K) build snp_report.k $(KFLAGS) -o build/knix-snp-report

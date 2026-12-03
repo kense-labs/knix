@@ -54,11 +54,14 @@ def compile_guest(out, arch, compiler, glibc_root):
     for fixture in ASSEMBLY:
         run(*cc, *raw, SOURCE / f"{fixture}.S", "-o", out / fixture)
 
+    run(compiler, "-o", out / "knix-snp-report.c", "--standalone", "--offline", ROOT / "snp_report.k")
+    run(*cc, *native, out / "knix-snp-report.c", ROOT / "src" / "platform" / "native.c",
+        ROOT / "src" / "platform" / "snp.c", "-o", out / "knix-snp-report")
     interpreter = out / "interpreter.so"
     run(*cc, "-nostdlib", "-shared", "-Wl,-e,_start", SOURCE / "interpreter.S", "-o", interpreter)
     run(*cc, "-nostdlib", "-no-pie", "-Wl,-e,_start", "-Wl,--dynamic-linker,/interpreter",
         SOURCE / "dynamic_entry.S", "-Wl,--no-as-needed", interpreter, "-o", out / "dynamic-entry")
-    return ("static-c", "pthread-musl", "dynamic-entry", *ASSEMBLY)
+    return ("static-c", "pthread-musl", "dynamic-entry", "knix-snp-report", *ASSEMBLY)
 
 
 def initramfs(out, arch, fixtures, glibc_root):
@@ -81,6 +84,9 @@ def initramfs(out, arch, fixtures, glibc_root):
         entry(binary, (out / binary).read_bytes(), stat.S_IFREG | 0o755)
     if "dynamic-entry" in fixtures:
         entry("interpreter", (out / "interpreter.so").read_bytes(), stat.S_IFREG | 0o755)
+    if "knix-snp-report" in fixtures:
+        entry("tmp", b"", stat.S_IFDIR | 0o777)
+        entry("challenge", bytes(range(64)), stat.S_IFREG | 0o644)
     entry("bad", b"\x7fELF", stat.S_IFREG | 0o644)
     entry("data", b"abcdef", stat.S_IFREG | 0o644)
     if glibc_root:

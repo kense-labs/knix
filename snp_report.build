@@ -1,0 +1,1 @@
+c_sources = ["src/platform/snp.c"];
