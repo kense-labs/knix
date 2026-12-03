@@ -1,11 +1,13 @@
 #define _GNU_SOURCE
-#include "startup.h"
-
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/sched.h>
 #include <linux/seccomp.h>
 #include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -13,6 +15,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <unistd.h>
 
 struct worker_abi {
     uint32_t architecture, clone, sigaction, sigpending, sigaltstack, sigreturn;
@@ -30,7 +33,7 @@ _Static_assert(offsetof(struct seccomp_data, nr) == 0 &&
                offsetof(struct seccomp_data, arch) == 4 &&
                offsetof(struct seccomp_data, args) == 16, "seccomp data layout");
 
-enum { INPUT_FD = 3, SEALS = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL };
+#define KNIX_THREAD_FLAGS (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM)
 
 void knix_worker_stop_runtime(void);
 
@@ -39,25 +42,20 @@ uint64_t knix_worker_parent(void) {
     return (uint64_t)getppid();
 }
 
-int64_t knix_worker_read(struct knix_startup *startup, uint64_t *image, uint64_t maximum_payload) {
-    int seals = fcntl(INPUT_FD, F_GET_SEALS);
+int64_t knix_worker_read(int32_t fd, void *startup, int64_t header_bytes,
+                         uint64_t *address, uint64_t maximum_payload) {
     struct stat stat;
-    if (seals < 0 || (seals & SEALS) != SEALS || fstat(INPUT_FD, &stat) < 0 ||
-        stat.st_size < (off_t)sizeof(*startup) ||
-        (uint64_t)stat.st_size - sizeof(*startup) > maximum_payload) {
-        return -1;
-    }
-    void *mapping = mmap(NULL, (size_t)stat.st_size, PROT_READ, MAP_PRIVATE, INPUT_FD, 0);
+    if (header_bytes <= 0 || fstat(fd, &stat) < 0 || stat.st_size < header_bytes ||
+        (uint64_t)(stat.st_size - header_bytes) > maximum_payload) return -1;
+    void *mapping = mmap(NULL, (size_t)stat.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (mapping == MAP_FAILED) return -1;
-    memcpy(startup, mapping, sizeof(*startup));
-    *image = (uintptr_t)mapping + sizeof(*startup);
-    return stat.st_size - (off_t)sizeof(*startup);
+    memcpy(startup, mapping, (size_t)header_bytes);
+    *address = (uintptr_t)mapping;
+    return stat.st_size - header_bytes;
 }
 
-int32_t knix_worker_release(uint64_t image, int64_t length) {
-    const size_t header = sizeof(struct knix_startup);
-    if (munmap((void *)((uintptr_t)image - header), header + (size_t)length) < 0 || close(INPUT_FD) < 0) return -1;
-    return 0;
+int32_t knix_worker_unmap(uint64_t address, int64_t length) {
+    return munmap((void *)(uintptr_t)address, (size_t)length);
 }
 
 int32_t knix_worker_map(uint64_t address, uint64_t length, uint32_t protection,
@@ -69,14 +67,13 @@ int32_t knix_worker_map(uint64_t address, uint64_t length, uint32_t protection,
     return mprotect(mapping, (size_t)length, (int)protection);
 }
 
-int32_t knix_worker_backing(int32_t id, uint64_t source, uint64_t bytes) {
-    int fd = memfd_create("knix-backing", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (fd < 0) return -1;
-    if (knix_write_all(fd, (const void *)(uintptr_t)source, (size_t)bytes) < 0 ||
-        fcntl(fd, F_ADD_SEALS, SEALS) < 0) return -1;
-    int target = KNIX_BACKING_FD + id;
-    if (fd != target && (dup3(fd, target, O_CLOEXEC) < 0 || close(fd) < 0)) return -1;
-    return 0;
+int64_t knix_worker_write_backing(int32_t fd, uint64_t source, uint64_t bytes) {
+    ssize_t count = write(fd, (const void *)(uintptr_t)source, (size_t)bytes);
+    return count < 0 ? -errno : count;
+}
+
+int32_t knix_worker_dup(int32_t fd, int32_t target) {
+    return dup3(fd, target, O_CLOEXEC) < 0 ? -errno : 0;
 }
 
 void knix_worker_abi(struct worker_abi *abi) {

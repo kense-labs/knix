@@ -3,7 +3,7 @@ namespace knix_platform;
 extern fn knix_image_open(path: const u8[:]) -> i32;
 extern fn knix_image_size(fd: i32) -> i64;
 extern fn knix_image_read_at(fd: i32, bytes: u8[:], offset: i64) -> i64;
-extern fn knix_host_close(fd: i32);
+extern fn knix_host_close(fd: i32) -> i32;
 extern fn knix_native_machine() -> i32;
 extern fn knix_native_partition() -> i32;
 extern fn knix_monotonic_ms() -> i64;

@@ -1,1 +1,1 @@
-c_sources = ["platform/native.c"];
+c_sources = ["platform/native.c", "platform/linux_file.c"];

@@ -288,7 +288,8 @@ def main():
 
     run(args.k, "-o", OUT / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
     run(args.zig, "cc", "-O2", "-DKNIX_PARTITION_TRANSPORT", OUT / "knix.c",
-        ROOT / "src" / "platform" / "native.c", HERE / "qemu_transport.c", "-o", OUT / "knix")
+        ROOT / "src" / "platform" / "native.c", ROOT / "src" / "platform" / "linux_file.c",
+        HERE / "qemu_transport.c", "-o", OUT / "knix")
     raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", OUT / "boot")
     fixtures = ROOT / "tests" / "fixtures"

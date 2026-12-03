@@ -12,7 +12,9 @@ build:
 		$(K) -o build/knix-bootstrap.c --standalone --stack-reserve 64K \
 			--include "$(CURDIR)/src/platform/bootstrap_runtime.h" $(KFLAGS) knix_bootstrap.k && \
 		$(CC) -O2 -Wall -Wextra -Werror -fPIE -c src/platform/bootstrap.c -o build/bootstrap-abi.o && \
-		$(CC) -O2 -fPIE -pie -pthread build/knix-bootstrap.c build/bootstrap-abi.o -lm -o build/knix-bootstrap ;; \
+		$(CC) -O2 -Wall -Wextra -Werror -fPIE -c src/platform/linux_file.c -o build/linux-file-abi.o && \
+		$(CC) -O2 -fPIE -pie -pthread build/knix-bootstrap.c build/bootstrap-abi.o build/linux-file-abi.o \
+			-lm -o build/knix-bootstrap ;; \
 	esac
 
 check: build
@@ -35,7 +37,7 @@ windows-partition-preview:
 	mkdir -p build/$@
 	$(K) -o build/$@/knix.c --standalone $(KFLAGS) knix.k
 	$(ZIG) cc -target x86_64-windows-gnu -O2 -DKNIX_PARTITION_TRANSPORT build/$@/knix.c \
-		src/platform/native.c src/platform/windows_x64.c -lwinhvplatform -lws2_32 -lbcrypt \
+		src/platform/native.c src/platform/linux_file.c src/platform/windows_x64.c -lwinhvplatform -lws2_32 -lbcrypt \
 		-o build/$@/knix.exe
 
 windows-x64 windows-user-mode:
@@ -100,5 +102,5 @@ snp-report:
 snp-verify:
 	mkdir -p build
 	$(K) -o build/snp_verify.c --standalone $(KFLAGS) snp_verify.k
-	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c src/platform/native.c \
+	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c src/platform/native.c src/platform/linux_file.c \
 		src/platform/snp_crypto.c $(LDFLAGS) -lcrypto -lm -o build/knix-snp-verify

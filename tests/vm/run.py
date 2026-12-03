@@ -10,6 +10,7 @@ from initramfs import Initramfs
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests" / "fixtures"
+PLATFORM = ROOT / "src" / "platform"
 GLIBC_LOADER = {"x86_64": "lib64/ld-linux-x86-64.so.2", "aarch64": "lib/ld-linux-aarch64.so.1"}
 ASSEMBLY = (
     "hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages",
@@ -26,11 +27,11 @@ def run(*args):
 
 def compile_runner(out, cc, native, compiler):
     run(compiler, "-o", out / "knix-bootstrap.c", "--standalone", "--stack-reserve", "64K", "--offline",
-        "--include", ROOT / "src" / "platform" / "bootstrap_runtime.h", ROOT / "knix_bootstrap.k")
-    run(*cc, *native, "-fPIE", "-pie", out / "knix-bootstrap.c", ROOT / "src" / "platform" / "bootstrap.c",
-        "-pthread", "-lm", "-o", out / "knix-bootstrap")
+        "--include", PLATFORM / "bootstrap_runtime.h", ROOT / "knix_bootstrap.k")
+    run(*cc, *native, "-fPIE", "-pie", out / "knix-bootstrap.c", PLATFORM / "bootstrap.c",
+        PLATFORM / "linux_file.c", "-pthread", "-lm", "-o", out / "knix-bootstrap")
     run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
-    run(*cc, *native, out / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", out / "knix")
+    run(*cc, *native, out / "knix.c", PLATFORM / "native.c", PLATFORM / "linux_file.c", "-o", out / "knix")
 
 
 def compile_guest(out, arch, compiler, glibc_root):
@@ -76,8 +77,8 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(*cc, *raw, "-DWRITE_BEYOND_EOF", SOURCE / "file_pages.S", "-o", out / "file_eof_write")
 
     run(compiler, "-o", out / "knix-snp-report.c", "--standalone", "--offline", ROOT / "snp_report.k")
-    run(*cc, *native, out / "knix-snp-report.c", ROOT / "src" / "platform" / "native.c",
-        ROOT / "src" / "platform" / "snp.c", "-o", out / "knix-snp-report")
+    run(*cc, *native, out / "knix-snp-report.c", PLATFORM / "native.c", PLATFORM / "linux_file.c",
+        PLATFORM / "snp.c", "-o", out / "knix-snp-report")
     interpreter = out / "interpreter.so"
     run(*cc, "-nostdlib", "-shared", "-Wl,-e,_start", SOURCE / "interpreter.S", "-o", interpreter)
     run(*cc, "-nostdlib", "-no-pie", "-Wl,-e,_start", "-Wl,--dynamic-linker,/interpreter",

@@ -1,3 +1,4 @@
+import platform.linux_file;
 import platform.native;
 
 namespace knix_linux_stream;
@@ -15,7 +16,6 @@ extern fn knix_stream_pipe(read_end: i32&, write_end: i32&) -> i32;
 extern fn knix_stream_ignore_sigpipe(previous: u8[:]) -> i32;
 extern fn knix_stream_restore_sigpipe(previous: const u8[:]);
 extern fn knix_stream_poll(fd: i32, remaining_ms: i32) -> i32;
-extern fn knix_stream_write(fd: i32, bytes: const u8[:]) -> i64;
 extern fn knix_stream_send(fd: i32, bytes: const u8[:]) -> i64;
 extern fn knix_stream_splice(input: i32, output: i32, length: i64) -> i64;
 
@@ -31,7 +31,7 @@ fn relay(fd: i32, data: const u8[:], deadline: i64) -> i64 {
         var sink: i32 = -1;
         let created = knix_stream_pipe(staging, sink);
         if created < 0 { return created; }
-        let queued = knix_stream_write(sink, data);
+        let queued = knix_linux_file::knix_linux_write(sink, data);
         knix_platform::knix_host_close(sink);
         if queued < 0 { return queued; }
         length = queued;
@@ -55,7 +55,7 @@ fn relay(fd: i32, data: const u8[:], deadline: i64) -> i64 {
 
         sent = if staging >= 0 { knix_stream_splice(staging, fd, length) }
                else if kind == SOCKET { knix_stream_send(fd, data) }
-               else { knix_stream_write(fd, data) };
+               else { knix_linux_file::knix_linux_write(fd, data) };
     }
     return sent;
 }

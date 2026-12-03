@@ -1,12 +1,15 @@
 import os;
+import platform.linux_file;
 import platform.linux_syscall;
 import platform.linux_trace;
+import platform.native;
 
 namespace knix_linux_startup;
 
-// Payload layout consumed by the Linux worker (startup.h).
+// The startup memfd contains this fixed header, followed by image, stack, and files.
 let MAX_MAPPINGS: i64 = 32;
 let MAX_BACKINGS: i64 = 16;
+let INPUT_FD: i32 = 3;
 let BACKING_FD: u64 = 4;
 let MAX_IMAGE: i64 = 16 * 1024 * 1024;
 let MAX_FILE_BYTES: i64 = 8 * 1024 * 1024;
@@ -43,8 +46,7 @@ struct Startup {
 }
 
 extern fn knix_linux_worker_executable(path: u8[:]) -> i32;
-extern fn knix_linux_worker_spawn(path: const u8[:], request: const Startup&, image: const u8[:],
-                                 stack: const u8[:], files: const u8[:]) -> i32;
+extern fn knix_linux_worker_exec(path: const u8[:], input: i32) -> i32;
 
 fn worker_path(path: u8[:]) -> i32 {
     let length = knix_linux_worker_executable(path[..path.len - 1]);
@@ -60,6 +62,22 @@ fn worker_path(path: u8[:]) -> i32 {
     return (end + 1) as i32;
 }
 
+fn spawn(path: const u8[:], request: const Startup&, image: const u8[:], stack: const u8[:],
+         files: const u8[:]) -> i32 {
+    let input = knix_linux_file::knix_linux_memfd("knix-startup\x00");
+    if input < 0 { return input; }
+    defer knix_platform::knix_host_close(input);
+
+    let header: Startup[1] = [request];
+    for data in [bytes_of(header), image, stack, files] {
+        let written = knix_linux_file::write_all(input, data);
+        if written < 0 { return written; }
+    }
+    let sealed = knix_linux_file::knix_linux_add_seals(input, knix_linux_file::SNAPSHOT_SEALS);
+    if sealed < 0 { return sealed; }
+    return knix_linux_worker_exec(path, input);
+}
+
 fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: const u8[:],
          files: const u8[:], deadline: i64) -> i64 {
     if image.len == 0 || image.len > MAX_IMAGE || files.len > MAX_FILE_BYTES || stack.len == 0 {
@@ -73,7 +91,7 @@ fn start(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: 
     var path: u8[PATH_BYTES] = [0; PATH_BYTES];
     let length = worker_path(path[..]);
     if length < 0 { return length; }
-    let pid = knix_linux_worker_spawn(path[..length], request, image, stack, files);
+    let pid = spawn(path[..length], request, image, stack, files);
     if pid < 0 { return pid; }
 
     var status: i32 = 0;

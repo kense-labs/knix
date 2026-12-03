@@ -95,22 +95,12 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
     return count < 0 ? -errno : count;
 }
 
-void knix_host_close(int32_t fd) {
-#if defined(_WIN32)
-    (void)_close(fd);
-#else
-    (void)close(fd);
-#endif
-}
-
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(KNIX_PARTITION_TRANSPORT)
 #define KNIX_LINUX_TRACER 1
-#include "startup.h"
 
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
-#include <sys/mman.h>
 #include <sys/ptrace.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -299,25 +289,9 @@ int32_t knix_trace_clear_tls(int32_t pid) {
 #endif
 }
 
-int32_t knix_linux_worker_spawn(struct knix_bytes path, const struct knix_startup *request,
-                                struct knix_bytes image, struct knix_bytes stack, struct knix_bytes files) {
-    int input = memfd_create("knix-startup", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (input < 0) return -errno;
-    int result = knix_write_all(input, request, sizeof(*request));
-    if (result == 0) result = knix_write_all(input, image.data, (size_t)image.len);
-    if (result == 0) result = knix_write_all(input, stack.data, (size_t)stack.len);
-    if (result == 0) result = knix_write_all(input, files.data, (size_t)files.len);
-    if (result == 0 && fcntl(input, F_ADD_SEALS,
-                              F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
-        result = -errno;
-    }
-    pid_t pid = -1;
-    if (result == 0) {
-        pid = launch_helper((const char *)path.data, input);
-        if (pid < 0) result = -errno;
-    }
-    (void)close(input);
-    return result < 0 ? result : pid;
+int32_t knix_linux_worker_exec(struct knix_bytes path, int32_t input) {
+    pid_t pid = launch_helper((const char *)path.data, input);
+    return pid < 0 ? -errno : pid;
 }
 
 int32_t knix_trace_set_options(int32_t pid) {
@@ -500,11 +474,6 @@ int32_t knix_stream_poll(int32_t fd, int32_t remaining_ms) {
     return status < 0 ? -errno : status;
 }
 
-int64_t knix_stream_write(int32_t fd, struct knix_bytes data) {
-    ssize_t count = write(fd, data.data, (size_t)data.len);
-    return count < 0 ? -errno : count;
-}
-
 int64_t knix_stream_send(int32_t fd, struct knix_bytes data) {
     ssize_t count = send(fd, data.data, (size_t)data.len, MSG_DONTWAIT | MSG_NOSIGNAL);
     return count < 0 ? -errno : count;
@@ -521,16 +490,13 @@ int32_t knix_native_machine(void) { return 0; }
 int64_t knix_monotonic_ms(void) { return -ENOSYS; }
 #endif
 
-struct knix_startup;
-
 int32_t knix_linux_worker_executable(struct knix_bytes path) {
     (void)path;
     return -ENOSYS;
 }
 
-int32_t knix_linux_worker_spawn(struct knix_bytes path, const struct knix_startup *request,
-                                struct knix_bytes image, struct knix_bytes stack, struct knix_bytes files) {
-    (void)path; (void)request; (void)image; (void)stack; (void)files;
+int32_t knix_linux_worker_exec(struct knix_bytes path, int32_t input) {
+    (void)path; (void)input;
     return -ENOSYS;
 }
 
@@ -583,11 +549,6 @@ void knix_stream_restore_sigpipe(struct knix_bytes snapshot) { (void)snapshot; }
 
 int32_t knix_stream_poll(int32_t fd, int32_t remaining_ms) {
     (void)fd; (void)remaining_ms;
-    return -ENOSYS;
-}
-
-int64_t knix_stream_write(int32_t fd, struct knix_bytes data) {
-    (void)fd; (void)data;
     return -ENOSYS;
 }
 

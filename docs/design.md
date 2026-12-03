@@ -28,10 +28,11 @@ Each context exposes operations that preserve its own invariants.
 
 On Linux, the application translates the load plan and granted file snapshots
 into a fixed-layout K startup header. The K adapter resolves the sibling worker
-path and supplies the parent PID and byte lengths. Its C bindings seal the
-header and payload in a memfd and launch a separate K bootstrap. K validates the
-snapshot, derives the image, stack, and read-only file mappings, then compiles
-the seccomp filter for the host syscall ABI. The bindings release the
+path, supplies the parent PID and byte lengths, then writes and seals the
+startup memfd. Native bindings fork and exec the separate K bootstrap. The
+bootstrap validates the sealed snapshot, derives the image and stack mappings,
+seals and installs the authorized file backings, and compiles the seccomp
+filter for the host syscall ABI. The bindings release the
 bootstrap's K runtime state and restore default fault handling before
 installing the filter and raising the initial trap. The K controller waits for
 this trap before requesting register setup and reaps failed launches.
