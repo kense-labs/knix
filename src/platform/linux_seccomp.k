@@ -24,8 +24,6 @@ struct LinuxAbi {
     mmap: u32 = 0,
     mprotect: u32 = 0,
     munmap: u32 = 0,
-    thread_flags: u32 = 0,
-    set_tls: u32 = 0,
 }
 
 let LOAD_WORD: u16 = 0x20;
@@ -43,13 +41,34 @@ let TO_X: u16 = 0x07;
 
 let ALLOW: u32 = 0x7fff0000;
 let KILL: u32 = 0x80000000;
+let FILTER_CAPACITY: i64 = 512;
+let AUDIT_X86_64: u32 = 0xc000003e;
 let AUDIT_AARCH64: u32 = 0xc00000b7;
+// Linux CLONE_VM, CLONE_FS, CLONE_FILES, CLONE_SIGHAND, CLONE_THREAD and CLONE_SYSVSEM.
+let THREAD_FLAGS: u32 = 0x00050f00;
+let CLONE_SETTLS: u32 = 0x00080000;
 let CALL_NUMBER: u32 = 0;
 let ARCHITECTURE: u32 = 4;
 let ADDRESS: u32 = 16;
 let LENGTH: u32 = 24;
 let PROTECTION: u32 = 32;
 let READ_ONLY: u32 = 1;
+
+fn linux_abi(architecture: u32) -> LinuxAbi {
+    if architecture == AUDIT_X86_64 {
+        return LinuxAbi {
+            architecture: AUDIT_X86_64, clone: 56, sigaction: 13, sigpending: 127,
+            sigaltstack: 131, sigreturn: 15, exit_call: 60, mmap: 9, mprotect: 10, munmap: 11,
+        };
+    }
+    if architecture == AUDIT_AARCH64 {
+        return LinuxAbi {
+            architecture: AUDIT_AARCH64, clone: 220, sigaction: 134, sigpending: 136,
+            sigaltstack: 132, sigreturn: 139, exit_call: 93, mmap: 222, mprotect: 226, munmap: 215,
+        };
+    }
+    return LinuxAbi {};
+}
 
 fn statement(code: u16, operand: u32) -> Instruction {
     return Instruction { code, 0, 0, operand };
@@ -60,7 +79,7 @@ fn branch(code: u16, operand: u32, yes: u8, no: u8) -> Instruction {
 }
 
 fn build(abi: const LinuxAbi&, arena: u64, size: u32, windows: const Window[:],
-         filter: Instruction[>..]&) {
+         filter: Instruction[..FILTER_CAPACITY]&) {
     let allow = statement(RETURN, ALLOW);
     let kill = statement(RETURN, KILL);
     filter.push(statement(LOAD_WORD, ARCHITECTURE));
@@ -79,8 +98,8 @@ fn build(abi: const LinuxAbi&, arena: u64, size: u32, windows: const Window[:],
         branch(EQUAL, 0, 1, 0),
         kill,
         statement(LOAD_WORD, ADDRESS),
-        branch(EQUAL, abi.thread_flags, 1, 0),
-        branch(EQUAL, abi.thread_flags | abi.set_tls, 0, 1),
+        branch(EQUAL, THREAD_FLAGS, 1, 0),
+        branch(EQUAL, THREAD_FLAGS | CLONE_SETTLS, 0, 1),
         allow,
         kill,
     ];

@@ -11,8 +11,15 @@ let PAGE_MASK: u64 = PAGE_BYTES - 1;
 let MAX_STACK_BYTES: u64 = 1024 * 1024;
 let ADDRESS_SPACE_LIMIT: u64 = 128 * 1024 * 1024;
 let CPU_SECONDS: u64 = 6;
+let RLIMIT_CPU: i32 = 0;
+let RLIMIT_NOFILE: i32 = 7;
+let RLIMIT_AS: i32 = 9;
+let CLOSE_ON_EXEC: i32 = 0x80000;
 let READ: u32 = 1;
 let WRITE: u32 = 2;
+
+// The filter remains in program storage after the handoff releases K's data stacks.
+var launch_filter: knix_seccomp::Instruction[..knix_seccomp::FILTER_CAPACITY] = [];
 
 extern fn knix_worker_set_parent_death_signal(signal_number: i32) -> i32;
 extern fn get_parent_pid() -> i32 = "getppid";
@@ -22,9 +29,10 @@ extern fn knix_worker_read_pages(fd: i32, address: u64, offset: u64, size: u64) 
 extern fn knix_worker_reserve_pages(address: u64, length: u64) -> u64;
 extern fn knix_worker_protect_pages(address: u64, length: u64, protection: u32) -> i32;
 extern fn knix_worker_copy_backing(target: i32, source: i32, offset: u64, size: u64) -> i64;
-extern fn knix_worker_dup(fd: i32, target: i32) -> i32;
-extern fn knix_worker_abi(abi: knix_seccomp::LinuxAbi&);
-extern fn knix_worker_restrict(filter: const knix_seccomp::Instruction[:], address_space: u64, cpu_seconds: u64);
+extern fn dup3(fd: i32, target: i32, flags: i32) -> i32;
+extern fn knix_worker_architecture() -> u32;
+extern fn knix_worker_set_limit(resource: i32, limit: u64) -> i32;
+extern fn knix_worker_restrict(filter: const knix_seccomp::Instruction[:]);
 
 fn transfer_all<Transfer>(length: u64, transfer: Transfer) -> bool {
     var offset: u64 = 0;
@@ -48,7 +56,7 @@ fn install_backing(target: i32, source: i32, offset: u64, length: u64) -> bool {
     if !transfer_all(length, copy) { return false; }
     if knix_linux_file::knix_linux_add_seals(fd, knix_linux_file::SNAPSHOT_SEALS) < 0 { return false; }
     if fd == target { fd = -1; return true; }
-    if knix_worker_dup(fd, target) < 0 { return false; }
+    if dup3(fd, target, CLOSE_ON_EXEC) < 0 { return false; }
     let source_fd = fd;
     fd = -1;
     return knix_platform::knix_host_close(source_fd) == 0;
@@ -141,9 +149,11 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     if !prepare(header[0], input, header_bytes as u64, payload, user_limit, windows) ||
        knix_platform::knix_host_close(input) < 0 { return; }
 
-    var abi = knix_seccomp::LinuxAbi {};
-    knix_worker_abi(abi);
-    var filter: knix_seccomp::Instruction[>..] = [];
-    knix_seccomp::build(abi, arena, arena_size, windows[..], filter);
-    knix_worker_restrict(filter[..], ADDRESS_SPACE_LIMIT, CPU_SECONDS);
+    let abi = knix_seccomp::linux_abi(knix_worker_architecture());
+    if abi.architecture == 0 { return; }
+    knix_seccomp::build(abi, arena, arena_size, windows[..], launch_filter);
+    if knix_worker_set_limit(RLIMIT_AS, ADDRESS_SPACE_LIMIT) < 0 ||
+       knix_worker_set_limit(RLIMIT_CPU, CPU_SECONDS) < 0 ||
+       knix_worker_set_limit(RLIMIT_NOFILE, 0) < 0 { return; }
+    knix_worker_restrict(launch_filter[..]);
 }

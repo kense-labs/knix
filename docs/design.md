@@ -37,10 +37,11 @@ between `fork` and `execve`. [Linux fork(2)](https://man7.org/linux/man-pages/ma
 The K bootstrap validates the sealed snapshot length, derives its file offsets,
 and reads the image and stack bytes into their final mappings before setting
 page permissions. It copies granted file ranges into separate sealed backings
-and compiles the seccomp filter for the host syscall ABI. The bindings release the
-bootstrap's K runtime state and restore default fault handling before
-installing the filter and raising the initial trap. The K controller waits for
-this trap before requesting register setup and reaps failed launches.
+and compiles the seccomp filter for the host syscall ABI. K sets the address
+space, CPU and descriptor limits and keeps the compiled filter in program
+storage. The bindings release the K data stacks, restore default fault handling,
+install seccomp and raise the initial trap. The K controller waits for this trap
+before requesting register setup and reaps failed launches.
 
 The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.
