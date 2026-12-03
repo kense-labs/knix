@@ -1,3 +1,4 @@
+import platform.linux_signal;
 import platform.linux_trace;
 import platform.native;
 
@@ -23,7 +24,6 @@ let ARM_SYSCALL: u8[4] = [0x01, 0x00, 0x00, 0xd4];
 
 extern fn knix_trace_read_registers(pid: i32, registers: u64[:]) -> i32;
 extern fn knix_trace_write_registers(pid: i32, registers: const u64[:]) -> i32;
-extern fn knix_trace_is_interrupt(pid: i32) -> i32;
 extern fn knix_trace_set_options(pid: i32) -> i32;
 extern fn knix_trace_clear_tls(pid: i32) -> i32;
 
@@ -79,8 +79,8 @@ fn advance(pid: i32, deadline: i64, status: i32&) -> i32 {
         let waited = knix_linux_trace::wait(pid, deadline, status);
         if waited < 0 { return waited; }
         if !knix_linux_trace::stopped(status) || knix_linux_trace::trace_event(status) != 0 ||
-           knix_linux_trace::stop_signal(status) != knix_linux_trace::SIGNAL_STOP ||
-           knix_trace_is_interrupt(pid) == 0 { break; }
+           knix_linux_trace::stop_signal(status) != knix_linux_signal::STOP ||
+           !knix_linux_signal::is_interrupt(pid) { break; }
     }
     return 0;
 }
@@ -149,7 +149,7 @@ fn prepare_child(child: i32, arm64: bool, stack: u64, saved: const u64[:], deadl
     var status: i32 = 0;
     let waited = knix_linux_trace::wait(child, deadline, status);
     if waited < 0 { return waited; }
-    if !knix_linux_trace::stopped(status) || knix_linux_trace::stop_signal(status) != knix_linux_trace::SIGNAL_STOP {
+    if !knix_linux_trace::stopped(status) || knix_linux_trace::stop_signal(status) != knix_linux_signal::STOP {
         return knix_linux_trace::ERR_PROTO;
     }
     let options = knix_trace_set_options(child);

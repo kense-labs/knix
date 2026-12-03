@@ -1,3 +1,4 @@
+import platform.linux_signal;
 import platform.native;
 
 namespace knix_linux_trace;
@@ -8,9 +9,7 @@ extern fn knix_trace_observe(pid: i32, blocking: i32, status: i32&) -> i32;
 extern fn knix_trace_begin_wait() -> i32;
 extern fn knix_trace_end_wait() -> i32;
 extern fn knix_trace_pause(notifications: i32, nanoseconds: i64) -> i32;
-extern fn knix_trace_interrupt(group: i32, pid: i32) -> i32;
 extern fn knix_trace_event_message(pid: i32, message: u64&) -> i32;
-extern fn knix_trace_signal(pid: i32) -> i32;
 extern fn knix_trace_set_syscall_number(pid: i32, number: i32) -> i32;
 extern fn knix_trace_resume_syscall(pid: i32) -> i32;
 extern fn knix_trace_syscall_info(pid: i32, info: SyscallInfo&) -> i32;
@@ -31,7 +30,6 @@ let ERR_TIMEDOUT: i32 = -110;
 let SYSCALL_STOP: i32 = 5 | 0x80;
 let SYSCALL_ENTRY: i32 = 1;
 let SYSCALL_EXIT: i32 = 2;
-let SIGNAL_STOP: i32 = 19;
 let SIGNAL_KILL: i32 = 9;
 let CLONE_STOP: u32 = 3;
 let EXIT_STOP: u32 = 6;
@@ -93,7 +91,7 @@ fn stop(pid: i32) {
     var status: i32 = 0;
     let observed = observe_retry(pid, 0, status);
     if observed == 0 || (observed == pid && stopped(status)) {
-        knix_platform::knix_native_signal(pid, 0, SIGNAL_KILL);
+        knix_linux_signal::send(pid, 0, SIGNAL_KILL);
         if observed == pid { knix_trace_continue(pid); }
     }
     drain(-pid);
@@ -118,7 +116,8 @@ fn exit_status(status: i32, frame: u64[:]) -> i32 {
 
 fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quantum_ms: i32,
         needs_syscall_exit: bool) -> i32 {
-    if group <= 0 || pid <= 0 || frame.len != 7 || delivery < 0 || delivery > 64 || quantum_ms < 0 { return ERR_INVAL; }
+    if group <= 0 || pid <= 0 || frame.len != 7 || delivery < 0 ||
+       delivery > knix_linux_signal::SIGNALS || quantum_ms < 0 { return ERR_INVAL; }
     let now = knix_platform::knix_monotonic_ms();
     if now < 0 { return now as i32; }
     if now >= deadline { return ERR_TIMEDOUT; }
@@ -129,7 +128,7 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     let stop_at = if quantum_ms > 0 && quantum_ms < deadline - now { now + quantum_ms } else { deadline };
     var result = wait(pid, stop_at, status);
     if result == ERR_TIMEDOUT && stop_at < deadline {
-        let interrupted = knix_trace_interrupt(group, pid);
+        let interrupted = knix_linux_signal::send(group, pid, knix_linux_signal::STOP);
         if interrupted < 0 && interrupted != ERR_SRCH { return interrupted; }
         result = wait(pid, deadline, status);
     }
@@ -148,7 +147,7 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     if signal_number != SYSCALL_STOP {
         frame[0] = 128 + (signal_number as u64);
         if event != 0 { return 3; }
-        let signal = knix_trace_signal(pid);
+        let signal = knix_linux_signal::prepare_delivery(pid);
         if signal == ERR_INVAL { return 3; }
         if signal < 0 { return signal; }
         if signal == 1 { return 5; }

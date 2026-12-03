@@ -6,6 +6,7 @@ import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.virtual_files;
+import knix_core.platform.linux_signal;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import knix_core.shim.sev_snp.report;
@@ -112,9 +113,33 @@ fn check_stack() {
     assert(knix_stack::build_stack(argv[..0], plan, entropy[..], stack) == 0 && stack.len == 0);
 }
 
+fn check_linux_signal_projection() {
+    let controller: i32 = 412;
+    var external = knix_linux_signal::Info { number: 10, code: knix_linux_signal::SI_QUEUE,
+                                             sender: 619, uid: 37, payload: 0x1234 };
+    assert(knix_linux_signal::project_delivery(external, controller) == .Projected);
+    assert(external.sender == 0 && external.uid == 0 && external.payload == 0);
+
+    var local = knix_linux_signal::Info { number: 10, code: knix_linux_signal::SI_QUEUE,
+                                          sender: controller, uid: 37, payload: 0x1234 };
+    assert(knix_linux_signal::project_delivery(local, controller) == .Projected);
+    assert(local.sender == 1 && local.uid == 1000 && local.payload == 0x1234);
+
+    var stopped = knix_linux_signal::Info { number: knix_linux_signal::STOP,
+                                            code: knix_linux_signal::SI_TKILL, sender: controller };
+    assert(knix_linux_signal::project_delivery(stopped, controller) == .SchedulingStop);
+    stopped.sender = 619;
+    assert(knix_linux_signal::project_delivery(stopped, controller) == .Projected);
+
+    var fault = knix_linux_signal::Info { number: 11, code: 1, sender: 0x1234, uid: 37, payload: 0x5678 };
+    assert(knix_linux_signal::project_delivery(fault, controller) == .Ordinary);
+    assert(fault.sender == 0x1234 && fault.uid == 37 && fault.payload == 0x5678);
+}
+
 fn check_contracts() {
     check_threads();
     check_signal_queue();
+    check_linux_signal_projection();
     check_elf();
     check_stack();
     check_snp_report();

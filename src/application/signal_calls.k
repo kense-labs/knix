@@ -4,6 +4,7 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
+import platform.linux_signal;
 import platform.native;
 import shim.elf64;
 import shim.linux_x86_64.syscall;
@@ -96,13 +97,13 @@ fn wake_interrupted_waiters(threads: knix_execution::ThreadGroup&,
         let thread = threads.entries[slot];
         if thread.wait.key.address == 0 { continue; }
         var pending: u64 = 0;
-        let status = knix_platform::knix_native_pending(thread.kernel_id, 0, pending);
+        let status = knix_linux_signal::pending(thread.kernel_id, 0, pending);
         if status < 0 { return status; }
         let number = knix_execution::interrupting_signal(actions, pending);
         if number != 0 {
             interrupt_wait(threads, actions, slot, number);
         } else if first_shared < 0 {
-            let shared = knix_platform::knix_native_pending(thread.kernel_id, 1, pending);
+            let shared = knix_linux_signal::pending(thread.kernel_id, 1, pending);
             if shared < 0 { return shared; }
             shared_signal = knix_execution::interrupting_signal(actions, pending);
             if shared_signal != 0 { first_shared = slot; }
@@ -177,7 +178,7 @@ fn send(pid: i32, threads: const knix_execution::ThreadGroup&, frame: const u64[
     let status, slot, number = signal_target(threads, frame);
     if status < 0 { return status; }
     let thread = if slot < 0 { 0 } else { threads.entries[slot].kernel_id };
-    return knix_platform::knix_native_signal(pid, thread, number);
+    return knix_linux_signal::send(pid, thread, number);
 }
 
 fn signal_target(threads: const knix_execution::ThreadGroup&, frame: const u64[:]) -> i64, i64, i32 {

@@ -15,6 +15,13 @@
 
 #include "slices.h"
 
+struct knix_signal_entries {
+    void *data;
+    int64_t len;
+};
+
+_Static_assert(sizeof(struct knix_signal_entries) == 16, "K signal slice layout");
+
 #if !defined(KNIX_PARTITION_TRANSPORT)
 int32_t knix_native_partition(void) { return 0; }
 
@@ -317,31 +324,49 @@ int32_t knix_trace_resume_syscall(int32_t pid) {
     return ptrace(PTRACE_SYSCALL, pid, 0, 0) < 0 ? -errno : 0;
 }
 
-int32_t knix_trace_interrupt(int32_t group, int32_t pid) {
-    return syscall(SYS_tgkill, group, pid, SIGSTOP) < 0 ? -errno : 0;
-}
+// The K signal adapter reads and updates only the verified siginfo_t fields.
+enum { SIGNAL_BATCH = 32 };
+_Static_assert(sizeof(siginfo_t) == 128 && offsetof(siginfo_t, si_signo) == 0 &&
+               offsetof(siginfo_t, si_errno) == 4 && offsetof(siginfo_t, si_code) == 8 &&
+               offsetof(siginfo_t, si_pid) == 16 && offsetof(siginfo_t, si_uid) == 20 &&
+               offsetof(siginfo_t, si_value) == 24, "K signal information layout");
+_Static_assert(SI_USER == 0 && SI_QUEUE == -1 && SI_TKILL == -6 && SIGSTOP == 19,
+               "Linux signal constants used by K");
 
-static int quantum_stop(const siginfo_t *signal) {
-    return signal->si_signo == SIGSTOP && signal->si_code == SI_TKILL && signal->si_pid == getpid();
-}
-
-int32_t knix_trace_is_interrupt(int32_t pid) {
-    siginfo_t signal;
-    return ptrace(PTRACE_GETSIGINFO, pid, 0, &signal) >= 0 && quantum_stop(&signal);
-}
-
-int32_t knix_trace_signal(int32_t pid) {
-    siginfo_t signal;
-    if (ptrace(PTRACE_GETSIGINFO, pid, 0, &signal) < 0) return -errno;
-    if (quantum_stop(&signal)) return 1;
-    if (signal.si_code == SI_USER || signal.si_code == SI_TKILL || signal.si_code == SI_QUEUE) {
-        const int internal = signal.si_pid == getpid();
-        signal.si_pid = internal ? 1 : 0;
-        signal.si_uid = internal ? 1000 : 0;
-        if (!internal && signal.si_code == SI_QUEUE) signal.si_value.sival_ptr = NULL;
-        if (ptrace(PTRACE_SETSIGINFO, pid, 0, &signal) < 0) return -errno;
-    }
+int32_t knix_trace_read_signal(int32_t pid, void *out) {
+    siginfo_t info;
+    if (ptrace(PTRACE_GETSIGINFO, pid, 0, &info) < 0) return -errno;
+    memcpy(out, &info, sizeof(info));
     return 0;
+}
+
+int32_t knix_trace_write_signal(int32_t pid, const void *record) {
+    siginfo_t info;
+    memcpy(&info, record, sizeof(info));
+    return ptrace(PTRACE_SETSIGINFO, pid, 0, &info) < 0 ? -errno : 0;
+}
+
+int32_t knix_trace_peek_signals(int32_t pid, int32_t shared, uint64_t offset, struct knix_signal_entries entries) {
+    if (entries.len <= 0 || entries.len > SIGNAL_BATCH) return -EINVAL;
+    const struct ptrace_peeksiginfo_args request = {
+        .off = offset,
+        .flags = shared ? PTRACE_PEEKSIGINFO_SHARED : 0,
+        .nr = (int32_t)entries.len,
+    };
+    siginfo_t signals[SIGNAL_BATCH];
+    long count = ptrace(PTRACE_PEEKSIGINFO, pid, &request, signals);
+    if (count < 0) return -errno;
+    if (count > entries.len) return -EPROTO;
+    memcpy(entries.data, signals, (size_t)count * sizeof(signals[0]));
+    return (int32_t)count;
+}
+
+int32_t knix_host_signal_process(int32_t pid, int32_t number) {
+    return kill(pid, number) < 0 ? -errno : 0;
+}
+
+int32_t knix_host_signal_thread(int32_t group, int32_t thread, int32_t number) {
+    return syscall(SYS_tgkill, group, thread, number) < 0 ? -errno : 0;
 }
 
 struct knix_syscall_info {
@@ -380,40 +405,6 @@ int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
 
 int32_t knix_native_set_mask(int32_t pid, uint64_t mask) {
     return ptrace(PTRACE_SETSIGMASK, pid, sizeof(mask), &mask) < 0 ? -errno : 0;
-}
-
-int32_t knix_native_pending(int32_t thread, int32_t shared, uint64_t *out) {
-    uint64_t mask = 0;
-    int result = knix_native_get_mask(thread, &mask);
-    if (result < 0) return result;
-    struct ptrace_peeksiginfo_args request = {
-        .off = 0,
-        .flags = shared ? PTRACE_PEEKSIGINFO_SHARED : 0,
-        .nr = 32,
-    };
-    siginfo_t signals[32];
-    *out = 0;
-    // Standard and realtime signals share the queue. Bound work per step.
-    while (request.off < 256) {
-        const long count = ptrace(PTRACE_PEEKSIGINFO, thread, &request, signals);
-        if (count < 0) return -errno;
-        for (long i = 0; i < count; ++i) {
-            const int number = signals[i].si_signo;
-            if (number >= 1 && number <= 64 && !quantum_stop(&signals[i])) {
-                *out |= UINT64_C(1) << (number - 1);
-            }
-        }
-        if (count < request.nr) break;
-        request.off += (uint64_t)count;
-    }
-    *out &= ~mask;
-    return 0;
-}
-
-int32_t knix_native_signal(int32_t pid, int32_t thread, int32_t number) {
-    if (pid <= 0 || thread < 0 || number < 0 || number > 64) return -EINVAL;
-    if (thread == 0) return kill(pid, number) < 0 ? -errno : 0;
-    return syscall(SYS_tgkill, pid, thread, number) < 0 ? -errno : 0;
 }
 
 int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
@@ -510,16 +501,6 @@ int32_t knix_native_set_mask(int32_t pid, uint64_t mask) {
     return -ENOSYS;
 }
 
-int32_t knix_native_pending(int32_t thread, int32_t shared, uint64_t *out) {
-    (void)thread; (void)shared; (void)out;
-    return -ENOSYS;
-}
-
-int32_t knix_native_signal(int32_t pid, int32_t thread, int32_t number) {
-    (void)pid; (void)thread; (void)number;
-    return -ENOSYS;
-}
-
 int64_t knix_native_read(int32_t pid, uint64_t address, struct knix_bytes out) {
     (void)pid; (void)address; (void)out;
     return -ENOSYS;
@@ -590,11 +571,6 @@ int32_t knix_trace_pause(int32_t notifications, int64_t nanoseconds) {
     return -ENOSYS;
 }
 
-int32_t knix_trace_interrupt(int32_t group, int32_t pid) {
-    (void)group; (void)pid;
-    return -ENOSYS;
-}
-
 int32_t knix_trace_event_message(int32_t pid, uint64_t *message) {
     (void)pid; (void)message;
     return -ENOSYS;
@@ -625,13 +601,28 @@ int32_t knix_trace_write_registers(int32_t pid, struct knix_words registers) {
     return -ENOSYS;
 }
 
-int32_t knix_trace_is_interrupt(int32_t pid) {
-    (void)pid;
-    return 0;
+int32_t knix_trace_read_signal(int32_t pid, void *out) {
+    (void)pid; (void)out;
+    return -ENOSYS;
 }
 
-int32_t knix_trace_signal(int32_t pid) {
-    (void)pid;
+int32_t knix_trace_write_signal(int32_t pid, const void *info) {
+    (void)pid; (void)info;
+    return -ENOSYS;
+}
+
+int32_t knix_trace_peek_signals(int32_t pid, int32_t shared, uint64_t offset, struct knix_signal_entries entries) {
+    (void)pid; (void)shared; (void)offset; (void)entries;
+    return -ENOSYS;
+}
+
+int32_t knix_host_signal_process(int32_t pid, int32_t number) {
+    (void)pid; (void)number;
+    return -ENOSYS;
+}
+
+int32_t knix_host_signal_thread(int32_t group, int32_t thread, int32_t number) {
+    (void)group; (void)thread; (void)number;
     return -ENOSYS;
 }
 

@@ -53,6 +53,11 @@ rechecks status after SIGCHLD notifications or a short pause, and drains the
 traced process group during teardown. The signal bindings preserve the caller's
 SIGCHLD disposition and any inherited signal mask.
 
+K distinguishes scheduler stops from deliverable Linux signals, projects sender
+credentials into the guest's identity, and clears external queued-signal payloads.
+It scans pending signals in bounded batches and applies the guest thread's mask
+before deciding whether a parked futex wait should wake.
+
 The K platform adapter validates host paths and reads snapshots up to their
 authorized size. The Linux bindings open files without blocking on FIFOs and
 check the open descriptor before K reads it. K forwards guest streams using
