@@ -43,9 +43,10 @@ space, CPU and descriptor limits, sets no-new-privileges and requests tracing.
 It places the filter descriptor, filter instructions, and alternate stack
 configuration in program storage. At handoff, K releases its data stacks and
 fault handlers, then uses Linux syscalls to disable the alternate signal stack
-and install seccomp. A native instruction raises the initial breakpoint. The K
-controller verifies the kernel's breakpoint code before setting guest registers
-and reaps failed launches.
+and install seccomp. The bootstrap links K-generated code that places arguments
+in Linux syscall registers and executes the host's breakpoint instruction.
+The K controller verifies the kernel's breakpoint code before setting guest
+registers and reaps failed launches.
 
 The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.

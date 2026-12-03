@@ -21,15 +21,18 @@ CAUGHT_EXCEPTIONS = ("INVALID_OPCODE", "DIVIDE", "PROTECTION", "UNMAPPED_PAGE", 
                      "MISSING_STACK", "BLOCKED_FAULT", "IGNORED_FAULT")
 
 
-def run(*args):
-    subprocess.run(args, cwd=ROOT, check=True)
+def run(*args, stdout=None):
+    subprocess.run(args, cwd=ROOT, check=True, stdout=stdout)
 
 
 def compile_runner(out, cc, native, compiler):
+    run(*cc, "-c", ROOT / "tests" / "abi" / "linux_bootstrap.c", "-o", out / "bootstrap-abi-check.o")
+    abi = out / "knix-bootstrap-abi.S"
+    with abi.open("wb") as assembly:
+        run(compiler, "run", ROOT / "scripts" / "linux_bootstrap_abi.k", "--offline", stdout=assembly)
     run(compiler, "-o", out / "knix-bootstrap.c", "--standalone", "--stack-reserve", "64K", "--offline",
         ROOT / "knix_bootstrap.k")
-    run(*cc, *native, "-fPIE", "-pie", out / "knix-bootstrap.c", PLATFORM / "bootstrap.c",
-        PLATFORM / "linux_file.c", "-pthread", "-lm", "-o", out / "knix-bootstrap")
+    run(*cc, *native, "-fPIE", "-pie", out / "knix-bootstrap.c", abi, "-pthread", "-lm", "-o", out / "knix-bootstrap")
     run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
     run(*cc, *native, out / "knix.c", PLATFORM / "native.c", PLATFORM / "linux_file.c", "-o", out / "knix")
 

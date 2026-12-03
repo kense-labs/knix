@@ -10,7 +10,6 @@
 #include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
-#include <unistd.h>
 
 _Static_assert(sizeof(struct sock_filter) == 8, "BPF instruction layout");
 _Static_assert(BPF_MAXINSNS == 4096 && sizeof(struct sock_fprog) == 16 &&
@@ -39,12 +38,3 @@ _Static_assert(SYS_pread64 == 17 && SYS_sendfile == 40 && SYS_prlimit64 == 302 &
 #else
 #error Knix bootstrap requires AArch64 or x86-64
 #endif
-
-_Noreturn void knix_worker_breakpoint(void) {
-#if defined(__aarch64__)
-    __asm__ volatile("brk #0\n\tudf #0");
-#else
-    __asm__ volatile("int3\n\tud2");
-#endif
-    __builtin_unreachable();
-}

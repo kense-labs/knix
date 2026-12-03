@@ -9,10 +9,10 @@ build:
 	mkdir -p build
 	$(K) build knix.k $(KFLAGS) -o build/knix
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
+		$(CC) -Wall -Wextra -Werror -c tests/abi/linux_bootstrap.c -o build/bootstrap-abi-check.o && \
+		$(K) run scripts/linux_bootstrap_abi.k $(KFLAGS) > build/knix-bootstrap-abi.S && \
 		$(K) -o build/knix-bootstrap.c --standalone --stack-reserve 64K $(KFLAGS) knix_bootstrap.k && \
-		$(CC) -O2 -Wall -Wextra -Werror -fPIE -c src/platform/bootstrap.c -o build/bootstrap-abi.o && \
-		$(CC) -O2 -Wall -Wextra -Werror -fPIE -c src/platform/linux_file.c -o build/linux-file-abi.o && \
-		$(CC) -O2 -fPIE -pie -pthread build/knix-bootstrap.c build/bootstrap-abi.o build/linux-file-abi.o \
+		$(CC) -O2 -fPIE -pie -pthread build/knix-bootstrap.c build/knix-bootstrap-abi.S \
 			-lm -o build/knix-bootstrap ;; \
 	esac
 
