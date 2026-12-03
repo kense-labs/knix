@@ -5,7 +5,8 @@
 Knix is an independently implemented library OS written in K. It runs Linux
 ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 user-mode build
 runs supported x86-64 Linux ELF programs in AppContainer processes using Win32
-user-mode APIs. The verified cases include an explicitly granted ELF interpreter.
+user-mode APIs. On Windows Server 2025, a dynamically linked fixture ran with an
+explicitly granted glibc interpreter and exercised thread-local storage.
 
 ## Core architecture
 

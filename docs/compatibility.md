@@ -174,9 +174,11 @@ exercise checked indirect transfers with the `NOTRACK` prefix, SSE2 memory
 operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and single-thread
 `CMPXCHG` and `XCHG` on writable guest memory. Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
-pages, and an execution deadline. General glibc workloads, thread groups, and
-native Windows qualification with hardware virtualization disabled remain
-milestones.
+pages, and an execution deadline. A Windows Server 2025 run completed a Linux
+ELF linked against Ubuntu glibc 2.39 (`2.39-0ubuntu8.12`). The fixture exercised
+initialized and zero-filled TLS, `getpid`, `write`, and exit status 42. Broader
+glibc workloads, thread groups, and native Windows qualification with hardware
+virtualization disabled remain milestones.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

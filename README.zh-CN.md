@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch64 的 Linux 宿主上运行 ELF 程序。Windows x64 用户态构建通过 Win32 用户态 API，在 AppContainer 进程中运行受支持的 x86-64 Linux ELF 程序。已验证的用例包括显式授权的 ELF 解释器。
+Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch64 的 Linux 宿主上运行 ELF 程序。Windows x64 用户态构建通过 Win32 用户态 API，在 AppContainer 进程中运行受支持的 x86-64 Linux ELF 程序。Windows Server 2025 上已运行动态链接样例，并验证了显式授权的 glibc 解释器和线程局部存储。
 
 ## 核心架构
 
