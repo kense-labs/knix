@@ -7,7 +7,9 @@ import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.virtual_files;
+import knix_core.platform.linux_audit;
 import knix_core.platform.linux_signal;
+import knix_core.platform.linux_trace;
 import knix_core.platform.linux_worker;
 import knix_core.platform.snp;
 import knix_core.shim.elf64;
@@ -166,6 +168,7 @@ fn check_contracts() {
     check_threads();
     check_signal_queue();
     check_linux_signal_projection();
+    check_syscall_record();
     check_worker_transfer();
     check_elf();
     check_elf_interpreter();
@@ -191,6 +194,25 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_syscall_record() {
+    let architecture = knix_linux_audit::AARCH64;
+    var record = knix_linux_trace::PtraceSyscallRecord {
+        operation: 1, architecture: architecture, instruction: 0x2000, payload: [93, 1, 2, 3, 4, 5, 6],
+    };
+    var info = knix_linux_trace::SyscallInfo { number: 9 };
+    assert(bytes_of([record]).len == 80);
+    assert(knix_linux_trace::decode_syscall(79, architecture, record, info) == 0 && info.number == 9);
+    assert(knix_linux_trace::decode_syscall(80, knix_linux_audit::X86_64, record, info) == 0 && info.number == 9);
+    assert(knix_linux_trace::decode_syscall(80, architecture, record, info) == knix_linux_trace::SYSCALL_ENTRY);
+    assert(info.number == 93 && info.instruction == 0x2000 && info.args[0] == 1 && info.args[5] == 6);
+
+    record.operation = 2;
+    record.payload[0] = 0xfffffffffffffff2;
+    assert(knix_linux_trace::decode_syscall(31, architecture, record, info) == 0 && info.number == 93);
+    assert(knix_linux_trace::decode_syscall(32, architecture, record, info) == knix_linux_trace::SYSCALL_EXIT);
+    assert(info.value == -14 && info.number == 0 && info.args[5] == 0);
 }
 
 fn check_worker_transfer() {

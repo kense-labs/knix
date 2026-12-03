@@ -48,7 +48,8 @@ share their address space and can be preempted during CPU-only code.
 Serializing execution gives futex compare-and-park and guest memory
 validation a single ordering with respect to guest writes.
 On Linux, K interprets the selected task's `waitpid` status, requests a stop
-when the time slice expires, and sequences AArch64 syscall entry and exit
+when the time slice expires, and decodes ptrace syscall records after checking
+their byte counts and architecture. It sequences AArch64 entry and exit
 stops. For an approved memory, signal, or thread operation, K verifies the
 syscall instruction, prepares native arguments, and checks the kernel's entry
 and exit stops before updating or restoring the guest registers. K also

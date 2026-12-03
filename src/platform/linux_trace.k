@@ -1,3 +1,4 @@
+import platform.linux_audit;
 import platform.linux_signal;
 import platform.native;
 
@@ -12,7 +13,17 @@ extern fn knix_trace_pause(notifications: i32, nanoseconds: i64) -> i32;
 extern fn knix_trace_event_message(pid: i32, message: u64&) -> i32;
 extern fn knix_trace_set_syscall_number(pid: i32, number: i32) -> i32;
 extern fn knix_trace_resume_syscall(pid: i32) -> i32;
-extern fn knix_trace_syscall_info(pid: i32, info: SyscallInfo&) -> i32;
+extern fn knix_trace_read_syscall(pid: i32, record: PtraceSyscallRecord&) -> i64;
+
+// Linux ptrace_syscall_info through the final syscall entry argument.
+struct PtraceSyscallRecord {
+    operation: u8 = 0,
+    pad 3,
+    architecture: u32 = 0,
+    instruction: u64 = 0,
+    stack_pointer: u64 = 0,
+    payload: u64[7] = [0; 7],
+}
 
 struct SyscallInfo {
     instruction: u64 = 0,
@@ -30,6 +41,8 @@ let ERR_TIMEDOUT: i32 = -110;
 let SYSCALL_STOP: i32 = 5 | 0x80;
 let SYSCALL_ENTRY: i32 = 1;
 let SYSCALL_EXIT: i32 = 2;
+let ENTRY_BYTES: i64 = 80;
+let EXIT_VALUE_BYTES: i64 = 32;
 let CLONE_STOP: u32 = 3;
 let EXIT_STOP: u32 = 6;
 let SIGNAL_SYS: u64 = 31;
@@ -42,6 +55,28 @@ fn trace_event(status: i32) -> u32 { return (status as! u32) >> 16; }
 fn terminated(status: i32) -> bool { return (status & 127) != 127; }
 
 fn is_syscall_stop(status: i32) -> bool { return stopped(status) && stop_signal(status) == SYSCALL_STOP; }
+
+fn decode_syscall(size: i64, architecture: u32, record: const PtraceSyscallRecord&, info: SyscallInfo&) -> i32 {
+    if size < 0 { return size as i32; }
+    if size < EXIT_VALUE_BYTES || record.architecture != architecture { return 0; }
+    if record.operation == SYSCALL_ENTRY && size >= ENTRY_BYTES {
+        info = SyscallInfo { instruction: record.instruction, number: record.payload[0] };
+        for i in info.args.len { info.args[i] = record.payload[i + 1]; }
+        return SYSCALL_ENTRY;
+    }
+    if record.operation == SYSCALL_EXIT {
+        info = SyscallInfo { value: record.payload[0] as! i64 };
+        return SYSCALL_EXIT;
+    }
+    return 0;
+}
+
+fn read_syscall(pid: i32, arm64: bool, info: SyscallInfo&) -> i32 {
+    var record = PtraceSyscallRecord {};
+    let size = knix_trace_read_syscall(pid, record);
+    let architecture = if arm64 { knix_linux_audit::AARCH64 } else { knix_linux_audit::X86_64 };
+    return decode_syscall(size, architecture, record, info);
+}
 
 fn wait(pid: i32, deadline: i64, status: i32&) -> i32 {
     // Block SIGCHLD before the first check so an intervening stop stays observable.
@@ -114,7 +149,7 @@ fn exit_status(status: i32, frame: u64[:]) -> i32 {
 }
 
 fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quantum_ms: i32,
-        needs_syscall_exit: bool) -> i32 {
+        arm64: bool) -> i32 {
     if group <= 0 || pid <= 0 || frame.len != 7 || delivery < 0 ||
        delivery > knix_linux_signal::SIGNALS || quantum_ms < 0 { return ERR_INVAL; }
     let now = knix_platform::knix_monotonic_ms();
@@ -155,7 +190,7 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     }
 
     var info = SyscallInfo {};
-    result = knix_trace_syscall_info(pid, info);
+    result = read_syscall(pid, arm64, info);
     if result < 0 { return result; }
     if result != SYSCALL_ENTRY {
         frame[0] = 128 + SIGNAL_SYS;
@@ -163,7 +198,7 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     }
     frame[0] = info.number;
     for i in info.args.len { frame[i + 1] = info.args[i]; }
-    if !needs_syscall_exit { return 1; }
+    if !arm64 { return 1; }
 
     // AArch64 suppresses the kernel call at entry and reports the frame after its exit stop.
     result = knix_trace_set_syscall_number(pid, -1);
@@ -174,7 +209,7 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     if result < 0 { return result; }
     if terminated(status) { return exit_status(status, frame); }
     if !is_syscall_stop(status) { return ERR_PROTO; }
-    result = knix_trace_syscall_info(pid, info);
+    result = read_syscall(pid, arm64, info);
     if result < 0 { return result; }
     return if result == SYSCALL_EXIT { 1 } else { ERR_PROTO };
 }

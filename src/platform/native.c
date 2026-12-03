@@ -116,20 +116,17 @@ int64_t knix_image_read_at(int32_t fd, struct knix_bytes bytes, int64_t offset) 
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
-#include <linux/audit.h>
 #include <linux/ptrace.h>
 
 #if defined(__x86_64__)
 #include <sys/user.h>
 #define KNIX_MACHINE 62
-#define KNIX_AUDIT_ARCH AUDIT_ARCH_X86_64
 #define KNIX_RESUME PTRACE_SYSEMU
 typedef struct user_regs_struct guest_registers;
 #else
 #include <asm/ptrace.h>
 #include <elf.h>
 #define KNIX_MACHINE 183
-#define KNIX_AUDIT_ARCH AUDIT_ARCH_AARCH64
 #define KNIX_RESUME PTRACE_SYSCALL
 typedef struct user_pt_regs guest_registers;
 #endif
@@ -383,34 +380,22 @@ int32_t knix_host_signal_thread(int32_t group, int32_t thread, int32_t number) {
     return syscall(SYS_tgkill, group, thread, number) < 0 ? -errno : 0;
 }
 
-struct knix_syscall_info {
-    uint64_t instruction;
-    uint64_t number;
-    uint64_t args[6];
-    int64_t value;
-};
+enum { SYSCALL_RECORD_BYTES = 80 };
+_Static_assert(offsetof(struct ptrace_syscall_info, op) == 0 &&
+               offsetof(struct ptrace_syscall_info, arch) == 4 &&
+               offsetof(struct ptrace_syscall_info, instruction_pointer) == 8 &&
+               offsetof(struct ptrace_syscall_info, stack_pointer) == 16 &&
+               offsetof(struct ptrace_syscall_info, entry.nr) == 24 &&
+               offsetof(struct ptrace_syscall_info, entry.args) == 32 &&
+               sizeof(((struct ptrace_syscall_info *)0)->entry.args) == SYSCALL_RECORD_BYTES - 32 &&
+               offsetof(struct ptrace_syscall_info, exit.rval) == 24 &&
+               sizeof(((struct ptrace_syscall_info *)0)->exit.rval) == 8 &&
+               PTRACE_SYSCALL_INFO_ENTRY == 1 && PTRACE_SYSCALL_INFO_EXIT == 2,
+               "K syscall information layout");
 
-_Static_assert(sizeof(struct knix_syscall_info) == 9 * sizeof(uint64_t), "K syscall information layout");
-
-int32_t knix_trace_syscall_info(int32_t pid, struct knix_syscall_info *out) {
-    struct ptrace_syscall_info info = {0};
-    long received = ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(info), &info);
-    if (received < 0) return -errno;
-    if (info.arch != KNIX_AUDIT_ARCH) return 0;
-    if (info.op == PTRACE_SYSCALL_INFO_ENTRY &&
-        (size_t)received >= offsetof(struct ptrace_syscall_info, entry) + sizeof(info.entry)) {
-        struct knix_syscall_info decoded = {.instruction = info.instruction_pointer, .number = info.entry.nr};
-        memcpy(decoded.args, info.entry.args, sizeof(decoded.args));
-        memcpy(out, &decoded, sizeof(decoded));
-        return PTRACE_SYSCALL_INFO_ENTRY;
-    }
-    if (info.op == PTRACE_SYSCALL_INFO_EXIT &&
-        (size_t)received >= offsetof(struct ptrace_syscall_info, exit.rval) + sizeof(info.exit.rval)) {
-        struct knix_syscall_info decoded = {.value = info.exit.rval};
-        memcpy(out, &decoded, sizeof(decoded));
-        return PTRACE_SYSCALL_INFO_EXIT;
-    }
-    return 0;
+int64_t knix_trace_read_syscall(int32_t pid, void *record) {
+    long received = ptrace(PTRACE_GET_SYSCALL_INFO, pid, (size_t)SYSCALL_RECORD_BYTES, record);
+    return received < 0 ? -errno : received;
 }
 
 int32_t knix_native_get_mask(int32_t pid, uint64_t *mask) {
@@ -667,10 +652,8 @@ int32_t knix_host_signal_thread(int32_t group, int32_t thread, int32_t number) {
     return -ENOSYS;
 }
 
-struct knix_syscall_info;
-
-int32_t knix_trace_syscall_info(int32_t pid, struct knix_syscall_info *out) {
-    (void)pid; (void)out;
+int64_t knix_trace_read_syscall(int32_t pid, void *record) {
+    (void)pid; (void)record;
     return -ENOSYS;
 }
 

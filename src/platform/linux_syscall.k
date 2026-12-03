@@ -85,12 +85,12 @@ fn advance(pid: i32, deadline: i64, status: i32&) -> i32 {
     return 0;
 }
 
-fn syscall_stop(pid: i32, deadline: i64, info: knix_linux_trace::SyscallInfo&) -> i32 {
+fn syscall_stop(pid: i32, arm64: bool, deadline: i64, info: knix_linux_trace::SyscallInfo&) -> i32 {
     var status: i32 = 0;
     let result = advance(pid, deadline, status);
     if result < 0 { return result; }
     if !knix_linux_trace::is_syscall_stop(status) { return knix_linux_trace::ERR_PROTO; }
-    return knix_linux_trace::knix_trace_syscall_info(pid, info);
+    return knix_linux_trace::read_syscall(pid, arm64, info);
 }
 
 fn enter(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
@@ -123,8 +123,8 @@ fn enter(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
     if written < 0 { return written; }
 
     var info = knix_linux_trace::SyscallInfo {};
-    var result = syscall_stop(pid, deadline, info);
-    if result == knix_linux_trace::SYSCALL_EXIT { result = syscall_stop(pid, deadline, info); }
+    var result = syscall_stop(pid, arm64, deadline, info);
+    if result == knix_linux_trace::SYSCALL_EXIT { result = syscall_stop(pid, arm64, deadline, info); }
     if result < 0 { return result; }
     if result != knix_linux_trace::SYSCALL_ENTRY || info.instruction != instruction ||
        info.number != call || info.args[..] != args { return knix_linux_trace::ERR_PROTO; }
@@ -137,7 +137,7 @@ fn run(pid: i32, arm64: bool, call: u64, args: const u64[:], deadline: i64,
     let entered = enter(pid, arm64, call, args, deadline, saved);
     if entered < 0 { return entered; }
     var info = knix_linux_trace::SyscallInfo {};
-    let result = syscall_stop(pid, deadline, info);
+    let result = syscall_stop(pid, arm64, deadline, info);
     if result < 0 { return result; }
     if result != knix_linux_trace::SYSCALL_EXIT { return knix_linux_trace::ERR_PROTO; }
     out = info.value;
@@ -188,10 +188,10 @@ fn clone(pid: i32, arm64: bool, call: u64, args: const u64[:], stack: u64, deadl
         if child == 0 || child > 0x7fffffff { return knix_linux_trace::ERR_PROTO; }
         let prepared = prepare_child(child as i32, arm64, stack, saved[..], deadline);
         if prepared < 0 { return prepared; }
-        result = syscall_stop(pid, deadline, info);
+        result = syscall_stop(pid, arm64, deadline, info);
     } else {
         if !knix_linux_trace::is_syscall_stop(status) { return knix_linux_trace::ERR_PROTO; }
-        result = knix_linux_trace::knix_trace_syscall_info(pid, info);
+        result = knix_linux_trace::read_syscall(pid, arm64, info);
     }
     if result < 0 { return result; }
     if result != knix_linux_trace::SYSCALL_EXIT ||

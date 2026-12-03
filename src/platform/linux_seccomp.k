@@ -1,3 +1,5 @@
+import platform.linux_audit;
+
 namespace knix_seccomp;
 
 struct Instruction {
@@ -42,8 +44,6 @@ let TO_X: u16 = 0x07;
 let ALLOW: u32 = 0x7fff0000;
 let KILL: u32 = 0x80000000;
 let FILTER_CAPACITY: i64 = 512;
-let AUDIT_X86_64: u32 = 0xc000003e;
-let AUDIT_AARCH64: u32 = 0xc00000b7;
 // Linux CLONE_VM, CLONE_FS, CLONE_FILES, CLONE_SIGHAND, CLONE_THREAD and CLONE_SYSVSEM.
 let THREAD_FLAGS: u32 = 0x00050f00;
 let CLONE_SETTLS: u32 = 0x00080000;
@@ -55,15 +55,15 @@ let PROTECTION: u32 = 32;
 let READ_ONLY: u32 = 1;
 
 fn linux_abi(architecture: u32) -> LinuxAbi {
-    if architecture == AUDIT_X86_64 {
+    if architecture == knix_linux_audit::X86_64 {
         return LinuxAbi {
-            architecture: AUDIT_X86_64, clone: 56, sigaction: 13, sigpending: 127,
+            architecture: knix_linux_audit::X86_64, clone: 56, sigaction: 13, sigpending: 127,
             sigaltstack: 131, sigreturn: 15, exit_call: 60, mmap: 9, mprotect: 10, munmap: 11,
         };
     }
-    if architecture == AUDIT_AARCH64 {
+    if architecture == knix_linux_audit::AARCH64 {
         return LinuxAbi {
-            architecture: AUDIT_AARCH64, clone: 220, sigaction: 134, sigpending: 136,
+            architecture: knix_linux_audit::AARCH64, clone: 220, sigaction: 134, sigpending: 136,
             sigaltstack: 132, sigreturn: 139, exit_call: 93, mmap: 222, mprotect: 226, munmap: 215,
         };
     }
@@ -86,7 +86,7 @@ fn build(abi: const LinuxAbi&, arena: u64, size: u32, windows: const Window[:],
     filter.push(branch(EQUAL, abi.architecture, 1, 0));
     filter.push(kill);
     filter.push(statement(LOAD_WORD, CALL_NUMBER));
-    if abi.architecture == AUDIT_AARCH64 {
+    if abi.architecture == knix_linux_audit::AARCH64 {
         filter.push(branch(EQUAL, 0xffffffff, 0, 1));
         filter.push(allow);
     }
