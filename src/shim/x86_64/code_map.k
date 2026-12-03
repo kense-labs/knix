@@ -61,7 +61,11 @@ fn index(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
     var deferred = false;
     while offset < code.len {
         let insn = knix_x64_user::decode(code[offset..]);
-        if insn.length == 0 {
+        let next = offset + insn.length;
+        // Linker padding after a block can decode as instructions across the next block's entry.
+        let zero_padding = insn.length != 0 && !falls_through(insn.flow) && code.len - next >= 2 &&
+                           code[next] == 0 && code[next + 1] == 0;
+        if insn.length == 0 || zero_padding {
             // The worker can admit safe instructions when it reaches them.
             map.marks.resize(begin, 0);
             map.marks.resize(begin + code.len, 0);
@@ -69,7 +73,7 @@ fn index(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
             break;
         }
         map.marks[begin + offset] = if insn.intercept { knix_x64_user::TRAP } else { knix_x64_user::INSTRUCTION };
-        offset += insn.length;
+        offset = next;
     }
     map.original.append(code);
     map.regions.push(Region { address, begin, code.len, deferred });

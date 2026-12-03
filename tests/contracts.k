@@ -328,6 +328,13 @@ fn check_deferred_code() {
     assert(knix_x64_code::prepare_block(loop_code, base) == 3);
     assert(knix_x64_code::mark_at(loop_code, base + 1) == knix_x64_user::INSTRUCTION && loop_code.prepared[1..3] == "\x75\xfd");
     assert(knix_x64_code::pending_at(loop_code, base + 3) && loop_code.prepared[3] == 0xcc);
+
+    // A real entry can follow an odd amount of zero padding after a return.
+    var aligned = knix_x64_code::CodeMap {};
+    assert(knix_x64_code::index(aligned, base, "\xc3\x00\x00\x00\xb8\x2a\x00\x00\x00\xc3"));
+    assert(knix_x64_code::seal(aligned) && knix_x64_code::pending_at(aligned, base + 4));
+    assert(knix_x64_code::prepare_block(aligned, base + 4) == 6);
+    assert(aligned.prepared[4..9] == "\xb8\x2a\x00\x00\x00");
 }
 
 fn check_descriptors() {

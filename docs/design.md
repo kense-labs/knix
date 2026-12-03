@@ -74,9 +74,9 @@ host resource boundary.
 The K decoder indexes supported instruction boundaries in each executable ELF
 segment. When it can decode the whole segment, it checks direct targets before
 execution and replaces syscalls, memory accesses, stack operations, and indirect
-transfers with recorded traps. A segment with undecoded bytes starts as a
-breakpoint-filled mapping. On first entry into an unprepared block, K validates
-a bounded sequence of instructions and checks it for overlaps with known
+transfers with recorded traps. A segment with undecoded bytes or ambiguous
+linker padding starts as a breakpoint-filled mapping. On first entry into an
+unprepared block, K validates a bounded sequence and checks it for overlaps with known
 instructions. K parks the guest while publishing the block, restores execute
 permissions, and flushes the instruction cache before resuming. A direct branch
 with an already validated target in the same segment can run on the native
