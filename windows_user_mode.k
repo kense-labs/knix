@@ -1,20 +1,26 @@
 import knix_core from "./src";
 import knix_core.application.inspect;
 import knix_core.application.windows_admission;
+import knix_core.application.windows_run;
 import knix_core.domain.execution.address_space;
 import knix_core.platform.windows_admission;
+import knix_core.shim.elf64;
+import knix_core.shim.initial_stack;
 import std;
 import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var image: u8[>..] = [];
-    if !knix_windows_admission::worker_read_image(knix_execution::MAX_IMAGE_BYTES, image) { return 125; }
+    var packed: u8[>..] = [];
+    if !knix_windows_admission::worker_read_input(knix_execution::MAX_IMAGE_BYTES, knix_stack::MAX_ARG_BYTES,
+                                                   image, packed) { return 125; }
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
-    knix_windows_image::inspect_static_image(image, reply[..]);
+    if packed.len == 0 { knix_windows_image::inspect_static_image(image[..], reply[..]); }
+    else { knix_windows_run::execute(image[..], packed[..], reply[..]); }
     return if knix_windows_admission::worker_reply(reply[..]) { 0 } else { 125 };
 }
 
@@ -40,9 +46,73 @@ fn inspect_or_admit(path: const u8[:], inspecting: bool) -> i64 {
     return 0;
 }
 
+fn relay_output(output: const u8[:]) -> const u8[:] {
+    let header = knix_windows_admission::OUTPUT_HEADER_SIZE as i64;
+    var offset: i64 = 0;
+    while offset < output.len {
+        if output.len - offset < header { return "invalid guest output records"; }
+        let fd = knix_elf::le64(output, offset);
+        let size = knix_elf::le64(output, offset + 8);
+        if (fd != 1 && fd != 2) || size == 0 || size > ((output.len - offset - header) as u64) {
+            return "invalid guest output records";
+        }
+        offset += header + (size as i64);
+    }
+    offset = 0;
+    while offset < output.len {
+        let fd = knix_elf::le64(output, offset);
+        let begin = offset + header;
+        offset = begin + (knix_elf::le64(output, offset + 8) as i64);
+        if !knix_windows_admission::relay_stream(fd, output[begin..offset]) { return "cannot write guest output"; }
+    }
+    return "";
+}
+
+fn run(argv: u8[:][:]) -> i64 {
+    var image: u8[>..] = [];
+    if !knix_windows_admission::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
+        write_stderr("knix: cannot read ELF image\n");
+        return 126;
+    }
+    if knix_stack::stack_size(argv) == 0 {
+        write_stderr("knix: guest arguments exceed the initial stack limits\n");
+        return 126;
+    }
+    var packed: u8[>..] = [];
+    for arg in argv {
+        packed.append(arg);
+        packed.push(0);
+    }
+    var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
+    var output: u8[>..] = [];
+    let status, step = knix_windows_admission::run(image[..], packed[..], reply[..], output, ADMISSION_TIMEOUT_MS);
+    if status != 0 {
+        write_stderr(str("knix: ", step, " failed (error ", status, ")\n"));
+        return 125;
+    }
+    if reply[0] != 0 {
+        let message = if reply[0] == knix_windows_run::UNSUPPORTED_CODE { "ELF code is outside the Windows execution subset" }
+                      else if reply[0] == knix_windows_run::INVALID_ARGUMENTS { "invalid guest arguments" }
+                      else { knix_windows_image::reason(reply[0] as i64) };
+        write_stderr(str("knix: ", message, "\n"));
+        return 126;
+    }
+    if reply[3] != 0 {
+        write_stderr(str("knix: ", knix_windows_run::failure_reason(reply[3]), " failed\n"));
+        return 125;
+    }
+    let output_error = relay_output(output[..]);
+    if output_error.len != 0 {
+        write_stderr(str("knix: ", output_error, "\n"));
+        return 125;
+    }
+    return reply[1] as i64;
+}
+
 fn main() {
     let argv = args();
     if argv.len == 2 && argv[1] == "--admission-worker" { exit(worker()); }
+    if argv.len >= 4 && argv[1] == "run" && argv[2] == "--" { exit(run(argv[3..])); }
     if argv.len == 3 && (argv[1] == "admit" || argv[1] == "inspect") { exit(inspect_or_admit(argv[2], argv[1] == "inspect")); }
     if argv.len == 2 && (argv[1] == "--help" || argv[1] == "-h") {
         write_stdout(USAGE);

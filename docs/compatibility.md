@@ -129,20 +129,22 @@ architecture being qualified.
 
 ## Windows user-mode target
 
-The target runs admitted x86-64 Linux ELF code in an AppContainer worker and
-uses a separate host resource broker. Native qualification will run with
-hardware virtualization disabled.
-[Execution design](design.md#windows-user-mode-execution-target)
-
-### Restricted ELF admission
-
 `make windows-user-mode K="$(sh scripts/toolchain.sh)"` builds
 `build/windows-user-mode/knix.exe` from K sources. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
-worker. The broker checks the token and Job Object membership before resuming
-the worker, sends a read-only ELF snapshot, and accepts a fixed-size reply.
-This build exposes layout admission and local ELF inspection. Guest execution
-through this worker remains planned.
+worker. `knix run -- ELF [ARG ...]` also requires one executable load segment
+using the supported x86-64 instruction subset. It maps the image, initializes
+the Linux argument stack, and executes it on a native worker thread. Supported
+syscalls are `write` to stdout or stderr, `getpid`, `gettid`, `exit`, and
+`exit_group`. Other syscalls return `ENOSYS`. Output is buffered and capped at
+4 MiB including record headers. Runs have a four-second execution deadline.
+[Execution design](design.md#windows-user-mode-execution-target)
+
+Native Windows x64 tests cover the fixture's argument stack, zero-initialized
+data, syscall errors, exact stdout bytes, and exit status. They also cover
+invalid images, a direct branch into an instruction's bytes, a guest fault,
+and an execution deadline. Static libc, a dynamic interpreter, and the run
+with hardware virtualization disabled remain qualification milestones.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and three ELF inputs. On Windows, run this command from the directory
@@ -150,6 +152,7 @@ containing the built artifacts.
 
 ```powershell
 .\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf
+.\knix.exe run -- .\hello-x86-64.elf x
 ```
 
 ## Windows partition preview

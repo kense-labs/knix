@@ -3,9 +3,9 @@
 [简体中文](README.zh-CN.md)
 
 Knix is an independently implemented library OS written in K. It runs Linux
-ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 target runs
-Linux ELF programs in restricted user-mode processes with hardware
-virtualization disabled.
+ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 user-mode build
+runs a subset of static x86-64 Linux ELF programs in AppContainer processes
+using Win32 user-mode APIs.
 
 ## Core architecture
 
@@ -17,12 +17,12 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
-Linux uses a ptrace and seccomp worker. The **Windows x64 target** prepares and
-verifies the ELF program, its interpreter, and shared libraries before launch.
-An AppContainer worker in a Job Object executes the admitted code and hosts the
-K Linux ABI dispatcher. Prepared syscall sites hand control to that dispatcher.
-A separate host broker supervises the worker, checks grants over local IPC,
-and supplies approved read-only snapshots and streams.
+Linux uses a ptrace and seccomp worker. On **Windows x64**, a K broker starts an
+AppContainer worker in a Job Object and supplies a read-only ELF snapshot.
+The worker prepares syscall sites, maps the code read-execute, and runs it on
+a native thread. Windows exceptions transfer control to the worker's K Linux
+ABI dispatcher. The broker validates and relays guest output records over local
+IPC. Interpreter and shared-library admission and file grants are planned.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional profiles have independent entry points. OP-TEE runs ELF workloads on
@@ -45,9 +45,9 @@ from the build. Use a dedicated VM for guest validation. Both Linux profiles
 cover a read-only virtual filesystem, static musl and explicit glibc
 interpreter handoff, guest signals, and pthread synchronization.
 
-The Windows user-mode build provides `knix admit ELF`. A K broker starts a
-restricted AppContainer worker and passes a read-only ELF snapshot for K layout
-validation. Native guest execution through this worker remains planned. The
-Windows partition preview supplies the migration baseline. QEMU TCG exercises
-the partition and OP-TEE profiles. SEV-SNP report verification is tested
-offline. [Compatibility and verification](docs/compatibility.md)
+Build the Windows user-mode executable with
+`make windows-user-mode K="$(sh scripts/toolchain.sh)"`. On Windows,
+`knix.exe admit ELF` validates the layout and `knix.exe run -- ELF [ARG ...]`
+runs admitted code from the supported instruction subset. The loader, ABI
+dispatcher, broker, and Win32 bindings are written in K.
+[Compatibility and verification](docs/compatibility.md#windows-user-mode-target)

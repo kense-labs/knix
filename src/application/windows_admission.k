@@ -8,19 +8,22 @@ let INTERPRETER_REQUIRED: i64 = 257;
 
 fn inspect_static_image(image: const u8[:], reply: u64[:]) {
     var plan = knix_execution::LoadPlan {};
-    var link = knix_elf::LinkInfo {};
-    let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS);
-    if result != 0 {
-        reply[0] = result as u64;
-    } else if link.machine != knix_elf::X86_64 {
-        reply[0] = UNSUPPORTED_ARCHITECTURE as u64;
-    } else if link.interpreter_length != 0 {
-        reply[0] = INTERPRETER_REQUIRED as u64;
-    } else {
+    let result = static_plan(image, plan);
+    reply[0] = result as u64;
+    if result == 0 {
         reply[1] = plan.entry.value;
         reply[2] = plan.segments.len as u64;
         reply[3] = plan.mapped_bytes;
     }
+}
+
+fn static_plan(image: const u8[:], plan: knix_execution::LoadPlan&) -> i64 {
+    var link = knix_elf::LinkInfo {};
+    let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS);
+    if result != 0 { return result; }
+    if link.machine != knix_elf::X86_64 { return UNSUPPORTED_ARCHITECTURE; }
+    if link.interpreter_length != 0 { return INTERPRETER_REQUIRED; }
+    return 0;
 }
 
 fn reason(status: i64) -> const u8[:] {

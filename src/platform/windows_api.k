@@ -68,6 +68,8 @@ struct TokenSid {
 extern "kernel32.dll" {
     fn last_error() -> u32 = "GetLastError";
     fn current_process() -> u64 = "GetCurrentProcess";
+    fn module_handle(name: const u16&) -> u64 = "GetModuleHandleW";
+    fn procedure(module: u64, name: const u8&) -> u64 = "GetProcAddress";
     fn close_handle(handle: u64) -> i32 = "CloseHandle";
     fn heap() -> u64 = "GetProcessHeap";
     fn heap_alloc(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc";
@@ -84,6 +86,7 @@ extern "kernel32.dll" {
     fn file_size(file: u64, size: i64&) -> i32 = "GetFileSizeEx";
     fn read_bytes(file: u64, buffer: u8&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
     fn read_words(file: u64, buffer: u64&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
+    fn write_bytes(file: u64, buffer: const u8&, size: u32, written: u32&, overlapped: u64) -> i32 = "WriteFile";
     fn write_words(file: u64, buffer: const u64&, size: u32, written: u32&, overlapped: u64) -> i32 = "WriteFile";
     fn peek_pipe(pipe: u64, buffer: u64, capacity: u32, read: u64, available: u32&, remaining: u64) -> i32 = "PeekNamedPipe";
     fn create_pipe(read: u64&, write: u64&, security: const SecurityAttributes&, size: u32) -> i32 = "CreatePipe";
@@ -100,6 +103,10 @@ extern "kernel32.dll" {
     fn map_view(mapping: u64, access: u32, offset_high: u32, offset_low: u32, size: u64) -> u64 = "MapViewOfFile";
     fn unmap_view(address: u64) -> i32 = "UnmapViewOfFile";
     fn query_memory(address: u64, info: MemoryInfo&, length: u64) -> u64 = "VirtualQuery";
+    fn virtual_alloc(address: u64, size: u64, flags: u32, protection: u32) -> u64 = "VirtualAlloc";
+    fn virtual_free(address: u64, size: u64, flags: u32) -> i32 = "VirtualFree";
+    fn virtual_protect(address: u64, size: u64, protection: u32, previous: u32&) -> i32 = "VirtualProtect";
+    fn flush_instructions(process: u64, address: u64, size: u64) -> i32 = "FlushInstructionCache";
     fn duplicate_handle(parent: u64, source: u64, target: u64, out: u64&, access: u32,
                         inherit: i32, options: u32) -> i32 = "DuplicateHandle";
     fn create_job(security: u64, name: u64) -> u64 = "CreateJobObjectW";
@@ -117,7 +124,19 @@ extern "kernel32.dll" {
                       inherit: i32, flags: u32, environment: const u16&, directory: const u16&,
                       startup: const StartupInfo&, result: ProcessInformation&) -> i32 = "CreateProcessW";
     fn resume_thread(thread: u64) -> u32 = "ResumeThread";
+    fn create_thread(security: u64, stack_size: u64, start: u64, argument: u64,
+                     flags: u32, tid: u64) -> u64 = "CreateThread";
+    fn terminate_thread(thread: u64, code: u32) -> i32 = "TerminateThread";
+    fn exit_process(code: u32) = "ExitProcess";
+    fn thread_context(thread: u64, context: u64) -> i32 = "GetThreadContext";
+    fn thread_exit_code(thread: u64, result: u32&) -> i32 = "GetExitCodeThread";
+    fn create_event(security: u64, manual_reset: i32, signaled: i32, name: u64) -> u64 = "CreateEventW";
+    fn signal_event(event: u64) -> i32 = "SetEvent";
+    fn wait_for_handles(count: u32, first: const u64&, all: i32, timeout: u32) -> u32 = "WaitForMultipleObjects";
+    fn add_exception_handler(first: u32, address: u64) -> u64 = "AddVectoredExceptionHandler";
+    fn remove_exception_handler(handler: u64) -> u32 = "RemoveVectoredExceptionHandler";
     fn wait(handle: u64, timeout: u32) -> u32 = "WaitForSingleObject";
+    fn tick_count() -> u64 = "GetTickCount64";
     fn exit_code(process: u64, result: u32&) -> i32 = "GetExitCodeProcess";
 }
 
@@ -143,6 +162,7 @@ extern "bcrypt.dll" {
 }
 
 extern "msvcrt.dll" {
+    fn copy_native_range(destination: u64, source: u64, size: u64) -> u64 = "memcpy";
     fn copy_native_bytes(destination: u64, source: const u8&, size: u64) -> u64 = "memcpy";
     fn copy_native_words(destination: u64, source: const u64&, size: u64) -> u64 = "memcpy";
     fn read_native_bytes(destination: u8&, source: u64, size: u64) -> u64 = "memcpy";

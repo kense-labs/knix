@@ -5,8 +5,10 @@ namespace knix_windows_admission;
 
 let PATH_CAPACITY: i64 = 32768;
 let REPLY_WORDS: i64 = 4;
-let SNAPSHOT_HEADER_SIZE: u64 = 16;
-let PROTOCOL_VERSION: u64 = 0x4b4e495800000001;
+let SNAPSHOT_HEADER_SIZE: u64 = 24;
+let PROTOCOL_VERSION: u64 = 0x4b4e495800000002;
+let OUTPUT_LIMIT: u64 = 4 * 1024 * 1024;
+let OUTPUT_HEADER_SIZE: u64 = 16;
 
 let INVALID_HANDLE: u64 = 0xffffffffffffffff;
 let READ_ACCESS: u32 = 0x80000000;
@@ -146,16 +148,19 @@ fn staging_descriptor(sandbox: u64) -> u64 {
     return descriptor;
 }
 
-fn snapshot(image: const u8[:]) -> u64 {
-    let size = SNAPSHOT_HEADER_SIZE + (image.len as u64);
+fn snapshot(image: const u8[:], arguments: const u8[:]) -> u64 {
+    let size = SNAPSHOT_HEADER_SIZE + (image.len as u64) + (arguments.len as u64);
     let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
     if section == 0 { return 0; }
     defer knix_win::close_handle(section);
     let view = knix_win::map_view(section, FILE_MAP_WRITE, 0, 0, size);
     if view == 0 { return 0; }
-    let header: u64[2] = [PROTOCOL_VERSION, image.len as u64];
+    let header: u64[3] = [PROTOCOL_VERSION, image.len as u64, arguments.len as u64];
     knix_win::copy_native_words(view, header[0], SNAPSHOT_HEADER_SIZE);
     knix_win::copy_native_bytes(view + SNAPSHOT_HEADER_SIZE, image[0], image.len as u64);
+    if arguments.len != 0 {
+        knix_win::copy_native_bytes(view + SNAPSHOT_HEADER_SIZE + (image.len as u64), arguments[0], arguments.len as u64);
+    }
     if knix_win::unmap_view(view) == 0 { return 0; }
     var inherited: u64 = 0;
     let process = knix_win::current_process();
@@ -163,7 +168,7 @@ fn snapshot(image: const u8[:]) -> u64 {
     return inherited;
 }
 
-fn worker_read_image(limit: i64, image: u8[>..]&) -> bool {
+fn worker_read_input(limit: i64, max_arguments: i64, image: u8[>..]&, arguments: u8[>..]&) -> bool {
     if !appcontainer_token(knix_win::current_process(), 0) { return false; }
     let section = knix_win::standard_handle(-10);
     let view = knix_win::map_view(section, FILE_MAP_READ, 0, 0, 0);
@@ -172,13 +177,17 @@ fn worker_read_image(limit: i64, image: u8[>..]&) -> bool {
     var info = knix_win::MemoryInfo {};
     if knix_win::query_memory(view, info, 48) == 0 || info.size < SNAPSHOT_HEADER_SIZE ||
        info.kind != MEM_MAPPED || info.protection != PAGE_READONLY { return false; }
-    var header: u64[2] = [0; 2];
+    var header: u64[3] = [0; 3];
     knix_win::read_native_words(header[0], view, SNAPSHOT_HEADER_SIZE);
     let size = header[1];
-    if header[0] != PROTOCOL_VERSION || size == 0 || size > info.size - SNAPSHOT_HEADER_SIZE ||
-       limit < 0 || size > (limit as u64) { return false; }
+    let args_size = header[2];
+    let available = info.size - SNAPSHOT_HEADER_SIZE;
+    if header[0] != PROTOCOL_VERSION || size == 0 || size > available || args_size > available - size ||
+       limit < 0 || size > (limit as u64) || max_arguments < 0 || args_size > (max_arguments as u64) { return false; }
     image.resize(size as i64, 0);
     knix_win::read_native_bytes(image[0], view + SNAPSHOT_HEADER_SIZE, size);
+    arguments.resize(args_size as i64, 0);
+    if args_size != 0 { knix_win::read_native_bytes(arguments[0], view + SNAPSHOT_HEADER_SIZE + size, args_size); }
     return true;
 }
 
@@ -206,7 +215,7 @@ fn worker_environment(out: u16[:]) -> bool {
     return windows > 0 && windows < available;
 }
 
-fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:], input: u64,
+fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:], input: u64, diagnostics: u64,
                  reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
     let inherit = knix_win::SecurityAttributes { inherit: 1 };
     var source: u64 = 0;
@@ -215,12 +224,6 @@ fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:]
     defer knix_win::close_handle(source);
     defer { if output != 0 { knix_win::close_handle(output); } }
     if knix_win::set_handle_information(source, 1, 0) == 0 { return win_error(), "setting reply pipe access"; }
-    var nul: u16[4] = [78, 85, 76, 0];
-    let diagnostics = knix_win::open_inherited_file(nul[0], WRITE_ACCESS, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                                  inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-    if diagnostics == INVALID_HANDLE { return win_error(), "opening worker diagnostics sink"; }
-    defer knix_win::close_handle(diagnostics);
-
     let job = knix_win::create_job(0, 0);
     if job == 0 { return win_error(), "creating worker job"; }
     var job_to_close = job;
@@ -286,8 +289,8 @@ fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:]
     return 0, "";
 }
 
-fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
-    if image.len <= 0 || image.len > 0xffffffff - (SNAPSHOT_HEADER_SIZE as i64) ||
+fn launch(image: const u8[:], arguments: const u8[:], diagnostics: u64, reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
+    if image.len <= 0 || (image.len as u64) + (arguments.len as u64) > 0xffffffff - SNAPSHOT_HEADER_SIZE ||
        reply.len != REPLY_WORDS || timeout_ms == 0 || timeout_ms == 0xffffffff { return 87, "checking launch arguments"; }
     var name: u16[44] = [0; 44];
     let name_length = profile_name(name[..]);
@@ -322,8 +325,68 @@ fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:]
     defer knix_win::delete_file(staged[0]);
     if knix_win::copy_file(executable[0], staged[0], 1) == 0 { return win_error(), "staging worker executable"; }
     if knix_win::set_file_security(staged[0], 0x80000004, descriptor) == 0 { return win_error(), "setting worker executable ACL"; }
-    let input = snapshot(image);
+    let input = snapshot(image, arguments);
     if input == 0 { return win_error(), "creating read-only image snapshot"; }
     defer knix_win::close_handle(input);
-    return launch_worker(sandbox, directory[..], staged[..], input, reply, timeout_ms);
+    return launch_worker(sandbox, directory[..], staged[..], input, diagnostics, reply, timeout_ms);
+}
+
+fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
+    let inherit = knix_win::SecurityAttributes { inherit: 1 };
+    let nul: u16[4] = [78, 85, 76, 0];
+    let diagnostics = knix_win::open_inherited_file(nul[0], WRITE_ACCESS, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                  inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if diagnostics == INVALID_HANDLE { return win_error(), "opening worker diagnostics sink"; }
+    defer knix_win::close_handle(diagnostics);
+    return launch(image, "", diagnostics, reply, timeout_ms);
+}
+
+fn run(image: const u8[:], arguments: const u8[:], reply: u64[:], output: u8[>..]&,
+       timeout_ms: u32) -> i64, const u8[:] {
+    let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, OUTPUT_LIMIT as u32, 0);
+    if section == 0 { return win_error(), "creating guest output section"; }
+    defer knix_win::close_handle(section);
+    let process = knix_win::current_process();
+    var inherited: u64 = 0;
+    if knix_win::duplicate_handle(process, section, process, inherited, FILE_MAP_WRITE, 1, 0) == 0 {
+        return win_error(), "granting worker output section";
+    }
+    defer knix_win::close_handle(inherited);
+    let status, step = launch(image, arguments, inherited, reply, timeout_ms);
+    if status != 0 || reply[0] != 0 { return status, step; }
+    if reply[2] > OUTPUT_LIMIT || reply[1] > 255 || (reply[3] != 0 && (reply[1] != 125 || reply[2] != 0)) {
+        return 13, "checking guest output range";
+    }
+    if reply[2] == 0 { return 0, ""; }
+    let view = knix_win::map_view(section, FILE_MAP_READ, 0, 0, reply[2]);
+    if view == 0 { return win_error(), "reading guest output section"; }
+    defer knix_win::unmap_view(view);
+    output.resize(reply[2] as i64, 0);
+    knix_win::read_native_bytes(output[0], view, reply[2]);
+    return 0, "";
+}
+
+fn worker_output() -> u64 {
+    return knix_win::map_view(knix_win::standard_handle(-12), FILE_MAP_WRITE, 0, 0, OUTPUT_LIMIT);
+}
+
+fn worker_write(view: u64, used: u64&, fd: u64, address: u64, size: u64) {
+    let header: u64[2] = [fd, size];
+    knix_win::copy_native_words(view + used, header[0], OUTPUT_HEADER_SIZE);
+    // The dispatcher has checked this address against the admitted guest mappings.
+    knix_win::copy_native_range(view + used + OUTPUT_HEADER_SIZE, address, size);
+    used += size + OUTPUT_HEADER_SIZE;
+}
+
+fn relay_stream(fd: u64, bytes: const u8[:]) -> bool {
+    let handle = knix_win::standard_handle(if fd == 1 { -11 } else { -12 });
+    var offset: i64 = 0;
+    while offset < bytes.len {
+        var written: u32 = 0;
+        if knix_win::write_bytes(handle, bytes[offset], (bytes.len - offset) as u32, written, 0) == 0 || written == 0 {
+            return false;
+        }
+        offset += written;
+    }
+    return true;
 }

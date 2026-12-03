@@ -71,14 +71,22 @@ isolation policy. Image preparation supplies the Linux ABI handoff. Windows
 process isolation and independent grant checks in the broker establish the
 host resource boundary.
 
+The first execution profile accepts one static x86-64 executable segment.
+The K instruction decoder checks instruction boundaries and direct branch
+targets, then replaces recorded `syscall` sites with `UD2` before the worker
+maps the segment read-execute. A Windows vectored exception handler transfers
+the guest context to the K dispatcher on a second thread in the same worker.
+The dispatcher checks guest buffers against the ELF load plan and initialized
+stack. The host broker checks the output record descriptor and length before
+relaying bytes to stdout or stderr. The AppContainer token, Job Object, and
+restricted inherited handles establish the process isolation boundary.
+
 Release qualification starts with static musl, then exercises explicitly
 granted glibc images, TLS, threads, signals and futexes. The native Windows x64
 run must pass with hardware virtualization disabled. The negative cases cover
 rejected images, writes to executable pages, ungranted host files and network
-access, and worker cleanup after a broker crash. The current admission worker
-validates static ELF layouts from a read-only inherited section and returns a
-fixed-size reply over a private pipe. Executable mapping, syscall dispatch for
-running guest code, and the resource proxy remain implementation targets.
+access, and worker cleanup after a broker crash. File grants and interpreter
+and library admission remain implementation targets.
 
 ## Platform qualification
 

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="736" viewBox="0 0 1000 736" role="img" aria-labelledby="title description">
   <title id="title">Knix core architecture</title>
-  <desc id="description">Knix runs Linux ELF workloads through a K controller. The Windows x64 target prepares executable images before launch, runs the guest in a restricted process, and brokers host resources through local IPC. Linux uses a traced worker. Optional profiles cover OP-TEE and offline attestation.</desc>
+  <desc id="description">Knix runs Linux ELF workloads through a K controller. On Windows x64, an AppContainer worker verifies and executes a static ELF subset, dispatches syscalls in K, and relays output through a local broker. Linux uses a traced worker. Optional profiles cover OP-TEE and offline attestation.</desc>
   <rect width="1000" height="736" rx="14" fill="#F8F6F0"/>
   <g font-family="Menlo, SFMono-Regular, Consolas, monospace">
     <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413"/>
@@ -20,7 +20,7 @@
     <g>
       <rect x="668" y="115" width="296" height="72" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="816" y="145" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">Windows image admission</text>
-      <text x="816" y="167" fill="#645F56" font-size="14.5" text-anchor="middle">verified ELF · syscall gates</text>
+      <text x="816" y="167" fill="#645F56" font-size="14.5" text-anchor="middle">static x86-64 ELF subset</text>
     </g>
     <path d="M184 187V222" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/>
     <polyline points="180,215 184,222 188,215" fill="none" stroke="#141413" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
@@ -31,7 +31,7 @@
     <rect x="36" y="222" width="612" height="276" rx="8" fill="#FDFCF9" stroke="#141413" stroke-width="1.15"/>
     <rect x="668" y="222" width="296" height="442" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
     <text x="54" y="253" fill="#141413" font-size="17" text-anchor="start" font-weight="700">K EXECUTION CONTROLLER</text>
-    <text x="686" y="253" fill="#141413" font-size="17" text-anchor="start" font-weight="700">WINDOWS X64 · TARGET</text>
+    <text x="686" y="253" fill="#141413" font-size="17" text-anchor="start" font-weight="700">WINDOWS X64 · USER MODE</text>
     <g>
       <rect x="54" y="272" width="252" height="76" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="180" y="295" fill="#141413" font-size="15" text-anchor="middle" font-weight="700">ELF &amp; ABI shims</text>
@@ -85,14 +85,14 @@
     <g>
       <rect x="686" y="272" width="260" height="104" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="816" y="303" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Restricted guest runner</text>
-      <text x="816" y="329" fill="#645F56" font-size="14" text-anchor="middle">x86-64 · K syscall dispatch</text>
+      <text x="816" y="329" fill="#645F56" font-size="14" text-anchor="middle">exceptions → K dispatch</text>
       <text x="816" y="353" fill="#645F56" font-size="14" text-anchor="middle">AppContainer · Job Object</text>
     </g>
     <g>
       <rect x="686" y="442" width="260" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="816" y="476" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Host resource broker</text>
-      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">grant checks · snapshots</text>
-      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">streams · worker lifecycle</text>
+      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">read-only ELF snapshot</text>
+      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">validated output · exit</text>
     </g>
     <path d="M686 310H648" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
     <polyline points="655,306 648,310 655,314" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
@@ -102,8 +102,8 @@
     <polyline points="760,435 764,442 768,435" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
     <text x="832" y="413" fill="#645F56" font-size="13" text-anchor="middle">Local IPC</text>
     <text x="816" y="601" fill="#141413" font-size="14" text-anchor="middle" font-weight="700">Native Windows qualification</text>
-    <text x="816" y="625" fill="#645F56" font-size="14" text-anchor="middle">Hardware virtualization off</text>
+    <text x="816" y="625" fill="#645F56" font-size="14" text-anchor="middle">Hardware-off test pending</text>
     <rect x="36" y="684" width="928" height="38" rx="8" fill="#394DF2"/>
-    <text x="500" y="708" fill="#FDFCF9" font-size="14" text-anchor="middle">Windows target execution uses restricted user-mode processes and explicit resource grants.</text>
+    <text x="500" y="708" fill="#FDFCF9" font-size="14" text-anchor="middle">Windows runs admitted code in a restricted process and relays output through a K broker.</text>
   </g>
 </svg>
