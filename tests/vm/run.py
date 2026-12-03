@@ -25,8 +25,10 @@ def run(*args):
 
 
 def compile_runner(out, cc, native, compiler):
-    run(*cc, *native, "-fPIE", "-pie", ROOT / "src" / "platform" / "bootstrap.c",
-        "-o", out / "knix-bootstrap")
+    run(compiler, "-o", out / "knix-bootstrap.c", "--standalone", "--stack-reserve", "64K", "--offline",
+        "--include", ROOT / "src" / "platform" / "bootstrap_runtime.h", ROOT / "knix_bootstrap.k")
+    run(*cc, *native, "-fPIE", "-pie", out / "knix-bootstrap.c", ROOT / "src" / "platform" / "bootstrap.c",
+        "-pthread", "-lm", "-o", out / "knix-bootstrap")
     run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
     run(*cc, *native, out / "knix.c", ROOT / "src" / "platform" / "native.c", "-o", out / "knix")
 

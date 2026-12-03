@@ -9,7 +9,10 @@ build:
 	mkdir -p build
 	$(K) build knix.k $(KFLAGS) -o build/knix
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
-		$(CC) -O2 -Wall -Wextra -Werror -fPIE -pie src/platform/bootstrap.c -o build/knix-bootstrap ;; \
+		$(K) -o build/knix-bootstrap.c --standalone --stack-reserve 64K \
+			--include "$(CURDIR)/src/platform/bootstrap_runtime.h" $(KFLAGS) knix_bootstrap.k && \
+		$(CC) -O2 -Wall -Wextra -Werror -fPIE -c src/platform/bootstrap.c -o build/bootstrap-abi.o && \
+		$(CC) -O2 -fPIE -pie -pthread build/knix-bootstrap.c build/bootstrap-abi.o -lm -o build/knix-bootstrap ;; \
 	esac
 
 check: build

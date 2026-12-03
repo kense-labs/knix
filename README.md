@@ -19,8 +19,9 @@ descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
 On Linux, K prepares the startup header, completes the worker handshake, and
-schedules guest threads. The native bootstrap maps the sealed startup snapshot
-and installs seccomp. On **Windows x64**, a K broker starts an
+schedules guest threads. The separate K bootstrap validates the sealed snapshot,
+plans its mappings, and builds the seccomp filter. Linux ABI bindings apply the
+mappings and restrictions. On **Windows x64**, a K broker starts an
 AppContainer worker in a Job Object and supplies read-only snapshots of the
 ELF and the files granted at launch.
 The worker runs verified code from read-execute pages on a native thread.

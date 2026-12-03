@@ -29,9 +29,12 @@ Each context exposes operations that preserve its own invariants.
 On Linux, the application translates the load plan and granted file snapshots
 into a fixed-layout K startup header. The platform adapter supplies the parent
 PID and byte lengths. Its C bindings seal the header and payload in a memfd
-and launch a separate bootstrap. The bootstrap maps the image and stack,
-prepares the read-only backings, and installs seccomp. The K controller waits
-for the initial trap before requesting register setup and reaps failed launches.
+and launch a separate K bootstrap. K validates the snapshot, derives the image,
+stack, and read-only file mappings, then compiles the seccomp filter for the
+host syscall ABI. The bindings release the bootstrap's K runtime state and
+restore the default fault handling before installing the filter and raising the
+initial trap. The K controller waits for this trap before requesting register
+setup and reaps failed launches.
 
 The scheduler resumes one traced kernel task per quantum. Guest threads
 share their address space and can be preempted during CPU-only code.

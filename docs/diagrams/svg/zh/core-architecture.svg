@@ -74,7 +74,7 @@
       <rect x="36" y="548" width="296" height="116" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="184" y="584" fill="#141413" font-size="17" text-anchor="middle" font-weight="700">Linux</text>
       <text x="184" y="609" fill="#645F56" font-size="14.5" text-anchor="middle">x86-64 · AArch64</text>
-      <text x="184" y="633" fill="#645F56" font-size="14.5" text-anchor="middle">K 启动 · ptrace · seccomp</text>
+      <text x="184" y="633" fill="#645F56" font-size="14.5" text-anchor="middle">K 引导 · ptrace · seccomp</text>
     </g>
     <g>
       <rect x="352" y="548" width="296" height="116" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>

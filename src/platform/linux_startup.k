@@ -27,14 +27,14 @@ struct Backing {
 
 struct Startup {
     parent: u64 = 0,
-    stack_base: u64,
-    stack_size: u64,
-    stack_pointer: u64,
+    stack_base: u64 = 0,
+    stack_size: u64 = 0,
+    stack_pointer: u64 = 0,
     stack_bytes: u64 = 0,
     image_bytes: u64 = 0,
-    count: u64,
+    count: u64 = 0,
     file_bytes: u64 = 0,
-    file_count: u64,
+    file_count: u64 = 0,
     mappings: Mapping[MAX_MAPPINGS] = [Mapping {}; MAX_MAPPINGS],
     files: Backing[MAX_BACKINGS] = [Backing {}; MAX_BACKINGS],
 }
