@@ -1,0 +1,1 @@
+namespace knix_fixtures;

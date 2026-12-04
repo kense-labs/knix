@@ -22,6 +22,7 @@ fn main() {
         #if defined(__x86_64__)
         #if defined(KNIX_FIXTURE_LIBC)
         .globl main, knix_fixture_errno, knix_fixture_errno_address, knix_fixture_copy_memory
+        .globl knix_fixture_compare
         main:
             pushq %rdi
             pushq %rsi
@@ -41,6 +42,8 @@ fn main() {
             jmp __errno_location@PLT
         knix_fixture_copy_memory:
             jmp memcpy@PLT
+        knix_fixture_compare:
+            jmp strcmp@PLT
         #else
         .globl _start, calloc, memset
         _start:
@@ -85,6 +88,7 @@ fn main() {
         #elif defined(__aarch64__)
         #if defined(KNIX_FIXTURE_LIBC)
         .globl main, knix_fixture_errno, knix_fixture_errno_address, knix_fixture_copy_memory
+        .globl knix_fixture_compare
         main:
             stp x29, x30, [sp, #-32]!
             stp x0, x1, [sp, #16]
@@ -102,6 +106,8 @@ fn main() {
             b __errno_location
         knix_fixture_copy_memory:
             b memcpy
+        knix_fixture_compare:
+            b strcmp
         #else
         .globl _start, calloc, memset
         _start:

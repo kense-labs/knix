@@ -34,7 +34,10 @@ def build_k_fixture(compiler, cc, source, executable, mode):
 
 
 def compile_runner(out, cc, native, compiler):
-    run(*cc, "-c", ROOT / "tests" / "abi" / "linux_bootstrap.c", "-o", out / "bootstrap-abi-check.o")
+    bootstrap_layout = out / "bootstrap-abi-check.c"
+    with bootstrap_layout.open("wb") as generated:
+        run(compiler, "run", ROOT / "tests" / "abi" / "layout.k", "--offline", "--", "linux", stdout=generated)
+    run(*cc, "-c", bootstrap_layout, "-o", out / "bootstrap-abi-check.o")
     run(*cc, "-DKNIX_LINUX_NATIVE_BUILD", "-c", PLATFORM / "native.c", "-o", out / "linux-host-abi-check.o")
     run(*cc, "-DKNIX_LINUX_NATIVE_BUILD", "-c", PLATFORM / "linux_file.c", "-o", out / "linux-file-abi-check.o")
     abi = out / "knix-linux-abi.S"
@@ -54,19 +57,20 @@ def compile_guest(out, arch, compiler, glibc_root):
     cc = ("zig", "cc", "-target", f"{arch}-linux-musl")
     native = ("-O2", "-s", "-static")
     raw = ("-nostdlib", "-static", "-no-pie", "-Wl,-e,_start")
-    run(*cc, *native, ROOT / "tests" / "vm" / "init.c", "-o", out / "init")
     abi = compile_runner(out, cc, native, compiler)
+    run(compiler, "-o", out / "init.c", "--standalone", "--offline", ROOT / "tests" / "vm" / "init.k")
+    run(*cc, *native, "-DKNIX_BUILD_UNPRIVILEGED", out / "init.c", abi, "-o", out / "init")
     build_k_fixture(compiler, cc, "tls.k", out / "static-c", "static")
     build_k_fixture(compiler, cc, "directories.k", out / "directories", "static")
     build_k_fixture(compiler, cc, "clone3.k", out / "clone3", "static")
-    run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
-    run(*cc, *native, "-no-pie", "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-musl")
+    build_k_fixture(compiler, cc, "thread_condition.k", out / "pthread-musl", "static")
+    build_k_fixture(compiler, cc, "robust_mutex.k", out / "robust-musl", "static")
     if glibc_root:
         gnu = ("zig", "cc", "-target", f"{arch}-linux-gnu.2.34", "-O2", "-no-pie")
         build_k_fixture(compiler, gnu, "tls.k", out / "dynamic-glibc", "dynamic")
         build_k_fixture(compiler, gnu, "directories.k", out / "directories-glibc", "dynamic")
-        run(*gnu, "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-glibc")
-        run(*gnu, "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-glibc")
+        build_k_fixture(compiler, gnu, "thread_condition.k", out / "pthread-glibc", "dynamic")
+        build_k_fixture(compiler, gnu, "robust_mutex.k", out / "robust-glibc", "dynamic")
     if arch == "aarch64":
         run(*cc, *raw, SOURCE / "hello_arm64.S", "-o", out / "hello-arm64")
         run(*cc, *raw, "-DFAULT=1", SOURCE / "hello_arm64.S", "-o", out / "fault-arm64")
@@ -76,7 +80,7 @@ def compile_guest(out, arch, compiler, glibc_root):
             SOURCE / "hello.S", "-o", out / "hello-x86")
         build_k_fixture(compiler, cc, "file_stat.k", out / "pages-c", "static")
         build_k_fixture(compiler, cc, "signal_stack.k", out / "signals-musl", "static")
-        run(*cc, *native, "-no-pie", "-pthread", SOURCE / "futex_signal_c.c", "-o", out / "futex-signals-c")
+        build_k_fixture(compiler, cc, "futex_interrupt.k", out / "futex-signals-c", "static")
         if glibc_root:
             build_k_fixture(compiler, gnu, "signal_stack.k", out / "signals-glibc", "dynamic")
         return ("static-c", "directories", "clone3", "hello-arm64", "fault-arm64", "loop-arm64", "network-arm64", "hello-x86", "pages-c",

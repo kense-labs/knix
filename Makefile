@@ -8,7 +8,8 @@ BENCH_CC ?= musl-gcc
 build:
 	mkdir -p build
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
-		$(CC) -Wall -Wextra -Werror -c tests/abi/linux_bootstrap.c -o build/bootstrap-abi-check.o && \
+		$(K) run tests/abi/layout.k $(KFLAGS) -- linux > build/bootstrap-abi-check.c && \
+		$(CC) -Wall -Wextra -Werror -c build/bootstrap-abi-check.c -o build/bootstrap-abi-check.o && \
 		$(CC) -Wall -Wextra -Werror -DKNIX_LINUX_NATIVE_BUILD -c src/platform/native.c -o build/linux-host-abi-check.o && \
 		$(CC) -Wall -Wextra -Werror -DKNIX_LINUX_NATIVE_BUILD -c src/platform/linux_file.c -o build/linux-file-abi-check.o && \
 		$(K) run scripts/linux_abi.k $(KFLAGS) > build/knix-linux-abi.S && \
@@ -19,7 +20,8 @@ build:
 		$(CC) -O2 -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD build/knix.c build/knix-linux-abi.S \
 			-lm -o build/knix ;; \
 	Darwin/arm64|Darwin/x86_64) \
-		$(CC) -Wall -Wextra -Werror -c tests/abi/darwin_file.c -o build/darwin-file-abi-check.o && \
+		$(K) run tests/abi/layout.k $(KFLAGS) -- darwin > build/darwin-file-abi-check.c && \
+		$(CC) -Wall -Wextra -Werror -c build/darwin-file-abi-check.c -o build/darwin-file-abi-check.o && \
 		$(K) run scripts/darwin_abi.k $(KFLAGS) > build/knix-darwin-abi.S && \
 		$(K) -o build/knix.c --standalone $(KFLAGS) knix_darwin.k && \
 		$(CC) -O2 build/knix.c build/knix-darwin-abi.S -o build/knix ;; \

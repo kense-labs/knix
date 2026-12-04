@@ -25,8 +25,8 @@ KFLAGS = shlex.split(os.environ.get("KFLAGS", "--offline"))
 LIBC_FIXTURES = (
     ("tls", "tls.k", b"static ELF with TLS passed\n", ()),
     ("clocks", "clocks.k", b"clock contracts passed\n", ()),
-    ("pthread", "pthread_c.c", b"guest pthread condition and join passed\n", ("-pthread",)),
-    ("robust-futex", "robust_futex_c.c", b"guest robust futex recovery passed\n", ("-pthread",)),
+    ("pthread", "thread_condition.k", b"guest pthread condition and join passed\n", ()),
+    ("robust-futex", "robust_mutex.k", b"guest robust futex recovery passed\n", ()),
 )
 if platform.machine() == "aarch64":
     LIBC_FIXTURES += (("signals", "signal_stack.k", b"guest caught and returned from its signal\n", ()),)
@@ -57,11 +57,7 @@ def check_entropy():
 
 def compile_libc_fixture(source, binary, compiler, options, mode):
     source = ROOT / "tests" / "fixtures" / source
-    if source.suffix == ".k":
-        build_k_fixture(source, binary, K, (*compiler, *options), KFLAGS, libc=mode)
-        return
-    flags = ("-static",) if mode == "static" else ()
-    subprocess.run([*compiler, "-O2", *flags, "-no-pie", *options, source, "-o", binary], check=True)
+    build_k_fixture(source, binary, K, (*compiler, *options), KFLAGS, libc=mode)
 
 
 def check_bootstrap_location(expected_stdout, *args):
