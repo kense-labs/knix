@@ -68,11 +68,16 @@ fn activate_bindings(table: DescriptorTable&, active: const DescriptorBindings&)
     table.close_on_exec = active.close_on_exec;
 }
 
-fn inherit_bindings(table: DescriptorTable&) -> DescriptorBindings {
-    for index in table.entries {
+fn inherit_bindings(table: DescriptorTable&, excluded: i64 = INVALID_FD) -> DescriptorBindings {
+    var inherited = bindings(table);
+    if excluded >= 0 {
+        inherited.entries[excluded] = INVALID_FD;
+        inherited.close_on_exec[excluded] = false;
+    }
+    for index in inherited.entries {
         if index != INVALID_FD { retain_description(table, index); }
     }
-    return bindings(table);
+    return inherited;
 }
 
 fn close_descriptors(table: DescriptorTable&) {

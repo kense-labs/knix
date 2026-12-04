@@ -1,4 +1,5 @@
 import slice_pool;
+import application.file_calls;
 import application.thread_calls;
 import application.windows_address_spaces;
 import application.windows_child_waits;
@@ -103,9 +104,26 @@ struct Trap {
 let PROCESS_QUANTUM_MS: i64 = 100;
 fn process_clone_flags(flags: u64) -> bool {
     let allowed = knix_threads::SHARE_VM | knix_threads::VFORK | knix_threads::PARENT_SET |
-                  knix_threads::CHILD_SET | knix_threads::CHILD_CLEAR | knix_threads::SET_TLS | knix_threads::CLEAR_SIGHAND;
+                  knix_threads::CHILD_SET | knix_threads::CHILD_CLEAR | knix_threads::SET_TLS | knix_threads::CLEAR_SIGHAND |
+                  process_abi::CLONE_PIDFD;
     return (flags & ~allowed) == 0 &&
            ((flags & knix_threads::SHARE_VM) == 0 || (flags & knix_threads::VFORK) != 0);
+}
+
+fn validate_clone_pidfd(memory: const knix_execution::GuestMemory&, request: knix_threads::CloneRequest) -> i64 {
+    if (request.flags & process_abi::CLONE_PIDFD) == 0 { return 0; }
+    if (request.flags & knix_threads::DETACHED) != 0 ||
+       ((request.flags & knix_threads::PARENT_SET) != 0 && request.parent_tid == request.pidfd) {
+        return knix_abi::ERR_INVAL;
+    }
+    return if knix_threads::writable(memory, request.pidfd, 4) { 0 } else { knix_abi::ERR_FAULT };
+}
+
+fn validate_thread_clone(memory: const knix_execution::GuestMemory&, request: knix_threads::CloneRequest) -> i64 {
+    var thread = request;
+    thread.flags &= ~process_abi::CLONE_PIDFD;
+    let status = knix_threads::validate_clone(memory, thread);
+    return if status == 0 { validate_clone_pidfd(memory, request) } else { status };
 }
 
 fn decode_clone(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
@@ -116,12 +134,12 @@ fn decode_clone(memory: const knix_execution::GuestMemory&, code: const knix_x64
         return knix_threads::CloneRequest { flags: knix_threads::SHARE_VM | knix_threads::VFORK }, 0, true;
     }
     if operation == knix_abi::SYS_CLONE {
-        let request = knix_threads::CloneRequest { frame[1] & ~255, frame[2], frame[3], frame[4], frame[5] };
+        let request = knix_threads::CloneRequest { frame[1] & ~255, frame[2], frame[3], frame[4], frame[5], frame[3] };
         let signal = frame[1] & 255;
-        if signal == 0 { return request, knix_threads::validate_clone(memory, request), false; }
+        if signal == 0 { return request, validate_thread_clone(memory, request), false; }
         if signal != knix_execution::SIG_CHILD || !process_clone_flags(request.flags) ||
            (request.flags & knix_threads::CLEAR_SIGHAND) != 0 { return request, knix_abi::ERR_INVAL, true; }
-        return request, 0, true;
+        return request, validate_clone_pidfd(memory, request), true;
     }
     let read = fn[code: const knix_x64_code::CodeMap&](address: u64, bytes: u8[:]) -> i64 {
         knix_windows_code::read(code, address, bytes);
@@ -131,15 +149,23 @@ fn decode_clone(memory: const knix_execution::GuestMemory&, code: const knix_x64
     if status < 0 { return knix_threads::CloneRequest {}, status, false; }
     if args.exit_signal == 0 {
         let request, decoded = knix_threads::thread_clone3(args);
-        let valid = if decoded == 0 { knix_threads::validate_clone(memory, request) } else { decoded };
+        let valid = if decoded == 0 { validate_thread_clone(memory, request) } else { decoded };
         return request, valid, false;
     }
     let stack, valid = knix_threads::stack_pointer(args);
     if args.exit_signal != knix_execution::SIG_CHILD || !process_clone_flags(args.flags) || !valid ||
-       args.pidfd != 0 || args.set_tid != 0 || args.set_tid_size != 0 || args.cgroup != 0 {
+       args.set_tid != 0 || args.set_tid_size != 0 || args.cgroup != 0 {
         return knix_threads::CloneRequest {}, knix_abi::ERR_INVAL, true;
     }
-    return knix_threads::CloneRequest { args.flags, stack, args.parent_tid, args.child_tid, args.tls }, 0, true;
+    let request = knix_threads::CloneRequest { args.flags, stack, args.parent_tid, args.child_tid, args.tls, args.pidfd };
+    return request, validate_clone_pidfd(memory, request), true;
+}
+
+fn open_pidfd(table: knix_resources::DescriptorTable&, pid: i32, flags: u64, state: knix_resources::PidFdState = .Running) -> i64 {
+    let fd = knix_resources::open_resource(table, .PidFd, pid, true, 2 | flags);
+    if fd < 0 { return knix_io::fd_result(fd); }
+    table.descriptions[table.entries[fd]].pid_state = state;
+    return fd;
 }
 
 fn save_process(bank: ParkedProcess&, process: const Process&, session: const Session&,
@@ -189,9 +215,17 @@ fn fork_process(trap: const Trap&, process: const Process&, session: Session&, b
         return knix_abi::ERR_FAULT, true;
     }
     if !knix_windows_code::enable_time_slicing(code) { return 0, false; }
+    var pidfd = knix_resources::INVALID_FD;
+    if (request.flags & process_abi::CLONE_PIDFD) != 0 {
+        pidfd = open_pidfd(session.table, session.processes.next_id, 0);
+        if pidfd < 0 { return pidfd, true; }
+    }
     if !shared_vm {
         let captured, consistent = knix_windows_address_spaces::copy_space(session.spaces, child_space, mappings, code, codes);
-        if !captured { return knix_abi::ERR_NOMEM, consistent; }
+        if !captured {
+            if pidfd >= 0 { knix_resources::close_descriptor(session.table, knix_resources::GuestFd { pidfd }); }
+            return knix_abi::ERR_NOMEM, consistent;
+        }
     }
     bank = ParkedProcess {};
     let tid = process.threads.group.entries[process.slot].id;
@@ -215,8 +249,12 @@ fn fork_process(trap: const Trap&, process: const Process&, session: Session&, b
     child_thread.registers[knix_windows_gate::RIP] = ip;
     child_thread.registers[knix_windows_gate::RCX] = ip;
     child_thread.registers[knix_windows_gate::R11] = trap.flags;
-    bank.descriptors = knix_resources::inherit_bindings(session.table);
+    bank.descriptors = knix_resources::inherit_bindings(session.table, pidfd);
     if (request.flags & knix_threads::CHILD_SET) != 0 { bank.child_tid_address = request.child_tid; }
+    if pidfd >= 0 {
+        let descriptor = pidfd as u64;
+        knix_win::copy_native_words(request.pidfd, descriptor, 4);
+    }
     if (request.flags & knix_threads::PARENT_SET) != 0 {
         let tid = pid as u64;
         knix_win::copy_native_words(request.parent_tid, tid, 4);

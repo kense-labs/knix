@@ -1,5 +1,7 @@
 namespace knix_process_abi;
 
+let CLONE_PIDFD: u64 = 0x1000;
+
 let WNOHANG: u64 = 1;
 let WSTOPPED: u64 = 2;
 let WEXITED: u64 = 4;

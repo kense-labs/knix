@@ -24,10 +24,7 @@ fn open(session: guest::Session&, process: const guest::Process&, banks: const g
         if guest::thread_owner(session, process, banks, pid) < 0 { return knix_abi::ERR_SRCH; }
         if (flags & abi::PIDFD_THREAD) == 0 { return knix_abi::ERR_NOENT; }
     }
-    let fd = knix_resources::open_resource(session.table, .PidFd, pid, true, 2 | flags);
-    if fd < 0 { return knix_io::fd_result(fd); }
-    session.table.descriptions[session.table.entries[fd]].pid_state = state;
-    return fd;
+    return guest::open_pidfd(session.table, pid, flags, state);
 }
 
 fn send(session: guest::Session&, process: guest::Process&, banks: guest::ParkedProcess[:],

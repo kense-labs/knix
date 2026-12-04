@@ -27,6 +27,7 @@ struct CloneRequest {
     parent_tid: u64 = 0,
     child_tid: u64 = 0,
     tls: u64 = 0,
+    pidfd: u64 = 0,
 }
 
 struct Clone3Arguments {
@@ -101,7 +102,7 @@ fn thread_clone3(args: const Clone3Arguments&) -> CloneRequest, i64 {
     if (args.flags & DETACHED) != 0 || args.exit_signal != 0 || args.set_tid != 0 || args.set_tid_size != 0 ||
        !valid || pointer == 0 { return CloneRequest {}, knix_abi::ERR_INVAL; }
     // The declared range can contain guard pages. Validation checks the initial stack pointer.
-    return CloneRequest { args.flags, pointer, args.parent_tid, args.child_tid, args.tls }, 0;
+    return CloneRequest { args.flags, pointer, args.parent_tid, args.child_tid, args.tls, args.pidfd }, 0;
 }
 
 fn clone(group: knix_execution::ThreadGroup&, slot: i64, request: CloneRequest, deadline: i64,

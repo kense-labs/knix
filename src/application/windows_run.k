@@ -54,6 +54,7 @@ import platform.windows_gate;
 import platform.windows_terminal_transport;
 import platform.windows_workspace_transport;
 import shim.linux_clock;
+import shim.linux_x86_64.process;
 import shim.linux_x86_64.syscall;
 import shim.linux_cpu_time;
 import shim.linux_resource_limits;
@@ -604,9 +605,20 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 result = knix_abi::ERR_AGAIN;
                 if child >= 0 {
                     if !knix_windows_code::enable_time_slicing(code_map) { return .Failure; }
-                    result = knix_windows_threads::create(threads, child, request, regs, flags, ip + 2,
-                                                            context, state, signals.blocked);
-                    session.processes.next_id = threads.group.next_id;
+                    let make_pidfd = (request.flags & knix_process_abi::CLONE_PIDFD) != 0;
+                    let pidfd = if make_pidfd {
+                        guest::open_pidfd(session.table, threads.group.next_id, knix_process_abi::PIDFD_THREAD)
+                    } else { 0 };
+                    result = pidfd;
+                    if pidfd >= 0 {
+                        if make_pidfd {
+                            let descriptor = pidfd as u64;
+                            knix_win::copy_native_words(request.pidfd, descriptor, 4);
+                        }
+                        result = knix_windows_threads::create(threads, child, request, regs, flags, ip + 2,
+                                                                context, state, signals.blocked);
+                        session.processes.next_id = threads.group.next_id;
+                    }
                 }
             }
         } else if operation == knix_abi::SYS_TIMES {

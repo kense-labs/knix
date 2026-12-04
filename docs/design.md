@@ -208,6 +208,12 @@ guest signal and job-control paths. The child wait adapter shares event
 selection and resource accounting between `wait4` and `waitid`.
 [Linux pidfd_open(2)](https://man7.org/linux/man-pages/man2/pidfd_open.2.html)
 
+With `CLONE_PIDFD`, the Windows worker allocates the close-on-exec descriptor
+before publishing the new task. A process child inherits the earlier descriptor
+bindings. If capturing its address space fails, the worker releases the new
+descriptor and leaves the caller's output untouched.
+[Linux clone(2)](https://man7.org/linux/man-pages/man2/clone.2.html)
+
 An event descriptor owns a 64-bit counter shared by all references to its open
 file description. A successful read takes the counter value or one unit in
 semaphore mode. A write waits when its value exceeds the remaining capacity.
