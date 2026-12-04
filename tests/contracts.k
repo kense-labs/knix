@@ -206,6 +206,10 @@ fn check_contracts() {
     assert(knix_x64_user::decode("\x66\x0f\x76\x00").length == 0);
     let packed_min = knix_x64_user::decode("\x66\x0f\xda\x40\x50");
     assert(packed_min.op == .VectorMinBytes && packed_min.intercept && packed_min.aligned && packed_min.src.width == 16);
+    let bit_test = knix_x64_user::decode("\x0f\xba\xe3\x13");
+    assert(bit_test.length == 4 && !bit_test.intercept);
+    assert(knix_x64_user::decode("\x0f\xba\x20\x13").length == 0);
+    assert(knix_x64_user::decode("\x0f\xba\xe4\x13").length == 0);
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));

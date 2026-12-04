@@ -76,6 +76,17 @@ fn beside(path: const u8[:], name: const u8[:]) -> u8[>..] {
     return str(path[..split], name);
 }
 
+fn check_directories(knix: const u8[:], fixture: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    if !temp_dir(directory) { return false; }
+    let path = str(directory[..], "/knix-dir-", getpid(), "-", random_seed(), ".input");
+    if !write_file(path, "a") { return false; }
+    defer delete_file(path);
+    let grants = str("--ro\0/tree/top\0", path, "\0--ro\0/tree/sub/one\0", path, "\0--ro\0/tree/sub/two\0", path, "\0");
+    return check_output(knix, beside(fixture, "directories-x86-64.elf"), "guest directory snapshots passed\n",
+                        42, grants, "/tree\0guest");
+}
+
 fn check_pages(knix: const u8[:], fixture: const u8[:]) -> bool {
     var directory: u8[>..] = [];
     if !temp_dir(directory) { return false; }
@@ -349,7 +360,7 @@ fn main() {
        !check_output(knix, beside(argv[2], "clocks-x86-64.elf"), "clock contracts passed\n", 42, "", "") ||
        !check_output(knix, beside(argv[2], "entropy-x86-64.elf"), "entropy contracts passed\n", 42, "", "") ||
        !check_output(knix, beside(argv[2], "cwd-x86-64.elf"), "/", 42, "", "") ||
-       !check_snapshot(knix, argv[7]) ||
+       !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
        !check_atomic_memory(knix, argv[2]) || !check_fx_state(knix, argv[2]) ||

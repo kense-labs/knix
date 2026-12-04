@@ -74,6 +74,19 @@ fn read_file(memory: const knix_execution::GuestMemory&, files: const knix_resou
     return copied as i64;
 }
 
+fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
+                  table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                  description: knix_resources::OpenFileDescription, address: u64, length: u64) -> i64 {
+    var buffer: u8[MAX_IO] = [0; MAX_IO];
+    let limit = min(length, MAX_IO) as i64;
+    let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE);
+    let write = fn[address: u64](bytes: const u8[:]) -> i64 {
+        knix_win::copy_native_bytes(address, bytes[0], bytes.len as u64);
+        return bytes.len;
+    };
+    return knix_io::read_directory(files, table, fd, description, buffer[..limit], writable, write);
+}
+
 fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
              table: knix_resources::DescriptorTable&, operation: u64, arg0: u64, arg1: u64, arg2: u64, arg3: u64) -> i64 {
     if operation == knix_abi::SYS_OPEN { return open_at(memory, code, files, table, knix_io::AT_FDCWD, arg0, arg1); }
@@ -97,11 +110,15 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     }
     if operation == knix_abi::SYS_DUP { return knix_io::fd_result(knix_resources::duplicate(table, fd)); }
     if operation != knix_abi::SYS_FSTAT && operation != knix_abi::SYS_LSEEK &&
-       operation != knix_abi::SYS_READ && operation != knix_abi::SYS_PREAD64 { return knix_abi::ERR_NOSYS; }
+       operation != knix_abi::SYS_READ && operation != knix_abi::SYS_PREAD64 &&
+       operation != knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOSYS; }
 
     let description, found = knix_resources::describe(table, fd);
     if !found { return knix_abi::ERR_BADF; }
     if operation == knix_abi::SYS_FSTAT { return stat_file(memory, files, description, arg1); }
+    if operation == knix_abi::SYS_GETDENTS64 {
+        return read_directory(memory, files, table, fd, description, arg1, arg2 & 0xffffffff);
+    }
     if description.kind == .Stream {
         return if operation == knix_abi::SYS_READ { knix_abi::ERR_BADF } else { knix_abi::ERR_SPIPE };
     }

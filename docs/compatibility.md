@@ -19,7 +19,7 @@ filesystem and network operations.
 | Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, and worker termination after controller death |
 
 Guest execution requires 4 KiB-page Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
-seccomp and procfs. Use a dedicated Linux VM for guest validation. The worker
+seccomp and procfs. Use a dedicated Linux host for guest validation. The worker
 begins with an independent address space, an empty environment and only the
 sealed backing files for explicit read grants. Kernel calls from the worker are
 restricted to controller-approved changes within the page arena, image page
@@ -121,8 +121,10 @@ blocks as execution reaches them. Reaching an unsupported instruction in such a
 segment reports its guest address and exits with status 132.
 
 Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`,
-`close`, `fstat`, and `newfstatat`. Files are served from launch snapshots.
-`getcwd` returns the guest's snapshot root `/`.
+`close`, `fstat`, `newfstatat`, and `getdents64`. Files and directories come
+from launch snapshots. Directory records use the same inode identities as
+`fstat`. Duplicated descriptors share the directory cursor, and `lseek` can
+rewind it. `getcwd` returns the guest's snapshot root `/`.
 The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
@@ -177,6 +179,9 @@ Advapi32, Userenv, BCrypt and MSVCRT.
 
 Follow-up musl and glibc fixtures on Windows 11 checked realtime, monotonic
 ordering, invalid clock IDs and invalid result pointers.
+The shared musl directory fixture also runs on Windows and checks
+descriptor-relative lookup, partial `getdents64` results at a page boundary,
+shared cursor position, and `opendir` and `readdir`.
 
 Ubuntu 24.04's x86-64 Bash 5.2.21 completed `echo`, `pwd`, and arithmetic
 expansion on Windows 11 with glibc 2.39 and libtinfo 6.4 supplied as file snapshots. From
@@ -193,6 +198,9 @@ directory.
     --ro /usr/lib/x86_64-linux-gnu/libtinfo.so.6 .\libtinfo.so.6 `
     -- bash.elf --noprofile --norc -c 'echo KNIX_BASH_PASS'
 ```
+
+The same Bash executable expands `/tree/*` and `/tree/sub/*` when launch grants
+include `/tree/top`, `/tree/sub/one`, and `/tree/sub/two`.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

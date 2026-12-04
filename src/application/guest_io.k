@@ -52,8 +52,13 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         return stat_file(pid, memory, files, description, frame[2], buffer, machine);
     }
     if frame[0] == knix_abi::SYS_GETDENTS64 {
-        if description.kind != .Directory { return knix_abi::ERR_NOTDIR; }
-        return read_directory(pid, memory, files, table, fd, description, frame[2], frame[3] & 0xffffffff, buffer);
+        let address = frame[2];
+        let limit = min(frame[3] & 0xffffffff, buffer.len as u64) as i64;
+        let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE);
+        let write = fn[pid: i32, address: u64](bytes: const u8[:]) -> i64 {
+            return knix_memory::write(pid, address, bytes);
+        };
+        return read_directory(files, table, fd, description, buffer[..limit], writable, write);
     }
     if description.kind == .Directory {
         if frame[0] == knix_abi::SYS_LSEEK {
@@ -100,37 +105,6 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
     if status < 0 { return status; }
     if (flags & require_directory) != 0 && entry.kind != .Directory { return knix_abi::ERR_NOTDIR; }
     return fd_result(knix_resources::open_resource(table, entry.kind, entry.resource));
-}
-
-fn read_directory(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
-                   table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
-                   description: knix_resources::OpenFileDescription, address: u64, length: u64, buffer: u8[:]) -> i64 {
-    let limit = min(length, buffer.len as u64) as i64;
-    let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE);
-    let directory = knix_resources::DirectoryId { description.resource };
-    var offset = description.offset;
-    var used: i64 = 0;
-    while true {
-        let entry, name, next = knix_resources::next_entry(files, directory, offset);
-        if entry.resource < 0 { break; }
-        let size = knix_stat::directory_record_size(name);
-        if size > limit - used {
-            if used == 0 { return knix_abi::ERR_INVAL; }
-            break;
-        }
-        if ((used + size) as u64) > writable {
-            if used == 0 { return knix_abi::ERR_FAULT; }
-            break;
-        }
-        let inode = knix_resources::inode(entry.kind, entry.resource);
-        knix_stat::encode_dirent64(buffer[used..used + size], inode, next, entry.kind == .Directory, name);
-        used += size;
-        offset = next;
-    }
-    if used == 0 { return 0; }
-    if knix_memory::write(pid, address, buffer[..used]) != used { return knix_abi::ERR_FAULT; }
-    knix_resources::seek(table, fd, offset);
-    return used;
 }
 
 fn read_path(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, buffer: u8[:]) -> i64 {

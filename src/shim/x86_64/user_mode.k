@@ -325,6 +325,9 @@ fn decode(input: const u8[:]) -> Instruction {
        !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
     if !fs && opcode == 0x0f && (second == 0xa3 || second == 0xab || second == 0xb3 || second == 0xbb) &&
        !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
+    if !fs && opcode == 0x0f && second == 0xba && group == 4 && !memory_or_stack(rm) && offset < code.len {
+        return Instruction { length: offset + 1 };
+    }
     if !fs && (opcode == 0x69 || opcode == 0x6b || (opcode == 0x0f && second == 0xaf)) {
         if memory_or_stack(rm) || touches_stack(reg) { return Instruction {}; }
         let size: i64 = if opcode == 0x6b { 1 } else if opcode == 0x69 { if width == 2 { 2 } else { 4 } } else { 0 };

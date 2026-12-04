@@ -83,6 +83,36 @@ fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_res
     return knix_stat::encode(buffer, machine, inode, mode, size);
 }
 
+fn read_directory<Write>(files: const knix_resources::VirtualFiles&, table: knix_resources::DescriptorTable&,
+                         fd: knix_resources::GuestFd, description: knix_resources::OpenFileDescription,
+                         buffer: u8[:], writable: u64, write: Write) -> i64 {
+    if description.kind != .Directory { return knix_abi::ERR_NOTDIR; }
+    let directory = knix_resources::DirectoryId { description.resource };
+    var offset = description.offset;
+    var used: i64 = 0;
+    while true {
+        let entry, name, next = knix_resources::next_entry(files, directory, offset);
+        if entry.resource < 0 { break; }
+        let size = knix_stat::directory_record_size(name);
+        if size > buffer.len - used {
+            if used == 0 { return knix_abi::ERR_INVAL; }
+            break;
+        }
+        if ((used + size) as u64) > writable {
+            if used == 0 { return knix_abi::ERR_FAULT; }
+            break;
+        }
+        let inode = knix_resources::inode(entry.kind, entry.resource);
+        knix_stat::encode_dirent64(buffer[used..used + size], inode, next, entry.kind == .Directory, name);
+        used += size;
+        offset = next;
+    }
+    if used == 0 { return 0; }
+    if write(buffer[..used]) != used { return knix_abi::ERR_FAULT; }
+    knix_resources::seek(table, fd, offset);
+    return used;
+}
+
 fn seek_file(table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
              current: u64, size: i64, delta: u64, origin: u64) -> i64 {
     var base: u64 = 0;
