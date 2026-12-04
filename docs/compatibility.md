@@ -371,7 +371,9 @@ path absent. Hardware collection from a Knix SNP guest remains pending.
 
 Build `knix-snp-verify` with `make snp-verify` and OpenSSL 3 development
 headers and libraries. `CPPFLAGS` and `LDFLAGS` can select the OpenSSL
-installation.
+installation. On x86-64 and AArch64 Linux and macOS, this target uses the
+same K file reader as the native ELF inspector, with limits for each evidence
+file. The verifier runs offline and links with `libcrypto`.
 
 ```sh
 build/knix-snp-verify PRODUCT REPORT CHALLENGE MEASUREMENT CHAIN_PEM VCEK_DER CRL_DER VMPL MIN_BL MIN_TEE MIN_SNP MIN_UCODE

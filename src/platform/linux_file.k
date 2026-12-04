@@ -48,6 +48,13 @@ fn read_image(name: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     return knix_host_file::transfer_all(length as u64, read);
 }
 
+fn read_image_path(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+    let read = fn(name: const u8[:], size: i64, result: u8[>..]&) -> bool {
+        return read_image(name, size, result);
+    };
+    return knix_host_file::read_image_path(path, limit, image, read);
+}
+
 fn ioctl(fd: i32, request: u64, argument: u8[:]) -> i32 {
     let address = knix_linux_kernel::buffer_address(argument);
     return knix_linux_kernel::invoke(knix_linux_kernel::number(16, 29), fd as! u64, request, address) as i32;

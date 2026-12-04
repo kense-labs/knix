@@ -37,10 +37,3 @@ fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     };
     return knix_host_file::read_image_path(path, limit, image, read);
 }
-
-fn read_linux_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
-    let read = fn(name: const u8[:], size: i64, result: u8[>..]&) -> bool {
-        return knix_linux_file::read_image(name, size, result);
-    };
-    return knix_host_file::read_image_path(path, limit, image, read);
-}

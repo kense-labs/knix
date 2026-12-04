@@ -107,6 +107,18 @@ snp-report:
 
 snp-verify:
 	mkdir -p build
-	$(K) -o build/snp_verify.c --standalone $(KFLAGS) snp_verify.k
-	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c src/platform/native.c src/platform/linux_file.c \
+	@target=$$($(CC) $(CPPFLAGS) $(CFLAGS) -dumpmachine 2>/dev/null) || target=; \
+	case "$$target" in \
+		x86_64-*linux*|aarch64-*linux*) \
+			entry=snp_verify_linux.k; \
+			$(K) run scripts/linux_abi.k $(KFLAGS) > build/snp-verify-linux-abi.S || exit; \
+			set -- build/snp-verify-linux-abi.S ;; \
+		arm64-*darwin*|arm64-*macos*|aarch64-*darwin*|aarch64-*macos*|x86_64-*darwin*|x86_64-*macos*) \
+			entry=snp_verify_darwin.k; \
+			$(K) run scripts/darwin_abi.k $(KFLAGS) > build/snp-verify-darwin-abi.S || exit; \
+			set -- build/snp-verify-darwin-abi.S ;; \
+		*) entry=snp_verify.k; set -- src/platform/native.c src/platform/linux_file.c ;; \
+	esac; \
+	$(K) -o build/snp_verify.c --standalone $(KFLAGS) "$$entry" && \
+	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c "$$@" \
 		$(LDFLAGS) -lcrypto -lm -o build/knix-snp-verify

@@ -4,6 +4,12 @@ import shim.sev_snp.report;
 
 namespace knix_snp_admission;
 
+let REPORT_SIZE: i64 = knix_snp_report::REPORT_SIZE;
+let CHALLENGE_SIZE: i64 = knix_snp_report::CHALLENGE_SIZE;
+let MEASUREMENT_SIZE: i64 = knix_snp_report::MEASUREMENT_SIZE;
+let MAX_CERTIFICATE_BYTES: i64 = knix_snp_crypto::MAX_CERTIFICATE_BYTES;
+let MAX_CRL_BYTES: i64 = knix_snp_crypto::MAX_CRL_BYTES;
+
 let MILAN_ARK: const u8[:] = "\x69\xd0\x63\xb4\x53\x44\xd2\x6a\x2e\x94\xe1\xf4\x21\x0d\xe4\x9e\xf5\x55\x30\x82\x87\xd4\xc1\x74\x44\x5c\x95\x63\x9a\x54\x0b\xcd";
 let GENOA_ARK: const u8[:] = "\x4c\x65\x98\xd1\x9c\x18\x71\x9c\x5d\xfd\x4a\x7d\x33\x5f\x67\x4e\x5b\xfe\x1d\x8f\x80\x0c\xea\x2c\xf2\x70\xc1\x0d\x10\x3d\xb2\xf1";
 let CHIP_ID: i64 = 0x1a0;
@@ -18,6 +24,17 @@ struct Policy {
     expected_measurement: const u8[:] = "",
     vmpl: u32 = 0,
     minimum: knix_attestation::TcbVersion = knix_attestation::TcbVersion {},
+}
+
+fn launch_policy(product: const u8[:], challenge: const u8[:], measurement: const u8[:],
+                 vmpl: u32, minimum: u8[4]) -> Policy {
+    return Policy {
+        product: product,
+        expected_challenge: challenge,
+        expected_measurement: measurement,
+        vmpl: vmpl,
+        minimum: knix_attestation::TcbVersion { minimum[0], minimum[1], minimum[2], minimum[3] },
+    };
 }
 
 fn root_pin(product: const u8[:]) -> const u8[:] {
