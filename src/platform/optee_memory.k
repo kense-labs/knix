@@ -8,7 +8,6 @@ extern fn knix_tee_allocate_pages(count: u64) -> u64;
 extern fn knix_tee_put_pages(pages: u64);
 extern fn create_memory_object(pages: u64, file: u64, memory_type: u32) -> u64 = "mobj_with_fobj_alloc";
 extern fn knix_tee_put_mapping(mapping: u64);
-extern fn knix_tee_user_context() -> u64;
 extern fn map_private(context: u64, address: u64&, size: u64, attributes: u32, flags: u32,
                       mapping: u64, offset: u64, pad_begin: u64, pad_end: u64, alignment: u64) -> u32 = "vm_map_pad";
 extern fn knix_tee_clear_guest(address: u64, size: u64) -> u32;
@@ -17,9 +16,12 @@ extern fn knix_tee_copy_from_private(bytes: u8[:], address: u64) -> u32;
 extern fn knix_tee_copy_to_private(address: u64, bytes: const u8[:]) -> u32;
 extern fn copy_private_address(address: u64, source: u64, size: u64) -> u32 = "copy_to_user_private";
 extern fn knix_tee_get_entropy(bytes: u8[:]) -> u32;
-extern fn knix_tee_get_user_range(base: u64&, size: u64&);
-extern fn knix_tee_open_context(execution: u64) -> u32;
-extern fn knix_tee_close_context(execution: u64);
+extern fn knix_tee_get_user_range(base: u64&, size: u64&) = "core_mmu_get_user_va_range";
+extern fn knix_tee_bind_context(execution: u64, memory: u64&, service: u64&, session: u64&);
+extern fn init_context(memory: u64, service: u64) -> u32 = "vm_info_init";
+extern fn release_context(memory: u64) = "vm_info_final";
+extern fn push_session(session: u64) = "ts_push_current_session";
+extern fn pop_session() -> u64 = "ts_pop_current_session";
 extern fn knix_tee_new_execution() -> u64;
 extern fn knix_tee_allocate(size: u64) -> u64;
 extern fn knix_tee_release(address: u64);
@@ -34,14 +36,33 @@ fn knix_tee_new_mapping(count: u64) -> u64 {
     return create_memory_object(pages, 0, TAGGED_MEMORY);
 }
 
-fn knix_tee_map_guest(address: u64, size: u64, attributes: u32, mapping: u64) -> u32 {
+fn knix_tee_open_context(execution: u64, context: u64&) -> u32 {
+    var memory: u64 = 0;
+    var service: u64 = 0;
+    var session: u64 = 0;
+    knix_tee_bind_context(execution, memory, service, session);
+    let result = init_context(memory, service);
+    if result == 0 {
+        push_session(session);
+        context = memory;
+    }
+    return result;
+}
+
+fn knix_tee_close_context(context: u64) {
+    if context == 0 { return; }
+    pop_session();
+    release_context(context);
+}
+
+fn knix_tee_map_guest(context: u64, address: u64, size: u64, attributes: u32, mapping: u64) -> u32 {
     var base = address;
-    let result = map_private(knix_tee_user_context(), base, size, attributes, 0, mapping, 0, 0, 0, 0);
+    let result = map_private(context, base, size, attributes, 0, mapping, 0, 0, 0, 0);
     return if result == 0 && base != address { TEE_ERROR_BAD_STATE } else { result };
 }
 
-fn knix_tee_protect_guest(address: u64, size: u64, attributes: u32) -> u32 {
-    return protect_private(knix_tee_user_context(), address, size, attributes);
+fn knix_tee_protect_guest(context: u64, address: u64, size: u64, attributes: u32) -> u32 {
+    return protect_private(context, address, size, attributes);
 }
 
 fn copy_range_valid(address: u64, length: i64) -> bool {

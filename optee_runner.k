@@ -11,7 +11,7 @@ export fn knix_tee_prepare(command: u32, types: u32, fixtures: u32, secure_calle
                           entry: knix_tee_guest::GuestEntry&) -> u32 {
     let result = knix_tee_invocation::prepare(command, types, fixtures, secure_caller, params, call);
     if result != 0 { return result; }
-    return knix_tee_guest::stage(call.execution, call.image, call.context_open, entry);
+    return knix_tee_guest::stage(call.execution, call.image, call.context, entry);
 }
 
 export fn knix_tee_complete(call: const knix_tee_invocation::Invocation&, params: knix_tee_abi::Parameters&,

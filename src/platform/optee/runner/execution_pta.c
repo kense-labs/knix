@@ -3,7 +3,6 @@
 #include <kernel/user_mode_ctx.h>
 #include <mm/core_mmu.h>
 #include <mm/mobj.h>
-#include <mm/vm.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,10 +72,7 @@ static const struct fixture {
 uint64_t knix_tee_allocate_pages(uint64_t count);
 void knix_tee_put_pages(uint64_t pages);
 void knix_tee_put_mapping(uint64_t mapping);
-uint64_t knix_tee_user_context(void);
-void knix_tee_get_user_range(r_u64 base, r_u64 size);
-TEE_Result knix_tee_open_context(uint64_t execution);
-void knix_tee_close_context(uint64_t execution);
+void knix_tee_bind_context(uint64_t execution, r_u64 memory, r_u64 service, r_u64 session);
 uint64_t knix_tee_new_execution(void);
 #if defined(ENABLE_MDBG)
 uint64_t knix_tee_allocate(uint64_t size);
@@ -124,33 +120,16 @@ static bool guest_syscall(struct thread_scall_regs *regs) {
     return resume;
 }
 
-uint64_t knix_tee_user_context(void) {
-    struct execution *run = ts_get_current_session()->user_ctx;
-
-    return (uintptr_t)&run->user.uctx;
-}
-
 uint64_t knix_tee_allocate_pages(uint64_t count) { return (uintptr_t)fobj_ta_mem_alloc(count); }
 
 void knix_tee_put_pages(uint64_t pages) { fobj_put((void *)(uintptr_t)pages); }
 
 void knix_tee_put_mapping(uint64_t mapping) { mobj_put((void *)(uintptr_t)mapping); }
 
-void knix_tee_get_user_range(r_u64 base, r_u64 size) {
-    vaddr_t start = 0;
-    size_t length = 0;
-
-    core_mmu_get_user_va_range(&start, &length);
-    *base = start;
-    *size = length;
-}
-
-TEE_Result knix_tee_open_context(uint64_t execution) {
+void knix_tee_bind_context(uint64_t execution, r_u64 memory, r_u64 service_address, r_u64 session_address) {
     struct execution *run = (void *)(uintptr_t)execution;
-    struct user_mode_ctx *ctx = &run->user.uctx;
     struct ts_ctx *service = &run->user.ta_ctx.ts_ctx;
     struct ts_session *session = &run->session.ts_sess;
-    TEE_Result res = TEE_SUCCESS;
 
     /* Use OP-TEE's private user-context storage and install Knix's handler on the only guest session. */
     service->ops = &user_ta_ops;
@@ -158,17 +137,9 @@ TEE_Result knix_tee_open_context(uint64_t execution) {
     session->ctx = service;
     session->handle_scall = guest_syscall;
     session->user_ctx = run;
-    res = vm_info_init(ctx, service);
-    if (!res)
-        ts_push_current_session(session);
-    return res;
-}
-
-void knix_tee_close_context(uint64_t execution) {
-    struct execution *run = (void *)(uintptr_t)execution;
-
-    ts_pop_current_session();
-    vm_info_final(&run->user.uctx);
+    *memory = (uintptr_t)&run->user.uctx;
+    *service_address = (uintptr_t)service;
+    *session_address = (uintptr_t)session;
 }
 
 static TEE_Result enter_guest(const knix_tee_invocation_Invocation_g19 *call,

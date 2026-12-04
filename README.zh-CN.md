@@ -10,15 +10,15 @@ Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch6
 
 ELF 与 ABI 适配层生成加载计划和初始栈，并转换 Linux 系统调用。K 控制器协调三个限界上下文。来宾执行管理线程、信号、futex 和内存映射。虚拟资源管理文件描述符、快照目录和共享游标。隔离策略管理启动授权和资源限制。
 
-Windows x64 运行器、原生 Linux 控制器和引导程序、macOS ELF 检查器均使用 K 编写。Linux 控制器调用 libc 创建工作进程，并与引导程序共用由 K 生成的系统调用入口。macOS 检查器通过 K 生成的适配层调用 libSystem。构建时使用 C 头文件校验宿主 ABI。通用构建的回退路径和 OP-TEE 内核执行适配层仍有手写 C 绑定。K 编译器还会生成 C 代码。
+Windows x64 运行器、原生 Linux 控制器和引导程序、macOS ELF 检查器均使用 K 编写。Linux 控制器调用 libc 创建工作进程，并与引导程序共用由 K 生成的系统调用入口。macOS 检查器通过 K 生成的适配层调用 libSystem。构建时使用 C 头文件校验宿主 ABI。离线验证器使用的通用文件回退路径以及 OP-TEE 固件集成仍有手写 C 绑定。K 编译器会生成 C 作为构建产物。
 
 Linux 上，K 控制器检查宿主页大小，并通过 Linux 内核读取常规 ELF 文件和已授权文件。K 写入并密封启动快照，启动隔离工作进程并调度来宾线程。K 构造来宾寄存器和信号状态的 ptrace 请求，并核对获准的内存、信号和线程操作的系统调用停止事件。独立的 K 引导程序校验密封快照，并设置工作进程的内存映射和资源限制。交接时，K 释放自身运行时、关闭备用信号栈并安装 seccomp 过滤器。K 控制器验证原生断点后设置来宾寄存器。K 通过共用的 Linux 系统调用入口配置继承的文件描述符、读取宿主的单调时钟并转发来宾输出。工作进程受宿主内核跟踪，来宾指令直接在宿主 CPU 上执行。
 
 **Windows x64** 上，K 代理启动由 Job Object 管理的 AppContainer 工作进程，并传入 ELF 和已授权文件的只读快照。原生线程从只读可执行页运行已校验的代码。Windows 异常将尚未准备的代码、系统调用、来宾内存访问和需要校验的跳转交给 K 处理。K 在发布指令前完成校验，并保留原始 ELF 字节供来宾读取。来宾线程暂停时，K 分派器可批量处理有限数量的已校验陷阱。K 单独维护 Linux 来宾栈和线程局部存储，Windows 线程继续使用自己的栈和段寄存器。
 
-工作进程先清理来宾线程，再通过本地 IPC 发送回复。代理校验并转发来宾输出。解释器、来宾文件访问和私有文件映射使用同一张虚拟文件表。Windows x64 运行器使用 Win32 API，无需虚拟机监控程序或硬件虚拟化。运行时的可执行映射须来自通过校验的授权 ELF 代码段。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
+工作进程先清理来宾线程，再通过本地 IPC 发送回复。代理校验并转发来宾输出。解释器、来宾文件访问和私有文件映射使用同一张虚拟文件表。Windows x64 运行器使用 Win32 API，来宾指令直接在宿主 CPU 上执行，无需虚拟机监控程序或硬件虚拟化。运行时的可执行映射须来自通过校验的授权 ELF 代码段。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
 
-可选模式各有独立入口。OP-TEE 准入可信应用及其运行时入口均由 K 构建。执行模式中，K 从有长度限制的安全快照装载 ELF，核对私有页映射地址，校验来宾缓冲区范围，并分派来宾系统调用。SEV-SNP 采集器使用 K 构造 Linux 报告请求。K 实现的离线验证器通过 OpenSSL 验证报告，并按准入策略检查启动度量和可信计算基（TCB）。[领域模型](docs/design.md)
+可选模式各有独立入口。OP-TEE 准入可信应用及其运行时入口均由 K 构建。执行模式中，K 从有长度限制的安全快照装载 ELF，管理来宾上下文，核对私有页映射地址，校验缓冲区范围，并分派来宾系统调用。SEV-SNP 采集器使用 K 构造 Linux 报告请求。K 实现的离线验证器通过 OpenSSL 验证报告，并按准入策略检查启动度量和可信计算基（TCB）。[领域模型](docs/design.md)
 
 ## 快速开始
 
@@ -31,6 +31,6 @@ make check K="$(sh scripts/toolchain.sh)"
 
 macOS 和 Linux 均支持 ELF 检查。已验证的 Linux 来宾执行要求宿主与来宾架构一致，使用 4 KiB 内存页，并将构建产物 `knix-bootstrap` 与 `knix` 放在同一目录下。两个 Linux 执行后端均覆盖只读虚拟文件系统、静态 musl、显式授权的 glibc 解释器交接、来宾信号及 pthread 同步。
 
-标准 Linux 集成测试直接使用宿主内核。QEMU TCG 为可选的 Linux 虚拟机测试、x86-64 分区测试和 OP-TEE 固件测试提供软件模拟环境。[测试环境](docs/compatibility.md#run-verification)
+标准 Linux 集成测试直接使用宿主内核。可选的整机测试使用 QEMU TCG 启动测试用 Linux 内核、x86-64 分区镜像或 OP-TEE 固件。原生运行器和 `make check` 无需 QEMU。[测试环境](docs/compatibility.md#run-verification)
 
 使用 `make windows-x64 K="$(sh scripts/toolchain.sh)"` 构建 Windows 用户态可执行文件。在 Windows 上，`knix.exe admit ELF` 校验静态映像布局，`knix.exe run -- ELF [ARG ...]` 运行通过准入的代码。在 `--` 前使用 `--ro GUEST_PATH HOST_FILE` 提供文件快照，包括 `PT_INTERP` 指定的映像。加载器、ABI 分派器、代理和 Win32 接口均使用 K 编写。构建时编译 K 工具链生成的 C 代码。[兼容性与验证](docs/compatibility.md#windows-user-mode-target)

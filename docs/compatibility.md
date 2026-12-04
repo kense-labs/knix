@@ -76,13 +76,16 @@ modes also apply.
 Run `make check K="$(sh scripts/toolchain.sh)"` on macOS or Linux for the
 portable K and architecture contracts. On supported Linux hosts it also
 runs the local guest suite, including the static C fixtures when `musl-gcc`
-is installed.
+is installed. These checks and the native Windows and Linux runners use host
+APIs directly and require no QEMU installation.
 The pinned native AArch64 K bundle requires glibc 2.38 and a C++ runtime that
 provides `GLIBCXX_3.4.31`.
 
-On macOS arm64 or Linux, Zig and QEMU can also exercise the x86-64 kernel
-interfaces with a disposable VM. Supply a Linux x86-64 bzImage with initramfs
-and procfs support. This harness requires neither a disk image nor networking.
+Optional system suites use QEMU TCG to boot a controlled test machine without
+hardware virtualization, including on hosts with a different CPU architecture.
+On macOS arm64 or Linux, Zig and QEMU can exercise the x86-64 kernel interfaces
+with a disposable VM. Supply a Linux x86-64 bzImage with initramfs and procfs
+support. This harness requires neither a disk image nor networking.
 
 ```sh
 python3 tests/vm/run.py /path/to/linux-x86-64-bzImage
@@ -286,8 +289,10 @@ secure snapshot. It installs the loadable segments and their final permissions,
 then builds the Linux entry stack and deadline continuation. K verifies the
 addresses returned by the OP-TEE mapper and releases temporary page references.
 It rejects guest buffer ranges that wrap before calling OP-TEE's private-memory
-copy routines. The platform bindings manage the native context and enter S-EL0
-after the preparation entry point returns. On SVC, the binding passes the AArch64
+copy routines. K initializes the native VM context, pushes the guest session
+after initialization succeeds, and pops the session before finalizing that
+context. The platform binding supplies native handles and enters S-EL0 after the
+preparation entry point returns. On SVC, the binding passes the AArch64
 register record to K and copies back the result register. K translates
 `getpid`, `gettid`, `exit` and `exit_group`. Unsupported calls return `ENOSYS`,
 including the number assigned to the TA return call in OP-TEE's ABI.

@@ -22,8 +22,9 @@ The Windows x64 runner, native Linux controller and bootstrap, and macOS ELF
 inspector are written in K. Linux uses libc to create worker processes and a
 K-generated syscall entry for the controller and bootstrap. The macOS inspector
 uses K-generated adapters to call libSystem. The builds check the host ABI
-against C headers. The portable fallback and OP-TEE kernel execution adapter
-still have handwritten C bindings. The K compiler emits C as a build artifact.
+against C headers. Handwritten C bindings remain in the portable file fallback
+used by the offline verifier and in the OP-TEE firmware integration. The K
+compiler emits C as a build artifact.
 
 On Linux, the controller checks the host page size and reads ELF images and file
 grants through the Linux kernel. K writes and seals the startup snapshot,
@@ -51,17 +52,17 @@ The broker validates and relays guest output over local IPC. The
 same virtual file table supplies the interpreter, guest file opens and private
 file mappings.
 The Windows x64 runner uses Win32 APIs and requires no hypervisor or
-hardware virtualization. Executable mappings require a verified ELF code
-segment from a granted file.
+hardware virtualization. The worker runs guest instructions on the host CPU.
+Executable mappings require a verified ELF code segment from a granted file.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional profiles have independent entry points. The OP-TEE admission app and
 its runtime entry points are built from K. In the execution profile, K loads the
-ELF from a bounded secure snapshot, verifies private page mappings, checks guest
-buffer ranges and dispatches guest syscalls. The SEV-SNP collector builds Linux
-report requests in K. The K offline verifier uses OpenSSL to
-authenticate reports and applies admission policy for launch measurements and
-the trusted computing base (TCB).
+ELF from a bounded secure snapshot, manages the guest context, verifies private
+page mappings, checks buffer ranges and dispatches guest syscalls. The SEV-SNP
+collector builds Linux report requests in K. The K offline verifier uses
+OpenSSL to authenticate reports and applies admission policy for launch
+measurements and the trusted computing base (TCB).
 [Domain model](docs/design.md)
 
 ## Quick start
@@ -80,8 +81,9 @@ static musl and explicit glibc interpreter handoff, guest signals, and pthread
 synchronization.
 
 The standard Linux integration suite runs directly under the host kernel.
-QEMU TCG provides a software-emulated machine for the optional Linux VM and
-x86-64 partition suites and for the OP-TEE firmware tests.
+Optional system tests use QEMU TCG to boot a test Linux kernel, an x86-64
+partition image or OP-TEE firmware. The native runners and `make check` work
+without QEMU.
 [Test environments](docs/compatibility.md#run-verification)
 
 Build the Windows user-mode executable with

@@ -61,10 +61,10 @@ fn finish(counter: u64, deadline: u64, fault: bool) -> u32 {
     return 0;
 }
 
-fn map_zeroed(address: u64, size: u64) -> u32 {
+fn map_zeroed(context: u64, address: u64, size: u64) -> u32 {
     let mapping = knix_tee_platform::knix_tee_new_mapping(size / knix_execution::PAGE_SIZE);
     if mapping == 0 { return knix_tee_abi::OUT_OF_MEMORY; }
-    let status = knix_tee_platform::knix_tee_map_guest(address, size, knix_tee_abi::PRIVATE_WRITABLE, mapping);
+    let status = knix_tee_platform::knix_tee_map_guest(context, address, size, knix_tee_abi::PRIVATE_WRITABLE, mapping);
     knix_tee_platform::knix_tee_put_mapping(mapping);
     if status != 0 { return status; }
     return knix_tee_platform::knix_tee_clear_guest(address, size);
@@ -75,7 +75,7 @@ fn snapshot_region(image: knix_tee_abi::MemoryReference, offset: u64, size: u64)
     return image.address + offset;
 }
 
-fn stage(execution: u64, image: knix_tee_abi::MemoryReference, context_open: bool&, entry: GuestEntry&) -> u32 {
+fn stage(execution: u64, image: knix_tee_abi::MemoryReference, context: u64&, entry: GuestEntry&) -> u32 {
     var entropy: u8[16] = [0; 16];
     var status = knix_tee_platform::knix_tee_get_entropy(entropy[..]);
     if status != 0 { return status; }
@@ -114,14 +114,13 @@ fn stage(execution: u64, image: knix_tee_abi::MemoryReference, context_open: boo
     let pointer = knix_stack::build_into(argv[..], plan, entropy[..], stack_top, stack[..]);
     if pointer < stack_base { return knix_tee_abi::BAD_FORMAT; }
 
-    status = knix_tee_platform::knix_tee_open_context(execution);
+    status = knix_tee_platform::knix_tee_open_context(execution, context);
     if status != 0 { return status; }
-    context_open = true;
 
     for segment in plan.segments {
         let range = knix_execution::page_range(segment.address, segment.memory_size);
         let size = range.limit - range.start;
-        status = map_zeroed(range.start, size);
+        status = map_zeroed(context, range.start, size);
         if status != 0 { return status; }
         if segment.file_size != 0 {
             let source = snapshot_region(image, segment.file_offset, segment.file_size);
@@ -130,23 +129,23 @@ fn stage(execution: u64, image: knix_tee_abi::MemoryReference, context_open: boo
             if status != 0 { return status; }
         }
         let attributes = knix_tee_abi::page_attributes(segment.permissions);
-        status = knix_tee_platform::knix_tee_protect_guest(range.start, size, attributes);
+        status = knix_tee_platform::knix_tee_protect_guest(context, range.start, size, attributes);
         if status != 0 { return status; }
     }
 
-    status = map_zeroed(stack_base, stack_top - stack_base);
+    status = map_zeroed(context, stack_base, stack_top - stack_base);
     if status != 0 { return status; }
     status = knix_tee_platform::knix_tee_copy_to_guest(pointer, stack[..(stack_top - pointer) as i64]);
     if status != 0 { return status; }
 
     // AArch64 SVC #0 and BRK #0 unwind a deadline without reading the guest stack.
     let trap: u8[8] = [0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x20, 0xd4];
-    status = map_zeroed(continuation, page);
+    status = map_zeroed(context, continuation, page);
     if status != 0 { return status; }
     status = knix_tee_platform::knix_tee_copy_to_guest(continuation, trap[..]);
     if status != 0 { return status; }
     let executable = knix_tee_abi::page_attributes(knix_execution::CAN_READ | knix_execution::CAN_EXEC);
-    status = knix_tee_platform::knix_tee_protect_guest(continuation, page, executable);
+    status = knix_tee_platform::knix_tee_protect_guest(context, continuation, page, executable);
     if status != 0 { return status; }
 
     entry = GuestEntry { program_counter: plan.entry.value, stack_pointer: pointer, deadline_pc: continuation };
