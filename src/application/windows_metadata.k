@@ -183,7 +183,7 @@ fn virtual_metadata(files: const knix_resources::VirtualFiles&, entry: knix_reso
         if knix_elf::plan_load(image, plan) == 0 && knix_elf::le16(image, 18) == knix_elf::X86_64 {
             result.mode |= 0x49;
         }
-    } else if !paths::is_directory(entry.kind) && entry.kind != .Character {
+    } else if !paths::is_directory(entry.kind) && entry.kind != .Character && !knix_resources::is_anonymous(entry.kind) {
         result.uid = knix_policy::GUEST_UID;
         result.gid = knix_policy::GUEST_GID;
     }

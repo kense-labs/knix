@@ -48,7 +48,7 @@ fn descriptors() -> i32 {
     if call(knix_abi::SYS_LSEEK, fd, 37, 4) != 0 || call(knix_abi::SYS_PREAD64, fd, target, WORD, 0) != knix_abi::ERR_SPIPE ||
        call(knix_abi::SYS_PWRITE64, fd, target, WORD, 0) != knix_abi::ERR_SPIPE ||
        call(knix_abi::SYS_FSYNC, fd) != knix_abi::ERR_INVAL ||
-       call(knix_abi::SYS_FSTAT, fd, target) != 0 || (output[3] & 0xffffffff) != 0x180 ||
+       call(knix_abi::SYS_FSTAT, fd, target) != 0 || output[3] != 0x180 || (output[4] & 0xffffffff) != 0 ||
        call(knix_abi::SYS_FSTATFS, fd, target) != 0 || output[0] != knix_statfs::ANON_INODE_FS { return 155; }
     let zero: i32[1] = [0];
     if call(knix_abi::SYS_IOCTL, fd, 0x5421, address(bytes_of(zero))) != 0 || call(knix_abi::SYS_FCNTL, alias, 3) != 2 ||
