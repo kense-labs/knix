@@ -61,6 +61,7 @@ struct Terminal {
     locked: bool = true,
     had_slave: bool = false,
     hung_up: bool = false,
+    input_closed: bool = false,
     output_paused: bool = false,
     sid: i32 = 0,
     foreground: i32 = 0,
@@ -148,6 +149,17 @@ fn canonical(tty: const Terminal&) -> bool { return (tty.attributes.local & ICAN
 fn flush_input(tty: Terminal&) {
     drop(tty.input, tty.input.size);
     tty.committed = 0;
+}
+
+fn close_input(tty: Terminal&, storage: u16[:]) {
+    if tty.input_closed { return; }
+    tty.input_closed = true;
+    if tty.input.size > tty.committed {
+        let last = (tty.input.head + tty.input.size - 1) % CAPACITY;
+        storage[last] |= END_OF_LINE;
+        tty.committed = tty.input.size;
+        tty.input_ready += 1;
+    }
 }
 
 fn set_attributes(tty: Terminal&, attributes: Attributes, storage: u16[:], flush: bool) {

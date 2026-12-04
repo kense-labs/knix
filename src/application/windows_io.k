@@ -3,7 +3,6 @@ import application.file_calls;
 import application.windows_code;
 import application.windows_terminals;
 import domain.execution.address_space;
-import domain.execution.signal_mask;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
 import domain.resources.descriptor_table;
@@ -255,6 +254,7 @@ fn terminal_ready(request: IoRequest, table: const knix_resources::DescriptorTab
         return if master { tty.input.size < knix_terminals::CAPACITY }
                else { !tty.output_paused && tty.output.size <= knix_terminals::CAPACITY - request.writable_minimum };
     }
+    if !master && tty.input_closed { return true; }
     let count = knix_terminals::next_read(tty, master);
     if master || knix_terminals::canonical(tty) { return count != 0; }
     let minimum = min(tty.attributes.characters[knix_terminals::VMIN] as u64, request.length) as i64;
@@ -276,14 +276,14 @@ fn read_terminal(memory: const knix_execution::GuestMemory&, table: const knix_r
     let master = file.kind == .TerminalMaster;
     let nonblock = (file.status_flags & knix_io::O_NONBLOCK) != 0;
     let available = knix_terminals::next_read(tty, master);
-    if tty.hung_up { return 0; }
+    if tty.hung_up || (!master && tty.input_closed && available == 0) { return 0; }
     if master && available == 0 && tty.had_slave {
         let master_open, slave_open = knix_terminals::ends(table, index);
         if !slave_open { return knix_abi::ERR_IO; }
     }
     if master || knix_terminals::canonical(tty) {
         if available == 0 { return if nonblock { knix_abi::ERR_AGAIN } else { WAIT }; }
-    } else {
+    } else if !tty.input_closed {
         let minimum = min(tty.attributes.characters[knix_terminals::VMIN] as u64, request.length) as i64;
         let time = tty.attributes.characters[knix_terminals::VTIME] as i64;
         if available == 0 && minimum == 0 && time == 0 { return 0; }
@@ -356,9 +356,7 @@ fn write_terminal(memory: const knix_execution::GuestMemory&, code: const knix_x
             if master {
                 let accepted, event = knix_terminals::input_byte(tty, input, output, byte);
                 if !accepted { break; }
-                if event == .Interrupt { signals |= knix_execution::signal_bit(2); }
-                else if event == .Quit { signals |= knix_execution::signal_bit(3); }
-                else if event == .Suspend { signals |= knix_execution::signal_bit(knix_execution::SIG_TSTP as i32); }
+                signals |= knix_windows_terminals::line_signal(event);
             } else if !knix_terminals::output_byte(tty, output, byte) {
                 request.writable_minimum = if tty.output.size == knix_terminals::CAPACITY - 1 { 2 } else { 1 };
                 break;

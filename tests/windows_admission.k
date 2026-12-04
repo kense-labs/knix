@@ -8,6 +8,7 @@ import knix_core.platform.windows_api;
 import knix_core.shim.elf64;
 import knix_core.shim.linux_stat;
 import knix_core.shim.x86_64.code_map;
+import fixtures.windows_host_terminal;
 import os;
 import std;
 
@@ -459,6 +460,13 @@ fn main() {
     let knix = argv[1];
     if !check_address_space_replacement(argv[2]) {
         write_stderr("Windows address space rollback failed\n");
+        exit(1);
+    }
+    let terminal = beside(argv[2], "live-terminal-x86-64.elf");
+    if !knix_fixture_host_terminal::check(knix, terminal, false) ||
+       !knix_fixture_host_terminal::check(knix, terminal, false, true) ||
+       !knix_fixture_host_terminal::check(knix, terminal, true) {
+        write_stderr("Windows live terminal transport failed\n");
         exit(1);
     }
     if !check(knix, "inspect", argv[2], 0) || !check(knix, "admit", argv[2], 0) ||

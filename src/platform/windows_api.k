@@ -9,6 +9,31 @@ struct SecurityAttributes {
     tail: u32 = 0,
 }
 
+struct ConsoleInput {
+    kind: u16 = 0,
+    alignment: u16 = 0,
+    down: i32 = 0,
+    repeat: u16 = 0,
+    virtual_key: u16 = 0,
+    scan_code: u16 = 0,
+    character: u16 = 0,
+    controls: u32 = 0,
+}
+
+struct ConsoleBuffer {
+    width: i16 = 0,
+    height: i16 = 0,
+    cursor_x: i16 = 0,
+    cursor_y: i16 = 0,
+    attributes: u16 = 0,
+    left: i16 = 0,
+    top: i16 = 0,
+    right: i16 = 0,
+    bottom: i16 = 0,
+    max_width: i16 = 0,
+    max_height: i16 = 0,
+}
+
 struct SecurityCapabilities {
     sid: u64 = 0,
     capabilities: u64 = 0,
@@ -91,6 +116,13 @@ extern "kernel32.dll" {
     fn peek_pipe(pipe: u64, buffer: u64, capacity: u32, read: u64, available: u32&, remaining: u64) -> i32 = "PeekNamedPipe";
     fn create_pipe(read: u64&, write: u64&, security: const SecurityAttributes&, size: u32) -> i32 = "CreatePipe";
     fn set_handle_information(handle: u64, mask: u32, flags: u32) -> i32 = "SetHandleInformation";
+    fn console_mode(handle: u64, mode: u32&) -> i32 = "GetConsoleMode";
+    fn set_console_mode(handle: u64, mode: u32) -> i32 = "SetConsoleMode";
+    fn console_input_count(handle: u64, count: u32&) -> i32 = "GetNumberOfConsoleInputEvents";
+    fn read_console_input(handle: u64, record: ConsoleInput&, count: u32, read: u32&) -> i32 = "ReadConsoleInputW";
+    fn console_buffer(handle: u64, info: ConsoleBuffer&) -> i32 = "GetConsoleScreenBufferInfo";
+    fn console_output_page() -> u32 = "GetConsoleOutputCP";
+    fn set_console_output_page(page: u32) -> i32 = "SetConsoleOutputCP";
     fn standard_handle(which: i32) -> u64 = "GetStdHandle";
     fn temp_path(capacity: u32, output: u16&) -> u32 = "GetTempPathW";
     fn module_path(module: u64, output: u16&, capacity: u32) -> u32 = "GetModuleFileNameW";
@@ -131,6 +163,9 @@ extern "kernel32.dll" {
     fn exit_process(code: u32) = "ExitProcess";
     fn thread_exit_code(thread: u64, result: u32&) -> i32 = "GetExitCodeThread";
     fn create_event(security: u64, manual_reset: i32, signaled: i32, name: u64) -> u64 = "CreateEventW";
+    fn create_inherited_event(security: const SecurityAttributes&, manual_reset: i32, signaled: i32, name: u64) -> u64 = "CreateEventW";
+    fn create_mutex(security: const SecurityAttributes&, owner: i32, name: u64) -> u64 = "CreateMutexW";
+    fn release_mutex(mutex: u64) -> i32 = "ReleaseMutex";
     fn signal_event(event: u64) -> i32 = "SetEvent";
     fn signal_and_wait(signal: u64, waiting: u64, timeout: u32, alertable: i32) -> u32 = "SignalObjectAndWait";
     fn wait_for_handles(count: u32, first: const u64&, all: i32, timeout: u32) -> u32 = "WaitForMultipleObjects";

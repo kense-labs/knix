@@ -241,6 +241,22 @@ the terminal attachment and wakes users of the slave. The virtual device
 paths resolve inside the worker.
 [Linux pty(7)](https://man7.org/linux/man-pages/man7/pty.7.html)
 
+With `--tty`, the broker owns the host console modes and uses a bounded
+bidirectional transport with the AppContainer worker. The explicit handle
+list includes the mapping, its mutex and a wake event. The worker installs
+the PTY slave as standard input, output, and error. Its dispatcher feeds
+input through the existing line discipline and wakes guest reads when host
+bytes or events arrive. Window changes are applied to the live PTY and
+notify its foreground process group. When redirected input reaches EOF,
+the worker drains committed input and then returns EOF to slave reads.
+Output remains available until guest teardown.
+
+The broker drains the PTY output while the worker is running. The transport
+and guest output queue apply backpressure when full. A host terminal
+disconnect closes the virtual master and uses the regular terminal
+hangup path. The broker restores Windows console modes as the session ends.
+[Windows console modes and virtual terminal sequences](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences)
+
 For `execve`, the dispatcher copies the pathname and vectors from readable
 guest ranges, resolves the executable in the snapshot table, and prepares
 the candidate load plan, instruction index, and initial stack while the

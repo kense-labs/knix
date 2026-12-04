@@ -38,9 +38,10 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
         let closed = master && tty.had_slave && !opened_slave;
         let writable = if master { !closed && tty.input.size < knix_terminals::CAPACITY }
                        else { !tty.output_paused && tty.output.size < knix_terminals::CAPACITY };
-        return (if available >= threshold { knix_ready_abi::READABLE } else { 0 }) |
+        let input_ended = !master && tty.input_closed;
+        return (if available >= threshold || input_ended { knix_ready_abi::READABLE } else { 0 }) |
                (if writable { knix_ready_abi::WRITABLE } else { 0 }) |
-               (if closed { knix_ready_abi::POLLHUP } else { 0 });
+               (if closed || input_ended { knix_ready_abi::POLLHUP } else { 0 });
     }
     if file.kind == .Input { return knix_ready_abi::READABLE | knix_ready_abi::POLLHUP; }
     if file.kind == .Stream { return knix_ready_abi::WRITABLE; }

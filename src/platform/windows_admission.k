@@ -1,12 +1,14 @@
 import std;
 import platform.windows_api;
+import platform.windows_console;
+import platform.windows_terminal_transport;
 
 namespace knix_windows_admission;
 
 let PATH_CAPACITY: i64 = 32768;
 let REPLY_WORDS: i64 = 4;
-let SNAPSHOT_HEADER_SIZE: u64 = 32;
-let PROTOCOL_VERSION: u64 = 0x4b4e495800000003;
+let SNAPSHOT_HEADER_SIZE: u64 = 48;
+let PROTOCOL_VERSION: u64 = 0x4b4e495800000004;
 let OUTPUT_LIMIT: u64 = 4 * 1024 * 1024;
 let OUTPUT_HEADER_SIZE: u64 = 16;
 
@@ -148,14 +150,16 @@ fn staging_descriptor(sandbox: u64) -> u64 {
     return descriptor;
 }
 
-fn snapshot(image: const u8[:], arguments: const u8[:], files: const u8[:]) -> u64 {
+fn snapshot(image: const u8[:], arguments: const u8[:], files: const u8[:],
+            terminal: knix_terminal_transport::Handles) -> u64 {
     let size = SNAPSHOT_HEADER_SIZE + (image.len as u64) + (arguments.len as u64) + (files.len as u64);
     let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
     if section == 0 { return 0; }
     defer knix_win::close_handle(section);
     let view = knix_win::map_view(section, FILE_MAP_WRITE, 0, 0, size);
     if view == 0 { return 0; }
-    let header: u64[4] = [PROTOCOL_VERSION, image.len as u64, arguments.len as u64, files.len as u64];
+    let header: u64[6] = [PROTOCOL_VERSION, image.len as u64, arguments.len as u64, files.len as u64,
+                          terminal.mutex, terminal.wake];
     knix_win::copy_native_words(view, header[0], SNAPSHOT_HEADER_SIZE);
     knix_win::copy_native_bytes(view + SNAPSHOT_HEADER_SIZE, image[0], image.len as u64);
     if arguments.len != 0 {
@@ -170,7 +174,8 @@ fn snapshot(image: const u8[:], arguments: const u8[:], files: const u8[:]) -> u
 }
 
 fn worker_read_input(limit: i64, max_arguments: i64, max_files: i64,
-                     image: u8[>..]&, arguments: u8[>..]&, files: u8[>..]&) -> bool {
+                     image: u8[>..]&, arguments: u8[>..]&, files: u8[>..]&,
+                     terminal: knix_terminal_transport::Handles&) -> bool {
     if !appcontainer_token(knix_win::current_process(), 0) { return false; }
     let section = knix_win::standard_handle(-10);
     let view = knix_win::map_view(section, FILE_MAP_READ, 0, 0, 0);
@@ -179,11 +184,13 @@ fn worker_read_input(limit: i64, max_arguments: i64, max_files: i64,
     var info = knix_win::MemoryInfo {};
     if knix_win::query_memory(view, info, 48) == 0 || info.size < SNAPSHOT_HEADER_SIZE ||
        info.kind != MEM_MAPPED || info.protection != PAGE_READONLY { return false; }
-    var header: u64[4] = [0; 4];
+    var header: u64[6] = [0; 6];
     knix_win::read_native_words(header[0], view, SNAPSHOT_HEADER_SIZE);
     let size = header[1];
     let args_size = header[2];
     let files_size = header[3];
+    if (header[4] == 0) != (header[5] == 0) || (args_size == 0 && header[4] != 0) { return false; }
+    terminal = knix_terminal_transport::Handles { header[4], header[5] };
     let available = info.size - SNAPSHOT_HEADER_SIZE;
     if header[0] != PROTOCOL_VERSION || size == 0 || size > available || args_size > available - size ||
        files_size > available - size - args_size || (args_size == 0 && files_size != 0) ||
@@ -222,8 +229,73 @@ fn worker_environment(out: u16[:]) -> bool {
     return windows > 0 && windows < available;
 }
 
+fn update_terminal_input(link: knix_terminal_transport::Link, host: knix_windows_console::HostTerminal&) -> bool {
+    let window, valid = knix_windows_console::size(host);
+    if !valid { return false; }
+    var state = knix_terminal_transport::State {};
+    if !knix_terminal_transport::lock(link, state) { return false; }
+    let capacity = min(knix_terminal_transport::CHUNK, knix_terminal_transport::room(state, true));
+    let changed = state.words[knix_terminal_transport::WINDOW] != window;
+    let previous_eof = state.words[knix_terminal_transport::INPUT_EOF] != 0;
+    knix_win::release_mutex(link.handles.mutex);
+    var bytes: u8[knix_terminal_transport::CHUNK] = [0; knix_terminal_transport::CHUNK];
+    let read = knix_windows_console::read(host, bytes[..capacity]);
+    if read < 0 { return false; }
+    if read == 0 && !changed && previous_eof == host.eof { return true; }
+    if !knix_terminal_transport::lock(link, state) { return false; }
+    knix_terminal_transport::append(link, state, true, bytes[..read]);
+    state.words[knix_terminal_transport::WINDOW] = window;
+    state.words[knix_terminal_transport::INPUT_EOF] = if host.eof { 1 } else { 0 };
+    knix_terminal_transport::save(link, state);
+    knix_win::release_mutex(link.handles.mutex);
+    return knix_win::signal_event(link.handles.wake) != 0;
+}
+
+fn relay_terminal_output(link: knix_terminal_transport::Link) -> bool {
+    var bytes: u8[knix_terminal_transport::CHUNK] = [0; knix_terminal_transport::CHUNK];
+    for chunk in knix_terminal_transport::CAPACITY / knix_terminal_transport::CHUNK {
+        var state = knix_terminal_transport::State {};
+        if !knix_terminal_transport::lock(link, state) { return false; }
+        let length = knix_terminal_transport::peek(link, state, false, bytes[..]);
+        if length > 0 {
+            knix_terminal_transport::consume(state, false, length);
+            knix_terminal_transport::save(link, state);
+        }
+        knix_win::release_mutex(link.handles.mutex);
+        if length == 0 { break; }
+        if knix_win::signal_event(link.handles.wake) == 0 || !relay_stream(1, bytes[..length]) { return false; }
+    }
+    return true;
+}
+
+fn disconnect_terminal(link: knix_terminal_transport::Link) {
+    var state = knix_terminal_transport::State {};
+    if !knix_terminal_transport::lock(link, state) { return; }
+    state.words[knix_terminal_transport::DISCONNECTED] = 1;
+    knix_terminal_transport::save(link, state);
+    knix_win::release_mutex(link.handles.mutex);
+    knix_win::signal_event(link.handles.wake);
+}
+
+fn wait_terminal(process: u64, link: knix_terminal_transport::Link, host: knix_windows_console::HostTerminal&) -> u32 {
+    while true {
+        let waited = knix_win::wait(process, 8);
+        if waited == 0 {
+            return if relay_terminal_output(link) { 0 } else { 0xffffffff };
+        }
+        if waited != 258 { return waited; }
+        if !relay_terminal_output(link) || !update_terminal_input(link, host) {
+            disconnect_terminal(link);
+            knix_win::wait(process, 1000);
+            return 0xffffffff;
+        }
+    }
+    return 0xffffffff;
+}
+
 fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:], input: u64, diagnostics: u64,
-                 reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
+                 reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
+                 host: knix_windows_console::HostTerminal&) -> i64, const u8[:] {
     let inherit = knix_win::SecurityAttributes { inherit: 1 };
     var source: u64 = 0;
     var output: u64 = 0;
@@ -249,9 +321,10 @@ fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:]
     defer knix_win::delete_attributes(attributes);
 
     let capabilities = knix_win::SecurityCapabilities { sid: sandbox };
-    let inherited: u64[3] = [input, output, diagnostics];
+    let inherited: u64[5] = [input, output, diagnostics, terminal.handles.mutex, terminal.handles.wake];
+    let handle_bytes: u64 = if knix_terminal_transport::enabled(terminal) { 40 } else { 24 };
     if knix_win::set_capabilities(attributes, 0, ATTRIBUTE_SECURITY_CAPABILITIES, capabilities, 24, 0, 0) == 0 ||
-       knix_win::set_handle_list(attributes, 0, ATTRIBUTE_HANDLE_LIST, inherited[0], 24, 0, 0) == 0 ||
+       knix_win::set_handle_list(attributes, 0, ATTRIBUTE_HANDLE_LIST, inherited[0], handle_bytes, 0, 0) == 0 ||
        knix_win::set_handle_list(attributes, 0, ATTRIBUTE_JOB_LIST, job, 8, 0, 0) == 0 {
         return win_error(), "setting worker launch constraints";
     }
@@ -278,7 +351,9 @@ fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:]
     if !appcontainer_token(process.process, sandbox) || knix_win::process_in_job(process.process, job, in_job) == 0 ||
        in_job == 0 { return 5, "verifying worker identity and job"; }
     if knix_win::resume_thread(process.thread) == 0xffffffff { return win_error(), "resuming worker"; }
-    let waited = knix_win::wait(process.process, timeout_ms);
+    let live = knix_terminal_transport::enabled(terminal);
+    let waited = if live { wait_terminal(process.process, terminal, host) } else { knix_win::wait(process.process, timeout_ms) };
+    if live && waited != 0 { return 31, "servicing host terminal"; }
     if waited == 258 { return 1460, "waiting for worker"; }
     if waited != 0 { return win_error(), "waiting for worker"; }
     var exit_status: u32 = 0;
@@ -297,7 +372,8 @@ fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:]
 }
 
 fn launch(image: const u8[:], arguments: const u8[:], files: const u8[:], diagnostics: u64,
-          reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
+          reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
+          host: knix_windows_console::HostTerminal&) -> i64, const u8[:] {
     if image.len <= 0 || (image.len as u64) + (arguments.len as u64) + (files.len as u64) > 0xffffffff - SNAPSHOT_HEADER_SIZE ||
        reply.len != REPLY_WORDS || timeout_ms == 0 || timeout_ms == 0xffffffff { return 87, "checking launch arguments"; }
     var name: u16[44] = [0; 44];
@@ -333,10 +409,10 @@ fn launch(image: const u8[:], arguments: const u8[:], files: const u8[:], diagno
     defer knix_win::delete_file(staged[0]);
     if knix_win::copy_file(executable[0], staged[0], 1) == 0 { return win_error(), "staging worker executable"; }
     if knix_win::set_file_security(staged[0], 0x80000004, descriptor) == 0 { return win_error(), "setting worker executable ACL"; }
-    let input = snapshot(image, arguments, files);
+    let input = snapshot(image, arguments, files, terminal.handles);
     if input == 0 { return win_error(), "creating read-only image snapshot"; }
     defer knix_win::close_handle(input);
-    return launch_worker(sandbox, directory[..], staged[..], input, diagnostics, reply, timeout_ms);
+    return launch_worker(sandbox, directory[..], staged[..], input, diagnostics, reply, timeout_ms, terminal, host);
 }
 
 fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
@@ -346,12 +422,14 @@ fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:]
                                                   inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if diagnostics == INVALID_HANDLE { return win_error(), "opening worker diagnostics sink"; }
     defer knix_win::close_handle(diagnostics);
-    return launch(image, "", "", diagnostics, reply, timeout_ms);
+    var host = knix_windows_console::HostTerminal {};
+    return launch(image, "", "", diagnostics, reply, timeout_ms, knix_terminal_transport::Link {}, host);
 }
 
 fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
-       timeout_ms: u32) -> i64, const u8[:] {
-    let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, OUTPUT_LIMIT as u32, 0);
+       timeout_ms: u32, live: bool) -> i64, const u8[:] {
+    let size = output_mapping_size(live);
+    let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
     if section == 0 { return win_error(), "creating guest output section"; }
     defer knix_win::close_handle(section);
     let process = knix_win::current_process();
@@ -360,7 +438,29 @@ fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u6
         return win_error(), "granting worker output section";
     }
     defer knix_win::close_handle(inherited);
-    let status, step = launch(image, arguments, files, inherited, reply, timeout_ms);
+    var host = knix_windows_console::HostTerminal {};
+    var terminal = knix_terminal_transport::Link {};
+    var live_view: u64 = 0;
+    defer {
+        knix_windows_console::restore(host);
+        if terminal.handles.wake != 0 { knix_win::close_handle(terminal.handles.wake); }
+        if terminal.handles.mutex != 0 { knix_win::close_handle(terminal.handles.mutex); }
+        if live_view != 0 { knix_win::unmap_view(live_view); }
+    }
+    if live {
+        live_view = knix_win::map_view(section, FILE_MAP_WRITE, 0, 0, size);
+        if live_view == 0 { return win_error(), "mapping terminal transport"; }
+        terminal.base = live_view + OUTPUT_LIMIT;
+        let security = knix_win::SecurityAttributes { inherit: 1 };
+        terminal.handles.mutex = knix_win::create_mutex(security, 0, 0);
+        if terminal.handles.mutex == 0 { return win_error(), "creating terminal lock"; }
+        terminal.handles.wake = knix_win::create_inherited_event(security, 0, 0, 0);
+        if terminal.handles.wake == 0 { return win_error(), "creating terminal notification"; }
+        if !knix_windows_console::configure(host) || !update_terminal_input(terminal, host) {
+            return win_error(), "preparing host terminal";
+        }
+    }
+    let status, step = launch(image, arguments, files, inherited, reply, timeout_ms, terminal, host);
     if status != 0 || reply[0] != 0 { return status, step; }
     if reply[2] > OUTPUT_LIMIT || reply[1] > 255 || (reply[3] != 0 && (reply[1] != 125 || reply[2] != 0)) {
         return 13, "checking guest output range";
@@ -374,8 +474,12 @@ fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u6
     return 0, "";
 }
 
-fn worker_output() -> u64 {
-    return knix_win::map_view(knix_win::standard_handle(-12), FILE_MAP_WRITE, 0, 0, OUTPUT_LIMIT);
+fn output_mapping_size(live: bool) -> u64 {
+    return OUTPUT_LIMIT + (if live { knix_terminal_transport::MAPPING_BYTES } else { 0 });
+}
+
+fn worker_output(live: bool) -> u64 {
+    return knix_win::map_view(knix_win::standard_handle(-12), FILE_MAP_WRITE, 0, 0, output_mapping_size(live));
 }
 
 fn worker_output_record(view: u64, used: u64&, fd: u64, size: u64) -> u64 {

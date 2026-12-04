@@ -67,19 +67,25 @@ fn next_fd(table: const DescriptorTable&, minimum: i64 = 0) -> i64 {
     return TABLE_FULL;
 }
 
-fn install_at(table: DescriptorTable&, fd: GuestFd, kind: ResourceKind, resource: i64,
-              close_on_exec: bool = false, status_flags: u64 = 0) -> bool {
-    if fd.value < 0 || fd.value >= FD_LIMIT || slot(table, fd) != INVALID_FD { return false; }
+fn allocate_description(table: DescriptorTable&, kind: ResourceKind, resource: i64, status_flags: u64) -> i64 {
     for i in FD_LIMIT {
         if table.descriptions[i].references == 0 {
             table.descriptions[i] = OpenFileDescription { kind, resource, 0, 1, status_flags, table.next_identity };
             table.next_identity += 1;
-            table.entries[fd.value] = i;
-            table.close_on_exec[fd.value] = close_on_exec;
-            return true;
+            return i;
         }
     }
-    return false;
+    return TABLE_FULL;
+}
+
+fn install_at(table: DescriptorTable&, fd: GuestFd, kind: ResourceKind, resource: i64,
+              close_on_exec: bool = false, status_flags: u64 = 0) -> bool {
+    if fd.value < 0 || fd.value >= FD_LIMIT || slot(table, fd) != INVALID_FD { return false; }
+    let index = allocate_description(table, kind, resource, status_flags);
+    if index < 0 { return false; }
+    table.entries[fd.value] = index;
+    table.close_on_exec[fd.value] = close_on_exec;
+    return true;
 }
 
 fn open_resource(table: DescriptorTable&, kind: ResourceKind, resource: i64,

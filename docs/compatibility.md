@@ -112,7 +112,7 @@ for the architecture being qualified.
 executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
 the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
-worker. `knix run [--stdin HOST_FILE] [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]`
+worker. `knix run [--tty | --stdin HOST_FILE] [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]`
 admits the main image and any interpreter named by `PT_INTERP` in the launch grants. It
 maps their segments, initializes the Linux argument stack, and starts the main
 image or interpreter on a native worker thread. Reached instructions must use
@@ -156,9 +156,14 @@ descriptions support shared status flags, nonblocking I/O, `termios` and
 handles canonical editing, echo, newline translation, and noncanonical
 `VMIN`/`VTIME` reads. Background reads can stop a process group with
 `SIGTTIN`. Input control characters, window changes and master hangup
-deliver signals through the guest's process registry. Terminal data travels
-between guest descriptors. At launch, standard input remains the file
-snapshot supplied through `--stdin`.
+deliver signals through the guest's process registry. `--tty` connects the
+host to the initial guest process's controlling PTY and binds descriptors
+0, 1, and 2 to its slave. Input and output are relayed while the guest is
+running, with output and error sharing the terminal stream. Windows
+console sessions forward keyboard input, including Ctrl+C, and report the
+visible window size and subsequent changes. Redirected input streams
+deliver EOF after their last bytes. `--stdin HOST_FILE` supplies the
+standard input snapshot for a launch without a live terminal.
 [Linux pty(7)](https://man7.org/linux/man-pages/man7/pty.7.html)
 [Linux termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html)
 
@@ -281,7 +286,9 @@ read, controlling-terminal acquisition, a background read stopped by
 `SIGTTIN`, a foreground-group transition, resize and interrupt signals,
 and hangup after the last master reference closes. It also checks that a
 child can release its own controlling terminal and that a blocked read
-respects a change to the foreground process group. The readiness fixture
+respects a change to the foreground process group. The live terminal
+fixture exercises redirected input, queued output, and ConPTY keyboard
+and window events. The readiness fixture
 covers waits across processes, temporary signal masks, nested event sets,
 edge and one-shot notifications, and descriptor reuse. The process
 fixture covers private memory, inherited file offsets,
@@ -352,7 +359,9 @@ in the foreground with `fg`. To test default Readline, use the same loader
 and library grants, add `--ro /bash .\bash.elf`, and invoke
 `-- .\terminal-x86-64.elf bash readline`. The fixture types a command
 through the master, erases a character, and checks that Bash runs the
-corrected command and exits with status 42.
+corrected command and exits with status 42. For a live Bash session,
+reuse the same loader and library grants, add `--tty` before `--`, and run
+`-- bash.elf --noprofile --norc -i`.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

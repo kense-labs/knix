@@ -3,6 +3,7 @@ import application.windows_code;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
+import domain.execution.signal_mask;
 import domain.resources.descriptor_table;
 import domain.resources.terminals;
 import platform.windows_api;
@@ -22,6 +23,13 @@ struct Event {
 
 fn event(tty: const knix_terminals::Terminal&, signals: u64) -> Event {
     return Event { tty.sid, tty.foreground, signals };
+}
+
+fn line_signal(event: knix_terminals::LineEvent) -> u64 {
+    if event == .Interrupt { return knix_execution::signal_bit(2); }
+    if event == .Quit { return knix_execution::signal_bit(3); }
+    if event == .Suspend { return knix_execution::signal_bit(knix_execution::SIG_TSTP as i32); }
+    return 0;
 }
 
 fn device(path: const u8[:]) -> i64 {

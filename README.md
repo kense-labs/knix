@@ -59,6 +59,8 @@ process group. Terminal input, output, and window size changes can wake
 blocked calls or deliver signals to that group. Guest programs can use
 `poll`, `select`, and `epoll` to wait on several descriptors. Ubuntu Bash
 has run its default Readline editor through a guest pseudoterminal.
+With `--tty`, the broker connects the host terminal to the guest PTY for
+live input, output, and window resizing.
 Signals can target guest processes, process groups and threads. A guest can
 use `execve` to replace its image with a granted ELF. The worker tears down
 the guest session before sending its reply.

@@ -2,10 +2,12 @@ import slice_pool;
 import application.thread_calls;
 import application.windows_address_spaces;
 import application.windows_code;
+import application.windows_event_polls;
 import application.windows_instructions;
 import application.windows_io;
 import application.windows_readiness;
 import application.windows_signals;
+import application.windows_terminal_bridge;
 import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
@@ -34,6 +36,7 @@ struct Session {
     spaces: knix_windows_address_spaces::Spaces = knix_windows_address_spaces::Spaces {},
     switch_at: i64 = 0,
     event_polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
+    terminal: knix_windows_terminal_bridge::Terminal = knix_windows_terminal_bridge::Terminal {},
 }
 
 struct ChildWait {
@@ -308,13 +311,34 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
     return knix_execution::next_ready_thread(group, fn[ready: const bool[:]](index: i64) -> bool { return ready[index]; });
 }
 
-fn select_process(gate: const knix_windows_gate::Gate&, session: const Session&, process: Process&,
+fn service_terminal(session: Session&, process: Process&, banks: ParkedProcess[:],
+                    pipes: const knix_pipes::Pipes&, terminals: knix_terminals::Terminals&, now: i64) -> bool {
+    if session.terminal.master < 0 { return true; }
+    let transferred, disconnected, event = knix_windows_terminal_bridge::transfer(session.terminal, terminals);
+    if !transferred { return false; }
+    session.terminal.next_transfer = now + 8;
+    if disconnected {
+        knix_resources::release_description(session.table, session.terminal.master);
+        session.terminal.master = -1;
+        reap_terminals(terminals, session, process, banks);
+    } else { terminal_event(session, process, banks, event); }
+    knix_windows_event_polls::refresh(session.event_polls, session.table, pipes, terminals);
+    return true;
+}
+
+fn native_timeout(now: i64, deadline: i64) -> u32 {
+    let remaining = if deadline > now { deadline - now } else { 0 };
+    return (if remaining <= 0xfffffffe { remaining } else { 0xfffffffe }) as u32;
+}
+
+fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, process: Process&,
                   banks: ParkedProcess[:], requests: const knix_windows_io::IoRequests&,
-                  pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&, rotate: bool) -> i64, i64, i64 {
+                  pipes: const knix_pipes::Pipes&, terminals: knix_terminals::Terminals&, rotate: bool) -> i64, i64, i64 {
     let first = session.active + (if rotate { 1 } else { 0 });
     while true {
         let now = knix_windows_threads::monotonic_ms();
         if now >= session.deadline { return -1, -1, 124; }
+        if !service_terminal(session, process, banks, pipes, terminals, now) { return -1, -1, -1; }
         var wake = session.deadline;
         for offset in knix_execution::PROCESS_LIMIT {
             let candidate = (first + offset) % knix_execution::PROCESS_LIMIT;
@@ -333,7 +357,12 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: const Session&,
             };
             if thread >= 0 { return candidate, thread, 0; }
         }
-        if knix_win::wait(gate.thread, (wake - now) as u32) != 258 { return -1, -1, -1; }
+        let timeout = native_timeout(knix_windows_threads::monotonic_ms(), wake);
+        if session.terminal.master >= 0 {
+            let handles: u64[2] = [gate.thread, session.terminal.link.handles.wake];
+            let event = knix_win::wait_for_handles(2, handles[0], 0, timeout);
+            if event != 1 && event != 258 { return -1, -1, -1; }
+        } else if knix_win::wait(gate.thread, timeout) != 258 { return -1, -1, -1; }
     }
     return -1, -1, -1;
 }

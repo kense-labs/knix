@@ -19,6 +19,7 @@ import application.windows_io;
 import application.windows_processes;
 import application.windows_readiness;
 import application.windows_signals;
+import application.windows_terminal_bridge;
 import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
@@ -35,6 +36,7 @@ import domain.resources.virtual_files;
 import platform.windows_admission;
 import platform.windows_api;
 import platform.windows_gate;
+import platform.windows_terminal_transport;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 import shim.x86_64.user_mode;
@@ -261,7 +263,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 if !knix_windows_gate::set_ranges(gate, next.ranges[..]) { return .Failure; }
                 state = knix_windows_instructions::initial_state(next.stack_pointer);
                 knix_windows_instructions::reset_fx(state, context);
-                if knix_execution::has_other_process(session.processes, session.active) &&
+                if (session.terminal.master >= 0 || knix_execution::has_other_process(session.processes, session.active)) &&
                    !knix_windows_code::enable_time_slicing(code_map) { return .Failure; }
                 threads.group = knix_execution::ThreadGroup {};
                 threads.group.next_id = pid;
@@ -497,11 +499,16 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
     var requests = knix_windows_io::IoRequests {};
     defer knix_windows_address_spaces::discard(session.spaces);
     knix_execution::start_group(session.processes);
+    if session.terminal.master >= 0 {
+        let init: knix_execution::ProcessEntry& = session.processes.entries[0];
+        init.controlling_terminal = session.terminal.index;
+        knix_terminals::attach(terminals.entries[session.terminal.index], init.sid, init.pgid);
+    }
     knix_execution::add_thread(process.threads.group, 0, 0, 0);
     process.threads.group.cursor = 1;
     let start = knix_windows_threads::monotonic_ms();
     if start >= deadline { return 124; }
-    var event = knix_win::wait_for_handles(2, handles[0], 0, (deadline - start) as u32);
+    var event = knix_win::wait_for_handles(2, handles[0], 0, min(4000, guest::native_timeout(start, deadline)));
     while true {
         let now = knix_windows_threads::monotonic_ms();
         if event == 258 { return if knix_win::wait(gate.thread, 0) == 0 { -1 } else { 124 }; }
@@ -513,6 +520,8 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                                   pipes, terminals, requests, banks[..], codes, next, next_code);
         if handled == .Failure { return -1; }
         if handled == .Timeout { return 124; }
+        let serviced = session.terminal.master >= 0 && (trap.syscall || now >= session.terminal.next_transfer);
+        if serviced && !guest::service_terminal(session, process, banks[..], pipes, terminals, now) { return -1; }
         let entry = session.processes.entries[session.active];
         var exited = handled == .Exit;
         if entry.kill_pending {
@@ -525,7 +534,10 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         let regs = trap.registers[..];
         while true {
             if exited {
-                if session.active == 0 { return exit_guest(gate, trap.context, knix_execution::shell_status(trap.status)); }
+                if session.active == 0 {
+                    if !knix_windows_terminal_bridge::flush(session.terminal, terminals) { return -1; }
+                    return exit_guest(gate, trap.context, knix_execution::shell_status(trap.status));
+                }
                 guest::finish_child(session, process, banks[..], requests, terminals, trap.status);
                 knix_windows_event_polls::refresh(session.event_polls, session.table, pipes, terminals);
                 schedule = true;
@@ -572,7 +584,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                 }
                 process.quantum_end = knix_windows_threads::monotonic_ms() + knix_windows_threads::QUANTUM_MS;
             }
-            if (trap.syscall || schedule) &&
+            if (trap.syscall || schedule || serviced) &&
                (process.signals.pending.len != 0 || process.shared_signals.pending.len != 0 || process.signals.restore_saved_mask) {
                 let orphaned = knix_execution::orphaned(session.processes, session.active);
                 let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
@@ -595,7 +607,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         }
         let remaining = deadline - knix_windows_threads::monotonic_ms();
         if remaining <= 0 { return 124; }
-        event = resume_guest(gate, trap, remaining as u32);
+        event = resume_guest(gate, trap, guest::native_timeout(knix_windows_threads::monotonic_ms(), deadline));
     }
     return -1;
 }
@@ -620,17 +632,22 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
         return -1;
     }
     reply[3] = FAILED_GUEST_START;
+    if session.terminal.master >= 0 && !knix_windows_code::enable_time_slicing(code_map) { return -1; }
     if !knix_windows_gate::start(gate, executable.program.transfer.value, executable.ranges[..]) { return -1; }
-    session.deadline = knix_windows_threads::monotonic_ms() + 4000;
+    session.deadline = if session.terminal.master >= 0 { 0x7fffffffffffffff }
+                       else { knix_windows_threads::monotonic_ms() + 4000 };
     reply[3] = FAILED_GUEST_DISPATCH;
     return dispatch(gate, mappings, executable.program.plan, executable.stack_pointer, code_map,
                     files, input, output, session, pipes, terminals, next, next_code);
 }
 
 fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
-           input: const u8[:], input_granted: bool, reply: u64[:]) {
+           input: const u8[:], input_granted: bool, terminal: knix_terminal_transport::Handles, reply: u64[:]) {
+    let live = terminal.mutex != 0;
     var first_code = knix_x64_code::CodeMap {};
-    let prepared = knix_windows_exec::prepare(first, first_code, files, packed_args, []);
+    var environment: u8[>..] = [];
+    if live { environment.append("TERM=xterm-256color\0"); }
+    let prepared = knix_windows_exec::prepare(first, first_code, files, packed_args, environment[..]);
     if prepared != 0 {
         if prepared == knix_windows_exec::STACK_ENTROPY_FAILED { reply[3] = FAILED_INITIAL_STACK; }
         else { reply[0] = prepared; }
@@ -638,15 +655,20 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: con
     }
     reply[1] = 125;
     reply[3] = FAILED_STREAM_MAPPING;
-    let output = knix_windows_admission::worker_output();
+    let output = knix_windows_admission::worker_output(live);
     if output == 0 { return; }
     defer knix_win::unmap_view(output);
 
     var session = guest::Session {};
-    if input_granted { knix_resources::install_at(session.table, knix_resources::GuestFd { 0 }, .Input, 0); }
-    knix_io::install_streams(session.table, knix_policy::GrantSet { stdout: true, stderr: true });
     var pipes = knix_pipes::Pipes {};
     var terminals = knix_terminals::Terminals {};
+    if live {
+        let link = knix_terminal_transport::Link { output + knix_windows_admission::OUTPUT_LIMIT, terminal };
+        if input_granted || !knix_windows_terminal_bridge::create(session.terminal, link, terminals, session.table) { return; }
+    } else {
+        if input_granted { knix_resources::install_at(session.table, knix_resources::GuestFd { 0 }, .Input, 0); }
+        knix_io::install_streams(session.table, knix_policy::GrantSet { stdout: true, stderr: true });
+    }
     var second = knix_windows_exec::Executable {};
     var second_code = knix_x64_code::CodeMap {};
     let status = run_image(first, first_code, second, second_code, files, input, output, session, pipes, terminals, reply);
