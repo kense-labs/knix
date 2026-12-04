@@ -6,38 +6,17 @@ import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.pipes;
 import platform.windows_api;
-import shim.elf64;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 
 namespace knix_windows_pipes;
 
 let WAIT: i64 = -4096;
-let SIGPIPE: u64 = 13;
+let SIGPIPE: i32 = 13;
 
 struct WriteSpan {
     address: u64,
     size: u64,
-}
-
-fn signal_action(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
-                 action: u64[4]&, requested: u64, previous: u64, mask_bytes: u64) -> i64 {
-    if mask_bytes != 8 { return knix_abi::ERR_INVAL; }
-    if (requested != 0 && knix_execution::accessible(memory, knix_execution::GuestAddress { requested }, knix_execution::CAN_READ) < 32) ||
-       (previous != 0 && knix_execution::accessible(memory, knix_execution::GuestAddress { previous }, knix_execution::CAN_WRITE) < 32) {
-        return knix_abi::ERR_FAULT;
-    }
-    var next: u64[4] = [0; 4];
-    if requested != 0 {
-        var bytes: u8[32] = [0; 32];
-        knix_windows_code::read(code, requested, bytes[..]);
-        for i in next.len { next[i] = knix_elf::le64(bytes[..], i * 8); }
-        // This profile applies the default and ignored dispositions for SIGPIPE.
-        if next[0] > 1 { return knix_abi::ERR_NOSYS; }
-    }
-    if previous != 0 { knix_win::copy_native_words(previous, action[0], 32); }
-    if requested != 0 { action = next; }
-    return 0;
 }
 
 fn create(memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,

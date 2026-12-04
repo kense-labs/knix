@@ -10,8 +10,10 @@ import application.windows_files;
 import application.windows_instructions;
 import application.windows_pages;
 import application.windows_pipes;
+import application.windows_signals;
 import domain.execution.address_space;
 import domain.execution.page_arena;
+import domain.execution.signal_mask;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.pipes;
@@ -145,7 +147,8 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
     var memory = knix_execution::GuestMemory { image: plan };
     var table = knix_resources::DescriptorTable {};
     var pipes = knix_pipes::Pipes {};
-    var pipe_signal: u64[4] = [0; 4];
+    var signals = knix_execution::SignalState {};
+    var actions = knix_execution::SignalActions {};
     if input_granted { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0); }
     knix_io::install_streams(table, knix_policy::GrantSet { stdout: true, stderr: true });
     while true {
@@ -192,7 +195,12 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
         if (insn.length == 1) != (code == 0x80000003) { return -1; }
         var flags: u64 = 0;
         knix_win::read_native_words(flags, context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
-        if insn.flow == .Syscall {
+        if insn.flow == .Syscall && (regs[knix_windows_gate::RAX] & 0xffffffff) == knix_abi::SYS_RT_SIGRETURN {
+            if !knix_windows_signals::restore(memory, code_map, state, signals, regs[..], context, flags) {
+                return exit_guest(gate, context, 139);
+            }
+            knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
+        } else if insn.flow == .Syscall {
             let operation = regs[knix_windows_gate::RAX] & 0xffffffff;
             let arg0 = regs[knix_windows_gate::RDI];
             let arg1 = regs[knix_windows_gate::RSI];
@@ -214,8 +222,15 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 } else {
                     result = write_guest_stream(memory, code_map, output, used, description.resource as u64, arg1, arg2);
                 }
-            } else if operation == knix_abi::SYS_RT_SIGACTION && (arg0 & 0xffffffff) == knix_windows_pipes::SIGPIPE {
-                result = knix_windows_pipes::signal_action(memory, code_map, pipe_signal, arg1, arg2, regs[knix_windows_gate::R10]);
+            } else if operation == knix_abi::SYS_RT_SIGACTION {
+                result = knix_windows_signals::action(memory, code_map, signals, actions, arg0 & 0xffffffff,
+                                                      arg1, arg2, regs[knix_windows_gate::R10]);
+            } else if operation == knix_abi::SYS_RT_SIGPROCMASK {
+                result = knix_windows_signals::mask(memory, code_map, signals, arg0 & 0xffffffff, arg1, arg2, regs[knix_windows_gate::R10]);
+            } else if operation == knix_abi::SYS_RT_SIGPENDING {
+                result = knix_windows_signals::pending(memory, signals, arg0, arg1);
+            } else if operation == knix_abi::SYS_KILL || operation == knix_abi::SYS_TKILL || operation == knix_abi::SYS_TGKILL {
+                result = knix_windows_signals::send(signals, actions, operation, arg0 & 0xffffffff, arg1 & 0xffffffff, arg2 & 0xffffffff);
             } else if operation == knix_abi::SYS_ARCH_PRCTL {
                 result = knix_windows_instructions::arch_prctl(memory, state, arg0 & 0xffffffff, arg1);
             } else if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID || operation == knix_abi::SYS_SET_TID_ADDRESS {
@@ -251,8 +266,8 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 if blocked_at >= deadline { return 124; }
                 return if knix_win::wait(gate.thread, (deadline - blocked_at) as u32) == 258 { 124 } else { -1 };
             }
-            if result == knix_abi::ERR_PIPE && pipe_signal[0] == 0 {
-                return exit_guest(gate, context, (128 + knix_windows_pipes::SIGPIPE) as u32);
+            if result == knix_abi::ERR_PIPE {
+                knix_execution::enqueue_signal(signals, actions, knix_execution::PendingSignal { knix_windows_pipes::SIGPIPE, 0 });
             }
             regs[knix_windows_gate::RAX] = result as! u64;
             regs[knix_windows_gate::RIP] = ip + 2;
@@ -269,6 +284,10 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             regs[knix_windows_gate::RSP] = native_sp;
             if fault != 0 { return exit_guest(gate, context, fault as u32); }
             knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
+        }
+        if insn.flow == .Syscall && signals.pending.len != 0 {
+            let status = knix_windows_signals::deliver(memory, code_map, state, signals, actions, regs[..], context, flags);
+            if status != 0 { return exit_guest(gate, context, status); }
         }
         knix_win::copy_native_words(register_address, regs[0], register_bytes);
         if knix_win::signal_event(gate.resume) == 0 { return -1; }

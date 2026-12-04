@@ -182,7 +182,10 @@ fn decode(input: const u8[:]) -> Instruction {
     let exchange = opcode == 0x86 || opcode == 0x87;
     let locked_exchange = opcode == 0x0f && offset < code.len &&
                           (code[offset] == 0xb0 || code[offset] == 0xb1 || code[offset] == 0xc0 || code[offset] == 0xc1);
-    if locked && (repeat != 0 || (!exchange && !locked_exchange)) {
+    let locked_or = opcode == 0x08 || opcode == 0x09 ||
+                    ((opcode == 0x80 || opcode == 0x81 || opcode == 0x83) &&
+                     offset < code.len && (code[offset] & 0x38) == 0x08);
+    if locked && (repeat != 0 || (!exchange && !locked_exchange && !locked_or)) {
         return Instruction {};
     }
     var width: u64 = if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
@@ -294,6 +297,7 @@ fn decode(input: const u8[:]) -> Instruction {
     var reg = register(group + (((rex >> 2) & 1) as i64) * 8, width, rex != 0);
     var rm = next_operand(code, offset, rex, width, fs);
     if rm.location == .None { return Instruction {}; }
+    if locked && rm.location != .Memory { return Instruction {}; }
     if fx_state && rm.location == .Memory {
         return Instruction { length: offset, op: .FxState, dst: rm, store: group == 0, intercept: true };
     }
@@ -310,7 +314,7 @@ fn decode(input: const u8[:]) -> Instruction {
     }
     if exchange || compare_exchange || exchange_add {
         let memory = rm.location == .Memory;
-        if (locked && !memory) || touches_stack(rm) || touches_stack(reg) { return Instruction {}; }
+        if touches_stack(rm) || touches_stack(reg) { return Instruction {}; }
         let op = if exchange { Op.Exchange } else if compare_exchange { Op.CompareExchange } else { Op.ExchangeAdd };
         return Instruction { length: offset, op: op, dst: rm, src: reg, intercept: memory };
     }
@@ -363,8 +367,10 @@ fn decode(input: const u8[:]) -> Instruction {
         return Instruction { length: offset, op: op, dst: reg, src: rm, aligned: true,
                              intercept: rm.location == .Memory };
     } else if !fs && word && opcode == 0x0f && rm.location == .Register &&
-              ((second >= 0x60 && second <= 0x62) || second == 0x6c || second == 0x6d || second == 0x76 ||
-               second == 0xd4 || second == 0xdb || second == 0xeb || second == 0xef || second == 0xf8) {
+              ((second >= 0x60 && second <= 0x62) || second == 0x64 ||
+               second == 0x6c || second == 0x6d || second == 0x76 ||
+               second == 0xd4 || second == 0xdb || second == 0xdf || second == 0xeb ||
+               second == 0xef || second == 0xf8 || second == 0xfc) {
         // Both operands are XMM registers for these packed integer operations.
         return Instruction { length: offset };
     } else if !fs && word && opcode == 0x0f && second == 0xd7 && rm.location == .Register && !touches_stack(reg) {

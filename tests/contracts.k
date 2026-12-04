@@ -212,6 +212,9 @@ fn check_contracts() {
     assert(bit_test.length == 4 && !bit_test.intercept);
     assert(knix_x64_user::decode("\x0f\xba\x20\x13").length == 0);
     assert(knix_x64_user::decode("\x0f\xba\xe4\x13").length == 0);
+    let locked_or = knix_x64_user::decode("\xf0\x83\x0c\x24\x01");
+    assert(locked_or.length == 5 && locked_or.op == .Or && locked_or.intercept);
+    assert(knix_x64_user::decode("\xf0\x83\xc8\x01").length == 0);
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));
@@ -351,6 +354,15 @@ fn check_signal_queue() {
     state.blocked = 0;
     assert(knix_execution::take_signal(state, actions).code == 1);
     assert(knix_execution::pending_mask(state) == 0);
+
+    let realtime = knix_execution::PendingSignal { knix_execution::REALTIME_FIRST, 0 };
+    let standard_slots = (knix_execution::REALTIME_FIRST as i64) - 1;
+    for i in knix_execution::PENDING_LIMIT - standard_slots {
+        assert(knix_execution::enqueue_signal(state, actions, realtime));
+    }
+    assert(!knix_execution::enqueue_signal(state, actions, realtime));
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { 13, 0 }));
+    assert(knix_execution::take_signal(state, actions).number == 13);
 }
 
 fn check_snp_report() {

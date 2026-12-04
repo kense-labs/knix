@@ -170,8 +170,13 @@ instruction index. A native failure during a page change terminates the worker
 before it can resume.
 
 The dispatcher maintains a separate Linux stack pointer and models the FS base
-for the single guest thread. The native Windows thread retains its own stack for
-exception delivery. The host broker checks the output record descriptor and
+for the single guest thread. It uses the shared signal domain for dispositions,
+masks, and pending signals and writes a Linux signal frame on the guest stack
+while the native thread is stopped. On signal return it checks
+the guest instruction target, stack pointer, and MXCSR before restoring the
+context. Windows exception delivery continues on the native stack throughout.
+
+The host broker checks the output record descriptor and
 length before relaying bytes to stdout or stderr. The worker sends its reply
 through the inherited pipe after tearing down the guest thread. It then stops
 the disposable process with Win32. The AppContainer token, Job Object, and

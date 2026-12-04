@@ -378,6 +378,8 @@ fn main() {
        !check(knix, "run", beside(argv[2], "pipes-x86-64.elf"), 124, "", "", "block") ||
        !check(knix, "run", beside(argv[2], "pipes-x86-64.elf"), 124, "", "", "block\0full\0writer") ||
        !check(knix, "run", beside(argv[2], "pipes-x86-64.elf"), 141, "", "", "default\0SIGPIPE") ||
+       !check(knix, "run", beside(argv[2], "signals-x86-64.elf"), 42, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "signals-x86-64.elf"), 139, "", "", "invalid-context") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

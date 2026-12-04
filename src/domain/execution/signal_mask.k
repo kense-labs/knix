@@ -9,6 +9,7 @@ let SET_MASK: u64 = 2;
 let RESTART: u64 = 0x10000000;
 let RESET_HANDLER: u64 = 0x80000000;
 let REALTIME_FIRST: i32 = 32;
+let PENDING_LIMIT: i64 = 128;
 
 struct SignalActions {
     handlers: u64[65] = [0; 65],
@@ -30,7 +31,7 @@ struct PendingSignal {
 struct SignalState {
     blocked: u64 = 0,
     stack: AlternateStack = AlternateStack {},
-    pending: PendingSignal[..128] = [],
+    pending: PendingSignal[..PENDING_LIMIT] = [],
 }
 
 fn on_signal_stack(stack: AlternateStack, address: u64) -> bool {
@@ -54,7 +55,9 @@ fn enqueue_signal(state: SignalState&, actions: const SignalActions&, item: Pend
     let bit = signal_bit(item.number);
     if (state.blocked & bit) == 0 && discard_signal(actions, item.number) { return true; }
     if item.number < REALTIME_FIRST && (pending_mask(state) & bit) != 0 { return true; }
-    if state.pending.len == 128 { return false; }
+    let standard_slots = (REALTIME_FIRST as i64) - 1;
+    // A queued realtime signal must leave room for every coalesced standard signal.
+    if item.number >= REALTIME_FIRST && state.pending.len >= PENDING_LIMIT - standard_slots { return false; }
     state.pending.push(item);
     return true;
 }
@@ -111,12 +114,13 @@ fn signal_mask_after(current: u64, requested: u64, operation: u64) -> u64 {
     return result & ~0x40100;
 }
 
-fn set_signal_action(actions: SignalActions&, number: u64, handler: u64, flags: u64) {
+fn set_signal_action(actions: SignalActions&, number: u64, handler: u64, flags: u64,
+                     restorer: u64 = 0, mask: u64 = 0) {
     let index = number as i64;
     actions.handlers[index] = handler;
     actions.flags[index] = flags;
-    actions.restorers[index] = 0;
-    actions.masks[index] = 0;
+    actions.restorers[index] = restorer;
+    actions.masks[index] = mask;
 }
 
 fn deliver_signal(actions: SignalActions&, number: i32) {

@@ -1,0 +1,191 @@
+import application.windows_code;
+import application.windows_instructions;
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.execution.signal_mask;
+import platform.windows_api;
+import platform.windows_gate;
+import shim.elf64;
+import shim.linux_stat;
+import shim.linux_x86_64.signal_frame;
+import shim.linux_x86_64.syscall;
+import shim.x86_64.code_map;
+
+namespace knix_windows_signals;
+
+// Map the Linux sigcontext GPR order to Win64 CONTEXT register slots.
+let SIGNAL_REGISTERS: i64[17] = [8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 3, 2, 0, 1, 4, 16];
+
+fn window(memory: const knix_execution::GuestMemory&, address: u64, length: u64, access: u32) -> bool {
+    return address == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { address }, access) >= length;
+}
+
+fn executable(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, address: u64) -> bool {
+    return knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_EXEC) != 0 &&
+           knix_x64_code::permits_entry(code, address);
+}
+
+fn action(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+          signals: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
+          number: u64, input: u64, output: u64, size: u64) -> i64 {
+    if size != 8 || number == 0 || number > knix_execution::SIGNAL_COUNT ||
+       (input != 0 && !knix_execution::can_catch(number)) { return knix_abi::ERR_INVAL; }
+    if !window(memory, input, 32, knix_execution::CAN_READ) ||
+       !window(memory, output, 32, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }
+    var requested: u8[32] = [0; 32];
+    if input != 0 { knix_windows_code::read(code, input, requested[..]); }
+    let slot = number as i64;
+    if output != 0 {
+        let previous: u64[4] = [actions.handlers[slot], actions.flags[slot], actions.restorers[slot], actions.masks[slot]];
+        knix_win::copy_native_words(output, previous[0], 32);
+    }
+    if input != 0 {
+        let handler = knix_elf::le64(requested[..], 0);
+        let flags = knix_elf::le64(requested[..], 8) & knix_x64_signal_frame::ACTION_FLAGS;
+        let restorer = knix_elf::le64(requested[..], 16);
+        let mask = knix_execution::signal_mask_after(0, knix_elf::le64(requested[..], 24), knix_execution::SET_MASK);
+        knix_execution::set_signal_action(actions, number, handler, flags, restorer, mask);
+        if knix_execution::discard_signal(actions, slot) { knix_execution::clear_pending(signals, number as i32); }
+    }
+    return 0;
+}
+
+fn mask(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+        signals: knix_execution::SignalState&, how: u64, input: u64, output: u64, size: u64) -> i64 {
+    if size != 8 || (input != 0 && how > knix_execution::SET_MASK) { return knix_abi::ERR_INVAL; }
+    if !window(memory, input, 8, knix_execution::CAN_READ) ||
+       !window(memory, output, 8, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }
+    let previous = signals.blocked;
+    if input != 0 {
+        var requested: u8[8] = [0; 8];
+        knix_windows_code::read(code, input, requested[..]);
+        signals.blocked = knix_execution::signal_mask_after(previous, knix_elf::le64(requested[..], 0), how);
+    }
+    if output != 0 { knix_win::copy_native_words(output, previous, 8); }
+    return 0;
+}
+
+fn pending(memory: const knix_execution::GuestMemory&, signals: const knix_execution::SignalState&,
+           output: u64, size: u64) -> i64 {
+    if size != 8 { return knix_abi::ERR_INVAL; }
+    if output == 0 || !window(memory, output, 8, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }
+    let pending_signals = knix_execution::pending_mask(signals) & signals.blocked;
+    knix_win::copy_native_words(output, pending_signals, 8);
+    return 0;
+}
+
+fn send(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
+        operation: u64, pid: u64, target: u64, signal: u64) -> i64 {
+    let directed = operation != knix_abi::SYS_KILL;
+    if pid != 1 || (operation == knix_abi::SYS_TGKILL && target != 1) { return knix_abi::ERR_SRCH; }
+    let number = if operation == knix_abi::SYS_TGKILL { signal } else { target };
+    if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
+    if number == 0 { return 0; }
+    // Stopping the sole task requires a job-control peer.
+    if number == knix_execution::SIG_STOP { return knix_abi::ERR_NOSYS; }
+    let source: u32 = if directed { 0xfffffffa } else { 0 }; // SI_TKILL or SI_USER.
+    let queued = knix_execution::enqueue_signal(signals, actions, knix_execution::PendingSignal { number as i32, source });
+    return if queued { 0 } else { knix_abi::ERR_AGAIN };
+}
+
+fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+           state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
+           actions: knix_execution::SignalActions&, regs: u64[:], context: u64, flags: u64) -> u32 {
+    var pending_signal = knix_execution::take_signal(signals, actions);
+    // This process group is orphaned. Default terminal job-control stops are ignored.
+    while actions.handlers[pending_signal.number] == 0 &&
+          (pending_signal.number == 20 || pending_signal.number == 21 || pending_signal.number == 22) {
+        pending_signal = knix_execution::take_signal(signals, actions);
+    }
+    let number = pending_signal.number;
+    if number == 0 { return 0; }
+    let handler = actions.handlers[number];
+    if handler == 0 { return (128 + number) as u32; }
+    let restorer = actions.restorers[number];
+    let action_flags = actions.flags[number];
+    if (action_flags & knix_x64_signal_frame::SA_RESTORER) == 0 || !executable(memory, code, handler) ||
+       !executable(memory, code, restorer) { return 139; }
+
+    let fx_size = knix_windows_instructions::FX_AREA as u64;
+    let frame_size = knix_x64_signal_frame::SIZE as u64;
+    if state.stack_pointer < knix_execution::STACK_BASE + knix_x64_signal_frame::RED_ZONE + fx_size + frame_size + 16 {
+        return 139;
+    }
+    let fx = (state.stack_pointer - knix_x64_signal_frame::RED_ZONE - fx_size) & ~15;
+    let frame_address = ((fx - frame_size - 8) & ~15) + 8;
+    let length = fx + fx_size - frame_address;
+    if !window(memory, frame_address, length, knix_execution::CAN_WRITE) { return 139; }
+
+    var frame: u8[knix_x64_signal_frame::SIZE] = [0; knix_x64_signal_frame::SIZE];
+    knix_stat::put_field(frame[..], 0, restorer, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::USER_CONTEXT, 6, 8); // UC_SIGCONTEXT_SS | UC_STRICT_RESTORE_SS.
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::USER_CONTEXT + 24, knix_x64_signal_frame::SS_DISABLE, 4);
+    for i in SIGNAL_REGISTERS.len {
+        let slot = SIGNAL_REGISTERS[i];
+        let value = if slot == knix_windows_gate::RSP { state.stack_pointer } else { regs[slot] };
+        knix_stat::put_field(frame[..], knix_x64_signal_frame::GENERAL_REGISTERS + i * 8, value, 8);
+    }
+    let guest_flags = flags | (if state.backward { knix_x64_signal_frame::DIRECTION_FLAG } else { 0 });
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::EFLAGS, guest_flags, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SELECTORS, 0x002b000000000033, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::OLD_MASK, signals.blocked, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::FP_STATE, fx, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_MASK, signals.blocked, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO, number as u64, 4);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 8, pending_signal.code, 4);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 16, 1, 4);
+
+    var saved_fx: u8[knix_windows_instructions::FX_AREA] = [0; knix_windows_instructions::FX_AREA];
+    knix_windows_instructions::capture_fx(state, context, saved_fx[..]);
+    knix_win::copy_native_bytes(frame_address, frame[0], frame_size);
+    knix_win::copy_native_bytes(fx, saved_fx[0], fx_size);
+    knix_windows_instructions::reset_fx(state, context);
+    state.stack_pointer = frame_address;
+    state.backward = false;
+    regs[knix_windows_gate::RAX] = 0;
+    regs[knix_windows_gate::RDI] = number as u64;
+    regs[knix_windows_gate::RSI] = frame_address + (knix_x64_signal_frame::SIGNAL_INFO as u64);
+    regs[knix_windows_gate::RDX] = frame_address + (knix_x64_signal_frame::USER_CONTEXT as u64);
+    regs[knix_windows_gate::RIP] = handler;
+    let deferred = if (action_flags & knix_x64_signal_frame::SA_NODEFER) == 0 { knix_execution::signal_bit(number) } else { 0 };
+    signals.blocked |= actions.masks[number] | deferred;
+    knix_execution::deliver_signal(actions, number);
+    return 0;
+}
+
+fn restore(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+           state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
+           regs: u64[:], context: u64, flags: u64&) -> bool {
+    if state.stack_pointer < knix_execution::STACK_BASE + 8 { return false; }
+    let frame_address = state.stack_pointer - 8; // The handler's RET consumed the restorer word.
+    let size = knix_x64_signal_frame::SIZE;
+    if !window(memory, frame_address, size as u64, knix_execution::CAN_READ) { return false; }
+    var frame: u8[knix_x64_signal_frame::SIZE] = [0; knix_x64_signal_frame::SIZE];
+    knix_windows_code::read(code, frame_address, frame[..]);
+    let sp = knix_elf::le64(frame[..], knix_x64_signal_frame::GENERAL_REGISTERS + 15 * 8);
+    let ip = knix_elf::le64(frame[..], knix_x64_signal_frame::GENERAL_REGISTERS + 16 * 8);
+    if sp < knix_execution::STACK_BASE || sp > knix_execution::STACK_TOP || !executable(memory, code, ip) { return false; }
+    let fx = knix_elf::le64(frame[..], knix_x64_signal_frame::FP_STATE);
+    if fx == 0 {
+        knix_windows_instructions::reset_fx(state, context);
+    } else {
+        let length = knix_windows_instructions::FX_AREA;
+        if (fx & 15) != 0 || !window(memory, fx, length as u64, knix_execution::CAN_READ) { return false; }
+        var saved: u8[knix_windows_instructions::FX_AREA] = [0; knix_windows_instructions::FX_AREA];
+        knix_windows_code::read(code, fx, saved[..]);
+        if !knix_windows_instructions::restore_fx(state, context, saved[..]) { return false; }
+    }
+    for i in SIGNAL_REGISTERS.len {
+        let slot = SIGNAL_REGISTERS[i];
+        if slot != knix_windows_gate::RSP {
+            regs[slot] = knix_elf::le64(frame[..], knix_x64_signal_frame::GENERAL_REGISTERS + i * 8);
+        }
+    }
+    let saved_flags = knix_elf::le64(frame[..], knix_x64_signal_frame::EFLAGS);
+    flags = (saved_flags & knix_x64_signal_frame::ARITHMETIC_FLAGS) | knix_x64_signal_frame::FIXED_FLAGS;
+    state.stack_pointer = sp;
+    state.backward = (saved_flags & knix_x64_signal_frame::DIRECTION_FLAG) != 0;
+    let saved_mask = knix_elf::le64(frame[..], knix_x64_signal_frame::SIGNAL_MASK);
+    signals.blocked = knix_execution::signal_mask_after(0, saved_mask, knix_execution::SET_MASK);
+    return true;
+}

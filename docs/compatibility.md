@@ -137,9 +137,17 @@ has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
 `writev`. Both endpoints support `F_GETPIPE_SZ`, and `F_SETFL` can toggle
 nonblocking mode. Duplicating an endpoint keeps it open until the last alias
 closes. Reads drain queued bytes before reaching EOF. A write with no reader
-uses the guest's default or ignored `SIGPIPE` disposition. The single-thread
-profile applies the execution deadline when a blocking pipe operation cannot
-advance.
+returns `EPIPE` and generates a guest `SIGPIPE`. The single-thread profile
+applies the execution deadline when a blocking pipe operation cannot advance.
+
+Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, and
+`rt_sigreturn`. The guest can signal its own virtual process or thread
+through `kill`, `tkill`, or `tgkill`. The dispatcher applies the mask and
+disposition at syscall boundaries. Caught signals use a Linux x86-64
+`siginfo_t` and `ucontext_t` on the guest stack, with legacy floating-point
+and SSE state. The handler can modify the saved context before returning.
+Job-control stops, alternate signal stacks, and delivery from other processes
+are outside this profile. Synchronous CPU faults still terminate the guest.
 
 The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
@@ -223,6 +231,8 @@ To use Bash input redirection, grant `--ro /input .\input.txt` and use
 `-c 'read -r line < /input; echo $line'`.
 The same Bash executable uses an anonymous pipe for a short here-string such
 as `-c 'read -r line <<< KNIX_PIPE_PASS; echo $line'`.
+It also handles a self-directed signal with
+`-c 'trap ''echo KNIX_TRAP_PASS'' USR1; kill -USR1 $$'` in PowerShell.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

@@ -239,23 +239,37 @@ fn fx_state(memory: const knix_execution::GuestMemory&, state: State&, code: con
     let permission = if insn.store { knix_execution::CAN_WRITE } else { knix_execution::CAN_READ };
     if (address & 15) != 0 || !check_access(memory, state, address, FX_AREA as u64, permission) { return false; }
     var bytes: u8[FX_SOFTWARE_OFFSET] = [0; FX_SOFTWARE_OFFSET];
-    let xmm = context + knix_windows_gate::CONTEXT_XMM_OFFSET;
     if insn.store {
-        for i in FX_XMM_OFFSET { bytes[i] = state.legacy_fx[i]; }
-        for i in 4 { bytes[FX_MXCSR_OFFSET + 4 + i] = ((FX_MXCSR_MASK >> (8 * i)) & 255) as u8; }
-        knix_win::read_native_bytes(bytes[FX_XMM_OFFSET], xmm, FX_XMM_BYTES as u64);
+        capture_fx(state, context, bytes[..]);
         knix_win::copy_native_bytes(address, bytes[0], bytes.len as u64);
         return true;
     }
     knix_windows_code::read(code, address, bytes[..FX_XMM_OFFSET + FX_XMM_BYTES]);
+    return restore_fx(state, context, bytes[..]);
+}
+
+fn capture_fx(state: const State&, context: u64, bytes: u8[:]) {
+    for i in FX_XMM_OFFSET { bytes[i] = state.legacy_fx[i]; }
+    for i in 4 { bytes[FX_MXCSR_OFFSET + 4 + i] = ((FX_MXCSR_MASK >> (8 * i)) & 255) as u8; }
+    knix_win::read_native_bytes(bytes[FX_XMM_OFFSET], context + knix_windows_gate::CONTEXT_XMM_OFFSET, FX_XMM_BYTES as u64);
+}
+
+fn restore_fx(state: State&, context: u64, bytes: const u8[:]) -> bool {
     let mxcsr = knix_x64_user::unsigned_imm(bytes[FX_MXCSR_OFFSET..], 4);
     if (mxcsr & ~FX_MXCSR_MASK) != 0 { return false; }
     // x87 state and its pointer fields belong to the guest. Only XMM and checked MXCSR enter CONTEXT.
     for i in FX_XMM_OFFSET { state.legacy_fx[i] = bytes[i]; }
     knix_win::copy_native_bytes(context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, bytes[FX_MXCSR_OFFSET], 4);
     knix_win::copy_native_bytes(context + knix_windows_gate::CONTEXT_SAVED_MXCSR_OFFSET, bytes[FX_MXCSR_OFFSET], 4);
-    knix_win::copy_native_bytes(xmm, bytes[FX_XMM_OFFSET], FX_XMM_BYTES as u64);
+    knix_win::copy_native_bytes(context + knix_windows_gate::CONTEXT_XMM_OFFSET, bytes[FX_XMM_OFFSET], FX_XMM_BYTES as u64);
     return true;
+}
+
+fn reset_fx(state: State&, context: u64) {
+    let initial = initial_state(state.stack_pointer);
+    var bytes: u8[FX_XMM_OFFSET + FX_XMM_BYTES] = [0; FX_XMM_OFFSET + FX_XMM_BYTES];
+    for i in FX_XMM_OFFSET { bytes[i] = initial.legacy_fx[i]; }
+    restore_fx(state, context, bytes[..]);
 }
 
 fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&, insn: knix_x64_user::Instruction,
