@@ -79,7 +79,7 @@ fn map_file(backings: Backings&, mount: const workspace::Mount&, file: u64, offs
     return reply.inode as i64;
 }
 
-fn map_anonymous(backings: Backings&, size: u64) -> i64 {
+fn map_anonymous(backings: Backings&, size: u64, writable: bool) -> i64 {
     let slot = free_slot(backings);
     if slot < 0 || backings.next_local > 0x7fffffffffffffff { return knix_abi::ERR_NOMEM; }
     let section = knix_win::create_file_mapping(0xffffffffffffffff, 0, 4, 0, size as u32, 0);
@@ -91,7 +91,7 @@ fn map_anonymous(backings: Backings&, size: u64) -> i64 {
     }
     let token = backings.next_local;
     backings.next_local += 1;
-    backings.leases[slot] = Lease { token: token, identity: token, pages: size / PAGE, writable: true,
+    backings.leases[slot] = Lease { token: token, identity: token, pages: size / PAGE, writable: writable,
                                     local_section: section, local_view: view };
     backings.active += 1;
     return token as i64;

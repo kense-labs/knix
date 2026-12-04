@@ -117,6 +117,10 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     let shared_end = str(path, "/shared-end.bin");
     defer delete_file(shared_start);
     defer delete_file(shared_end);
+    let namespace_program = beside(fixture, "namespace-x86-64.elf");
+    let namespace_grants = str(grant, "--ro\0/tools/probe\0", namespace_program, "\0");
+    if !check(knix, "run", namespace_program, 0, "", "", "") ||
+       !check(knix, "run", namespace_program, 0, "", namespace_grants, "workspace") { return false; }
     let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
     var shared_bytes: u8[>..] = [];
     if !check(knix, "run", shared_program, 0, "", grant, "") ||

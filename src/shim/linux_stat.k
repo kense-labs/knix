@@ -30,10 +30,14 @@ fn encode(buffer: u8[:], machine: u16, inode: u64, mode: u64, size: u64) -> i64 
 fn directory_record_size(name: const u8[:]) -> i64 { return (DIRECTORY_NAME_OFFSET + name.len + 8) & ~7; }
 
 fn encode_dirent64(record: u8[:], inode: u64, offset: u64, directory: bool, name: const u8[:]) {
+    encode_typed_dirent64(record, inode, offset, if directory { 4 } else { 8 }, name);
+}
+
+fn encode_typed_dirent64(record: u8[:], inode: u64, offset: u64, kind: u8, name: const u8[:]) {
     for i in record.len { record[i] = 0; }
     put_field(record, 0, inode, 8);
     put_field(record, 8, offset, 8);
     put_field(record, 16, record.len as u64, 2);
-    record[18] = if directory { 4 } else { 8 }; // DT_DIR or DT_REG.
+    record[18] = kind;
     for i in name.len { record[DIRECTORY_NAME_OFFSET + i] = name[i]; }
 }

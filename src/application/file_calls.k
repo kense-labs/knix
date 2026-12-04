@@ -79,7 +79,8 @@ fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_res
     if description.kind == .File {
         size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
         mode = 0x8124;
-    } else if description.kind == .Directory { mode = 0x416d; }
+    } else if description.kind == .Directory || description.kind == .DeviceDirectory { mode = 0x416d; }
+    else if description.kind == .Character { mode = 0x21b6; }
     else if description.kind == .Input { mode = 0x1100; }
     else if knix_resources::is_pipe(description.kind) { mode = 0x1180; }
     else if description.kind == .EventPoll { mode = 0x180; }
@@ -91,6 +92,7 @@ fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_res
                         else { 0x8800 | (description.resource as u64) };
         knix_stat::put_field(buffer, 32, rdev, 8);
     }
+    if description.kind == .Character { knix_stat::put_field(buffer, 32, 0x100 | (description.resource as u64), 8); }
     return length;
 }
 

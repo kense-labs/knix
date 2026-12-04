@@ -283,12 +283,28 @@ Windows run with hardware virtualization disabled. The negative cases cover
 rejected images, writes to executable pages, ungranted host files and network
 access, and worker cleanup after a broker crash.
 
+The Windows application resolves absolute, current-directory-relative, and
+descriptor-relative paths in one guest namespace. The virtual resource context
+models snapshot paths, device identity, and directory descriptors. The worker
+implements character-device I/O and enumerates its PTYs under `/dev/pts`.
+Each process retains a working-directory reference across execution and shares
+it with its threads. Forked processes initially retain the same directory
+reference and may change it independently.
+
 With `--rw HOST_DIRECTORY`, the launch grant adds `/work` to the guest root.
 The resource context owns guest descriptor numbers, offsets and reference counts.
 The platform broker owns the directory handle and the file handles it opens
 below that directory. The worker sees opaque tokens in place of those handles.
 Open descriptions keep tokens alive across descriptor duplication and process
 inheritance. The worker closes a broker token when the last reference disappears.
+A workspace working-directory token retains the directory's volume and file ID.
+The broker resolves that ID on demand, checks that its current path lies within
+the grant, and reopens it from the granted root with the same identity. It
+closes the temporary handles after each operation, allowing the working
+directory and its ancestors to be renamed on the host. When the worker queries
+a path, the broker returns only the name relative to the grant.
+[Windows file ID lookup](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-openfilebyid)
+[Windows directory handle paths](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew)
 A bounded request area and two inherited events carry one request at a time.
 The broker copies request bytes into its own memory, checks the operation and
 paths, and opens each component against a checked directory handle before

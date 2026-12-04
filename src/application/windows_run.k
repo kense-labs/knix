@@ -11,6 +11,7 @@ import application.thread_calls;
 import application.windows_address_spaces;
 import application.windows_code;
 import application.windows_exec;
+import application.windows_devices;
 import application.windows_event_polls;
 import application.windows_files;
 import application.windows_instructions;
@@ -251,7 +252,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             trap.departed = true;
             result = 0;
         } else if operation == knix_abi::SYS_EXECVE {
-            result = knix_windows_exec::replace(memory, code_map, files, arg0, arg1, arg2, next, next_code);
+            result = knix_windows_exec::replace(memory, code_map, files, session.workspace, table, process.cwd, arg0, arg1, arg2, next, next_code);
             let old_space = session.spaces.active;
             var next_space = old_space;
             if result == 0 {
@@ -353,6 +354,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             if found && knix_workspace_files::mounted(description.kind) {
                 result = knix_workspace_files::transfer(memory, code_map, session.workspace, table, fd, description,
                                                         operation, arg1, arg2, 0);
+            } else if found && description.kind == .Character {
+                result = knix_windows_devices::transfer(memory, code_map, description, operation, arg1, arg2);
             } else if found && description.kind == .EventPoll {
                 result = knix_abi::ERR_INVAL;
             } else if !found || description.kind != .Stream {
@@ -507,7 +510,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
         } else {
             result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals,
-                                                  session.processes.entries[session.active], session.workspace,
+                                                  session.processes.entries[session.active], session.workspace, process.cwd,
                                                   operation, arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8]);
             if result >= 0 && (operation == knix_abi::SYS_CLOSE || operation == knix_abi::SYS_DUP2 ||
                                operation == knix_abi::SYS_DUP3) {

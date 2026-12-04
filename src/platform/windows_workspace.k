@@ -147,15 +147,6 @@ fn token_index(workspace: const Workspace&, token: u64) -> i64 {
     return -1;
 }
 
-fn base_handle(workspace: const Workspace&, token: u64) -> u64, i64 {
-    if token == 0 { return workspace.root, 0; }
-    let index = token_index(workspace, token);
-    if index < 0 { return 0, protocol::INVALID_HANDLE; }
-    let entry = workspace.entries[index];
-    if (entry.attributes & protocol::DIRECTORY) == 0 { return 0, protocol::NOT_DIRECTORY; }
-    return entry.handle, 0;
-}
-
 fn host_name(path: const u8[:], wide: u16[:]) -> i64 {
     if path.len == 0 { return 0; }
     if path == "." || path == ".." { return protocol::DENIED; }
@@ -494,13 +485,16 @@ fn coherent_io(cache: shared::Cache&, file: i64, offset: u64, bytes: u8[:], writ
     }
 }
 
-fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64) -> protocol::Reply {
+fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64, anchor: bool) -> protocol::Reply {
     if (flags & ~protocol::OPEN_FLAGS) != 0 || (flags & (protocol::ACCESS_READ | protocol::ACCESS_WRITE)) == 0 ||
        (flags & (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY)) == (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY) {
         return protocol::Reply { result: protocol::INVALID_REQUEST };
     }
+    if anchor && flags != (protocol::ACCESS_READ | protocol::OPEN_DIRECTORY) {
+        return protocol::Reply { result: protocol::INVALID_REQUEST };
+    }
     var slot: i64 = 0;
-    while slot < TOKEN_LIMIT && workspace.entries[slot].handle != 0 { slot += 1; }
+    while slot < TOKEN_LIMIT && workspace.entries[slot].token != 0 { slot += 1; }
     if slot == TOKEN_LIMIT { return protocol::Reply { result: protocol::TOO_MANY_HANDLES }; }
     let writable = (flags & protocol::ACCESS_WRITE) != 0;
     let truncate = (flags & protocol::TRUNCATE) != 0;
@@ -521,7 +515,8 @@ fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64) -
     }
     let token = workspace.next_token;
     workspace.next_token += 1;
-    workspace.entries[slot] = Entry { handle: handle, token: token, attributes: reply.attributes, flags: flags,
+    if anchor { knix_win::close_handle(handle); }
+    workspace.entries[slot] = Entry { handle: if anchor { 0 } else { handle }, token: token, attributes: reply.attributes, flags: flags,
                                      is_root: reply.inode == workspace.root_inode && (reply.attributes & protocol::DIRECTORY) != 0,
                                      inode: reply.inode, device: reply.device };
     reply.result = token as i64;
@@ -549,8 +544,9 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
         return error(set_disposition(handle, status[0], DELETE_POSIX, 4, FILE_DISPOSITION_INFORMATION_EX));
     }
     if other.len == 0 { return protocol::DENIED; }
-    let target, target_problem = base_handle(workspace, request.target);
+    let target, close_target, target_problem = base_handle(workspace, request.target);
     if target_problem < 0 { return target_problem; }
+    defer { if close_target { knix_win::close_handle(target); } }
     var end = other.len;
     while end > 0 && other[end - 1] != 47 { end -= 1; }
     var parent = target;
@@ -647,22 +643,88 @@ fn directory_entry(workspace: Workspace&, index: i64, cookie: u64, data: u8[:]) 
     return protocol::Reply { result: protocol::FAILED };
 }
 
+// Use file identity to find a current name, then reopen it within the grant.
+fn resolve_directory(workspace: const Workspace&, entry: Entry, data: u8[:]) -> u64, i64 {
+    var handle = entry.handle;
+    if entry.is_root { return open_component(workspace, workspace.root, "", TRAVERSE, FILE_OPEN, DIRECTORY); }
+    if handle == 0 {
+        let identity: u64[3] = [24, entry.inode, 0]; // FILE_ID_DESCRIPTOR with FileIdType.
+        handle = knix_win::open_file_by_id(workspace.root, identity[0], READ_ATTRIBUTES, SHARE_ALL, 0,
+                                          0x02000000 | OPEN_REPARSE_POINT);
+        if handle == 0xffffffffffffffff { return 0, protocol::NOT_FOUND; }
+    }
+    defer { if entry.handle == 0 { knix_win::close_handle(handle); } }
+    var root: u16[4096] = [0; 4096];
+    var child: u16[4096] = [0; 4096];
+    let volume_name_nt: u32 = 2;
+    var prefix = knix_win::final_path(workspace.root, root[0], root.len as u32, volume_name_nt) as i64;
+    let length = knix_win::final_path(handle, child[0], child.len as u32, volume_name_nt) as i64;
+    if prefix == 0 || length == 0 { return 0, protocol::NOT_FOUND; }
+    if prefix >= root.len || length >= child.len { return 0, protocol::NAME_TOO_LONG; }
+    if root[prefix - 1] == 92 { prefix -= 1; }
+    if length <= prefix + 1 || child[prefix] != 92 || child[..prefix] != root[..prefix] {
+        return 0, protocol::NOT_FOUND;
+    }
+    let start = prefix + 1;
+    for i in start..length {
+        if child[i] == 92 { child[i] = 47; }
+    }
+    if data.len == 0 { return 0, protocol::NAME_TOO_LONG; }
+    let size = knix_win::wide_to_utf8(65001, 0x80, child[start], (length - start) as i32, data[0], data.len as i32, 0, 0) as i64;
+    if size <= 0 { return 0, protocol::NAME_TOO_LONG; }
+    let verified, failure = open_relative(workspace, workspace.root, data[..size], READ_DATA | TRAVERSE, FILE_OPEN, DIRECTORY);
+    if failure < 0 { return 0, protocol::NOT_FOUND; }
+    let actual = metadata(verified);
+    if actual.result < 0 || actual.device != entry.device || actual.inode != entry.inode {
+        knix_win::close_handle(verified);
+        return 0, protocol::NOT_FOUND;
+    }
+    return verified, size;
+}
+
+fn base_handle(workspace: const Workspace&, token: u64) -> u64, bool, i64 {
+    if token == 0 { return workspace.root, false, 0; }
+    let index = token_index(workspace, token);
+    if index < 0 { return 0, false, protocol::INVALID_HANDLE; }
+    let entry = workspace.entries[index];
+    if (entry.attributes & protocol::DIRECTORY) == 0 { return 0, false, protocol::NOT_DIRECTORY; }
+    if entry.handle != 0 { return entry.handle, false, 0; }
+    var path: u8[protocol::MAX_PATH] = [0; protocol::MAX_PATH];
+    let handle, status = resolve_directory(workspace, entry, path[..]);
+    return handle, status >= 0, min(status, 0);
+}
+
+fn directory_path(workspace: const Workspace&, token: u64, data: u8[:]) -> i64 {
+    if token == 0 { return 0; }
+    let index = token_index(workspace, token);
+    if index < 0 { return protocol::INVALID_HANDLE; }
+    let entry = workspace.entries[index];
+    if (entry.attributes & protocol::DIRECTORY) == 0 { return protocol::NOT_DIRECTORY; }
+    let handle, count = resolve_directory(workspace, entry, data);
+    if handle != 0 { knix_win::close_handle(handle); }
+    return count;
+}
+
 fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data: u8[:]) -> protocol::Reply {
-    if request.operation == protocol::OPEN ||
+    if request.operation == protocol::GET_PATH {
+        return protocol::Reply { result: directory_path(workspace, request.token, data) };
+    }
+    if request.operation == protocol::OPEN || request.operation == protocol::ANCHOR_DIRECTORY ||
        request.operation == protocol::MKDIR ||
        request.operation == protocol::UNLINK ||
        request.operation == protocol::RENAME ||
        (request.operation == protocol::STAT && request.flags == 1) {
-        let root, problem = base_handle(workspace, request.token);
+        let root, close_root, problem = base_handle(workspace, request.token);
         if problem < 0 { return protocol::Reply { result: problem }; }
+        defer { if close_root { knix_win::close_handle(root); } }
         if request.path_length > (protocol::MAX_PATH as u64) || request.path_length > (data.len as u64) ||
            (data.len as u64) - request.path_length > (protocol::MAX_PATH as u64) {
             return protocol::Reply { result: protocol::INVALID_REQUEST };
         }
         let length = request.path_length as i64;
         let path = data[..length];
-        if request.operation == protocol::OPEN {
-            return open_entry(workspace, root, path, request.flags);
+        if request.operation == protocol::OPEN || request.operation == protocol::ANCHOR_DIRECTORY {
+            return open_entry(workspace, root, path, request.flags, request.operation == protocol::ANCHOR_DIRECTORY);
         }
         if request.operation == protocol::STAT {
             if request.offset > 1 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
@@ -681,10 +743,11 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
     if index < 0 { return protocol::Reply { result: protocol::INVALID_HANDLE }; }
     let entry = workspace.entries[index];
     if request.operation == protocol::CLOSE {
-        knix_win::close_handle(entry.handle);
+        if entry.handle != 0 { knix_win::close_handle(entry.handle); }
         workspace.entries[index] = Entry {};
         return protocol::Reply {};
     }
+    if entry.handle == 0 { return protocol::Reply { result: protocol::INVALID_HANDLE }; }
     if request.operation == protocol::STAT { return metadata(entry.handle); }
     if request.operation == protocol::MAP_SHARED { return acquire_shared(workspace.cache, worker, entry, request, data); }
     if request.operation == protocol::DIRECTORY_ENTRY { return directory_entry(workspace, index, request.offset, data); }
@@ -719,7 +782,8 @@ fn serve(workspace: Workspace&, worker: u64, link: protocol::Link) -> bool {
     var buffer: u8[protocol::IO_LIMIT] = [0; protocol::IO_LIMIT];
     let capacity = request.count as i64;
     let reading = request.operation == protocol::READ ||
-                  request.operation == protocol::DIRECTORY_ENTRY || request.operation == protocol::MAP_SHARED;
+                  request.operation == protocol::DIRECTORY_ENTRY || request.operation == protocol::MAP_SHARED ||
+                  request.operation == protocol::GET_PATH;
     let data = link.base + protocol::HEADER_BYTES;
     if capacity > 0 && !reading { knix_win::read_native_bytes(buffer[0], data, capacity as u64); }
     let reply = process(workspace, worker, request, buffer[..capacity]);

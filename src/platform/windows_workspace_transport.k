@@ -4,7 +4,7 @@ namespace knix_workspace_transport;
 
 let MAX_PATH: i64 = 4096;
 let IO_LIMIT: i64 = 65536;
-let HANDLE_LIMIT: i64 = 64;
+let HANDLE_LIMIT: i64 = 80;
 let SHARED_PAGE: u64 = 4096;
 let SHARED_HEADER: u64 = 4096;
 let SHARED_FILES: i64 = 64;
@@ -56,6 +56,8 @@ let DIRECTORY_ENTRY: u64 = 11;
 let MAP_SHARED: u64 = 12;
 let SYNC_MAPPING: u64 = 13;
 let DROP_MAPPING: u64 = 14;
+let GET_PATH: u64 = 15;
+let ANCHOR_DIRECTORY: u64 = 16;
 
 struct Request {
     operation: u64 = 0,

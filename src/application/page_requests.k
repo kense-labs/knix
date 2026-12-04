@@ -1,6 +1,7 @@
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
+import domain.resources.device_nodes;
 import shim.linux_x86_64.syscall;
 import shim.linux_x86_64.workspace;
 
@@ -58,7 +59,11 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
         let exclusive = (flags & 0x100000) != 0;
         let sharing = flags & 0xf;
         let anonymous = (flags & 0x20) != 0;
-        shared = sharing == 1 && (if anonymous { anonymous_shared } else { workspace_files });
+        let id = knix_resources::GuestFd { (frame[5] & 0xffffffff) as i64 };
+        let description, found = knix_resources::describe(table, id);
+        let device = anonymous_shared && !anonymous && found && description.kind == .Character;
+        let zero = device && description.resource == knix_devices::ZERO;
+        shared = sharing == 1 && (if anonymous || device { anonymous_shared } else { workspace_files });
         if (flags & ~0x125833) != 0 || (!shared && sharing != 2) || (fixed && exclusive) {
             return PageChange {}, knix_abi::ERR_INVAL;
         }
@@ -67,20 +72,19 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
             writable = true;
         }
         if !anonymous {
-            let id = knix_resources::GuestFd { (frame[5] & 0xffffffff) as i64 };
-            let description, found = knix_resources::describe(table, id);
             if !found { return PageChange {}, knix_abi::ERR_BADF; }
             if !shared && description.kind == .File {
                 file = description.resource as i32;
-            } else if workspace_files && description.kind == .WorkspaceFile {
+            } else if zero || (workspace_files && description.kind == .WorkspaceFile) {
                 if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 1 ||
                    (permissions & knix_execution::CAN_EXEC) != 0 { return PageChange {}, knix_abi::ERR_ACCES; }
                 writable = (description.status_flags & knix_workspace_abi::O_ACCMODE) == 2;
                 if shared && !writable && (permissions & knix_execution::CAN_WRITE) != 0 {
                     return PageChange {}, knix_abi::ERR_ACCES;
                 }
-                workspace = description.resource as u64;
-            } else { return PageChange {}, knix_abi::ERR_ACCES; }
+                if !zero { workspace = description.resource as u64; }
+            } else if device { return PageChange {}, knix_abi::ERR_NODEV; }
+            else { return PageChange {}, knix_abi::ERR_ACCES; }
             offset = frame[6];
             if offset > 0x7fffffffffffffff || offset % knix_execution::PAGE_SIZE != 0 {
                 return PageChange {}, knix_abi::ERR_INVAL;

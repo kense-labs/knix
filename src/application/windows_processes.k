@@ -52,6 +52,7 @@ struct ChildWait {
 }
 
 struct Process {
+    cwd: knix_resources::PathEntry = knix_resources::PathEntry { .Directory, 0 },
     state: knix_windows_instructions::State = knix_windows_instructions::State {},
     threads: knix_windows_threads::Threads = knix_windows_threads::Threads {},
     slot: i64 = 0,
@@ -194,7 +195,10 @@ fn fork_process(trap: const Trap&, process: const Process&, session: Session&, b
     } else { 0 };
     let pid = knix_execution::add_child(session.processes, session.active, child, child_space, caller);
     let signal_state = knix_execution::SignalState { blocked: process.signals.blocked, stack: process.signals.stack };
-    bank.process = Process { actions: process.actions, signals: signal_state };
+    bank.process = Process { cwd: process.cwd, signals: signal_state, actions: process.actions };
+    if process.cwd.kind == .WorkspaceDirectory {
+        knix_workspace_files::hold_directory(session.workspace, process.cwd.resource as u64);
+    }
     if (request.flags & knix_threads::CLEAR_SIGHAND) != 0 { knix_execution::reset_for_exec(bank.process.actions); }
     bank.process.threads.group.next_id = pid;
     let clear = if (request.flags & knix_threads::CHILD_CLEAR) != 0 { request.child_tid } else { 0 };
@@ -584,6 +588,9 @@ fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], r
     for i in knix_execution::THREAD_LIMIT {
         if requests.entries[i].description >= 0 { knix_windows_io::finish(requests, i, session.table); }
         abandon_readiness(process.readiness[i], session.table);
+    }
+    if process.cwd.kind == .WorkspaceDirectory {
+        knix_workspace_files::release_directory(session.workspace, process.cwd.resource as u64);
     }
     knix_resources::close_descriptors(session.table);
     knix_workspace_files::reap(session.workspace, session.table);

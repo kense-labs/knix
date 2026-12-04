@@ -121,10 +121,19 @@ blocks as execution reaches them. Reaching an unsupported instruction in such a
 segment reports its guest address and exits with status 132.
 
 Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`,
-`close`, `fstat`, `newfstatat`, and `getdents64`. Files and directories come
-from launch snapshots. Directory records use the same inode identities as
-`fstat`. Duplicated descriptors share the directory cursor, and `lseek` can
-rewind it. `getcwd` returns the guest's snapshot root `/`.
+`close`, `stat`, `lstat`, `fstat`, `newfstatat`, and `getdents64`. The root
+namespace combines launch snapshots, virtual devices, and the optional
+workspace. Directory records use the same inode identities as `fstat`.
+Duplicated descriptors share the directory cursor, and `lseek` can rewind it.
+`chdir` and `fchdir` set the process working directory for relative file calls
+and `execve`. Threads share that directory, `fork` and `vfork` inherit it, and
+`execve` preserves it. `getcwd` reports the absolute guest path. The workspace
+working directory follows renames by file ID and `getcwd` returns `ENOENT`
+when it is removed. This behavior is verified on NTFS. Windows can still
+reject an ancestor rename while a guest descriptor holds an open host handle
+beneath it.
+[Linux chdir(2)](https://man7.org/linux/man-pages/man2/chdir.2.html)
+[Linux getcwd(2)](https://man7.org/linux/man-pages/man2/getcwd.2.html)
 `--stdin HOST_FILE` snapshots a regular host file before starting the worker
 and grants it as a forward-only descriptor 0. The input shares the 8 MiB byte
 limit with named grants. An empty snapshot supplies immediate EOF.
@@ -134,8 +143,9 @@ descriptor binding. Duplicates share the underlying read cursor.
 
 `--rw HOST_DIRECTORY` exposes one existing Windows directory at `/work`.
 The broker resolves paths relative to directory handles and applies file and
-directory changes on the host. It rejects reparse points, multiply linked files,
-and parent-directory components. Files support
+directory changes on the host. It rejects reparse points and multiply linked
+files. The application resolves parent-directory components within the guest
+namespace. The parent of `/work` is the virtual guest root. Files support
 sequential, positioned and vectored I/O, append, seek, truncate, and sync.
 Directories support enumeration, descriptor-relative lookup, creation, rename and
 removal. Duplicates and inherited descriptors share offsets. Open handles keep
@@ -158,6 +168,17 @@ bytes. The execution deadline bounds waits with no runnable peer.
 [Linux pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html)
 [Linux close(2)](https://man7.org/linux/man-pages/man2/close.2.html)
 [Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
+
+The worker enumerates `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
+and `/dev/urandom` as character devices. Null reads return EOF. Zero and full
+reads return zeros. Full writes return `ENOSPC`. The other four devices accept
+and discard writes. Both random devices read from the host CSPRNG. Polling
+`/dev/random` reports it ready to read. The zero
+device supports private and shared data mappings. Device I/O stays within the
+worker.
+[Linux null(4)](https://man7.org/linux/man-pages/man4/null.4.html)
+[Linux full(4)](https://man7.org/linux/man-pages/man4/full.4.html)
+[Linux random(4)](https://man7.org/linux/man-pages/man4/random.4.html)
 
 Opening `/dev/ptmx` creates a guest pseudoterminal. The guest can unlock and
 open the peer under `/dev/pts/N` or through `TIOCGPTPEER`. Sessions can

@@ -1,5 +1,6 @@
 import std;
 import domain.resources.descriptor_table;
+import domain.resources.device_nodes;
 import domain.resources.event_polls;
 import domain.resources.pipes;
 import domain.resources.terminals;
@@ -43,6 +44,7 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
                (if writable { knix_ready_abi::WRITABLE } else { 0 }) |
                (if closed || input_ended { knix_ready_abi::POLLHUP } else { 0 });
     }
+    if file.kind == .Character && file.resource == knix_devices::RANDOM { return knix_ready_abi::READABLE; }
     if file.kind == .Input { return knix_ready_abi::READABLE | knix_ready_abi::POLLHUP; }
     if file.kind == .Stream { return knix_ready_abi::WRITABLE; }
     return knix_ready_abi::READABLE | knix_ready_abi::WRITABLE;

@@ -116,7 +116,7 @@ fn check(links: bool) -> i32 {
        call(knix_abi::SYS_RENAMEAT, base, address("result.txt\0"), AT_FDCWD, address("/protected\0")) != knix_abi::ERR_XDEV {
         return 65;
     }
-    if open(base, "../outside.txt\0", 0) != knix_abi::ERR_ACCES { return 66; }
+    if open(base, "../outside.txt\0", 0) != knix_abi::ERR_NOENT { return 66; }
     let top = open(AT_FDCWD, "/\0", O_DIRECTORY);
     if top < 0 || call(knix_abi::SYS_FSTAT, base, address(bytes_of(after))) != 0 ||
        !contains_entry(top as u64, "work\0", after[0].inode) ||

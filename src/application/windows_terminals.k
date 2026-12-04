@@ -32,28 +32,15 @@ fn line_signal(event: knix_terminals::LineEvent) -> u64 {
     return 0;
 }
 
-fn device(path: const u8[:]) -> i64 {
-    if path == "/dev/ptmx" || path == "/dev/pts/ptmx" { return knix_tty_abi::PTMX; }
-    if path == "/dev/tty" { return knix_tty_abi::CTTY; }
-    let prefix = "/dev/pts/";
-    if path.len <= prefix.len || path[..prefix.len] != prefix { return knix_tty_abi::OTHER; }
-    let suffix = path[prefix.len..];
-    if suffix.len > 1 && suffix[0] == 48 { return knix_tty_abi::OTHER; }
+fn slave_number(name: const u8[:]) -> i64 {
+    if name.len == 0 || (name.len > 1 && name[0] == 48) { return knix_tty_abi::OTHER; }
     var index: i64 = 0;
-    for byte in suffix {
+    for byte in name {
         if byte < 48 || byte > 57 { return knix_tty_abi::OTHER; }
         index = index * 10 + (byte - 48);
         if index >= knix_resources::FD_LIMIT { return knix_tty_abi::OTHER; }
     }
     return index;
-}
-
-fn path_device(directory: u64, path: const u8[:]) -> i64 {
-    if path.len == 0 { return knix_tty_abi::OTHER; }
-    if path[0] != 47 && (directory & 0xffffffff) != knix_io::AT_FDCWD { return knix_tty_abi::OTHER; }
-    var key: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let count = knix_resources::path_key_into(path, key[..]);
-    return device(key[..count]);
 }
 
 fn put(memory: const knix_execution::GuestMemory&, address: u64, value: u64, width: u64) -> i64 {

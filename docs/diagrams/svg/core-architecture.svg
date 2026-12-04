@@ -54,13 +54,13 @@
       <rect x="54" y="392" width="184" height="86" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="146" y="419" fill="#141413" font-size="15" text-anchor="middle" font-weight="700">Guest execution</text>
       <text x="146" y="441" fill="#645F56" font-size="13.5" text-anchor="middle">processes · threads</text>
-      <text x="146" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">signals · futexes · mappings</text>
+      <text x="146" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">signals · futexes</text>
     </g>
     <g>
       <rect x="250" y="392" width="184" height="86" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="342" y="419" fill="#141413" font-size="15" text-anchor="middle" font-weight="700">Virtual resources</text>
-      <text x="342" y="441" fill="#645F56" font-size="13.5" text-anchor="middle">file descriptors</text>
-      <text x="342" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">file mappings · pipes · PTYs</text>
+      <text x="342" y="441" fill="#645F56" font-size="13.5" text-anchor="middle">paths · device nodes</text>
+      <text x="342" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">mappings · pipes</text>
     </g>
     <g>
       <rect x="446" y="392" width="184" height="86" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>

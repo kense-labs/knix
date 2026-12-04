@@ -6,6 +6,7 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.event_polls;
+import domain.resources.device_nodes;
 import domain.resources.pipes;
 import domain.resources.terminals;
 import platform.windows_api;
@@ -35,7 +36,11 @@ fn control(polls: knix_event_polls::EventPolls&, table: const knix_resources::De
     if owner < 0 || target < 0 { return knix_abi::ERR_BADF; }
     if owner == target || table.descriptions[owner].kind != .EventPoll { return knix_abi::ERR_INVAL; }
     let kind = table.descriptions[target].kind;
-    if kind == .File || kind == .Directory { return knix_abi::ERR_PERM; }
+    if kind == .File || kind == .Directory || kind == .DeviceDirectory ||
+       kind == .WorkspaceFile || kind == .WorkspaceDirectory ||
+       (kind == .Character && table.descriptions[target].resource != knix_devices::RANDOM) {
+        return knix_abi::ERR_PERM;
+    }
     let index = knix_event_polls::find(polls, owner, descriptor, target);
     if operation == knix_ready_abi::EPOLL_CTL_DEL {
         if index < 0 { return knix_abi::ERR_NOENT; }

@@ -16,7 +16,7 @@ thread-local storage. Knix builds, runs, and tests directly on the host.
 The ELF and ABI shims build the load plan and initial stack and translate Linux
 syscalls. The K controller coordinates three bounded contexts. Guest execution
 owns threads, signals, futexes, and memory mappings. Virtual resources owns file
-descriptors, snapshot directories, and shared cursors. Isolation policy owns
+descriptors, directory lookup, device nodes, and shared cursors. Isolation policy owns
 launch grants and limits.
 
 The Windows x64 runner, native Linux controller and bootstrap, macOS ELF
@@ -70,7 +70,11 @@ The broker validates and relays guest output over local IPC. The
 snapshot table supplies the interpreter and read-only guest files. Use
 `--rw HOST_DIRECTORY` to mount a writable workspace at `/work`. The broker
 holds the host handles and applies file and directory changes within that
-grant. Workspace files support private and shared data mappings. Shared
+grant. Each process has a working directory. Relative paths work across
+snapshot directories, `/dev`, and `/work`. Children inherit the working directory,
+and `execve` preserves it. The guest provides `/dev/null`, `/dev/zero`, `/dev/full`,
+`/dev/random`, and `/dev/urandom`.
+Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings
 require a verified ELF code segment

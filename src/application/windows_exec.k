@@ -1,10 +1,14 @@
 import os;
+import application.file_calls;
 import application.program_image;
 import application.windows_code;
 import application.windows_files;
+import application.windows_paths;
+import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.virtual_files;
+import domain.resources.descriptor_table;
 import shim.elf64;
 import shim.initial_stack;
 import shim.linux_x86_64.syscall;
@@ -113,16 +117,23 @@ fn errno(problem: u64) -> i64 {
 }
 
 fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
-           files: const knix_resources::VirtualFiles&, pathname: u64, argv: u64, env: u64,
+           files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
+           table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry, pathname: u64, argv: u64, env: u64,
            executable: Executable&, prepared_code: knix_x64_code::CodeMap&) -> i64 {
     var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     let length = knix_windows_files::read_path(memory, code, pathname, path[..]);
     if length < 0 { return length; }
     let view = path[..length];
-    let entry, status = knix_resources::resolve_path(files, knix_resources::DirectoryId {}, view);
-    if status == .NotDirectory { return knix_abi::ERR_NOTDIR; }
-    if status != .Found { return knix_abi::ERR_NOENT; }
+    let location, problem = knix_windows_paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, view);
+    if problem < 0 { return problem; }
+    defer knix_workspace_files::close_directory(mount, location.owned);
+    let entry = location.entry;
+    if entry.kind == .WorkspaceDirectory {
+        let status = knix_workspace_files::stat(mount, entry.resource as u64, view[location.start..location.end], true, location.require_directory);
+        return if status.result < 0 { status.result } else { knix_abi::ERR_ACCES };
+    }
     if entry.kind != .File { return knix_abi::ERR_ACCES; }
+    if entry.resource < 0 { return knix_abi::ERR_NOENT; }
 
     var args: u8[>..] = [];
     var environment: u8[>..] = [];

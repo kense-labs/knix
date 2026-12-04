@@ -4,6 +4,7 @@ import application.windows_code;
 import application.windows_io;
 import domain.execution.address_space;
 import domain.execution.page_arena;
+import domain.execution.process_group;
 import domain.resources.descriptor_table;
 import domain.resources.workspace;
 import platform.windows_api;
@@ -17,9 +18,16 @@ import shim.x86_64.code_map;
 namespace knix_workspace_files;
 namespace protocol = knix_workspace_transport;
 
+struct DirectoryHold {
+    token: u64 = 0,
+    references: i64 = 0,
+}
+
 struct Mount {
     link: knix_workspace_transport::Link = knix_workspace_transport::Link {},
     tokens: u64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
+    working_directories: DirectoryHold[knix_execution::PROCESS_LIMIT + 1] =
+        [DirectoryHold {}; knix_execution::PROCESS_LIMIT + 1],
 }
 
 fn mounted(kind: knix_resources::ResourceKind) -> bool {
@@ -81,28 +89,53 @@ fn sync_mapping(mount: const Mount&, token: u64, offset: u64, length: u64, stabl
     return command(mount.link, request).result;
 }
 
-fn resolve(mount: const Mount&, table: const knix_resources::DescriptorTable&, directory: u64,
-           path: const u8[:], relative: u8[:]) -> bool, u64, i64 {
-    if !installed(mount) || path.len == 0 { return false, 0, 0; }
-    var token: u64 = 0;
-    var start: i64 = 0;
-    if path[0] != 47 && (directory & 0xffffffff) != knix_io::AT_FDCWD {
-        let fd = knix_resources::GuestFd { (directory & 0xffffffff) as i64 };
-        let about, found = knix_resources::describe(table, fd);
-        if !found { return true, 0, knix_abi::ERR_BADF; }
-        if about.kind == .WorkspaceDirectory { token = about.resource as u64; }
-        else if about.kind != .Directory { return true, 0, knix_abi::ERR_NOTDIR; }
-        else if about.resource != 0 { return false, 0, 0; }
+fn open_directory(mount: const Mount&, token: u64, path: const u8[:], anchor: bool = false) -> i64 {
+    var request = protocol::request(if anchor { protocol::ANCHOR_DIRECTORY } else { protocol::OPEN }, token);
+    request.path_length = path.len as u64;
+    request.count = request.path_length;
+    request.flags = protocol::ACCESS_READ | protocol::OPEN_DIRECTORY;
+    return command(mount.link, request, path).result;
+}
+
+fn close_directory(mount: const Mount&, token: u64) {
+    if token != 0 { command(mount.link, protocol::request(protocol::CLOSE, token)); }
+}
+
+fn directory_path(mount: const Mount&, token: u64, path: u8[:]) -> i64 {
+    if token == 0 { return 0; }
+    var request = protocol::request(protocol::GET_PATH, token);
+    request.count = path.len as u64;
+    return call(mount.link, request, "", path).result;
+}
+
+fn hold_directory(mount: Mount&, token: u64) -> bool {
+    if token == 0 { return true; }
+    for hold, index in mount.working_directories {
+        if hold.token == token {
+            mount.working_directories[index].references += 1;
+            return true;
+        }
     }
-    if token == 0 {
-        start = knix_workspace::mount_member(path);
-        if start < 0 { return false, 0, 0; }
+    for hold, index in mount.working_directories {
+        if hold.token == 0 {
+            mount.working_directories[index] = DirectoryHold { token, 1 };
+            return true;
+        }
     }
-    let length = knix_workspace::normalize(path[start..], relative);
-    if length == knix_workspace::INVALID_NAME { return true, token, knix_abi::ERR_INVAL; }
-    if length == knix_workspace::OUTSIDE_GRANT { return true, token, knix_abi::ERR_ACCES; }
-    if length == knix_workspace::PATH_TOO_LONG { return true, token, knix_abi::ERR_NAMETOOLONG; }
-    return true, token, length;
+    return false;
+}
+
+fn release_directory(mount: Mount&, token: u64) {
+    if token == 0 { return; }
+    for hold, index in mount.working_directories {
+        if hold.token != token { continue; }
+        if hold.references > 1 { mount.working_directories[index].references -= 1; }
+        else {
+            mount.working_directories[index] = DirectoryHold {};
+            close_directory(mount, token);
+        }
+        return;
+    }
 }
 
 fn open_file(mount: Mount&, table: knix_resources::DescriptorTable&, token: u64, path: const u8[:], flags: u64) -> i64 {

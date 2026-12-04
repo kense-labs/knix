@@ -59,7 +59,7 @@
     <g>
       <rect x="250" y="392" width="184" height="86" rx="8" fill="#FDFCF9" stroke="#D4CDC0" stroke-width="1.15"/>
       <text x="342" y="419" fill="#141413" font-size="15" text-anchor="middle" font-weight="700">虚拟资源</text>
-      <text x="342" y="441" fill="#645F56" font-size="13.5" text-anchor="middle">文件描述符</text>
+      <text x="342" y="441" fill="#645F56" font-size="13.5" text-anchor="middle">路径 · 设备节点</text>
       <text x="342" y="462" fill="#645F56" font-size="13.5" text-anchor="middle">文件映射 · 管道 · 终端</text>
     </g>
     <g>

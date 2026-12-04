@@ -199,7 +199,7 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
 
     if change.shared {
         if proposed.shared_ranges.entries.len == 128 { return knix_abi::ERR_NOMEM, true; }
-        let result = if change.workspace == 0 { shared::map_anonymous(backings, length) }
+        let result = if change.workspace == 0 { shared::map_anonymous(backings, length, change.writable) }
                      else { shared::map_file(backings, mount, change.workspace, change.offset,
                                              length / knix_execution::PAGE_SIZE, change.writable) };
         if result < 0 { return result, true; }
