@@ -255,6 +255,24 @@ fn check_signal_stack(knix: const u8[:], fixture: const u8[:]) -> bool {
            check(knix, "run", program, 139, "", "", "delivery\0after\0the\0registered\0stack\0loses\0write\0access");
 }
 
+fn check_synchronous_faults(knix: const u8[:], fixture: const u8[:]) -> bool {
+    let program = beside(fixture, "guest-faults-x86-64.elf");
+    var directory: u8[>..] = [];
+    if !temp_dir(directory) { return false; }
+    let host = str(directory[..], "/knix-fault-file-", getpid(), "-", random_seed(), ".data");
+    defer delete_file(host);
+    if !write_file(host, "x") { return false; }
+    let grant = str("--ro\0/fault-data\0", host, "\0");
+    return check(knix, "run", program, 0, "", "", "") &&
+           check(knix, "run", program, 0, "", "", "floating") &&
+           check(knix, "run", program, 0, "", "", "page\0faults") &&
+           check(knix, "run", program, 0, "", "", "explicit\0CPU\0traps") &&
+           check(knix, "run", program, 0, "", grant, "/fault-data\0file\0backing\0fault") &&
+           check(knix, "run", program, 136, "", "", "blocked\0synchronous\0arithmetic\0fault\0terminates") &&
+           check(knix, "run", program, 136, "", "", "ignored\0synchronous\0arithmetic\0fault\0still\0terminates") &&
+           check(knix, "run", program, 132, "", "", "the\0guest\0decoder\0rejects\0instructions\0outside\0its\0profile");
+}
+
 fn check_sleep(knix: const u8[:], fixture: const u8[:]) -> bool {
     let program = beside(fixture, "readiness-x86-64.elf");
     return check(knix, "run", program, 0, "", "", "sleep") &&
@@ -718,7 +736,7 @@ fn main() {
        !check_output(knix, beside(argv[2], "readiness-x86-64.elf"),
                      "guest descriptor readiness, epoll and signal masks passed\n", 42, "", "") ||
        !check_sleep(knix, argv[2]) ||
-       !check_timers(knix, argv[2]) || !check_signal_stack(knix, argv[2]) ||
+       !check_timers(knix, argv[2]) || !check_signal_stack(knix, argv[2]) || !check_synchronous_faults(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

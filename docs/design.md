@@ -261,6 +261,13 @@ signal and checks the frame against the registered bounds and writable guest
 memory. The x86-64 ABI shim saves the descriptor in `ucontext_t`. Signal
 return reads it back through the same configuration rules used by `sigaltstack`.
 
+The instruction dispatcher distinguishes synchronous guest faults from code
+validation failures. It records the exception vector and fault details before
+entering a handler with the faulting thread's registers. An x86-64 breakpoint
+saves the next instruction pointer. Memory faults identify the first byte
+that failed the guest permission check. The signal frame uses the same
+stack and register validation for synchronous and queued signals.
+
 `vfork` gives the child another reference to the parent's address space and
 parks the calling thread. Other threads remain eligible to run. The child
 can make changes to the shared pages and mappings until it exits or succeeds

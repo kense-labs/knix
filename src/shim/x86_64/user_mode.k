@@ -14,7 +14,8 @@ enum Op {
     VectorAndNot, VectorOr, VectorXor, VectorAddQwords, VectorSubtractQwords,
     ScalarFloatMove, ScalarFloatMath, ScalarFloatCompare, ScalarFromInteger, ScalarToInteger,
     Push, Pop, Leave, LoadString, MoveString, StoreString,
-    StringDirection, CpuId, ReadClock, ReadShadowStack, FxState, FpuControl
+    StringDirection, CpuId, ReadClock, ReadShadowStack, FxState, FpuControl,
+    Breakpoint, Undefined, Halt
 }
 enum Location { None, Register, HighByte, Memory, Immediate }
 
@@ -261,9 +262,8 @@ fn decode(input: const u8[:]) -> Instruction {
         if opcode == 0xe8 { return relative(code, offset, 4, .Call); }
         if opcode == 0xc3 { return Instruction { length: offset, flow: .Return, intercept: true }; }
         if opcode == 0xc9 { return Instruction { length: offset, op: .Leave, intercept: true }; }
-        if opcode == 0xcc || opcode == 0xf4 {
-            return Instruction { length: offset, flow: .Fault };
-        }
+        if opcode == 0xcc { return Instruction { length: offset, flow: .Fault, op: .Breakpoint, intercept: true }; }
+        if opcode == 0xf4 { return Instruction { length: offset, flow: .Fault, op: .Halt, intercept: true }; }
     }
     if !fs && !word && opcode >= 0x50 && opcode <= 0x5f {
         let operand = register((opcode & 7) + ((rex & 1) as i64) * 8, 8, true);
@@ -300,7 +300,7 @@ fn decode(input: const u8[:]) -> Instruction {
         offset += 1;
         if !fs && !word && rex == 0 && repeat == 0 {
             if second == 0x05 { return Instruction { length: offset, flow: .Syscall, intercept: true }; }
-            if second == 0x0b { return Instruction { length: offset, flow: .Fault }; }
+            if second == 0x0b { return Instruction { length: offset, flow: .Fault, op: .Undefined, intercept: true }; }
             if second == 0xa2 { return Instruction { length: offset, op: .CpuId, intercept: true }; }
             if second == 0x31 { return Instruction { length: offset, op: .ReadClock, intercept: true }; }
             if second >= 0x80 && second <= 0x8f { return relative(code, offset, 4, .Branch); }

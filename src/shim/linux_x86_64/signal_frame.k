@@ -18,7 +18,10 @@ let USER_STACK: i64 = USER_CONTEXT + 16;
 let GENERAL_REGISTERS: i64 = 48;
 let EFLAGS: i64 = 184;
 let SELECTORS: i64 = 192;
+let EXCEPTION_ERROR: i64 = 200;
+let EXCEPTION_VECTOR: i64 = 208;
 let OLD_MASK: i64 = 216;
+let PAGE_FAULT_ADDRESS: i64 = 224;
 let FP_STATE: i64 = 232;
 let SIGNAL_MASK: i64 = 304;
 let SIZE: i64 = SIGNAL_INFO + INFO_SIZE;
@@ -27,6 +30,15 @@ let RED_ZONE: u64 = 128;
 let ARITHMETIC_FLAGS: u64 = 0x8d5;
 let DIRECTION_FLAG: u64 = 0x400;
 let FIXED_FLAGS: u64 = 0x202;
+
+fn write_fault(frame: u8[:], fault: knix_execution::SynchronousFault) {
+    knix_stat::put_field(frame, EXCEPTION_ERROR, fault.error, 8);
+    knix_stat::put_field(frame, EXCEPTION_VECTOR, fault.vector, 8);
+    if fault.vector == 14 { knix_stat::put_field(frame, PAGE_FAULT_ADDRESS, fault.address, 8); }
+    knix_stat::put_field(frame, SIGNAL_INFO, fault.number, 4);
+    knix_stat::put_field(frame, SIGNAL_INFO + 8, fault.code, 4);
+    knix_stat::put_field(frame, SIGNAL_INFO + 16, fault.address, 8);
+}
 
 fn read_stack(bytes: const u8[:]) -> knix_execution::AlternateStack {
     return knix_execution::AlternateStack { knix_elf::le64(bytes, 0), knix_elf::le64(bytes, 16), knix_elf::le32(bytes, 8) };

@@ -142,6 +142,13 @@ fn terminate(trap: guest::Trap&, value: u32, signaled: bool = false) -> Dispatch
     return .Exit;
 }
 
+fn fault_guest(trap: guest::Trap&, process: guest::Process&, memory: const knix_execution::GuestMemory&,
+               code: const knix_x64_code::CodeMap&, fault: knix_execution::SynchronousFault) -> DispatchResult {
+    let status = knix_windows_signals::deliver_fault(memory, code, process.state, process.signals,
+                                                    process.actions, trap.registers[..], trap.context, trap.flags, fault);
+    return if status == 0 { DispatchResult.Continue } else { terminate(trap, status - 128, true) };
+}
+
 fn read_trap(gate: const knix_windows_gate::Gate&, trap: guest::Trap&) -> bool {
     var packet: u64 = 0;
     knix_win::read_native_words(packet, gate.mailbox, 8);
@@ -217,6 +224,14 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
     }
     let insn = knix_x64_code::instruction_at(code_map, ip);
     if (code != 0xc000001d && code != 0x80000003) || !insn.intercept {
+        if knix_x64_code::mark_at(code_map, ip) == knix_x64_user::INSTRUCTION &&
+           knix_execution::accessible(memory, knix_execution::GuestAddress { ip }, knix_execution::CAN_EXEC) != 0 {
+            let fault = knix_windows_instructions::native_arithmetic_fault(code, ip, context);
+            if fault.code != 0 {
+                regs[knix_windows_gate::RIP] = ip;
+                return fault_guest(trap, process, memory, code_map, fault);
+            }
+        }
         let signal: u32 = if code == 0xc0000005 || code == 0xc0000096 { 11 }
                           else if (code >= 0xc000008d && code <= 0xc0000095) || code == 0xc00002b4 || code == 0xc00002b5 { 8 }
                           else if code == 0x80000003 { 5 } else { 4 };
@@ -620,10 +635,10 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
     } else {
         let native_sp = regs[knix_windows_gate::RSP];
         regs[knix_windows_gate::RSP] = state.stack_pointer;
-        let fault = knix_windows_instructions::batch(memory, state, insn, regs, ip, context, flags, code_map);
+        let completed = knix_windows_instructions::batch(memory, state, insn, regs, ip, context, flags, code_map);
         state.stack_pointer = regs[knix_windows_gate::RSP];
         regs[knix_windows_gate::RSP] = native_sp;
-        if fault != 0 { return terminate(trap, (fault - 128) as u32, true); }
+        if !completed { return fault_guest(trap, process, memory, code_map, state.fault); }
     }
     return .Continue;
 }

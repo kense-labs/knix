@@ -347,7 +347,6 @@ suppresses stop and continuation notices. `SA_NOCLDWAIT` or explicit `SIG_IGN`
 allows the worker to reap a child automatically. If the last connection
 to another group in the same session disappears on exit, a newly orphaned
 group with stopped jobs receives `SIGHUP` and `SIGCONT`.
-Synchronous CPU faults terminate the affected process.
 [Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
 
 Each thread can configure its own alternate signal stack. `SA_ONSTACK`
@@ -357,6 +356,15 @@ execution and `rt_sigreturn` restores it from the saved context. `fork`
 inherits the calling thread's registration. New threads and images installed
 by `execve` start with the alternate stack disabled.
 [Linux sigaltstack(2)](https://man7.org/linux/man-pages/man2/sigaltstack.2.html)
+
+Recognized guest arithmetic exceptions, page faults, file-backed faults, and
+explicit x86-64 traps invoke the current thread's handler. `siginfo_t` carries
+the signal code and fault address where Linux defines one. The saved context
+contains the instruction pointer, exception vector, and applicable page-fault
+details. A handler can resume execution at a valid guest instruction using
+`rt_sigreturn`. A default, blocked, or ignored synchronous signal terminates
+the guest process. Instruction validation rejects code outside the guest profile.
+[Linux sigaction(2)](https://man7.org/linux/man-pages/man2/sigaction.2.html)
 
 `rt_sigtimedwait` consumes a matching signal from the calling thread's queue
 before checking the process queue. It preserves the caller's signal mask and

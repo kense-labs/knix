@@ -54,6 +54,14 @@ struct PendingSignal {
     extra: u64[2] = [0; 2],
 }
 
+struct SynchronousFault {
+    number: u32 = 11,
+    code: u32 = 0,
+    address: u64 = 0,
+    vector: u32 = 0,
+    error: u32 = 0,
+}
+
 fn terminal_stop(number: u64) -> bool { return number >= SIG_TSTP && number <= SIG_TTOU; }
 
 struct SignalState {

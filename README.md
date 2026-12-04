@@ -105,6 +105,7 @@ signals to enforce deadlines, including fractional durations. Guest programs
 can consume selected pending signals with `sigwaitinfo` and `sigtimedwait`.
 `sigqueue` sends a value with a signal to another guest process.
 Guest threads can register an alternate stack for signal handlers with `sigaltstack`.
+Guest handlers can inspect and resume from supported x86-64 instruction and memory faults.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings

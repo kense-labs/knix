@@ -258,6 +258,27 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
         return 0;
     }
     consumed(pending_signal, timers);
+    return enter_handler(memory, code, state, signals, actions, regs, context, flags, pending_signal, saved_mask);
+}
+
+fn deliver_fault(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                 state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
+                 actions: knix_execution::SignalActions&, regs: u64[:], context: u64, flags: u64,
+                 fault: knix_execution::SynchronousFault) -> u32 {
+    let number = fault.number as i32;
+    if fault.code == 0 || actions.handlers[number] <= 1 || (signals.blocked & knix_execution::signal_bit(number)) != 0 {
+        return 128 + fault.number;
+    }
+    return enter_handler(memory, code, state, signals, actions, regs, context, flags,
+                         knix_execution::PendingSignal { number: number }, signals.blocked, fault);
+}
+
+fn enter_handler(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                 state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
+                 actions: knix_execution::SignalActions&, regs: u64[:], context: u64, flags: u64,
+                 signal: knix_execution::PendingSignal, saved_mask: u64,
+                 fault: knix_execution::SynchronousFault = knix_execution::SynchronousFault {}) -> u32 {
+    let number = signal.number;
     let handler = actions.handlers[number];
     if handler == 0 {
         signals.blocked = saved_mask;
@@ -302,7 +323,8 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     knix_stat::put_field(frame[..], knix_x64_signal_frame::OLD_MASK, saved_mask, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::FP_STATE, fx, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_MASK, saved_mask, 8);
-    knix_x64_signal_frame::write_info(frame[knix_x64_signal_frame::SIGNAL_INFO..], pending_signal);
+    if fault.code != 0 { knix_x64_signal_frame::write_fault(frame[..], fault); }
+    else { knix_x64_signal_frame::write_info(frame[knix_x64_signal_frame::SIGNAL_INFO..], signal); }
 
     var saved_fx: u8[knix_windows_instructions::FX_AREA] = [0; knix_windows_instructions::FX_AREA];
     knix_windows_instructions::capture_fx(state, context, saved_fx[..]);

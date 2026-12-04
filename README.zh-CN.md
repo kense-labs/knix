@@ -22,7 +22,7 @@ Ubuntu Bash 可通过 `ulimit` 查询或降低来宾进程的文件描述符、�
 
 Ubuntu Bash 的 `times` 和 `time` 使用来宾 CPU 用量统计。来宾可查询整个进程、调用线程及已回收子进程的 CPU 时间。GNU `sleep` 只暂停调用线程，其他来宾任务仍可运行。GNU `timeout` 通过来宾定时器和信号执行期限，支持小数秒。来宾程序可用 `sigwaitinfo` 和 `sigtimedwait` 同步取出指定的待处理信号，也可用 `sigqueue` 向其他来宾进程发送带值的信号。
 
-来宾线程可用 `sigaltstack` 注册备用信号栈，供以 `SA_ONSTACK` 安装的信号处理器使用。
+来宾线程可用 `sigaltstack` 注册备用信号栈，供以 `SA_ONSTACK` 安装的信号处理器使用。来宾处理器可通过信号上下文检查并恢复受支持的 x86-64 指令和内存故障。
 
 可选的 TrustZone 集成面向兼容的实体开发板。OP-TEE 准入可信应用及其运行时入口均由 K 构建。执行模式中，K 从有长度限制的安全快照装载 ELF，管理来宾上下文，核对私有页映射地址，校验缓冲区范围，并分派来宾系统调用。K 实现的离线验证器通过 OpenSSL 验证外部提供的 SEV-SNP 报告，并按准入策略检查启动度量和可信计算基（TCB）。[领域模型](docs/design.md)
 

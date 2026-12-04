@@ -2,6 +2,7 @@ import std;
 import application.windows_code;
 import domain.execution.address_space;
 import domain.execution.page_arena;
+import domain.execution.signal_mask;
 import platform.windows_api;
 import platform.windows_gate;
 import shim.linux_x86_64.syscall;
@@ -24,7 +25,7 @@ let SCALAR_COMPARE_FLAGS: u64 = 0x8d5;
 struct State {
     stack_pointer: u64 = 0,
     fs_base: u64 = 0,
-    fault: i64 = 139,
+    fault: knix_execution::SynchronousFault = knix_execution::SynchronousFault {},
     backward: bool = false,
     legacy_fx: u8[FX_XMM_OFFSET] = [0; FX_XMM_OFFSET],
 }
@@ -41,7 +42,21 @@ fn initial_state(sp: u64) -> State {
 fn check_access(memory: const knix_execution::GuestMemory&, state: State&, address: u64, size: u64, permission: u32) -> bool {
     let available = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, permission);
     if available >= size { return true; }
-    if knix_execution::file_page_missing(memory, address + available, permission) { state.fault = 135; }
+    let missing = address + available;
+    let page = knix_execution::GuestAddress { missing };
+    let error: u32 = if permission == knix_execution::CAN_WRITE { 6 } else { 4 }; // User-mode access.
+    if missing >= 0x0000800000000000 && missing < 0xffff800000000000 {
+        state.fault = knix_execution::SynchronousFault { number: 11, code: 128, vector: 13 };
+    } else if knix_execution::file_page_missing(memory, missing, permission) {
+        state.fault = knix_execution::SynchronousFault { 7, 2, missing, 14, error };
+    } else {
+        let mapped = knix_execution::accessible(memory, page, 0) != 0;
+        let present = knix_execution::accessible(memory, page, knix_execution::CAN_READ) != 0 ||
+                      knix_execution::accessible(memory, page, knix_execution::CAN_WRITE) != 0 ||
+                      knix_execution::accessible(memory, page, knix_execution::CAN_EXEC) != 0;
+        state.fault = knix_execution::SynchronousFault { 11, if mapped { 2 } else { 1 }, missing, 14,
+                                                        error | (if present { 1 } else { 0 }) };
+    }
     return false;
 }
 
@@ -118,24 +133,24 @@ fn stack_pop(memory: const knix_execution::GuestMemory&, state: State&, code: co
 }
 
 fn transfer(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_x64_user::Instruction,
-            regs: u64[:], next_ip: u64, flags: u64, code: const knix_x64_code::CodeMap&) -> i64 {
+            regs: u64[:], next_ip: u64, flags: u64, code: const knix_x64_code::CodeMap&) -> bool {
     var target = next_ip + (insn.displacement as! u64);
     if insn.flow == .Return {
         let pointer, ok = stack_pop(memory, state, code, regs);
-        if !ok { return state.fault; }
+        if !ok { return false; }
         target = pointer;
     } else if insn.flow == .Branch {
         if !knix_x64_user::condition(insn.condition, flags) { target = next_ip; }
     } else if insn.flow == .IndirectCall || insn.flow == .IndirectJump {
         let pointer, ok = read(memory, state, code, insn.src, regs, next_ip);
-        if !ok { return state.fault; }
+        if !ok { return false; }
         target = pointer;
     }
     if !knix_x64_code::permits_entry(code, target) ||
-       knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_EXEC) == 0 { return 139; }
-    if (insn.flow == .Call || insn.flow == .IndirectCall) && !stack_push(memory, state, regs, next_ip) { return state.fault; }
+       knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_EXEC) == 0 { return false; }
+    if (insn.flow == .Call || insn.flow == .IndirectCall) && !stack_push(memory, state, regs, next_ip) { return false; }
     regs[knix_windows_gate::RIP] = target;
-    return 0;
+    return true;
 }
 
 fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&, insn: knix_x64_user::Instruction,
@@ -145,7 +160,11 @@ fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code
     let reg = if store { insn.src.reg } else { insn.dst.reg };
     let address = knix_x64_user::effective_address(mem, regs, next_ip, 0);
     let permission = if store { knix_execution::CAN_WRITE } else { knix_execution::CAN_READ };
-    if !check_access(memory, state, address, mem.width, permission) || (insn.aligned && (address & 15) != 0) { return false; }
+    if insn.aligned && (address & 15) != 0 {
+        state.fault = knix_execution::SynchronousFault { number: 11, code: 128, vector: 13 };
+        return false;
+    }
+    if !check_access(memory, state, address, mem.width, permission) { return false; }
     let xmm = context + knix_windows_gate::CONTEXT_XMM_OFFSET + (reg as u64) * 16 + insn.lane;
     if store {
         knix_win::copy_native_range(address, xmm, mem.width);
@@ -200,6 +219,30 @@ fn vector_scalar(memory: const knix_execution::GuestMemory&, state: State&, code
     return true;
 }
 
+fn floating_code(exceptions: u64) -> u32 {
+    if (exceptions & 0x01) != 0 { return 7; } // FPE_FLTINV.
+    if (exceptions & 0x04) != 0 { return 3; } // FPE_FLTDIV.
+    if (exceptions & 0x08) != 0 { return 4; } // FPE_FLTOVF.
+    if (exceptions & 0x12) != 0 { return 5; } // FPE_FLTUND.
+    return if (exceptions & 0x20) != 0 { 6 } else { 0 };
+}
+
+fn native_arithmetic_fault(exception: u64, ip: u64, context: u64) -> knix_execution::SynchronousFault {
+    if exception == 0xc0000094 || exception == 0xc0000095 {
+        return knix_execution::SynchronousFault { 8, 1, ip, 0 };
+    }
+    if exception >= 0xc000008d && exception <= 0xc0000093 {
+        let codes: u32[7] = [5, 3, 6, 7, 4, 7, 5];
+        return knix_execution::SynchronousFault { 8, codes[(exception - 0xc000008d) as i64], ip, 19 };
+    }
+    if exception == 0xc00002b4 || exception == 0xc00002b5 {
+        var mxcsr: u64 = 0;
+        knix_win::read_native_words(mxcsr, context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, 4);
+        return knix_execution::SynchronousFault { 8, floating_code(mxcsr & ~(mxcsr >> 7)), ip, 19 };
+    }
+    return knix_execution::SynchronousFault {};
+}
+
 fn scalar_float(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&,
                 insn: knix_x64_user::Instruction, regs: u64[:], next_ip: u64, context: u64, flags: u64&) -> bool {
     let vectors = context + knix_windows_gate::CONTEXT_XMM_OFFSET;
@@ -228,12 +271,19 @@ fn scalar_float(memory: const knix_execution::GuestMemory&, state: State&, code:
     knix_win::read_native_words(control, context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, 4);
     // Mask native exceptions while computing from copies, then apply the guest's mask.
     var operands: u64[3] = [left, source, (control & (FX_MXCSR_MASK & ~MXCSR_EXCEPTIONS)) | MXCSR_MASK_ALL];
-    if knix_windows_gate::knix_windows_sse_scalar(insn.immediate as u32, operands[0]) == 0 { state.fault = 132; return false; }
+    if knix_windows_gate::knix_windows_sse_scalar(insn.immediate as u32, operands[0]) == 0 {
+        state.fault = knix_execution::SynchronousFault { number: 4 };
+        return false;
+    }
     let raised = operands[2] & MXCSR_EXCEPTIONS;
     let updated = control | raised;
     knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, updated, 4);
     knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_SAVED_MXCSR_OFFSET, updated, 4);
-    if (raised & ~(control >> 7)) != 0 { state.fault = 136; return false; }
+    if (raised & ~(control >> 7)) != 0 {
+        state.fault = knix_execution::SynchronousFault { 8, floating_code(updated & ~(control >> 7)),
+                                                        next_ip - (insn.length as u64), 19 };
+        return false;
+    }
     if insn.op == .ScalarFloatCompare { flags = (flags & ~SCALAR_COMPARE_FLAGS) | (operands[0] & SCALAR_COMPARE_FLAGS); }
     else if insn.op == .ScalarToInteger { return move_to(memory, state, insn.dst, regs, next_ip, operands[0]); }
     else { knix_win::copy_native_words(destination, operands[0], insn.dst.width); }
@@ -264,19 +314,19 @@ fn cpu_id(regs: u64[:]) {
 }
 
 fn string_step(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&,
-               insn: knix_x64_user::Instruction, regs: u64[:], ip: u64, next_ip: u64) -> i64 {
+               insn: knix_x64_user::Instruction, regs: u64[:], ip: u64, next_ip: u64) -> bool {
     let width = insn.src.width;
     let count = if insn.repeated { min(regs[knix_windows_gate::RCX], 256) } else { 1 };
     let delta = if state.backward { 0 - width } else { width };
     for i in count as i64 {
         let value, ok = read(memory, state, code, insn.src, regs, next_ip);
-        if !ok || !move_to(memory, state, insn.dst, regs, next_ip, value) { return state.fault; }
+        if !ok || !move_to(memory, state, insn.dst, regs, next_ip, value) { return false; }
         if insn.op != .StoreString { regs[knix_windows_gate::RSI] += delta; }
         if insn.op != .LoadString { regs[knix_windows_gate::RDI] += delta; }
         if insn.repeated { regs[knix_windows_gate::RCX] -= 1; }
     }
     regs[knix_windows_gate::RIP] = if insn.repeated && regs[knix_windows_gate::RCX] != 0 { ip } else { next_ip };
-    return 0;
+    return true;
 }
 
 fn exchange(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&,
@@ -305,7 +355,11 @@ fn fx_state(memory: const knix_execution::GuestMemory&, state: State&, code: con
             insn: knix_x64_user::Instruction, regs: const u64[:], next_ip: u64, context: u64) -> bool {
     let address = knix_x64_user::effective_address(insn.dst, regs, next_ip, state.fs_base);
     let permission = if insn.store { knix_execution::CAN_WRITE } else { knix_execution::CAN_READ };
-    if (address & 15) != 0 || !check_access(memory, state, address, FX_AREA as u64, permission) { return false; }
+    if (address & 15) != 0 {
+        state.fault = knix_execution::SynchronousFault { number: 11, code: 128, vector: 13 };
+        return false;
+    }
+    if !check_access(memory, state, address, FX_AREA as u64, permission) { return false; }
     var bytes: u8[FX_SOFTWARE_OFFSET] = [0; FX_SOFTWARE_OFFSET];
     if insn.store {
         capture_fx(state, context, bytes[..]);
@@ -313,7 +367,9 @@ fn fx_state(memory: const knix_execution::GuestMemory&, state: State&, code: con
         return true;
     }
     knix_windows_code::read(code, address, bytes[..FX_XMM_OFFSET + FX_XMM_BYTES]);
-    return restore_fx(state, context, bytes[..]);
+    if restore_fx(state, context, bytes[..]) { return true; }
+    state.fault = knix_execution::SynchronousFault { number: 11, code: 128, vector: 13 };
+    return false;
 }
 
 fn capture_fx(state: const State&, context: u64, bytes: u8[:]) {
@@ -348,7 +404,10 @@ fn divide(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_
     let high = knix_windows_gate::RDX;
     let upper = if width == 1 { regs[low] >> 8 } else { regs[high] };
     let quotient, remainder, ok = knix_x64_user::divide(width, upper, regs[low], divisor, insn.op == .SignedDivide);
-    if !ok { state.fault = 136; return false; }
+    if !ok {
+        state.fault = knix_execution::SynchronousFault { 8, 1, next_ip - (insn.length as u64), 0 };
+        return false;
+    }
     if width == 1 {
         let ax = knix_x64_user::Operand { location: .Register, width: 2, reg: low };
         return move_to(memory, state, ax, regs, next_ip, quotient | (remainder << 8));
@@ -475,9 +534,16 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
 }
 
 fn step(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_x64_user::Instruction,
-        regs: u64[:], ip: u64, context: u64, flags: u64&, code: const knix_x64_code::CodeMap&) -> i64 {
-    state.fault = 139;
+        regs: u64[:], ip: u64, context: u64, flags: u64&, code: const knix_x64_code::CodeMap&) -> bool {
     let next_ip = ip + (insn.length as u64);
+    if insn.flow == .Fault {
+        if insn.op == .Breakpoint {
+            regs[knix_windows_gate::RIP] = next_ip;
+            state.fault = knix_execution::SynchronousFault { number: 5, code: 128, vector: 3 };
+        } else if insn.op == .Undefined { state.fault = knix_execution::SynchronousFault { 4, 2, ip, 6 }; }
+        else { state.fault = knix_execution::SynchronousFault { number: 11, code: 128, vector: 13 }; }
+        return false;
+    }
     if insn.op == .LoadString || insn.op == .MoveString || insn.op == .StoreString {
         return string_step(memory, state, code, insn, regs, ip, next_ip);
     }
@@ -485,21 +551,28 @@ fn step(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_x6
        insn.flow == .Branch || insn.flow == .Jump {
         return transfer(memory, state, insn, regs, next_ip, flags, code);
     }
-    if !operation(memory, state, code, insn, regs, next_ip, context, flags) { return state.fault; }
+    if !operation(memory, state, code, insn, regs, next_ip, context, flags) { return false; }
     regs[knix_windows_gate::RIP] = next_ip;
-    return 0;
+    return true;
 }
 
 fn batch(memory: const knix_execution::GuestMemory&, state: State&, first: knix_x64_user::Instruction,
-         regs: u64[:], ip: u64, context: u64, flags: u64&, code: const knix_x64_code::CodeMap&) -> i64 {
+         regs: u64[:], ip: u64, context: u64, flags: u64&, code: const knix_x64_code::CodeMap&) -> bool {
     var instruction = first;
     var address = ip;
+    state.fault = knix_execution::SynchronousFault {};
     for i in MAX_TRAP_BATCH {
-        let fault = step(memory, state, instruction, regs, address, context, flags, code);
-        if fault != 0 { return fault; }
+        regs[knix_windows_gate::RIP] = address;
+        let saved_flags = flags;
+        let saved_sp = regs[knix_windows_gate::RSP];
+        if !step(memory, state, instruction, regs, address, context, flags, code) {
+            flags = saved_flags;
+            regs[knix_windows_gate::RSP] = saved_sp;
+            return false;
+        }
         address = regs[knix_windows_gate::RIP];
         instruction = knix_x64_code::instruction_at(code, address);
         if !instruction.intercept || instruction.flow == .Syscall { break; }
     }
-    return 0;
+    return true;
 }
