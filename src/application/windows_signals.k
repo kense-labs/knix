@@ -75,13 +75,16 @@ fn pending(memory: const knix_execution::GuestMemory&, signals: const knix_execu
 }
 
 fn queue(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
-         number: u64, directed: bool) -> i64 {
+         number: u64, directed: bool, sender: i32) -> i64 {
     if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
     if number == 0 { return 0; }
-    // Stopping the sole task requires a job-control peer.
-    if number == knix_execution::SIG_STOP { return knix_abi::ERR_NOSYS; }
     let source: u32 = if directed { 0xfffffffa } else { 0 }; // SI_TKILL or SI_USER.
-    let queued = knix_execution::enqueue_signal(signals, actions, knix_execution::PendingSignal { number as i32, source });
+    return post(signals, actions, knix_execution::PendingSignal { number as i32, source, sender });
+}
+
+fn post(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
+        info: knix_execution::PendingSignal, blocked_by_all: bool = false) -> i64 {
+    let queued = knix_execution::enqueue_signal(signals, actions, info, blocked_by_all);
     return if queued { 0 } else { knix_abi::ERR_AGAIN };
 }
 
@@ -97,7 +100,7 @@ fn interrupting(signals: const knix_execution::SignalState&, shared: const knix_
     if signals.pending.len == 0 && shared.pending.len == 0 { return 0; }
     var mask = ~signals.blocked;
     for number in 20..23 {
-        // The guest process group has no job-control parent.
+        // An unhandled job-control stop suspends the process without interrupting its wait.
         if actions.handlers[number] == 0 { mask &= ~knix_execution::signal_bit(number as i32); }
     }
     let directed = knix_execution::interrupting_signal(actions, knix_execution::pending_mask(signals) & mask);
@@ -108,11 +111,11 @@ fn interrupting(signals: const knix_execution::SignalState&, shared: const knix_
 fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
            shared: knix_execution::SignalState&,
-           actions: knix_execution::SignalActions&, regs: u64[:], context: u64, flags: u64) -> u32 {
+           actions: knix_execution::SignalActions&, regs: u64[:], context: u64, flags: u64,
+           orphaned: bool) -> u32 {
     var pending_signal = next_signal(signals, shared, actions);
-    // This process group is orphaned. Default terminal job-control stops are ignored.
-    while actions.handlers[pending_signal.number] == 0 &&
-          (pending_signal.number == 20 || pending_signal.number == 21 || pending_signal.number == 22) {
+    while orphaned && actions.handlers[pending_signal.number] == 0 &&
+          knix_execution::terminal_stop(pending_signal.number as u64) {
         pending_signal = next_signal(signals, shared, actions);
     }
     let number = pending_signal.number;
@@ -151,7 +154,8 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_MASK, signals.blocked, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO, number as u64, 4);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 8, pending_signal.code, 4);
-    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 16, 1, 4);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 16, pending_signal.sender as u64, 4);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 24, pending_signal.status, 4);
 
     var saved_fx: u8[knix_windows_instructions::FX_AREA] = [0; knix_windows_instructions::FX_AREA];
     knix_windows_instructions::capture_fx(state, context, saved_fx[..]);

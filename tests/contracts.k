@@ -5,6 +5,7 @@ import knix_core.application.optee_guest;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
+import knix_core.domain.execution.process_group;
 import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
@@ -191,8 +192,36 @@ fn check_linux_signal_projection() {
     assert(fault.sender == 0x1234 && fault.uid == 37 && fault.payload == 0x5678);
 }
 
+fn check_process_groups() {
+    var registry = knix_execution::ProcessRegistry {};
+    knix_execution::start_group(registry);
+    let root = registry.entries[0];
+    let pid = knix_execution::add_child(registry, 0, 1);
+    assert(registry.entries[1].pgid == root.pgid && registry.entries[1].sid == root.sid);
+    assert(knix_execution::set_process_group(registry, 0, pid, 0) == .None);
+    assert(!knix_execution::orphaned(registry, 1));
+    let child_group = knix_execution::select_process_id(root, -pid);
+    assert(knix_execution::stop_process(registry.entries[1], knix_execution::SIG_STOP as u32));
+    let stopped, event, exists = knix_execution::find_child(registry, root.pid, child_group, true, false);
+    assert(stopped == 1 && event == .Stopped && exists);
+    assert(knix_execution::child_wait_status(registry.entries[1], event) == 0x137f);
+    knix_execution::collect_child(registry, stopped, event);
+    assert(registry.entries[1].stopped && registry.entries[1].stop_report == 0);
+    assert(knix_execution::continue_process(registry.entries[1]));
+    let resumed, changed, still_exists = knix_execution::find_child(registry, root.pid, child_group, true, true);
+    assert(resumed == 1 && changed == .Continued && still_exists);
+    assert(knix_execution::child_wait_status(registry.entries[1], changed) == 0xffff);
+    knix_execution::collect_child(registry, resumed, changed);
+    assert(!registry.entries[1].stopped && !registry.entries[1].continue_report);
+    assert(knix_execution::start_session(registry, 1) == .Permission);
+    let grandchild = knix_execution::add_child(registry, 1, 2);
+    assert(knix_execution::start_session(registry, 2) == .None);
+    assert(knix_execution::set_process_group(registry, 1, grandchild, 0) == .Permission);
+}
+
 fn check_contracts() {
     check_threads();
+    check_process_groups();
     check_signal_queue();
     check_linux_signal_projection();
     check_syscall_record();

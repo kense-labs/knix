@@ -149,14 +149,21 @@ bytes. The execution deadline bounds waits with no runnable peer.
 [Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
 
 Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, and
-`rt_sigreturn`. The guest can signal its own virtual process or thread
-through `kill`, `tkill`, or `tgkill`. The dispatcher applies the mask and
-disposition at syscall boundaries. Caught signals use a Linux x86-64
+`rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
+and `tgkill` target threads within the current launch. The dispatcher applies
+signal masks and dispositions at syscall boundaries and when it switches tasks.
+Caught signals use a Linux x86-64
 `siginfo_t` and `ucontext_t` on the guest stack, with legacy floating-point
 and SSE state. The handler can modify the saved context before returning.
-Child exit can notify the parent with `SIGCHLD`. Job-control stops, alternate
-signal stacks and `kill` targeting a different guest process are outside this
-profile. Synchronous CPU faults terminate the affected process.
+Child exits, stops, and continuations can notify the parent with `SIGCHLD`.
+The signal record carries the child PID, event code, and status. `SA_NOCLDSTOP`
+suppresses stop and continuation notices. `SA_NOCLDWAIT` or explicit `SIG_IGN`
+allows the worker to reap a child automatically. If the last connection
+to another group in the same session disappears on exit, a newly orphaned
+group with stopped jobs receives `SIGHUP` and `SIGCONT`. Controlling-terminal
+operations and alternate signal stacks remain outside this profile.
+Synchronous CPU faults terminate the affected process.
+[Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
 
 `clone` and `clone3` create up to 32 threads in one guest process. Threads
 share the address space, file descriptors, and signal dispositions. Each
@@ -171,9 +178,11 @@ register-only loops can yield the CPU. Thread exit clears the address from
 `fork` and the process form of `clone` with `SIGCHLD` create a child with its own
 memory, PID and descriptor bindings. File offsets, status flags and pipe buffers
 are shared through inherited open descriptions. Each launch has eight process
-slots. `wait4` supports a specific child or any child, with optional `WNOHANG`,
-and reports normal exit or termination by signal. Process-group selection and
-resource usage accounting are outside this profile. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
+slots. `setpgid`, `getpgid`, `getpgrp`, `setsid`, and `getsid` manage and query
+virtual process groups and sessions. `wait4` can select one child, any child,
+or children in a process group. Its options include `WNOHANG`, `WUNTRACED`,
+and `WCONTINUED`. `wait4` resource usage accounting remains outside this profile.
+[Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html) · [Linux setpgid(2)](https://man7.org/linux/man-pages/man2/setpgid.2.html)
 
 Futexes support `FUTEX_WAIT`, `FUTEX_WAKE`, their bitset forms, and private
 keys. The dispatcher handles deadlines, signals that interrupt a wait, and
@@ -292,6 +301,8 @@ replaces the shell with that executable.
 On native Windows, the same Bash build launches subshells, collects their
 exit codes, and streams a `printf` builtin through a pipe into a `read`
 builtin in a second guest process.
+With `set -m`, the shell also creates a background process group, observes
+its stop, continues the group, and collects the eventual exit code.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

@@ -105,42 +105,34 @@ fn interrupt_futex(threads: Threads&, target: i64, number: i64, actions: const k
     knix_execution::ready_futex(threads.group, target, result);
 }
 
-fn signal(threads: Threads&, slot: i64, current: knix_execution::SignalState&, shared: knix_execution::SignalState&,
-          actions: const knix_execution::SignalActions&, frame: const u64[:], pid: u64) -> i64 {
-    let operation = frame[0];
-    let process = frame[1] & 0xffffffff;
-    let second = frame[2] & 0xffffffff;
-    let number = if operation == knix_abi::SYS_TGKILL { frame[3] & 0xffffffff } else { second };
-    if operation == knix_abi::SYS_KILL {
-        if process != pid { return knix_abi::ERR_SRCH; }
-        if number == 0 || number > knix_execution::SIGNAL_COUNT || number == knix_execution::SIG_STOP {
-            return knix_windows_signals::queue(shared, actions, number, false);
-        }
-        let bit = knix_execution::signal_bit(number as i32);
-        if (current.blocked & bit) == 0 { return knix_windows_signals::queue(current, actions, number, false); }
-        for target in knix_execution::THREAD_LIMIT {
-            if target == slot || threads.group.entries[target].id == 0 ||
-               (threads.saved[target].signals.blocked & bit) != 0 { continue; }
-            let result = knix_windows_signals::queue(threads.saved[target].signals, actions, number, false);
-            if result == 0 && !knix_execution::discard_signal(actions, number as i64) {
-                interrupt_futex(threads, target, number as i64, actions);
-            }
-            return result;
-        }
-        return knix_windows_signals::queue(shared, actions, number, false);
+fn unblocked_thread(threads: const Threads&, slot: i64, current: const knix_execution::SignalState&, number: i32) -> i64 {
+    let bit = knix_execution::signal_bit(number);
+    if threads.group.entries[slot].id != 0 && (current.blocked & bit) == 0 { return slot; }
+    for target in knix_execution::THREAD_LIMIT {
+        if target != slot && threads.group.entries[target].id != 0 &&
+           (threads.saved[target].signals.blocked & bit) == 0 { return target; }
     }
+    return -1;
+}
 
-    if operation == knix_abi::SYS_TGKILL && process != pid { return knix_abi::ERR_SRCH; }
-    let tid = if operation == knix_abi::SYS_TGKILL { second } else { process };
-    let target = knix_execution::thread_slot(threads.group, tid);
-    if target < 0 { return knix_abi::ERR_SRCH; }
-    if target == slot { return knix_windows_signals::queue(current, actions, number, true); }
-    let result = knix_windows_signals::queue(threads.saved[target].signals, actions, number, true);
-    if result == 0 && number != 0 && !knix_execution::discard_signal(actions, number as i64) &&
-       (threads.saved[target].signals.blocked & knix_execution::signal_bit(number as i32)) == 0 {
-        interrupt_futex(threads, target, number as i64, actions);
+fn signal_thread(threads: Threads&, slot: i64, current: knix_execution::SignalState&, target: i64,
+                 actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal) -> i64 {
+    let destination: knix_execution::SignalState& = if target == slot { current } else { threads.saved[target].signals };
+    let result = knix_windows_signals::post(destination, actions, signal);
+    let number = signal.number;
+    let default_stop = knix_execution::terminal_stop(number as u64) && actions.handlers[number] == 0;
+    if result == 0 && !default_stop && !knix_execution::discard_signal(actions, number) &&
+       (destination.blocked & knix_execution::signal_bit(number)) == 0 {
+        interrupt_futex(threads, target, number, actions);
     }
     return result;
+}
+
+fn signal_process(threads: Threads&, slot: i64, current: knix_execution::SignalState&, shared: knix_execution::SignalState&,
+                 actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal) -> i64 {
+    let target = unblocked_thread(threads, slot, current, signal.number);
+    if target < 0 { return knix_windows_signals::post(shared, actions, signal, true); }
+    return signal_thread(threads, slot, current, target, actions, signal);
 }
 
 fn reply(group: knix_execution::ThreadGroup&, slot: i64, regs: u64[:]) {

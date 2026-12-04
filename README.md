@@ -49,8 +49,9 @@ and checked branches to K. K validates reached instructions before publishing
 them and keeps the original ELF bytes available for guest reads. K schedules
 up to eight guest processes and up to 32 threads per guest process on the
 native thread. `fork` creates a separate address space and inherits references
-to open files and pipe endpoints. `wait4` collects child exit status. Other
-guest processes and threads can run while a pipe operation waits. A guest can
+to open files and pipe endpoints. `wait4` reports child exits, stops and
+continuations. Other guest processes and threads can run while a pipe waits.
+Signals can target guest processes, process groups and threads. A guest can
 use `execve` to replace its image with a granted ELF. The worker tears down
 the guest session before sending its reply.
 The broker validates and relays guest output over local IPC. The

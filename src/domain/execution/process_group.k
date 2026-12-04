@@ -21,20 +21,44 @@ fn shell_status(status: ProcessExit) -> u32 {
 struct ProcessEntry {
     pid: i32 = 0,
     parent: i32 = 0,
+    pgid: i32 = 0,
+    sid: i32 = 0,
+    execed: bool = false,
     exited: bool = false,
+    stopped: bool = false,
+    stop_report: u32 = 0,
+    continue_report: bool = false,
+    kill_pending: bool = false,
     status: ProcessExit = ProcessExit {},
 }
 
-struct ProcessGroup {
+struct ProcessRegistry {
     entries: ProcessEntry[PROCESS_LIMIT] = [ProcessEntry {}; PROCESS_LIMIT],
     next_id: i32 = INIT_PID + 1,
 }
 
-fn start_group(group: ProcessGroup&) {
-    group.entries[0] = ProcessEntry { pid: INIT_PID };
+enum ProcessError { None, Invalid, Missing, Permission, ChildExecuted }
+enum ChildEvent { None, Exited, Stopped, Continued }
+enum ProcessMatch { None, Id, Group, Any }
+
+struct ProcessSelector {
+    kind: ProcessMatch = ProcessMatch.None,
+    id: i64 = 0,
 }
 
-fn free_process(group: const ProcessGroup&) -> i64 {
+fn start_group(group: ProcessRegistry&) {
+    group.entries[0] = ProcessEntry { pid: INIT_PID, pgid: INIT_PID, sid: INIT_PID };
+}
+
+fn process_slot(group: const ProcessRegistry&, pid: i32) -> i64 {
+    if pid <= 0 { return -1; }
+    for slot in PROCESS_LIMIT {
+        if group.entries[slot].pid == pid { return slot; }
+    }
+    return -1;
+}
+
+fn free_process(group: const ProcessRegistry&) -> i64 {
     if group.next_id >= THREAD_ID_LIMIT { return -1; }
     for slot in 1..PROCESS_LIMIT {
         if group.entries[slot].pid == 0 { return slot; }
@@ -42,14 +66,78 @@ fn free_process(group: const ProcessGroup&) -> i64 {
     return -1;
 }
 
-fn add_child(group: ProcessGroup&, parent: i64, child: i64) -> i32 {
+fn add_child(group: ProcessRegistry&, parent: i64, child: i64) -> i32 {
+    let owner = group.entries[parent];
     let pid = group.next_id;
     group.next_id += 1;
-    group.entries[child] = ProcessEntry { pid, group.entries[parent].pid };
+    group.entries[child] = ProcessEntry { pid, owner.pid, owner.pgid, owner.sid };
     return pid;
 }
 
-fn exit_child(group: ProcessGroup&, child: i64, status: ProcessExit) {
+fn set_process_group(group: ProcessRegistry&, sender: i64, pid: i32, pgid: i32) -> ProcessError {
+    if pgid < 0 { return .Invalid; }
+    let caller = group.entries[sender];
+    let target = if pid == 0 { sender } else { process_slot(group, pid) };
+    if target < 0 { return .Missing; }
+    let entry: ProcessEntry& = group.entries[target];
+    if target != sender {
+        if entry.parent != caller.pid { return .Missing; }
+        if entry.sid != caller.sid { return .Permission; }
+        if entry.execed { return .ChildExecuted; }
+    }
+    if entry.sid == entry.pid { return .Permission; }
+    let requested = if pgid == 0 { entry.pid } else { pgid };
+    if requested != entry.pid {
+        var exists = false;
+        for member in group.entries {
+            if member.pgid == requested && member.sid == entry.sid { exists = true; break; }
+        }
+        if !exists { return .Permission; }
+    }
+    entry.pgid = requested;
+    return .None;
+}
+
+fn start_session(group: ProcessRegistry&, caller: i64) -> ProcessError {
+    let pid = group.entries[caller].pid;
+    for entrant in group.entries {
+        if entrant.pgid == pid { return .Permission; }
+    }
+    group.entries[caller].pgid = pid;
+    group.entries[caller].sid = pid;
+    return .None;
+}
+
+fn orphaned(group: const ProcessRegistry&, slot: i64) -> bool {
+    let member = group.entries[slot];
+    for entry in group.entries {
+        if entry.pgid != member.pgid || entry.exited { continue; }
+        let parent = process_slot(group, entry.parent);
+        if parent >= 0 {
+            let owner = group.entries[parent];
+            if !owner.exited && owner.sid == member.sid && owner.pgid != member.pgid { return false; }
+        }
+    }
+    return true;
+}
+
+fn stop_process(entry: ProcessEntry&, signal: u32) -> bool {
+    if entry.stopped { return false; }
+    entry.stopped = true;
+    entry.stop_report = signal;
+    entry.continue_report = false;
+    return true;
+}
+
+fn continue_process(entry: ProcessEntry&) -> bool {
+    if !entry.stopped { return false; }
+    entry.stopped = false;
+    entry.stop_report = 0;
+    entry.continue_report = true;
+    return true;
+}
+
+fn exit_child(group: ProcessRegistry&, child: i64, status: ProcessExit) {
     let pid = group.entries[child].pid;
     group.entries[child].exited = true;
     group.entries[child].status = status;
@@ -58,14 +146,41 @@ fn exit_child(group: ProcessGroup&, child: i64, status: ProcessExit) {
     }
 }
 
-// Return a zombie slot when there is a matching exit, or whether a live child can exit later.
-fn find_child(group: const ProcessGroup&, parent: i32, target: i32) -> i64, bool {
+fn select_process_id(caller: const ProcessEntry&, argument: i32) -> ProcessSelector {
+    if argument > 0 { return ProcessSelector { .Id, argument }; }
+    if argument == 0 { return ProcessSelector { .Group, caller.pgid }; }
+    if argument == -1 { return ProcessSelector { .Any }; }
+    return ProcessSelector { .Group, -(argument as i64) };
+}
+
+fn matches_process(entry: const ProcessEntry&, selector: ProcessSelector) -> bool {
+    return entry.pid != 0 && (selector.kind == .Any ||
+           (selector.kind == .Id && entry.pid == selector.id) ||
+           (selector.kind == .Group && entry.pgid == selector.id));
+}
+
+fn find_child(group: const ProcessRegistry&, parent: i32, selector: ProcessSelector,
+              stopped: bool, continued: bool) -> i64, ChildEvent, bool {
     var exists = false;
     for slot in 1..PROCESS_LIMIT {
         let candidate = group.entries[slot];
-        if candidate.parent != parent || (target != -1 && candidate.pid != target) { continue; }
-        if candidate.exited { return slot, true; }
+        if candidate.parent != parent || !matches_process(candidate, selector) { continue; }
+        if candidate.exited { return slot, .Exited, true; }
+        if stopped && candidate.stop_report != 0 { return slot, .Stopped, true; }
+        if continued && candidate.continue_report { return slot, .Continued, true; }
         exists = true;
     }
-    return -1, exists;
+    return -1, .None, exists;
+}
+
+fn child_wait_status(entry: const ProcessEntry&, event: ChildEvent) -> u32 {
+    if event == .Stopped { return (entry.stop_report << 8) | 0x7f; }
+    if event == .Continued { return 0xffff; }
+    return wait_status(entry.status);
+}
+
+fn collect_child(group: ProcessRegistry&, child: i64, event: ChildEvent) {
+    if event == .Exited { group.entries[child] = ProcessEntry {}; }
+    else if event == .Stopped { group.entries[child].stop_report = 0; }
+    else if event == .Continued { group.entries[child].continue_report = false; }
 }

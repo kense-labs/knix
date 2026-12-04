@@ -109,6 +109,12 @@ fn check_processes(knix: const u8[:], fixture: const u8[:]) -> bool {
                         "hello from knix\na guest process and pipe contracts passed\n", 42, grants, "");
 }
 
+fn check_job_control(knix: const u8[:], fixture: const u8[:]) -> bool {
+    let job = beside(fixture, "job-control-x86-64.elf");
+    let grant = str("--ro\0/job\0", job, "\0");
+    return check_output(knix, job, "guest process group and signals passed\n", 42, grant, "");
+}
+
 fn check_address_space_replacement(fixture: const u8[:]) -> bool {
     let start: u64 = 0x510000000000;
     let page = knix_execution::PAGE_SIZE;
@@ -478,7 +484,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "") ||
        !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "restart") ||
        !check(knix, "run", beside(argv[2], "thread-slice-x86-64.elf"), 42, "", "", "") ||
-       !check_exec(knix, argv[2]) || !check_processes(knix, argv[2]) ||
+       !check_exec(knix, argv[2]) || !check_processes(knix, argv[2]) || !check_job_control(knix, argv[2]) ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

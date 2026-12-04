@@ -1,8 +1,16 @@
 namespace knix_execution;
 
 let SIGNAL_COUNT: u64 = 64;
+let SIG_HUP: u64 = 1;
 let SIG_KILL: u64 = 9;
+let SIG_CHILD: u64 = 17;
+let SIG_CONT: u64 = 18;
 let SIG_STOP: u64 = 19;
+let SIG_TSTP: u64 = 20;
+let SIG_TTIN: u64 = 21;
+let SIG_TTOU: u64 = 22;
+let NO_CHILD_STOP: u64 = 1;
+let NO_CHILD_WAIT: u64 = 2;
 let BLOCK: u64 = 0;
 let UNBLOCK: u64 = 1;
 let SET_MASK: u64 = 2;
@@ -26,7 +34,11 @@ struct AlternateStack {
 struct PendingSignal {
     number: i32 = 0,
     code: u32 = 0,
+    sender: i32 = 0,
+    status: u32 = 0,
 }
+
+fn terminal_stop(number: u64) -> bool { return number >= SIG_TSTP && number <= SIG_TTOU; }
 
 struct SignalState {
     blocked: u64 = 0,
@@ -51,9 +63,10 @@ fn discard_signal(actions: const SignalActions&, number: i64) -> bool {
     return handler == 1 || (handler == 0 && (number == 17 || number == 18 || number == 23 || number == 28));
 }
 
-fn enqueue_signal(state: SignalState&, actions: const SignalActions&, item: PendingSignal) -> bool {
+fn enqueue_signal(state: SignalState&, actions: const SignalActions&, item: PendingSignal,
+                  blocked_by_all: bool = false) -> bool {
     let bit = signal_bit(item.number);
-    if (state.blocked & bit) == 0 && discard_signal(actions, item.number) { return true; }
+    if !blocked_by_all && (state.blocked & bit) == 0 && discard_signal(actions, item.number) { return true; }
     if item.number < REALTIME_FIRST && (pending_mask(state) & bit) != 0 { return true; }
     let standard_slots = (REALTIME_FIRST as i64) - 1;
     // A queued realtime signal must leave room for every coalesced standard signal.

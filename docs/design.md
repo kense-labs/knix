@@ -199,6 +199,13 @@ offsets and pipe endpoints survive independently of each process's bindings.
 Child exit releases those references and records a status for the parent to
 collect with `wait4`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
 
+The process registry owns virtual PID, process-group and session membership.
+Signal targets resolve within the registry of a single launch. A stopped
+process keeps its blocked calls and mappings and stays out of the runnable
+queue. Continuing a process restores its eligibility and records a child
+event. The parent can wait for a specific PID or process group and request
+stop and continuation events as well as exit status. [Linux wait(2)](https://man7.org/linux/man-pages/man2/waitpid.2.html)
+
 For `execve`, the dispatcher copies the pathname and vectors from readable
 guest ranges, resolves the executable in the snapshot table, and prepares
 the candidate load plan, instruction index, and initial stack while the
