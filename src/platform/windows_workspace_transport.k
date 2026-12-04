@@ -17,7 +17,8 @@ let CREATE_FILE: u64 = 4;
 let EXCLUSIVE: u64 = 8;
 let TRUNCATE: u64 = 16;
 let OPEN_DIRECTORY: u64 = 32;
-let OPEN_FLAGS = ACCESS_READ | ACCESS_WRITE | CREATE_FILE | EXCLUSIVE | TRUNCATE | OPEN_DIRECTORY;
+let TRAVERSE_DIRECTORY: u64 = 64;
+let OPEN_FLAGS = ACCESS_READ | ACCESS_WRITE | CREATE_FILE | EXCLUSIVE | TRUNCATE | OPEN_DIRECTORY | TRAVERSE_DIRECTORY;
 
 let DIRECTORY: u64 = 1;
 let READ_ONLY: u64 = 2;
@@ -58,6 +59,12 @@ let SYNC_MAPPING: u64 = 13;
 let DROP_MAPPING: u64 = 14;
 let GET_PATH: u64 = 15;
 let ANCHOR_DIRECTORY: u64 = 16;
+let ACCESS: u64 = 17;
+let SET_MODE: u64 = 18;
+let PARENT_DIRECTORY: u64 = 19;
+let LOOKUP_PATH: u64 = 1;
+let REQUIRE_DIRECTORY: u64 = 2;
+let OP_NOT_SUPPORTED: i64 = -18;
 
 struct Request {
     operation: u64 = 0,
@@ -76,13 +83,20 @@ struct Reply {
     attributes: u64 = 0,
     device: u64 = 0,
     links: u64 = 0,
+    permissions: u64 = 0,
+    valid: u64 = 0,
+    accessed: u64 = 0,
+    modified: u64 = 0,
+    changed: u64 = 0,
+    created: u64 = 0,
+    allocation: u64 = 0,
 }
 
 fn request(operation: u64, token: u64 = 0) -> Request {
     return Request { operation: operation, token: token };
 }
 
-let HEADER_BYTES: u64 = 64;
+let HEADER_BYTES: u64 = 112;
 let MAPPING_BYTES: u64 = HEADER_BYTES + (IO_LIMIT as u64);
 
 struct Events {
@@ -102,8 +116,9 @@ fn read_request(link: Link) -> Request {
 }
 
 fn send_reply(link: Link, reply: Reply) -> bool {
-    let words: u64[6] = [reply.result as! u64, reply.size, reply.inode, reply.attributes, reply.device, reply.links];
-    knix_win::copy_native_words(link.base, words[0], 48);
+    let words: u64[13] = [reply.result as! u64, reply.size, reply.inode, reply.attributes, reply.device, reply.links,
+                          reply.permissions, reply.valid, reply.accessed, reply.modified, reply.changed, reply.created, reply.allocation];
+    knix_win::copy_native_words(link.base, words[0], 104);
     return knix_win::signal_event(link.events.reply) != 0;
 }
 
@@ -118,12 +133,13 @@ fn call(link: Link, request: Request, input: const u8[:], output: u8[:]) -> Repl
     if knix_win::signal_event(link.events.request) == 0 || knix_win::wait(link.events.reply, 0xffffffff) != 0 {
         return Reply { result: FAILED };
     }
-    var reply: u64[6] = [0; 6];
-    knix_win::read_native_words(reply[0], link.base, 48);
+    var reply: u64[13] = [0; 13];
+    knix_win::read_native_words(reply[0], link.base, 104);
     let result = reply[0] as! i64;
     if result > 0 && output.len > 0 {
         if result > output.len { return Reply { result: FAILED }; }
         knix_win::read_native_bytes(output[0], link.base + HEADER_BYTES, result as u64);
     }
-    return Reply { result, reply[1], reply[2], reply[3], reply[4], reply[5] };
+    return Reply { result, reply[1], reply[2], reply[3], reply[4], reply[5], reply[6], reply[7],
+                   reply[8], reply[9], reply[10], reply[11], reply[12] };
 }

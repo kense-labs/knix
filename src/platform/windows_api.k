@@ -108,6 +108,8 @@ extern "kernel32.dll" {
     fn final_path(handle: u64, path: u16&, capacity: u32, flags: u32) -> u32 = "GetFinalPathNameByHandleW";
     fn wide_to_utf8(page: u32, flags: u32, source: const u16&, length: i32,
                     destination: u8&, capacity: i32, fallback: u64, used_fallback: u64) -> i32 = "WideCharToMultiByte";
+    fn reopen_file(handle: u64, access: u32, share: u32, flags: u32) -> u64 = "ReOpenFile";
+    fn file_information_ex(handle: u64, kind: u32, info: u64&, size: u32) -> i32 = "GetFileInformationByHandleEx";
     fn file_information(handle: u64, info: u32&) -> i32 = "GetFileInformationByHandle";
     fn open_file(path: const u16&, access: u32, share: u32, security: u64,
                  creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW";

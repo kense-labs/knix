@@ -1,7 +1,10 @@
 import std;
 import application.file_calls;
+import application.windows_code;
 import application.windows_terminals;
 import application.windows_workspace_files;
+import domain.execution.address_space;
+import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
 import domain.resources.virtual_files;
@@ -9,6 +12,7 @@ import domain.resources.workspace;
 import platform.windows_workspace_transport;
 import shim.linux_x86_64.syscall;
 import shim.linux_x86_64.terminal;
+import shim.x86_64.code_map;
 
 namespace knix_windows_paths;
 namespace workspace = knix_workspace_files;
@@ -19,6 +23,17 @@ struct Location {
     start: i64 = 0,
     end: i64 = 0,
     require_directory: bool = false,
+}
+
+fn read_path(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, address: u64, buffer: u8[:]) -> i64 {
+    let span = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ);
+    let length = min(span, buffer.len as u64);
+    if length == 0 { return knix_abi::ERR_FAULT; }
+    knix_windows_code::read(code, address, buffer[..(length as i64)]);
+    for i in length as i64 {
+        if buffer[i] == 0 { return i; }
+    }
+    return if length == (buffer.len as u64) { knix_abi::ERR_NAMETOOLONG } else { knix_abi::ERR_FAULT };
 }
 
 fn root() -> knix_resources::PathEntry { return knix_resources::PathEntry { .Directory, 0 }; }
@@ -85,15 +100,10 @@ fn virtual_parent(files: const knix_resources::VirtualFiles&, entry: knix_resour
 }
 
 fn workspace_parent(mount: const workspace::Mount&, token: u64) -> knix_resources::PathEntry, i64 {
-    var path: u8[knix_workspace_transport::MAX_PATH] = [0; knix_workspace_transport::MAX_PATH];
-    let size = workspace::directory_path(mount, token, path[..]);
-    if size < 0 { return root(), size; }
-    if size == 0 { return root(), 0; }
-    var end = size;
-    while end > 0 && path[end - 1] != 47 { end -= 1; }
-    if end == 0 { return knix_resources::PathEntry { .WorkspaceDirectory, 0 }, 0; }
-    let parent = workspace::open_directory(mount, 0, path[..end - 1]);
-    return knix_resources::PathEntry { .WorkspaceDirectory, parent }, min(parent, 0);
+    let reply = workspace::parent_directory(mount, token);
+    if reply.result < 0 { return root(), reply.result; }
+    if (reply.attributes & knix_workspace_transport::DIRECTORY) == 0 { return root(), 0; }
+    return knix_resources::PathEntry { .WorkspaceDirectory, reply.result }, 0;
 }
 
 fn locate(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&, table: const knix_resources::DescriptorTable&,
@@ -117,7 +127,14 @@ fn locate(files: const knix_resources::VirtualFiles&, mount: const workspace::Mo
         let name = path[start..end];
         let at = start;
         start = end + 1;
-        if name.len == 0 || name == "." { continue; }
+        if name.len == 0 { continue; }
+        if name == "." {
+            if entry.kind == .WorkspaceDirectory {
+                let result = workspace::query(mount, knix_workspace_transport::ACCESS, entry.resource as u64, "", true, true, 1);
+                if result.result < 0 { return Location {}, result.result; }
+            }
+            continue;
+        }
         var next = knix_resources::PathEntry {};
         var temporary: u64 = 0;
         if name == ".." {

@@ -74,6 +74,10 @@ grant. Each process has a working directory. Relative paths work across
 snapshot directories, `/dev`, and `/work`. Children inherit the working directory,
 and `execve` preserves it. The guest provides `/dev/null`, `/dev/zero`, `/dev/full`,
 `/dev/random`, and `/dev/urandom`.
+Linux programs can query file metadata with `statx` and check permissions with
+`faccessat2`. On NTFS, `chmod` changes the guest permission bits stored with
+workspace files and directories. The process umask applies to new entries,
+and ordinary Windows permissions also apply to broker I/O.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings

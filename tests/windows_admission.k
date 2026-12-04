@@ -121,6 +121,13 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     let namespace_grants = str(grant, "--ro\0/tools/probe\0", namespace_program, "\0");
     if !check(knix, "run", namespace_program, 0, "", "", "") ||
        !check(knix, "run", namespace_program, 0, "", namespace_grants, "workspace") { return false; }
+    let metadata_program = beside(fixture, "metadata-x86-64.elf");
+    let executable_grant = str("--ro\0/tools/probe\0", metadata_program, "\0");
+    let metadata_saved = str(path, "/metadata-saved.bin");
+    defer delete_file(metadata_saved);
+    if !check(knix, "run", metadata_program, 0, "", executable_grant, "") ||
+       !check(knix, "run", metadata_program, 0, "", grant, "workspace") ||
+       !check(knix, "run", metadata_program, 0, "", grant, "workspace\0persist") { return false; }
     let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
     var shared_bytes: u8[>..] = [];
     if !check(knix, "run", shared_program, 0, "", grant, "") ||

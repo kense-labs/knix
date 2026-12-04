@@ -1,0 +1,93 @@
+import platform.windows_api;
+import platform.windows_workspace_transport;
+
+namespace knix_windows_metadata;
+namespace protocol = knix_workspace_transport;
+
+let READ_EA: u32 = 8;
+let WRITE_EA: u32 = 16;
+let READ_ATTRIBUTES: u32 = 0x80;
+let BACKUP_SEMANTICS: u32 = 0x02000000;
+let OPEN_REPARSE_POINT: u32 = 0x00200000;
+let MODE_NAME = "KNIX.MODE";
+let MODE_PACKET_BYTES: i64 = 8 + MODE_NAME.len + 1 + 4;
+let VALUE_AT = 8 + MODE_NAME.len + 1;
+let MODE_MASK: u64 = 0xfff;
+let NO_MODE: u64 = 0xffffffffffffffff;
+let STAT_TIMES: u64 = 1;
+let STAT_ALLOCATION: u64 = 2;
+
+extern "ntdll.dll" {
+    fn query_ea(handle: u64, status: u64&, data: u8&, length: u32, single: u8,
+                names: const u8&, name_bytes: u32, index: u64, restart: u8) -> i32 = "NtQueryEaFile";
+    fn set_ea(handle: u64, status: u64&, data: const u8&, length: u32) -> i32 = "NtSetEaFile";
+}
+
+fn mode_packet(mode: u64, buffer: u8[:]) {
+    for i in MODE_PACKET_BYTES { buffer[i] = 0; }
+    buffer[5] = MODE_NAME.len as u8;
+    buffer[6] = 4;
+    for byte, index in MODE_NAME { buffer[8 + index] = byte; }
+    buffer[VALUE_AT] = 1;
+    buffer[VALUE_AT + 2] = (mode & 255) as u8;
+    buffer[VALUE_AT + 3] = (mode >> 8) as u8;
+}
+
+fn default_mode(attributes: u64) -> u64 {
+    if (attributes & protocol::DIRECTORY) != 0 { return 0x1ed; }
+    return if (attributes & protocol::READ_ONLY) != 0 { 0x124 } else { 0x1a4 };
+}
+
+fn mode(handle: u64, attributes: u64) -> u64, i64 {
+    var selected: u8[5 + MODE_NAME.len + 1] = [0; 5 + MODE_NAME.len + 1];
+    selected[4] = MODE_NAME.len as u8;
+    for byte, index in MODE_NAME { selected[5 + index] = byte; }
+    var record: u8[MODE_PACKET_BYTES] = [0; MODE_PACKET_BYTES];
+    var status: u64[2] = [0; 2];
+    let raw = query_ea(handle, status[0], record[0], record.len as u32, 1, selected[0], selected.len as u32, 0, 1);
+    let code = raw as! u32;
+    if code == 0xc000004f || code == 0xc0000051 || code == 0xc0000052 || code == 0x80000012 {
+        return default_mode(attributes), 0;
+    }
+    if raw < 0 || status[1] < (VALUE_AT as u64) || record[5] != (MODE_NAME.len as u8) ||
+       record[8..8 + MODE_NAME.len] != MODE_NAME || record[VALUE_AT - 1] != 0 {
+        return 0, protocol::FAILED;
+    }
+    if status[1] == (VALUE_AT as u64) && record[6] == 0 && record[7] == 0 {
+        return default_mode(attributes), 0;
+    }
+    if status[1] != (MODE_PACKET_BYTES as u64) || record[6] != 4 || record[7] != 0 ||
+       record[VALUE_AT] != 1 || record[VALUE_AT + 1] != 0 || record[VALUE_AT + 3] > (MODE_MASK >> 8) {
+        return 0, protocol::FAILED;
+    }
+    return record[VALUE_AT + 2] | ((record[VALUE_AT + 3] as u64) << 8), 0;
+}
+
+fn set_mode(handle: u64, mode: u64) -> i32 {
+    var record: u8[MODE_PACKET_BYTES] = [0; MODE_PACKET_BYTES];
+    mode_packet(mode, record[..]);
+    var status: u64[2] = [0; 2];
+    return set_ea(handle, status[0], record[0], record.len as u32);
+}
+
+fn complete_stat(handle: u64, result: protocol::Reply&) {
+    let permissions, problem = mode(handle, result.attributes);
+    if problem < 0 {
+        result.result = problem;
+        return;
+    }
+    result.permissions = permissions;
+    var basic: u64[5] = [0; 5];
+    if knix_win::file_information_ex(handle, 0, basic[0], 40) != 0 {
+        result.valid |= STAT_TIMES;
+        result.created = basic[0];
+        result.accessed = basic[1];
+        result.modified = basic[2];
+        result.changed = basic[3];
+    }
+    var standard: u64[3] = [0; 3];
+    if knix_win::file_information_ex(handle, 1, standard[0], 24) != 0 {
+        result.valid |= STAT_ALLOCATION;
+        result.allocation = standard[0];
+    }
+}

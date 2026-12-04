@@ -2,7 +2,6 @@ import os;
 import application.file_calls;
 import application.program_image;
 import application.windows_code;
-import application.windows_files;
 import application.windows_paths;
 import application.windows_workspace_files;
 import domain.execution.address_space;
@@ -97,7 +96,7 @@ fn capture_vector(memory: const knix_execution::GuestMemory&, code: const knix_x
         let address = knix_elf::le64(pointer[..], 0);
         if address == 0 { return 0; }
         if i == knix_stack::MAX_ARG_COUNT || remaining == 0 { return knix_abi::ERR_2BIG; }
-        let length = knix_windows_files::read_path(memory, code, address, bytes[..remaining]);
+        let length = knix_windows_paths::read_path(memory, code, address, bytes[..remaining]);
         if length == knix_abi::ERR_NAMETOOLONG { return knix_abi::ERR_2BIG; }
         if length < 0 { return length; }
         packed.append(bytes[..length + 1]);
@@ -121,7 +120,7 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
            table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry, pathname: u64, argv: u64, env: u64,
            executable: Executable&, prepared_code: knix_x64_code::CodeMap&) -> i64 {
     var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let length = knix_windows_files::read_path(memory, code, pathname, path[..]);
+    let length = knix_windows_paths::read_path(memory, code, pathname, path[..]);
     if length < 0 { return length; }
     let view = path[..length];
     let location, problem = knix_windows_paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, view);

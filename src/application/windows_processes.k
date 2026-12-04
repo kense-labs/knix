@@ -18,6 +18,7 @@ import domain.execution.page_arena;
 import domain.execution.process_group;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
+import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.event_polls;
 import domain.resources.pipes;
@@ -53,6 +54,7 @@ struct ChildWait {
 
 struct Process {
     cwd: knix_resources::PathEntry = knix_resources::PathEntry { .Directory, 0 },
+    mask: u32 = knix_policy::INITIAL_UMASK,
     state: knix_windows_instructions::State = knix_windows_instructions::State {},
     threads: knix_windows_threads::Threads = knix_windows_threads::Threads {},
     slot: i64 = 0,
@@ -195,7 +197,7 @@ fn fork_process(trap: const Trap&, process: const Process&, session: Session&, b
     } else { 0 };
     let pid = knix_execution::add_child(session.processes, session.active, child, child_space, caller);
     let signal_state = knix_execution::SignalState { blocked: process.signals.blocked, stack: process.signals.stack };
-    bank.process = Process { cwd: process.cwd, signals: signal_state, actions: process.actions };
+    bank.process = Process { cwd: process.cwd, mask: process.mask, signals: signal_state, actions: process.actions };
     if process.cwd.kind == .WorkspaceDirectory {
         knix_workspace_files::hold_directory(session.workspace, process.cwd.resource as u64);
     }

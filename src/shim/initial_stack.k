@@ -1,4 +1,5 @@
 import domain.execution.address_space;
+import domain.policy.identity;
 
 namespace knix_stack;
 
@@ -75,10 +76,10 @@ fn build_into<Args>(argv: Args, plan: const knix_execution::LoadPlan&,
     aux(bytes, offset, 5, plan.header_count);
     aux(bytes, offset, 6, knix_execution::PAGE_SIZE);
     aux(bytes, offset, 9, plan.entry.value);
-    aux(bytes, offset, 11, 1000);
-    aux(bytes, offset, 12, 1000);
-    aux(bytes, offset, 13, 1000);
-    aux(bytes, offset, 14, 1000);
+    aux(bytes, offset, 11, knix_policy::GUEST_UID);
+    aux(bytes, offset, 12, knix_policy::GUEST_UID);
+    aux(bytes, offset, 13, knix_policy::GUEST_GID);
+    aux(bytes, offset, 14, knix_policy::GUEST_GID);
     aux(bytes, offset, 23, 0);
     aux(bytes, offset, 25, stack_pointer + (text_offset as u64));
     aux(bytes, offset, 31, execfn);

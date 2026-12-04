@@ -1,5 +1,6 @@
 import domain.policy.grants;
 import domain.resources.descriptor_table;
+import domain.resources.file_metadata;
 import domain.resources.virtual_files;
 import shim.elf64;
 import shim.linux_stat;
@@ -72,28 +73,29 @@ fn stat_description(files: const knix_resources::VirtualFiles&, table: const kni
     return knix_resources::OpenFileDescription { kind: entry.kind, resource: entry.resource }, status;
 }
 
+fn metadata(files: const knix_resources::VirtualFiles&, description: knix_resources::OpenFileDescription) -> knix_resources::FileMetadata {
+    var file = knix_resources::FileMetadata { inode: knix_resources::inode(description.kind, description.resource), mode: 0x2180 };
+    if description.kind == .File {
+        file.size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
+        file.blocks = (file.size + 511) / 512;
+        file.mode = 0x8124;
+    } else if description.kind == .Directory || description.kind == .DeviceDirectory { file.mode = 0x416d; }
+    else if description.kind == .Character { file.mode = 0x21b6; }
+    else if description.kind == .Input { file.mode = 0x1100; }
+    else if knix_resources::is_pipe(description.kind) { file.mode = 0x1180; }
+    else if description.kind == .EventPoll { file.mode = 0x180; }
+    if knix_resources::is_terminal(description.kind) {
+        file.special_device = if description.kind == .TerminalMaster { 0x502 }
+                              else if description.resource < 0 { 0x500 }
+                              else { 0x8800 | (description.resource as u64) };
+    }
+    if description.kind == .Character { file.special_device = 0x100 | (description.resource as u64); }
+    return file;
+}
+
 fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_resources::OpenFileDescription,
                buffer: u8[:], machine: u16) -> i64 {
-    var size: u64 = 0;
-    var mode: u64 = 0x2180;
-    if description.kind == .File {
-        size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
-        mode = 0x8124;
-    } else if description.kind == .Directory || description.kind == .DeviceDirectory { mode = 0x416d; }
-    else if description.kind == .Character { mode = 0x21b6; }
-    else if description.kind == .Input { mode = 0x1100; }
-    else if knix_resources::is_pipe(description.kind) { mode = 0x1180; }
-    else if description.kind == .EventPoll { mode = 0x180; }
-    let inode = knix_resources::inode(description.kind, description.resource);
-    let length = knix_stat::encode(buffer, machine, inode, mode, size);
-    if knix_resources::is_terminal(description.kind) {
-        let rdev: u64 = if description.kind == .TerminalMaster { 0x502 }
-                        else if description.resource < 0 { 0x500 }
-                        else { 0x8800 | (description.resource as u64) };
-        knix_stat::put_field(buffer, 32, rdev, 8);
-    }
-    if description.kind == .Character { knix_stat::put_field(buffer, 32, 0x100 | (description.resource as u64), 8); }
-    return length;
+    return knix_stat::encode_metadata(buffer, machine, metadata(files, description));
 }
 
 fn read_directory<Write>(files: const knix_resources::VirtualFiles&, table: knix_resources::DescriptorTable&,

@@ -5,10 +5,13 @@ import application.windows_io;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
+import domain.policy.identity;
 import domain.resources.descriptor_table;
+import domain.resources.file_metadata;
 import domain.resources.workspace;
 import platform.windows_api;
 import platform.windows_workspace_transport;
+import platform.windows_workspace_metadata;
 import shim.elf64;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;
@@ -52,6 +55,7 @@ fn linux_result(result: i64) -> i64 {
     if result == protocol::REDIRECTED { return knix_abi::ERR_LOOP; }
     if result == protocol::INVALID_HANDLE { return knix_abi::ERR_BADF; }
     if result == protocol::TOO_MANY_HANDLES { return knix_abi::ERR_MFILE; }
+    if result == protocol::OP_NOT_SUPPORTED { return knix_abi::ERR_OPNOTSUPP; }
     if result == protocol::UNSUPPORTED { return knix_abi::ERR_NOSYS; }
     if result == protocol::NO_MEMORY { return knix_abi::ERR_NOMEM; }
     return knix_abi::ERR_IO;
@@ -93,7 +97,7 @@ fn open_directory(mount: const Mount&, token: u64, path: const u8[:], anchor: bo
     var request = protocol::request(if anchor { protocol::ANCHOR_DIRECTORY } else { protocol::OPEN }, token);
     request.path_length = path.len as u64;
     request.count = request.path_length;
-    request.flags = protocol::ACCESS_READ | protocol::OPEN_DIRECTORY;
+    request.flags = protocol::TRAVERSE_DIRECTORY | protocol::OPEN_DIRECTORY;
     return command(mount.link, request, path).result;
 }
 
@@ -106,6 +110,10 @@ fn directory_path(mount: const Mount&, token: u64, path: u8[:]) -> i64 {
     var request = protocol::request(protocol::GET_PATH, token);
     request.count = path.len as u64;
     return call(mount.link, request, "", path).result;
+}
+
+fn parent_directory(mount: const Mount&, token: u64) -> protocol::Reply {
+    return command(mount.link, protocol::request(protocol::PARENT_DIRECTORY, token));
 }
 
 fn hold_directory(mount: Mount&, token: u64) -> bool {
@@ -138,7 +146,7 @@ fn release_directory(mount: Mount&, token: u64) {
     }
 }
 
-fn open_file(mount: Mount&, table: knix_resources::DescriptorTable&, token: u64, path: const u8[:], flags: u64) -> i64 {
+fn open_file(mount: Mount&, table: knix_resources::DescriptorTable&, token: u64, path: const u8[:], flags: u64, mode: u64) -> i64 {
     if !knix_workspace_abi::permits_open(flags) { return knix_abi::ERR_INVAL; }
     if knix_resources::next_fd(table) < 0 { return knix_abi::ERR_MFILE; }
     var available = false;
@@ -152,6 +160,7 @@ fn open_file(mount: Mount&, table: knix_resources::DescriptorTable&, token: u64,
     var request = protocol::request(protocol::OPEN, token);
     request.path_length = path.len as u64;
     request.count = request.path_length;
+    request.offset = mode;
     let access = flags & knix_workspace_abi::O_ACCMODE;
     request.flags = (if access == 1 { 0 } else { protocol::ACCESS_READ }) |
                     (if access == 0 { 0 } else { protocol::ACCESS_WRITE }) |
@@ -188,13 +197,42 @@ fn reap(mount: Mount&, table: const knix_resources::DescriptorTable&) {
     }
 }
 
-fn stat(mount: const Mount&, token: u64, path: const u8[:], by_path: bool, directory: bool) -> protocol::Reply {
-    var request = protocol::request(protocol::STAT, token);
-    request.flags = if by_path { 1 } else { 0 };
-    request.offset = if directory { 1 } else { 0 };
+fn query(mount: const Mount&, operation: u64, token: u64, path: const u8[:], by_path: bool,
+         directory: bool, argument: u64 = 0) -> protocol::Reply {
+    var request = protocol::request(operation, token);
+    request.flags = (if by_path { protocol::LOOKUP_PATH } else { 0 }) |
+                    (if directory { protocol::REQUIRE_DIRECTORY } else { 0 });
+    request.offset = argument;
     request.path_length = path.len as u64;
     request.count = request.path_length;
     return command(mount.link, request, path);
+}
+
+fn stat(mount: const Mount&, token: u64, path: const u8[:], by_path: bool, directory: bool) -> protocol::Reply {
+    return query(mount, protocol::STAT, token, path, by_path, directory);
+}
+
+fn filetime(value: u64) -> knix_resources::FileTime {
+    if value == 0 { return knix_resources::FileTime {}; }
+    let ticks = (value as i64) - 116444736000000000;
+    let seconds = ticks / 10000000;
+    let rest = ticks % 10000000;
+    if rest < 0 {
+        return knix_resources::FileTime { seconds - 1, ((rest + 10000000) * 100) as u32 };
+    }
+    return knix_resources::FileTime { seconds, (rest * 100) as u32 };
+}
+
+fn file_metadata(stat: protocol::Reply) -> knix_resources::FileMetadata {
+    let kind: u32 = if (stat.attributes & protocol::DIRECTORY) != 0 { 0x4000 } else { 0x8000 };
+    let bytes = if (stat.valid & knix_windows_metadata::STAT_ALLOCATION) != 0 { stat.allocation } else { stat.size };
+    let times = (stat.valid & knix_windows_metadata::STAT_TIMES) != 0;
+    return knix_resources::FileMetadata {
+        device: stat.device, inode: stat.inode, size: stat.size, blocks: (bytes + 511) / 512,
+        mode: kind | (stat.permissions as u32), links: stat.links as u32, uid: knix_policy::GUEST_UID, gid: knix_policy::GUEST_GID,
+        accessed: filetime(stat.accessed), modified: filetime(stat.modified), changed: filetime(stat.changed),
+        created: filetime(stat.created), file_times: times, birth_time: times && stat.created != 0,
+    };
 }
 
 fn load_mapping(mount: const Mount&, token: u64, offset: u64, length: u64, bytes: u8[>..]&) -> i64 {
@@ -218,27 +256,12 @@ fn load_mapping(mount: const Mount&, token: u64, offset: u64, length: u64, bytes
     return 0;
 }
 
-fn copy_stat(memory: const knix_execution::GuestMemory&, address: u64, stat: protocol::Reply) -> i64 {
-    if stat.result < 0 { return stat.result; }
-    var buffer: u8[144] = [0; 144];
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < 144 {
-        return knix_abi::ERR_FAULT;
-    }
-    let mode: u64 = if (stat.attributes & protocol::DIRECTORY) != 0 { 0x41ed }
-                    else if (stat.attributes & protocol::READ_ONLY) != 0 { 0x8124 }
-                    else { 0x81a4 };
-    knix_stat::encode(buffer[..], knix_elf::X86_64, stat.inode, mode, stat.size);
-    knix_stat::put_field(buffer[..], 0, stat.device, 8);
-    knix_stat::put_field(buffer[..], 16, stat.links, 8);
-    knix_win::copy_native_bytes(address, buffer[0], 144);
-    return 0;
-}
-
 fn path_change(mount: const Mount&, operation: u64, token: u64, path: const u8[:], flags: u64,
-               target: u64 = 0, other: const u8[:] = "") -> i64 {
+               target: u64 = 0, other: const u8[:] = "", mode: u64 = 0) -> i64 {
     var request = protocol::request(operation, token);
     request.target = target;
     request.flags = flags;
+    request.offset = mode;
     request.path_length = path.len as u64;
     request.count = (path.len + other.len) as u64;
     var paths: u8[2 * protocol::MAX_PATH] = [0; 2 * protocol::MAX_PATH];
@@ -359,9 +382,6 @@ fn control(mount: const Mount&, memory: const knix_execution::GuestMemory&, tabl
     let token = file.resource as u64;
     if operation == knix_abi::SYS_GETDENTS64 {
         return read_directory(mount, memory, table, fd, file, arg1, arg2 & 0xffffffff);
-    }
-    if operation == knix_abi::SYS_FSTAT {
-        return copy_stat(memory, arg1, stat(mount, token, "", false, false));
     }
     if operation == knix_abi::SYS_LSEEK {
         let origin = arg2 & 0xffffffff;

@@ -4,6 +4,7 @@ import application.windows_code;
 import application.windows_devices;
 import application.windows_paths;
 import application.windows_io;
+import application.windows_metadata;
 import application.windows_terminals;
 import application.windows_workspace_files;
 import domain.execution.address_space;
@@ -36,23 +37,12 @@ let F_SETFL: u64 = 4;
 let F_DUPFD_CLOEXEC: u64 = 1030;
 let F_GETPIPE_SZ: u64 = 1032;
 
-fn read_path(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, address: u64, buffer: u8[:]) -> i64 {
-    let span = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ);
-    let length = min(span, buffer.len as u64);
-    if length == 0 { return knix_abi::ERR_FAULT; }
-    knix_windows_code::read(code, address, buffer[..(length as i64)]);
-    for i in length as i64 {
-        if buffer[i] == 0 { return i; }
-    }
-    return if length == (buffer.len as u64) { knix_abi::ERR_NAMETOOLONG } else { knix_abi::ERR_FAULT };
-}
-
 fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
            table: knix_resources::DescriptorTable&, terminals: knix_terminals::Terminals&,
            caller: knix_execution::ProcessEntry&, mount: workspace::Mount&, cwd: knix_resources::PathEntry,
-           directory: u64, address: u64, argument: u64) -> i64 {
+           directory: u64, address: u64, argument: u64, mode: u64) -> i64 {
     var buffer: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let length = read_path(memory, code, address, buffer[..]);
+    let length = paths::read_path(memory, code, address, buffer[..]);
     if length < 0 { return length; }
     let location, problem = paths::locate(files, mount, table, cwd, directory, buffer[..length]);
     if problem < 0 { return problem; }
@@ -61,7 +51,7 @@ fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     let require_directory = knix_io::directory_flag(knix_elf::X86_64);
     let flags = (argument & 0xffffffff) | (if location.require_directory { require_directory } else { 0 });
     if entry.kind == .WorkspaceDirectory {
-        return workspace::open_file(mount, table, entry.resource as u64, buffer[location.start..location.end], flags);
+        return workspace::open_file(mount, table, entry.resource as u64, buffer[location.start..location.end], flags, mode);
     }
     if entry.kind == .Character { return knix_windows_devices::open_node(table, entry.resource, flags); }
     if knix_resources::is_terminal(entry.kind) {
@@ -73,54 +63,6 @@ fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     if (flags & require_directory) != 0 && !paths::is_directory(entry.kind) { return knix_abi::ERR_NOTDIR; }
     return knix_io::fd_result(knix_resources::open_resource(table, entry.kind, entry.resource,
                                                             (flags & knix_io::O_CLOEXEC) != 0, flags & ~knix_io::O_CLOEXEC));
-}
-
-fn stat_file(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
-             description: knix_resources::OpenFileDescription, address: u64) -> i64 {
-    var buffer: u8[144] = [0; 144];
-    let count = knix_io::encode_stat(files, description, buffer[..], knix_elf::X86_64) as u64;
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < count {
-        return knix_abi::ERR_FAULT;
-    }
-    knix_win::copy_native_bytes(address, buffer[0], count);
-    return 0;
-}
-
-fn stat_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
-           table: const knix_resources::DescriptorTable&, terminals: const knix_terminals::Terminals&,
-           mount: const workspace::Mount&, cwd: knix_resources::PathEntry, directory: u64, path: u64, address: u64, flags: u64) -> i64 {
-    let mode = flags & 0xffffffff;
-    if (mode & ~knix_io::FSTATAT_FLAGS) != 0 { return knix_abi::ERR_INVAL; }
-    var buffer: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let count = if path == 0 && (mode & 0x1000) != 0 { 0 } else { read_path(memory, code, path, buffer[..]) };
-    if count < 0 { return count; }
-    if count == 0 && (mode & 0x1000) != 0 && (directory & 0xffffffff) != knix_io::AT_FDCWD {
-        let fd = knix_resources::GuestFd { (directory & 0xffffffff) as i64 };
-        let description, found = knix_resources::describe(table, fd);
-        if !found { return knix_abi::ERR_BADF; }
-        if workspace::mounted(description.kind) {
-            return workspace::copy_stat(memory, address, workspace::stat(mount, description.resource as u64, "", false, false));
-        }
-        return stat_file(memory, files, description, address);
-    }
-    var location = paths::Location { entry: cwd };
-    if count != 0 || (mode & 0x1000) == 0 {
-        let resolved, problem = paths::locate(files, mount, table, cwd, directory, buffer[..count]);
-        if problem < 0 { return problem; }
-        location = resolved;
-    }
-    defer workspace::close_directory(mount, location.owned);
-    let entry = location.entry;
-    if entry.kind == .WorkspaceDirectory {
-        let stat = workspace::stat(mount, entry.resource as u64, buffer[location.start..location.end], true, location.require_directory);
-        return workspace::copy_stat(memory, address, stat);
-    }
-    if knix_resources::is_terminal(entry.kind) {
-        let description, problem = knix_windows_terminals::stat_device(terminals, entry.resource);
-        return if problem < 0 { problem } else { stat_file(memory, files, description, address) };
-    }
-    if entry.resource < 0 { return knix_abi::ERR_NOENT; }
-    return stat_file(memory, files, knix_resources::OpenFileDescription { kind: entry.kind, resource: entry.resource }, address);
 }
 
 fn getcwd(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
@@ -289,9 +231,9 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
 fn change_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
              files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&, table: const knix_resources::DescriptorTable&,
              cwd: knix_resources::PathEntry, operation: u64, directory: u64, address: u64,
-             flags: u64, target_directory: u64 = 0, target_address: u64 = 0) -> i64 {
+             flags: u64, target_directory: u64 = 0, target_address: u64 = 0, mode: u64 = 0) -> i64 {
     var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let length = read_path(memory, code, address, path[..]);
+    let length = paths::read_path(memory, code, address, path[..]);
     if length < 0 { return length; }
     let source, problem = paths::locate(files, mount, table, cwd, directory, path[..length]);
     if problem < 0 { return problem; }
@@ -306,10 +248,10 @@ fn change_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_co
             let stat = workspace::stat(mount, token, relative, true, true);
             return if stat.result < 0 { stat.result } else { knix_abi::ERR_ISDIR };
         }
-        return workspace::path_change(mount, operation, token, relative, flags);
+        return workspace::path_change(mount, operation, token, relative, flags, mode: mode);
     }
     var target: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let size = read_path(memory, code, target_address, target[..]);
+    let size = paths::read_path(memory, code, target_address, target[..]);
     if size < 0 { return size; }
     let destination, error = paths::locate(files, mount, table, cwd, target_directory, target[..size]);
     if error < 0 { return error; }
@@ -326,18 +268,27 @@ fn change_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_co
 fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
              input: const u8[:], table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&,
              terminals: knix_terminals::Terminals&, caller: knix_execution::ProcessEntry&,
-             mount: workspace::Mount&, cwd: knix_resources::PathEntry&, operation: u64,
+             mount: workspace::Mount&, cwd: knix_resources::PathEntry&, mask: u32&, operation: u64,
              arg0: u64, arg1: u64, arg2: u64, arg3: u64, arg4: u64) -> i64 {
-    if operation == knix_abi::SYS_OPEN { return open_at(memory, code, files, table, terminals, caller, mount, cwd, knix_io::AT_FDCWD, arg0, arg1); }
-    if operation == knix_abi::SYS_OPENAT { return open_at(memory, code, files, table, terminals, caller, mount, cwd, arg0, arg1, arg2); }
-    if operation == knix_abi::SYS_NEWFSTATAT { return stat_at(memory, code, files, table, terminals, mount, cwd, arg0, arg1, arg2, arg3); }
-    if operation == knix_abi::SYS_STAT || operation == knix_abi::SYS_LSTAT {
-        return stat_at(memory, code, files, table, terminals, mount, cwd, knix_io::AT_FDCWD, arg0, arg1, 0);
+    if operation == knix_abi::SYS_OPEN {
+        return open_at(memory, code, files, table, terminals, caller, mount, cwd, knix_io::AT_FDCWD, arg0, arg1,
+                       arg2 & 0xfff & ~(mask as u64));
+    }
+    if operation == knix_abi::SYS_OPENAT {
+        return open_at(memory, code, files, table, terminals, caller, mount, cwd, arg0, arg1, arg2, arg3 & 0xfff & ~(mask as u64));
+    }
+    if operation == knix_abi::SYS_UMASK {
+        let previous = mask;
+        mask = (arg0 & 0x1ff) as u32;
+        return previous;
+    }
+    if knix_windows_file_status::accepts(operation) {
+        return knix_windows_file_status::dispatch(memory, code, files, table, terminals, mount, cwd, operation, arg0, arg1, arg2, arg3, arg4);
     }
     if operation == knix_abi::SYS_MKDIR || operation == knix_abi::SYS_MKDIRAT {
         let at = operation == knix_abi::SYS_MKDIRAT;
         return change_at(memory, code, files, mount, table, cwd, knix_workspace_transport::MKDIR, if at { arg0 } else { knix_io::AT_FDCWD },
-                         if at { arg1 } else { arg0 }, 0);
+                         if at { arg1 } else { arg0 }, 0, mode: (if at { arg2 } else { arg1 }) & 0x3ff & ~(mask as u64));
     }
     if operation == knix_abi::SYS_UNLINK || operation == knix_abi::SYS_RMDIR || operation == knix_abi::SYS_UNLINKAT {
         let at = operation == knix_abi::SYS_UNLINKAT;
@@ -361,7 +312,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if operation == knix_abi::SYS_GETCWD { return getcwd(memory, files, mount, cwd, arg0, arg1); }
     if operation == knix_abi::SYS_CHDIR {
         var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-        let size = read_path(memory, code, arg0, path[..]);
+        let size = paths::read_path(memory, code, arg0, path[..]);
         if size < 0 { return size; }
         let location, problem = paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, path[..size]);
         if problem < 0 { return problem; }
@@ -389,7 +340,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     }
     let data_io = operation == knix_abi::SYS_READ || operation == knix_abi::SYS_PREAD64 ||
                   operation == knix_abi::SYS_PWRITE64 || operation == knix_abi::SYS_READV;
-    let control = operation == knix_abi::SYS_FSTAT || operation == knix_abi::SYS_LSEEK ||
+    let control = operation == knix_abi::SYS_LSEEK ||
                   operation == knix_abi::SYS_FSYNC || operation == knix_abi::SYS_FDATASYNC ||
                   operation == knix_abi::SYS_FTRUNCATE || operation == knix_abi::SYS_GETDENTS64;
     if !data_io && !control && operation != knix_abi::SYS_FCNTL { return knix_abi::ERR_NOSYS; }
@@ -411,7 +362,6 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         return if description.kind == .File { 0 } else { knix_abi::ERR_INVAL };
     }
     if operation == knix_abi::SYS_READV { return knix_abi::ERR_NOSYS; }
-    if operation == knix_abi::SYS_FSTAT { return stat_file(memory, files, description, arg1); }
     if operation == knix_abi::SYS_GETDENTS64 {
         return read_directory(memory, files, mount, terminals, table, fd, description, arg1, arg2 & 0xffffffff);
     }

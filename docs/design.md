@@ -309,6 +309,18 @@ A bounded request area and two inherited events carry one request at a time.
 The broker copies request bytes into its own memory, checks the operation and
 paths, and opens each component against a checked directory handle before
 performing host I/O. Executable images and executable file mappings come from launch snapshots.
+
+The resource context carries file identity, mode, ownership and timestamps in
+a common metadata record. The ABI shim encodes that record for `stat` and
+`statx`. On the workspace side, the broker reads the permission bits from
+one versioned NTFS extended attribute on the verified object. Creation
+supplies the masked mode together with the native open request. Access checks
+apply the virtual owner's permission bits and the host's access controls.
+Since the attribute belongs to the file, open aliases and later launches see
+the same mode without a separate path-indexed database.
+[Windows file extended attributes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_file_full_ea_information)
+[Windows file timestamps](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info)
+
 A private data mapping of a workspace file uses positioned reads
 through the broker and independently owned pages in the worker. The worker
 prepares the bytes before replacing a guest address range.

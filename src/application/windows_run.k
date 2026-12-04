@@ -32,6 +32,7 @@ import domain.execution.process_group;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.policy.grants;
+import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.pipes;
 import domain.resources.terminals;
@@ -397,6 +398,12 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = session.processes.entries[session.active].parent;
         } else if operation == knix_abi::SYS_GETPGRP {
             result = session.processes.entries[session.active].pgid;
+        } else if operation == knix_abi::SYS_GETUID || operation == knix_abi::SYS_GETEUID {
+            result = knix_policy::GUEST_UID;
+        } else if operation == knix_abi::SYS_GETGID || operation == knix_abi::SYS_GETEGID {
+            result = knix_policy::GUEST_GID;
+        } else if operation == knix_abi::SYS_GETGROUPS {
+            result = if ((arg0 & 0xffffffff) as! i32) < 0 { knix_abi::ERR_INVAL } else { 0 };
         } else if operation == knix_abi::SYS_GETPGID || operation == knix_abi::SYS_GETSID {
             let target = guest::process_slot(session, process, banks, (arg0 & 0xffffffff) as! i32);
             if target < 0 { result = knix_abi::ERR_SRCH; }
@@ -510,7 +517,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
         } else {
             result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals,
-                                                  session.processes.entries[session.active], session.workspace, process.cwd,
+                                                  session.processes.entries[session.active], session.workspace, process.cwd, process.mask,
                                                   operation, arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8]);
             if result >= 0 && (operation == knix_abi::SYS_CLOSE || operation == knix_abi::SYS_DUP2 ||
                                operation == knix_abi::SYS_DUP3) {

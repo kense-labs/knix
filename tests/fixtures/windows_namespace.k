@@ -54,7 +54,7 @@ fn check_devices() -> i32 {
     if null_fd < 0 || zero < 0 || full < 0 || random < 0 || urandom < 0 { return 53; }
     var stat: u64[18] = [0; 18];
     if call(knix_abi::SYS_FSTAT, null_fd as u64, address(bytes_of(stat))) != 0 ||
-       (stat[3] & 0xffff) != 0x21b6 || stat[4] != 0x103 ||
+       (stat[3] & 0xffff) != 0x21b6 || stat[5] != 0x103 ||
        !device_listing(directory as u64, stat[1]) { return 54; }
     var first: u8[16] = [255; 16];
     var second: u8[16] = [255; 16];

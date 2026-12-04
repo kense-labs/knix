@@ -2,10 +2,12 @@ import std;
 import platform.windows_api;
 import platform.windows_workspace_transport;
 import platform.windows_workspace_cache;
+import platform.windows_workspace_metadata;
 
 namespace knix_windows_workspace;
 namespace protocol = knix_workspace_transport;
 namespace shared = knix_workspace_cache;
+namespace posix = knix_windows_metadata;
 
 let READ_DATA: u32 = 1;
 let WRITE_DATA: u32 = 2;
@@ -61,6 +63,7 @@ struct Entry {
     is_root: bool = false,
     inode: u64 = 0,
     device: u64 = 0,
+    write_mode: bool = false,
 }
 
 struct Workspace {
@@ -80,10 +83,15 @@ fn error(status: i32) -> i64 {
     if code == 0xc00000ba { return protocol::IS_DIRECTORY; }
     if code == 0xc0000103 { return protocol::NOT_DIRECTORY; }
     if code == 0xc000050b { return protocol::REDIRECTED; }
-    let native = system_error(status);
+    if code == 0xc000004f { return protocol::OP_NOT_SUPPORTED; }
+    return native_error(system_error(status));
+}
+
+fn native_error(native: u32) -> i64 {
     if native == 2 || native == 3 { return protocol::NOT_FOUND; }
     if native == 5 || native == 32 || native == 33 { return protocol::DENIED; }
     if native == 17 { return protocol::DIFFERENT_DEVICE; }
+    if native == 50 || native == 282 { return protocol::OP_NOT_SUPPORTED; }
     if native == 19 { return protocol::WRITE_PROTECTED; }
     if native == 80 || native == 183 { return protocol::ALREADY_EXISTS; }
     if native == 87 || native == 123 { return protocol::INVALID_REQUEST; }
@@ -112,12 +120,74 @@ fn metadata(handle: u64) -> protocol::Reply {
     };
 }
 
+fn stat_handle(handle: u64) -> protocol::Reply {
+    var reply = metadata(handle);
+    if reply.result >= 0 { posix::complete_stat(handle, reply); }
+    return reply;
+}
+
+fn check_mode(handle: u64, attributes: u64, access: u64) -> i64 {
+    if access == 0 { return 0; }
+    let permissions, problem = posix::mode(handle, attributes);
+    if problem < 0 { return problem; }
+    // The workspace uses one Linux identity. Every workspace object belongs to that identity.
+    return if ((permissions >> 6) & access) == access { 0 } else { protocol::DENIED };
+}
+
+fn check_directory_mode(handle: u64, access: u64) -> i64 {
+    let about = metadata(handle);
+    if about.result < 0 { return about.result; }
+    return check_mode(handle, about.attributes, access);
+}
+
+fn reopen_node(workspace: const Workspace&, handle: u64, file: protocol::Reply, access: u32) -> u64, i64 {
+    let flags = posix::BACKUP_SEMANTICS | OPEN_REPARSE_POINT;
+    var reopened: u64 = 0;
+    if (file.attributes & protocol::DIRECTORY) != 0 {
+        let identity: u64[3] = [24, file.inode, 0]; // FILE_ID_DESCRIPTOR with FileIdType.
+        reopened = knix_win::open_file_by_id(workspace.root, identity[0], access | READ_ATTRIBUTES, SHARE_ALL, 0, flags);
+    } else { reopened = knix_win::reopen_file(handle, access | READ_ATTRIBUTES, SHARE_ALL, flags); }
+    if reopened == 0xffffffffffffffff { return 0, native_error(knix_win::last_error()); }
+    let about = metadata(reopened);
+    let result = if about.result < 0 { about.result }
+                 else if about.inode != file.inode || about.device != file.device { protocol::NOT_FOUND }
+                 else { 0 };
+    if result < 0 { knix_win::close_handle(reopened); }
+    return reopened, result;
+}
+
+fn access_handle(workspace: const Workspace&, handle: u64, access: u64) -> i64 {
+    if access > 7 { return protocol::INVALID_REQUEST; }
+    let about = metadata(handle);
+    if about.result < 0 { return about.result; }
+    let result = check_mode(handle, about.attributes, access);
+    if result < 0 || access == 0 { return result; }
+    let desired = (if (access & 4) != 0 { READ_DATA } else { 0 as u32 }) |
+                  (if (access & 2) != 0 { WRITE_DATA } else { 0 as u32 }) |
+                  (if (access & 1) != 0 { TRAVERSE } else { 0 as u32 });
+    let check, failure = reopen_node(workspace, handle, about, desired);
+    if failure < 0 { return failure; }
+    knix_win::close_handle(check);
+    return 0;
+}
+
+fn chmod_handle(workspace: const Workspace&, handle: u64, requested: u64, direct: bool) -> i64 {
+    if requested > posix::MODE_MASK { return protocol::INVALID_REQUEST; }
+    let about = metadata(handle);
+    if about.result < 0 { return about.result; }
+    if direct { return error(posix::set_mode(handle, requested)); }
+    let target, failure = reopen_node(workspace, handle, about, posix::WRITE_EA);
+    if failure < 0 { return failure; }
+    defer knix_win::close_handle(target);
+    return error(posix::set_mode(target, requested));
+}
+
 fn open_root(workspace: Workspace&, path: const u8[:]) -> bool {
     var wide: u16[32768] = [0; 32768];
     if path.len == 0 || path.len >= wide.len { return false; }
     let count = knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], (wide.len - 1) as i32);
     if count <= 0 { return false; }
-    let root = knix_win::open_file(wide[0], READ_DATA | TRAVERSE | READ_ATTRIBUTES | SYNCHRONIZE, SHARE_ALL,
+    let root = knix_win::open_file(wide[0], READ_DATA | TRAVERSE | READ_ATTRIBUTES | posix::READ_EA | SYNCHRONIZE, SHARE_ALL,
                                   0, 3, 0x02000000 | OPEN_REPARSE_POINT, 0);
     if root == 0xffffffffffffffff { return false; }
     let stat = metadata(root);
@@ -127,7 +197,7 @@ fn open_root(workspace: Workspace&, path: const u8[:]) -> bool {
     }
     workspace.root = root;
     workspace.root_inode = stat.inode;
-    workspace.scratch = knix_win::heap_alloc(knix_win::heap(), 0, 2 * (protocol::MAX_PATH as u64) + 32);
+    workspace.scratch = knix_win::heap_alloc(knix_win::heap(), 0, 2 * (protocol::MAX_PATH as u64) + 32 + (posix::MODE_PACKET_BYTES as u64));
     return workspace.scratch != 0;
 }
 
@@ -159,55 +229,86 @@ fn host_name(path: const u8[:], wide: u16[:]) -> i64 {
 }
 
 fn open_component(workspace: const Workspace&, root: u64, path: const u8[:], access: u32,
-                 disposition: u32, options: u32) -> u64, i64 {
+                 disposition: u32, options: u32, mode: u64 = posix::NO_MODE) -> u64, i64, bool {
     if path.len == 0 {
-        if disposition != FILE_OPEN { return 0, protocol::ALREADY_EXISTS; }
+        if disposition != FILE_OPEN { return 0, protocol::ALREADY_EXISTS, false; }
         if (options & NON_DIRECTORY) != 0 || (access & (WRITE_DATA | APPEND_DATA | DELETE)) != 0 {
-            return 0, protocol::IS_DIRECTORY;
+            return 0, protocol::IS_DIRECTORY, false;
         }
         var duplicate: u64 = 0;
         let process = knix_win::current_process();
         if knix_win::duplicate_handle(process, root, process, duplicate, 0, 0, 2) == 0 {
-            return 0, protocol::FAILED;
+            return 0, protocol::FAILED, false;
         }
-        return duplicate, 0;
+        return duplicate, 0, false;
     }
     var wide: u16[protocol::MAX_PATH] = [0; protocol::MAX_PATH];
     let length = host_name(path, wide[..]);
-    if length < 0 { return 0, length; }
+    if length < 0 { return 0, length, false; }
     let bytes = (length as u64) * 2;
     let name: u64[2] = [bytes | (bytes << 16), workspace.scratch + 16];
     knix_win::copy_native_words(workspace.scratch, name[0], 16);
     knix_win::copy_native_wide(workspace.scratch + 16, wide[0], bytes);
+    var ea: u64 = 0;
+    var ea_size: u32 = 0;
+    if mode != posix::NO_MODE {
+        var packet: u8[posix::MODE_PACKET_BYTES] = [0; posix::MODE_PACKET_BYTES];
+        posix::mode_packet(mode, packet[..]);
+        ea = workspace.scratch + 2 * (protocol::MAX_PATH as u64) + 32;
+        ea_size = packet.len as u32;
+        knix_win::copy_native_bytes(ea, packet[0], ea_size);
+    }
     // OBJECT_ATTRIBUTES and UNICODE_STRING have the Win64 pointer layout.
     let attributes: u64[6] = [48, root, workspace.scratch, OBJ_DONT_REPARSE, 0, 0];
     var status: u64[2] = [0; 2];
     var handle: u64 = 0;
-    let result = create(handle, access | SYNCHRONIZE | READ_ATTRIBUTES, attributes[0], status[0], 0, 0,
-                        SHARE_ALL, disposition, options | SYNCHRONOUS | OPEN_REPARSE_POINT, 0, 0);
-    return handle, error(result);
+    let rights = access | SYNCHRONIZE | READ_ATTRIBUTES | posix::READ_EA;
+    let open_options = options | SYNCHRONOUS | OPEN_REPARSE_POINT;
+    var result = create(handle, rights, attributes[0], status[0], 0, 0, SHARE_ALL, disposition, open_options, ea, ea_size);
+    let defaults = if (options & DIRECTORY) != 0 { protocol::DIRECTORY } else { 0 };
+    if ea_size != 0 && mode == posix::default_mode(defaults) && error(result) == protocol::OP_NOT_SUPPORTED {
+        result = create(handle, rights, attributes[0], status[0], 0, 0, SHARE_ALL, disposition, open_options, 0, 0);
+    }
+    return handle, error(result), result >= 0 && status[1] == 2;
 }
 
 fn open_relative(workspace: const Workspace&, root: u64, path: const u8[:], access: u32,
-                 disposition: u32, options: u32) -> u64, i64 {
+                 disposition: u32, options: u32, mode: u64 = posix::NO_MODE, guest_walk: bool = true) -> u64, i64, bool {
     var parent = root;
     defer { if parent != root { knix_win::close_handle(parent); } }
+    if guest_walk && path.len != 0 {
+        let problem = check_directory_mode(parent, 1);
+        if problem < 0 { return 0, problem, false; }
+    }
     var start: i64 = 0;
     for byte, end in path {
         if byte != 47 { continue; }
-        if end == start || end + 1 == path.len { return 0, protocol::INVALID_REQUEST; }
-        let handle, problem = open_component(workspace, parent, path[start..end], TRAVERSE, FILE_OPEN, DIRECTORY);
-        if problem < 0 { return 0, problem; }
+        if end == start || end + 1 == path.len { return 0, protocol::INVALID_REQUEST, false; }
+        let handle, problem, _ = open_component(workspace, parent, path[start..end], TRAVERSE, FILE_OPEN, DIRECTORY);
+        if problem < 0 { return 0, problem, false; }
         let info = metadata(handle);
-        if info.result < 0 {
+        let permitted = if info.result < 0 || !guest_walk { info.result } else { check_mode(handle, info.attributes, 1) };
+        if permitted < 0 {
             knix_win::close_handle(handle);
-            return 0, info.result;
+            return 0, permitted, false;
         }
         if parent != root { knix_win::close_handle(parent); }
         parent = handle;
         start = end + 1;
     }
-    return open_component(workspace, parent, path[start..], access, disposition, options);
+    var creation_mode = mode;
+    if disposition != FILE_OPEN {
+        let check = check_directory_mode(parent, 3);
+        if check < 0 { return 0, check, false; }
+        if (options & DIRECTORY) != 0 {
+            let info = metadata(parent);
+            if info.result < 0 { return 0, info.result, false; }
+            let permissions, failure = posix::mode(parent, info.attributes);
+            if failure < 0 { return 0, failure, false; }
+            creation_mode |= permissions & 0x400;
+        }
+    }
+    return open_component(workspace, parent, path[start..], access, disposition, options, creation_mode);
 }
 
 fn resize(handle: u64, bytes: u64) -> i64 {
@@ -485,29 +586,66 @@ fn coherent_io(cache: shared::Cache&, file: i64, offset: u64, bytes: u8[:], writ
     }
 }
 
-fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64, anchor: bool) -> protocol::Reply {
-    if (flags & ~protocol::OPEN_FLAGS) != 0 || (flags & (protocol::ACCESS_READ | protocol::ACCESS_WRITE)) == 0 ||
-       (flags & (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY)) == (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY) {
-        return protocol::Reply { result: protocol::INVALID_REQUEST };
+fn open_description(workspace: const Workspace&, root: u64, path: const u8[:], desired: u32,
+                    disposition: u32, options: u32, creation_mode: u64, guest_walk: bool,
+                    try_write_mode: bool) -> u64, i64, bool, bool {
+    if try_write_mode && path.len != 0 {
+        let opened, result, created = open_relative(workspace, root, path, desired | posix::WRITE_EA,
+                                                    disposition, options, creation_mode, guest_walk);
+        if result >= 0 { return opened, result, created, true; }
+        if result != protocol::DENIED && result != protocol::WRITE_PROTECTED {
+            return 0, result, false, false;
+        }
     }
-    if anchor && flags != (protocol::ACCESS_READ | protocol::OPEN_DIRECTORY) {
+    let opened, result, created = open_relative(workspace, root, path, desired, disposition, options, creation_mode, guest_walk);
+    return opened, result, created, false;
+}
+
+fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64, creation_mode: u64, anchor: bool,
+              guest_walk: bool = true) -> protocol::Reply {
+    let traversing = (flags & protocol::TRAVERSE_DIRECTORY) != 0;
+    let traverse_flags = protocol::OPEN_DIRECTORY | protocol::TRAVERSE_DIRECTORY;
+    if (flags & ~protocol::OPEN_FLAGS) != 0 || creation_mode > posix::MODE_MASK ||
+       (traversing && flags != traverse_flags) || (anchor && !traversing) ||
+       (!traversing && (flags & (protocol::ACCESS_READ | protocol::ACCESS_WRITE)) == 0) ||
+       (flags & (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY)) == (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY) {
         return protocol::Reply { result: protocol::INVALID_REQUEST };
     }
     var slot: i64 = 0;
     while slot < TOKEN_LIMIT && workspace.entries[slot].token != 0 { slot += 1; }
     if slot == TOKEN_LIMIT { return protocol::Reply { result: protocol::TOO_MANY_HANDLES }; }
+    let reading = (flags & protocol::ACCESS_READ) != 0;
     let writable = (flags & protocol::ACCESS_WRITE) != 0;
     let truncate = (flags & protocol::TRUNCATE) != 0;
     let creating = (flags & protocol::CREATE_FILE) != 0;
+    let exclusive = creating && (flags & protocol::EXCLUSIVE) != 0;
     let directory = (flags & protocol::OPEN_DIRECTORY) != 0;
     if directory && (writable || truncate) { return protocol::Reply { result: protocol::IS_DIRECTORY }; }
-    let disposition = if !creating { FILE_OPEN } else if (flags & protocol::EXCLUSIVE) != 0 { FILE_CREATE } else { FILE_OPEN_IF };
-    let desired = (if (flags & protocol::ACCESS_READ) != 0 { READ_DATA } else { 0 as u32 }) |
+    let desired = (if reading { READ_DATA } else { 0 as u32 }) |
+                  (if traversing { TRAVERSE } else { 0 as u32 }) |
                   (if writable || truncate { WRITE_DATA | APPEND_DATA } else { 0 as u32 });
     let options = if directory { DIRECTORY } else if creating || writable || truncate { NON_DIRECTORY } else { 0 as u32 };
-    let handle, problem = open_relative(workspace, root, path, desired, disposition, options);
+    var handle: u64 = 0;
+    var problem = protocol::NOT_FOUND;
+    var created = false;
+    var write_mode = false;
+    if !exclusive {
+        handle, problem, created, write_mode = open_description(workspace, root, path, desired, FILE_OPEN, options,
+                                                               posix::NO_MODE, guest_walk, !traversing);
+    }
+    if problem == protocol::NOT_FOUND && creating {
+        let disposition = if exclusive { FILE_CREATE } else { FILE_OPEN_IF };
+        handle, problem, created, write_mode = open_description(workspace, root, path, desired, disposition, options,
+                                                               creation_mode, guest_walk, !traversing);
+    }
     if problem < 0 { return protocol::Reply { result: problem }; }
     var reply = metadata(handle);
+    if reply.result == 0 && !created && guest_walk {
+        let access = (if reading { 4 as u64 } else { 0 }) |
+                     (if traversing { 1 as u64 } else { 0 }) |
+                     (if writable || truncate { 2 as u64 } else { 0 });
+        reply.result = check_mode(handle, reply.attributes, access);
+    }
     if reply.result == 0 && truncate { reply.result = resize_file(workspace, handle, reply, 0); }
     if reply.result < 0 {
         knix_win::close_handle(handle);
@@ -518,7 +656,7 @@ fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64, a
     if anchor { knix_win::close_handle(handle); }
     workspace.entries[slot] = Entry { handle: if anchor { 0 } else { handle }, token: token, attributes: reply.attributes, flags: flags,
                                      is_root: reply.inode == workspace.root_inode && (reply.attributes & protocol::DIRECTORY) != 0,
-                                     inode: reply.inode, device: reply.device };
+                                     inode: reply.inode, device: reply.device, write_mode: write_mode };
     reply.result = token as i64;
     return reply;
 }
@@ -532,8 +670,14 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
     if (request.flags & ~allowed) != 0 { return protocol::INVALID_REQUEST; }
     let directory = if rename { (request.flags & protocol::RENAME_DIRECTORY) != 0 } else { mkdir || request.flags == 1 };
     let options = if directory { DIRECTORY } else if !rename { NON_DIRECTORY } else { 0 as u32 };
-    let access = if mkdir { READ_DATA } else { DELETE };
-    let handle, problem = open_relative(workspace, root, path, access, if mkdir { FILE_CREATE } else { FILE_OPEN }, options);
+    if request.offset > posix::MODE_MASK { return protocol::INVALID_REQUEST; }
+    if !mkdir {
+        let status = check_directory_mode(root, 3);
+        if status < 0 { return status; }
+    }
+    let access = if mkdir { 0 as u32 } else { DELETE };
+    let mode = if mkdir { request.offset } else { posix::NO_MODE };
+    let handle, problem, _ = open_relative(workspace, root, path, access, if mkdir { FILE_CREATE } else { FILE_OPEN }, options, mode);
     if problem < 0 { return problem; }
     defer knix_win::close_handle(handle);
     let stat = metadata(handle);
@@ -551,13 +695,13 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
     while end > 0 && other[end - 1] != 47 { end -= 1; }
     var parent = target;
     if end > 0 {
-        let native, failure = open_relative(workspace, target, other[..end - 1], TRAVERSE, FILE_OPEN, DIRECTORY);
+        let native, failure, _ = open_relative(workspace, target, other[..end - 1], TRAVERSE, FILE_OPEN, DIRECTORY);
         if failure < 0 { return failure; }
         parent = native;
     }
     defer { if end > 0 { knix_win::close_handle(parent); } }
-    let parent_info = metadata(parent);
-    if parent_info.result < 0 { return parent_info.result; }
+    let target_permission = check_directory_mode(parent, 3);
+    if target_permission < 0 { return target_permission; }
     var wide: u16[protocol::MAX_PATH] = [0; protocol::MAX_PATH];
     let units = host_name(other[end..], wide[..]);
     if units <= 0 { return if units < 0 { units } else { protocol::INVALID_REQUEST }; }
@@ -646,7 +790,10 @@ fn directory_entry(workspace: Workspace&, index: i64, cookie: u64, data: u8[:]) 
 // Use file identity to find a current name, then reopen it within the grant.
 fn resolve_directory(workspace: const Workspace&, entry: Entry, data: u8[:]) -> u64, i64 {
     var handle = entry.handle;
-    if entry.is_root { return open_component(workspace, workspace.root, "", TRAVERSE, FILE_OPEN, DIRECTORY); }
+    if entry.is_root {
+        let root, status, _ = open_component(workspace, workspace.root, "", TRAVERSE, FILE_OPEN, DIRECTORY);
+        return root, status;
+    }
     if handle == 0 {
         let identity: u64[3] = [24, entry.inode, 0]; // FILE_ID_DESCRIPTOR with FileIdType.
         handle = knix_win::open_file_by_id(workspace.root, identity[0], READ_ATTRIBUTES, SHARE_ALL, 0,
@@ -672,7 +819,8 @@ fn resolve_directory(workspace: const Workspace&, entry: Entry, data: u8[:]) -> 
     if data.len == 0 { return 0, protocol::NAME_TOO_LONG; }
     let size = knix_win::wide_to_utf8(65001, 0x80, child[start], (length - start) as i32, data[0], data.len as i32, 0, 0) as i64;
     if size <= 0 { return 0, protocol::NAME_TOO_LONG; }
-    let verified, failure = open_relative(workspace, workspace.root, data[..size], READ_DATA | TRAVERSE, FILE_OPEN, DIRECTORY);
+    let verified, failure, _ = open_relative(workspace, workspace.root, data[..size], TRAVERSE, FILE_OPEN,
+                                              DIRECTORY, posix::NO_MODE, false);
     if failure < 0 { return 0, protocol::NOT_FOUND; }
     let actual = metadata(verified);
     if actual.result < 0 || actual.device != entry.device || actual.inode != entry.inode {
@@ -694,26 +842,53 @@ fn base_handle(workspace: const Workspace&, token: u64) -> u64, bool, i64 {
     return handle, status >= 0, min(status, 0);
 }
 
-fn directory_path(workspace: const Workspace&, token: u64, data: u8[:]) -> i64 {
-    if token == 0 { return 0; }
+fn directory_path(workspace: const Workspace&, token: u64, data: u8[:], search: bool = false) -> i64 {
+    if token == 0 { return if search { check_directory_mode(workspace.root, 1) } else { 0 }; }
     let index = token_index(workspace, token);
     if index < 0 { return protocol::INVALID_HANDLE; }
     let entry = workspace.entries[index];
     if (entry.attributes & protocol::DIRECTORY) == 0 { return protocol::NOT_DIRECTORY; }
     let handle, count = resolve_directory(workspace, entry, data);
-    if handle != 0 { knix_win::close_handle(handle); }
+    if count < 0 { return count; }
+    defer knix_win::close_handle(handle);
+    if search {
+        let status = check_directory_mode(handle, 1);
+        if status < 0 { return status; }
+    }
     return count;
+}
+
+fn parent_directory(workspace: Workspace&, token: u64) -> protocol::Reply {
+    var path: u8[protocol::MAX_PATH] = [0; protocol::MAX_PATH];
+    let size = directory_path(workspace, token, path[..], true);
+    if size <= 0 { return protocol::Reply { result: size }; }
+    var end = size;
+    while end > 0 && path[end - 1] != 47 { end -= 1; }
+    if end == 0 { return protocol::Reply { attributes: protocol::DIRECTORY }; }
+    let flags = protocol::OPEN_DIRECTORY | protocol::TRAVERSE_DIRECTORY;
+    return open_entry(workspace, workspace.root, path[..end - 1], flags, 0, false, false);
+}
+
+fn file_query(operation: u64) -> bool {
+    return operation == protocol::STAT || operation == protocol::ACCESS || operation == protocol::SET_MODE;
+}
+
+fn query_handle(workspace: const Workspace&, handle: u64, request: protocol::Request, direct: bool = false) -> protocol::Reply {
+    if request.operation == protocol::STAT { return stat_handle(handle); }
+    let result = if request.operation == protocol::ACCESS { access_handle(workspace, handle, request.offset) }
+                 else { chmod_handle(workspace, handle, request.offset, direct) };
+    return protocol::Reply { result: result };
 }
 
 fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data: u8[:]) -> protocol::Reply {
     if request.operation == protocol::GET_PATH {
         return protocol::Reply { result: directory_path(workspace, request.token, data) };
     }
+    if request.operation == protocol::PARENT_DIRECTORY { return parent_directory(workspace, request.token); }
+    let querying = file_query(request.operation);
     if request.operation == protocol::OPEN || request.operation == protocol::ANCHOR_DIRECTORY ||
-       request.operation == protocol::MKDIR ||
-       request.operation == protocol::UNLINK ||
-       request.operation == protocol::RENAME ||
-       (request.operation == protocol::STAT && request.flags == 1) {
+       request.operation == protocol::MKDIR || request.operation == protocol::UNLINK || request.operation == protocol::RENAME ||
+       (querying && (request.flags & protocol::LOOKUP_PATH) != 0) {
         let root, close_root, problem = base_handle(workspace, request.token);
         if problem < 0 { return protocol::Reply { result: problem }; }
         defer { if close_root { knix_win::close_handle(root); } }
@@ -724,15 +899,17 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
         let length = request.path_length as i64;
         let path = data[..length];
         if request.operation == protocol::OPEN || request.operation == protocol::ANCHOR_DIRECTORY {
-            return open_entry(workspace, root, path, request.flags, request.operation == protocol::ANCHOR_DIRECTORY);
+            return open_entry(workspace, root, path, request.flags, request.offset, request.operation == protocol::ANCHOR_DIRECTORY);
         }
-        if request.operation == protocol::STAT {
-            if request.offset > 1 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
-            let options = if request.offset == 1 { DIRECTORY } else { 0 as u32 };
-            let handle, failure = open_relative(workspace, root, path, 0, FILE_OPEN, options);
+        if querying {
+            if (request.flags & ~(protocol::LOOKUP_PATH | protocol::REQUIRE_DIRECTORY)) != 0 {
+                return protocol::Reply { result: protocol::INVALID_REQUEST };
+            }
+            let options = if (request.flags & protocol::REQUIRE_DIRECTORY) != 0 { DIRECTORY } else { 0 as u32 };
+            let handle, failure, _ = open_relative(workspace, root, path, 0, FILE_OPEN, options);
             if failure < 0 { return protocol::Reply { result: failure }; }
             defer knix_win::close_handle(handle);
-            return metadata(handle);
+            return query_handle(workspace, handle, request);
         }
         return protocol::Reply { result: node_change(workspace, root, request, path, data[length..]) };
     }
@@ -748,7 +925,10 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
         return protocol::Reply {};
     }
     if entry.handle == 0 { return protocol::Reply { result: protocol::INVALID_HANDLE }; }
-    if request.operation == protocol::STAT { return metadata(entry.handle); }
+    if querying {
+        if request.flags != 0 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
+        return query_handle(workspace, entry.handle, request, entry.write_mode);
+    }
     if request.operation == protocol::MAP_SHARED { return acquire_shared(workspace.cache, worker, entry, request, data); }
     if request.operation == protocol::DIRECTORY_ENTRY { return directory_entry(workspace, index, request.offset, data); }
     if request.operation == protocol::READ || request.operation == protocol::WRITE {

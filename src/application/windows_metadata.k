@@ -1,0 +1,172 @@
+import application.file_calls;
+import application.windows_paths;
+import application.windows_terminals;
+import application.windows_workspace_files;
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.policy.identity;
+import domain.resources.descriptor_table;
+import domain.resources.file_metadata;
+import domain.resources.terminals;
+import domain.resources.virtual_files;
+import platform.windows_api;
+import platform.windows_workspace_transport;
+import shim.elf64;
+import shim.linux_stat;
+import shim.linux_x86_64.syscall;
+import shim.x86_64.code_map;
+
+namespace knix_windows_file_status;
+namespace paths = knix_windows_paths;
+namespace workspace = knix_workspace_files;
+namespace protocol = knix_workspace_transport;
+
+struct Query {
+    operation: u64 = protocol::STAT,
+    directory: u64 = knix_io::AT_FDCWD,
+    address: u64 = 0,
+    flags: u64 = 0,
+    argument: u64 = 0,
+    output: u64 = 0,
+    descriptor: bool = false,
+    extended: bool = false,
+}
+
+fn accepts(operation: u64) -> bool {
+    return operation == knix_abi::SYS_STAT || operation == knix_abi::SYS_LSTAT || operation == knix_abi::SYS_FSTAT ||
+           operation == knix_abi::SYS_NEWFSTATAT || operation == knix_abi::SYS_STATX || operation == knix_abi::SYS_ACCESS ||
+           operation == knix_abi::SYS_FACCESSAT || operation == knix_abi::SYS_FACCESSAT2 || operation == knix_abi::SYS_CHMOD ||
+           operation == knix_abi::SYS_FCHMOD || operation == knix_abi::SYS_FCHMODAT || operation == knix_abi::SYS_FCHMODAT2;
+}
+
+fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 {
+    var query = Query {};
+    if operation == knix_abi::SYS_STAT || operation == knix_abi::SYS_LSTAT {
+        query.address = a;
+        query.output = b;
+    } else if operation == knix_abi::SYS_FSTAT || operation == knix_abi::SYS_FCHMOD {
+        query.directory = a;
+        query.descriptor = true;
+        if operation == knix_abi::SYS_FSTAT { query.output = b; }
+        else {
+            query.operation = protocol::SET_MODE;
+            query.argument = b & 0xfff;
+        }
+    } else if operation == knix_abi::SYS_NEWFSTATAT {
+        query.directory = a;
+        query.address = b;
+        query.flags = d & 0xffffffff;
+        query.output = c;
+        if (query.flags & ~knix_io::FSTATAT_FLAGS) != 0 { return query, knix_abi::ERR_INVAL; }
+    } else if operation == knix_abi::SYS_STATX {
+        query.directory = a;
+        query.address = b;
+        query.flags = c & 0xffffffff;
+        query.output = e;
+        query.extended = true;
+        if (query.flags & ~(knix_io::FSTATAT_FLAGS | knix_stat::AT_STATX_SYNC)) != 0 ||
+           (query.flags & knix_stat::AT_STATX_SYNC) == knix_stat::AT_STATX_SYNC || (d & knix_stat::STATX_RESERVED) != 0 {
+            return query, knix_abi::ERR_INVAL;
+        }
+    } else if operation == knix_abi::SYS_ACCESS || operation == knix_abi::SYS_FACCESSAT || operation == knix_abi::SYS_FACCESSAT2 {
+        query.operation = protocol::ACCESS;
+        let at = operation != knix_abi::SYS_ACCESS;
+        query.directory = if at { a } else { knix_io::AT_FDCWD };
+        query.address = if at { b } else { a };
+        query.argument = (if at { c } else { b }) & 0xffffffff;
+        query.flags = if operation == knix_abi::SYS_FACCESSAT2 { d & 0xffffffff } else { 0 };
+        if query.argument > 7 || (query.flags & ~(knix_stat::AT_EACCESS | knix_stat::AT_EMPTY_PATH | knix_stat::AT_SYMLINK_NOFOLLOW)) != 0 {
+            return query, knix_abi::ERR_INVAL;
+        }
+    } else {
+        query.operation = protocol::SET_MODE;
+        let at = operation != knix_abi::SYS_CHMOD;
+        query.directory = if at { a } else { knix_io::AT_FDCWD };
+        query.address = if at { b } else { a };
+        query.argument = (if at { c } else { b }) & 0xfff;
+        query.flags = if operation == knix_abi::SYS_FCHMODAT2 { d & 0xffffffff } else { 0 };
+        if (query.flags & ~(knix_stat::AT_EMPTY_PATH | knix_stat::AT_SYMLINK_NOFOLLOW)) != 0 {
+            return query, knix_abi::ERR_INVAL;
+        }
+    }
+    return query, 0;
+}
+
+fn virtual_metadata(files: const knix_resources::VirtualFiles&, entry: knix_resources::PathEntry) -> knix_resources::FileMetadata {
+    var result = knix_io::metadata(files, knix_resources::OpenFileDescription { kind: entry.kind, resource: entry.resource });
+    if entry.kind == .File {
+        let image = knix_resources::file_bytes(files, knix_resources::FileId { entry.resource }, 0, result.size as i64);
+        if image.len < knix_elf::ELF_HEADER_SIZE || image[..4] != "\x7fELF" { return result; }
+        var plan = knix_execution::LoadPlan {};
+        if knix_elf::plan_load(image, plan) == 0 && knix_elf::le16(image, 18) == knix_elf::X86_64 {
+            result.mode |= 0x49;
+        }
+    } else if !paths::is_directory(entry.kind) && entry.kind != .Character {
+        result.uid = knix_policy::GUEST_UID;
+        result.gid = knix_policy::GUEST_GID;
+    }
+    return result;
+}
+
+fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
+           terminals: const knix_terminals::Terminals&, mount: const workspace::Mount&, query: Query,
+           location: paths::Location, path: const u8[:], by_path: bool) -> i64 {
+    let entry = location.entry;
+    var file = knix_resources::FileMetadata {};
+    if workspace::mounted(entry.kind) {
+        let native = workspace::query(mount, query.operation, entry.resource as u64, path, by_path,
+                                      location.require_directory, query.argument);
+        if native.result < 0 || query.operation != protocol::STAT { return native.result; }
+        file = workspace::file_metadata(native);
+    } else {
+        if by_path && knix_resources::is_terminal(entry.kind) {
+            let _, status = knix_windows_terminals::stat_device(terminals, entry.resource);
+            if status < 0 { return status; }
+        } else if entry.resource < 0 { return knix_abi::ERR_NOENT; }
+        if query.operation == protocol::SET_MODE { return knix_abi::ERR_ROFS; }
+        file = virtual_metadata(files, entry);
+        if query.operation == protocol::ACCESS {
+            if (query.argument & 2) != 0 && (entry.kind == .File || paths::is_directory(entry.kind)) { return knix_abi::ERR_ROFS; }
+            return if knix_resources::can_access(file, knix_policy::GUEST_UID, knix_policy::GUEST_GID, query.argument as u32) {
+                0
+            } else { knix_abi::ERR_ACCES };
+        }
+    }
+    var buffer: u8[knix_stat::STATX_BYTES] = [0; knix_stat::STATX_BYTES];
+    var written = buffer.len;
+    if query.extended { knix_stat::encode_statx(buffer[..], file); }
+    else { written = knix_stat::encode_metadata(buffer[..], knix_elf::X86_64, file); }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { query.output }, knix_execution::CAN_WRITE) < (written as u64) {
+        return knix_abi::ERR_FAULT;
+    }
+    knix_win::copy_native_bytes(query.output, buffer[0], written as u64);
+    return 0;
+}
+
+fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
+             table: const knix_resources::DescriptorTable&, terminals: const knix_terminals::Terminals&,
+             mount: const workspace::Mount&, cwd: knix_resources::PathEntry, operation: u64,
+             a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 {
+    let query, status = decode(operation, a, b, c, d, e);
+    if status < 0 { return status; }
+    var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    let empty = (query.flags & knix_stat::AT_EMPTY_PATH) != 0;
+    let length = if query.descriptor || (empty && query.address == 0) { 0 }
+                 else { paths::read_path(memory, code, query.address, path[..]) };
+    if length < 0 { return length; }
+    let directory = query.directory & 0xffffffff;
+    if query.descriptor || (length == 0 && empty && directory != knix_io::AT_FDCWD) {
+        let description, found = knix_resources::describe(table, knix_resources::GuestFd { directory as i64 });
+        if !found { return knix_abi::ERR_BADF; }
+        let entry = knix_resources::PathEntry { description.kind, description.resource };
+        return operate(memory, files, terminals, mount, query, paths::Location { entry: entry }, "", false);
+    }
+    var location = paths::Location { entry: cwd };
+    if length != 0 || !empty {
+        let resolved, problem = paths::locate(files, mount, table, cwd, directory, path[..length]);
+        if problem < 0 { return problem; }
+        location = resolved;
+    }
+    defer workspace::close_directory(mount, location.owned);
+    return operate(memory, files, terminals, mount, query, location, path[location.start..location.end], true);
+}

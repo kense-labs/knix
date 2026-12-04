@@ -65,7 +65,7 @@ fn check_termios() -> i32 {
     if call(knix_abi::SYS_FCNTL, peer as u64, 1) != 1 ||
        call(knix_abi::SYS_FCNTL, slave, 3) != ((RDWR | NONBLOCK) as i64) ||
        call(knix_abi::SYS_FSTAT, slave, address(stat[..])) != 0 ||
-       (knix_elf::le32(stat[..], 24) & 0xf000) != 0x2000 || knix_elf::le64(stat[..], 32) != 0x8800 ||
+       (knix_elf::le32(stat[..], 24) & 0xf000) != 0x2000 || knix_elf::le32(stat[..], 32) != 1000 || knix_elf::le64(stat[..], 40) != 0x8800 ||
        call(knix_abi::SYS_LSEEK, slave, 0, 0) != knix_abi::ERR_SPIPE ||
        ioctl(1, knix_tty_abi::TCGETS, address(stat[..])) != knix_abi::ERR_NOTTY ||
        ioctl(128, knix_tty_abi::TCGETS, address(stat[..])) != knix_abi::ERR_BADF { return 54; }

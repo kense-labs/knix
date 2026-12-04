@@ -121,7 +121,7 @@ blocks as execution reaches them. Reaching an unsupported instruction in such a
 segment reports its guest address and exits with status 132.
 
 Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`,
-`close`, `stat`, `lstat`, `fstat`, `newfstatat`, and `getdents64`. The root
+`close`, `stat`, `lstat`, `fstat`, `newfstatat`, `statx`, and `getdents64`. The root
 namespace combines launch snapshots, virtual devices, and the optional
 workspace. Directory records use the same inode identities as `fstat`.
 Duplicated descriptors share the directory cursor, and `lseek` can rewind it.
@@ -143,15 +143,35 @@ descriptor binding. Duplicates share the underlying read cursor.
 
 `--rw HOST_DIRECTORY` exposes one existing Windows directory at `/work`.
 The broker resolves paths relative to directory handles and applies file and
-directory changes on the host. It rejects reparse points and multiply linked
+directory changes on the host. `statx` reports inode, device, link count, size,
+permissions and ownership. For workspace files, it also reports NTFS
+allocation and timestamps when the host supplies them. `access`, `faccessat`,
+and `faccessat2` check the resolved object. Guest UID and GID are 1000, matching
+the ELF auxiliary vector. Virtual snapshots are read-only and have execute
+bits when their x86-64 ELF layout has a valid entry point.
+[Linux statx(2)](https://man7.org/linux/man-pages/man2/statx.2.html)
+[Linux access(2)](https://man7.org/linux/man-pages/man2/access.2.html)
+
+The workspace broker rejects reparse points and multiply linked
 files. The application resolves parent-directory components within the guest
 namespace. The parent of `/work` is the virtual guest root. Files support
 sequential, positioned and vectored I/O, append, seek, truncate, and sync.
 Directories support enumeration, descriptor-relative lookup, creation, rename and
 removal. Duplicates and inherited descriptors share offsets. Open handles keep
 their file identity through rename and unlink. A rename between the workspace
-and the snapshot namespace returns `EXDEV`. Guest mode and ownership changes
-and link creation are pending.
+and the snapshot namespace returns `EXDEV`.
+
+`chmod`, `fchmod`, `fchmodat` and `fchmodat2` update permission bits on NTFS
+workspace objects. The broker stores the bits in a file extended attribute
+during creation or a mode change, so they follow the file through rename and
+subsequent launches. The initial umask is `0022`. A child inherits the mask and
+may change it independently. Opening a file checks its read and write bits.
+Directory lookup checks search permission, and changes to a directory's
+entries require write and search permission. Open descriptors retain their
+access after a mode change. Native Windows ACL and attribute checks still
+apply. Linux owner changes and links are pending.
+[Linux chmod(2)](https://man7.org/linux/man-pages/man2/chmod.2.html)
+[Linux umask(2)](https://man7.org/linux/man-pages/man2/umask.2.html)
 
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
