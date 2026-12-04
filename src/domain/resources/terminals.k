@@ -52,6 +52,8 @@ struct Attributes {
 struct Queue {
     head: i64 = 0,
     size: i64 = 0,
+    writes: u64 = 0,
+    space_reopened: u64 = 0,
 }
 
 struct Terminal {
@@ -65,6 +67,7 @@ struct Terminal {
     input: Queue = Queue {},
     output: Queue = Queue {},
     committed: i64 = 0,
+    input_ready: u64 = 0,
     attributes: Attributes = Attributes {},
     window: u64 = 0,
 }
@@ -108,7 +111,7 @@ fn detach(tty: Terminal&) {
 
 fn hang_up(tty: Terminal&) {
     tty.hung_up = true;
-    tty.input = Queue {};
+    drop(tty.input, tty.input.size);
     tty.committed = 0;
 }
 
@@ -131,17 +134,19 @@ fn peek(queue: const Queue&, storage: const u16[:], offset: i64) -> u16 {
 fn push(queue: Queue&, storage: u16[:], value: u16) {
     storage[(queue.head + queue.size) % CAPACITY] = value;
     queue.size += 1;
+    queue.writes += 1;
 }
 
 fn drop(queue: Queue&, count: i64) {
     queue.head = (queue.head + count) % CAPACITY;
+    if queue.size == CAPACITY && count != 0 { queue.space_reopened += 1; }
     queue.size -= count;
 }
 
 fn canonical(tty: const Terminal&) -> bool { return (tty.attributes.local & ICANON) != 0; }
 
 fn flush_input(tty: Terminal&) {
-    tty.input = Queue {};
+    drop(tty.input, tty.input.size);
     tty.committed = 0;
 }
 
@@ -158,6 +163,7 @@ fn set_attributes(tty: Terminal&, attributes: Attributes, storage: u16[:], flush
         }
         tty.input.size = kept;
         tty.committed = kept;
+        if kept != 0 { tty.input_ready += 1; }
         if kept != 0 && (attributes.local & ICANON) != 0 {
             storage[(tty.input.head + kept - 1) % CAPACITY] |= END_OF_LINE;
         }
@@ -262,7 +268,7 @@ fn input_byte(tty: Terminal&, input: u16[:], output: u16[:], raw: u8) -> bool, L
         if event != .None {
             if (tty.attributes.local & NOFLSH) == 0 {
                 flush_input(tty);
-                tty.output = Queue {};
+                drop(tty.output, tty.output.size);
             }
             tty.output_paused = false;
             echo(tty, output, byte);
@@ -293,13 +299,17 @@ fn input_byte(tty: Terminal&, input: u16[:], output: u16[:], raw: u8) -> bool, L
         if !end && !eof && uncommitted == MAX_LINE - 1 { return true, .None; }
         if tty.input.size == CAPACITY { return false, .None; }
         push(tty.input, input, if eof { END_OF_FILE } else if end { byte | END_OF_LINE } else { byte });
-        if end || eof { tty.committed = tty.input.size; }
+        if end || eof {
+            tty.committed = tty.input.size;
+            tty.input_ready += 1;
+        }
         if !eof { echo(tty, output, byte); }
         return true, .None;
     }
     if tty.input.size == CAPACITY { return false, .None; }
     push(tty.input, input, byte);
     tty.committed = tty.input.size;
+    tty.input_ready += 1;
     echo(tty, output, byte);
     return true, .None;
 }

@@ -494,6 +494,8 @@ fn main() {
        !check_vfork(knix, argv[2]) ||
        !check_output(knix, beside(argv[2], "terminal-x86-64.elf"),
                      "guest pseudoterminal and job control passed\n", 42, "", "") ||
+       !check_output(knix, beside(argv[2], "readiness-x86-64.elf"),
+                     "guest descriptor readiness, epoll and signal masks passed\n", 42, "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

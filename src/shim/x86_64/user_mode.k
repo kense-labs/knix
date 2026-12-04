@@ -7,7 +7,7 @@ let RSP: i64 = 4;
 
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
 enum Op {
-    None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate,
+    None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate, Multiply,
     Exchange, ExchangeAdd, CompareExchange, Increment, Decrement, BitTest, BitSet, BitReset, BitComplement,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes, VectorAnd,
     Push, Pop, Leave, LoadString, MoveString, StoreString,
@@ -352,7 +352,11 @@ fn decode(input: const u8[:]) -> Instruction {
         return Instruction { length: offset + 1, op: op, dst: rm, src: bit, intercept: true };
     }
     if !fs && (opcode == 0x69 || opcode == 0x6b || (opcode == 0x0f && second == 0xaf)) {
-        if memory_or_stack(rm) || touches_stack(reg) { return Instruction {}; }
+        if touches_stack(reg) { return Instruction {}; }
+        if opcode == 0x0f && memory_or_stack(rm) {
+            return Instruction { length: offset, op: .Multiply, dst: reg, src: rm, intercept: true };
+        }
+        if memory_or_stack(rm) { return Instruction {}; }
         let size: i64 = if opcode == 0x6b { 1 } else if opcode == 0x69 { if width == 2 { 2 } else { 4 } } else { 0 };
         return if code.len - offset >= size { Instruction { length: offset + size } } else { Instruction {} };
     }
@@ -475,6 +479,16 @@ fn evaluate(operation: Op, width: u64, lhs: u64, rhs: u64, flags: u64&) -> u64 {
     let left = lhs & bits;
     let right = rhs & bits;
     let sign = (1 as u64) << (width * 8 - 1);
+    if operation == .Multiply {
+        let left_negative = (left & sign) != 0;
+        let right_negative = (right & sign) != 0;
+        let left_magnitude = if left_negative { (0 - left) & bits } else { left };
+        let right_magnitude = if right_negative { (0 - right) & bits } else { right };
+        let limit = if left_negative != right_negative { sign } else { sign - 1 };
+        flags &= ~0x801;
+        if right_magnitude != 0 && left_magnitude > limit / right_magnitude { flags |= 0x801; }
+        return (left * right) & bits;
+    }
     let subtract = operation == .Subtract || operation == .Compare || operation == .SubtractBorrow;
     let add = operation == .Add || operation == .AddCarry;
     let carry = if operation == .AddCarry || operation == .SubtractBorrow { flags & 1 } else { 0 };

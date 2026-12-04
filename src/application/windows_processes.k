@@ -4,6 +4,7 @@ import application.windows_address_spaces;
 import application.windows_code;
 import application.windows_instructions;
 import application.windows_io;
+import application.windows_readiness;
 import application.windows_signals;
 import application.windows_terminals;
 import application.windows_space;
@@ -14,6 +15,7 @@ import domain.execution.process_group;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.resources.descriptor_table;
+import domain.resources.event_polls;
 import domain.resources.pipes;
 import domain.resources.terminals;
 import platform.windows_api;
@@ -31,6 +33,7 @@ struct Session {
     active: i64 = 0,
     spaces: knix_windows_address_spaces::Spaces = knix_windows_address_spaces::Spaces {},
     switch_at: i64 = 0,
+    event_polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
 }
 
 struct ChildWait {
@@ -48,6 +51,8 @@ struct Process {
     shared_signals: knix_execution::SignalState = knix_execution::SignalState {},
     actions: knix_execution::SignalActions = knix_execution::SignalActions {},
     waits: ChildWait[knix_execution::THREAD_LIMIT] = [ChildWait {}; knix_execution::THREAD_LIMIT],
+    readiness: knix_windows_readiness::Request[knix_execution::THREAD_LIMIT] =
+        [knix_windows_readiness::Request {}; knix_execution::THREAD_LIMIT],
 }
 
 struct ParkedProcess {
@@ -223,7 +228,48 @@ fn find_waitable(processes: const knix_execution::ProcessRegistry&, parent: i32,
                                       (wait.options & WUNTRACED) != 0, (wait.options & WCONTINUED) != 0);
 }
 
+fn start_readiness(process: Process&, memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                   session: Session&, pipes: const knix_pipes::Pipes&,
+                   terminals: const knix_terminals::Terminals&, operation: u64, arguments: const u64[:]) -> i64 {
+    let request: knix_windows_readiness::Request& = process.readiness[process.slot];
+    let now = knix_windows_threads::monotonic_ms();
+    let status = knix_windows_readiness::prepare(request, memory, code, session.table, operation, arguments, now);
+    if status != 0 {
+        request.kind = .None;
+        return status;
+    }
+    if request.kind == .EventPoll { knix_resources::retain_description(session.table, request.event_poll); }
+    if request.use_mask {
+        request.previous_mask = process.signals.blocked;
+        process.signals.blocked = request.mask;
+    }
+    return resume_readiness(process, memory, session, pipes, terminals, now);
+}
+
+fn abandon_readiness(request: knix_windows_readiness::Request&, table: knix_resources::DescriptorTable&) {
+    if request.kind == .EventPoll { knix_resources::release_description(table, request.event_poll); }
+    request.kind = .None;
+}
+
+fn resume_readiness(process: Process&, memory: const knix_execution::GuestMemory&, session: Session&,
+                    pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&, now: i64) -> i64 {
+    let request: knix_windows_readiness::Request& = process.readiness[process.slot];
+    let interrupted = knix_windows_signals::interrupting(process.signals, process.shared_signals, process.actions) != 0;
+    let result = knix_windows_readiness::resolve(request, memory, session.table, pipes, terminals, session.event_polls, now, interrupted);
+    if result == knix_windows_readiness::WAIT { return result; }
+    if request.use_mask {
+        if result == knix_abi::ERR_INTR {
+            // Select the handler with the temporary mask and restore the original through the signal frame.
+            process.signals.saved_mask = request.previous_mask;
+            process.signals.restore_saved_mask = true;
+        } else { process.signals.blocked = request.previous_mask; }
+    }
+    abandon_readiness(request, session.table);
+    return result;
+}
+
 fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: const knix_windows_io::IoRequest[:],
+                 descriptors: const i64[:],
                  pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
                  now: i64, wake: i64&) -> i64 {
     let group: knix_execution::ThreadGroup& = process.threads.group;
@@ -237,7 +283,11 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
             continue;
         }
         let request = process.waits[i];
-        if request.target.kind == .None {
+        let watch: const knix_windows_readiness::Request& = process.readiness[i];
+        if watch.kind != .None {
+            ready[i] = knix_windows_readiness::ready(watch, descriptors, session.table, pipes, terminals,
+                                                       session.event_polls, now, wake);
+        } else if request.target.kind == .None {
             let io = entries[i];
             ready[i] = knix_windows_io::ready(io, session.table, pipes, terminals, now, wake);
             if !ready[i] && io.description >= 0 {
@@ -276,9 +326,10 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: const Session&,
             }
             if entry.stopped { continue; }
             let thread = if candidate == session.active {
-                ready_thread(process, session, entry.pid, requests.entries[..], pipes, terminals, now, wake)
+                ready_thread(process, session, entry.pid, requests.entries[..], session.table.entries[..], pipes, terminals, now, wake)
             } else {
-                ready_thread(banks[candidate].process, session, entry.pid, banks[candidate].io_entries[..], pipes, terminals, now, wake)
+                ready_thread(banks[candidate].process, session, entry.pid, banks[candidate].io_entries[..],
+                             banks[candidate].descriptors.entries[..], pipes, terminals, now, wake)
             };
             if thread >= 0 { return candidate, thread, 0; }
         }
@@ -296,6 +347,12 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
     let child = process.waits[slot];
     let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
     let io = requests.entries[slot];
+    if process.readiness[slot].kind != .None {
+        let result = resume_readiness(process, memory, session, pipes, terminals, knix_windows_threads::monotonic_ms());
+        if result == knix_windows_readiness::WAIT { return false; }
+        regs[knix_windows_gate::RAX] = result as! u64;
+        return true;
+    }
     var operation: u64 = 0;
     var response: i64 = 0;
     var blocked = false;
@@ -432,6 +489,7 @@ fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], r
     if knix_execution::address_space_users(session.processes, space) > 1 { clear_shared_tids(session, process, banks, space); }
     for i in knix_execution::THREAD_LIMIT {
         if requests.entries[i].description >= 0 { knix_windows_io::finish(requests, i, session.table); }
+        abandon_readiness(process.readiness[i], session.table);
     }
     knix_resources::close_descriptors(session.table);
     let exiting = session.processes.entries[session.active].pid;

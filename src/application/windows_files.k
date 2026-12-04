@@ -182,6 +182,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if operation == knix_abi::SYS_GETDENTS64 {
         return read_directory(memory, files, table, fd, description, arg1, arg2 & 0xffffffff);
     }
+    if description.kind == .EventPoll { return knix_abi::ERR_INVAL; }
     if knix_resources::is_pipe(description.kind) || knix_resources::is_terminal(description.kind) {
         return if operation == knix_abi::SYS_READ { knix_abi::ERR_BADF } else { knix_abi::ERR_SPIPE };
     }

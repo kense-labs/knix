@@ -185,6 +185,22 @@ The dispatcher retains the original write vector and current byte position
 while an operation waits for space. Timed noncanonical terminal reads
 participate in the scheduler's monotonic deadline.
 
+Readiness waits use the same virtual resources and scheduler. The Linux ABI
+shim reads descriptor sets, poll records, and epoll events from checked guest
+memory. A parked `poll` or `select` request uses the bindings of its own
+process, including when another address space is active. The scheduler
+rechecks readiness before replying. Timeouts use the monotonic clock, and
+temporary wait masks are restored directly or through the Linux signal frame.
+
+The resource domain associates each epoll registration with its event set,
+descriptor number, and open-description identity. Reusing a closed
+descriptor number or table slot preserves only registrations whose open
+description is still live. The event set queues ready registrations in
+arrival order. It observes new data and available space on pipes and
+terminals to deliver edge notifications. Nested event sets propagate
+readiness through a bounded acyclic graph.
+[Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)
+
 The shared signal domain stores dispositions and pending signals. The
 dispatcher writes Linux signal frames on guest stacks and validates the
 instruction target, stack pointer, and MXCSR before restoring the frame.

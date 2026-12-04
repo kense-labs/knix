@@ -264,6 +264,15 @@ fn check_contracts() {
     let packed_add = knix_x64_user::decode("\x66\x0f\xd4\xc2");
     assert(packed_add.length == 4 && !packed_add.intercept);
     assert(knix_x64_user::decode("\x66\x0f\xd4\x02").length == 0);
+    let product = knix_x64_user::decode("\x0f\xaf\x03");
+    assert(product.length == 3 && product.intercept && product.op == .Multiply && product.src.width == 4);
+    var multiply_flags: u64 = 0x202;
+    assert(knix_x64_user::evaluate(.Multiply, 4, 0x7fffffff, 2, multiply_flags) == 0xfffffffe);
+    assert((multiply_flags & 0x801) == 0x801);
+    assert(knix_x64_user::evaluate(.Multiply, 8, 0x8000000000000000, 1, multiply_flags) == 0x8000000000000000);
+    assert((multiply_flags & 0x801) == 0);
+    assert(knix_x64_user::evaluate(.Multiply, 8, 0x8000000000000000, 0xffffffffffffffff, multiply_flags) == 0x8000000000000000);
+    assert((multiply_flags & 0x801) == 0x801);
     let unpack_high = knix_x64_user::decode("\x66\x0f\x6a\xc0");
     assert(unpack_high.length == 4 && !unpack_high.intercept);
     assert(knix_x64_user::decode("\x66\x0f\x6a\x00").length == 0);

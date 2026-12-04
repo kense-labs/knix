@@ -195,7 +195,7 @@ fn ioctl(terminals: knix_terminals::Terminals&, table: knix_resources::Descripto
         let selector = argument & 0xffffffff;
         if selector > 2 { return knix_abi::ERR_INVAL, none; }
         if selector != 1 { knix_terminals::flush_input(tty); }
-        if selector != 0 { tty.output = knix_terminals::Queue {}; }
+        if selector != 0 { knix_terminals::drop(tty.output, tty.output.size); }
         return 0, none;
     }
     if request == knix_tty_abi::TCXONC {

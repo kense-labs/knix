@@ -193,13 +193,19 @@ fn contains(bytes: const u8[:], needle: const u8[:]) -> bool {
     return false;
 }
 
-fn bash_child(master: u64, slave: u64) -> i32 {
+fn bash_child(master: u64, slave: u64, editing: bool) -> i32 {
     if !close(master) || call(knix_abi::SYS_SETSID) < 0 || ioctl(slave, knix_tty_abi::TIOCSCTTY) != 0 { return 76; }
     for fd in 3 {
         if call(knix_abi::SYS_DUP2, slave, fd as u64) != fd { return 76; }
     }
     if slave > 2 && !close(slave) { return 76; }
     let path = address("/bash\0");
+    if editing {
+        let args: u64[5] = [path, address("--noprofile\0"), address("--norc\0"), address("-i\0"), 0];
+        let env: u64[3] = [address("TERM=dumb\0"), address("PS1=KNIX_TTY_READY> \0"), 0];
+        call(knix_abi::SYS_EXECVE, path, address(bytes_of(args)), address(bytes_of(env)));
+        return 77;
+    }
     let script = "case $- in *m*) ;; *) exit 91;; esac; [[ -t 0 && -t 1 && -t 2 ]] || exit 92; echo KNIX_TTY_READY; read -r typed; [[ $typed == interaction ]] || exit 93; (kill -STOP $BASHPID; exit 7) & p=$!; wait $p; [[ $? == 147 ]] || exit 94; fg; [[ $? == 7 ]] || exit 95; echo KNIX_TTY_JOB_PASSED; exit 42\0";
     let args: u64[8] = [path, address("--noprofile\0"), address("--norc\0"), address("--noediting\0"),
                         address("-i\0"), address("-c\0"), address(script), 0];
@@ -208,7 +214,7 @@ fn bash_child(master: u64, slave: u64) -> i32 {
     return 77;
 }
 
-fn run_bash() -> i32 {
+fn run_bash(editing: bool) -> i32 {
     let master_fd = open_master();
     if master_fd < 0 { return 78; }
     let master = master_fd as u64;
@@ -217,28 +223,34 @@ fn run_bash() -> i32 {
     if slave_fd < 0 { return 78; }
     let slave = slave_fd as u64;
     let child = call(knix_abi::SYS_FORK);
-    if child == 0 { child_exit(bash_child(master, slave)); }
+    if child == 0 { child_exit(bash_child(master, slave, editing)); }
     if child < 0 || !close(slave) { return 79; }
     var output: u8[512] = [0; 512];
     var used: i64 = 0;
     var sent = false;
+    let prompt: const u8[:] = if editing { "KNIX_TTY_READY> " } else { "KNIX_TTY_READY\r\n" };
+    let result: const u8[:] = if editing { "KNIX_READLINE_PASSED\r\n" } else { "KNIX_TTY_JOB_PASSED\r\n" };
     while used < output.len {
         let count = call(knix_abi::SYS_READ, master, address(output[used..]), (output.len - used) as u64);
         if count == knix_abi::ERR_IO { break; }
         if count <= 0 { return 80; }
         used += count;
-        if !sent && contains(output[..used], "KNIX_TTY_READY\r\n") {
-            if !write(master, "interaction\r") { return 81; }
+        if !sent && contains(output[..used], prompt) {
+            if editing {
+                let erase: u8[1] = [127];
+                if !write(master, "echo KNIX_READLINx") || !write(master, erase[..]) ||
+                   !write(master, "E_PASSED; exit 42\r") { return 81; }
+            } else if !write(master, "interaction\r") { return 81; }
             sent = true;
         }
     }
     write(1, output[..used]);
     return if close(master) && wait_child(child as u64, 0, 42 * 256) && sent &&
-              contains(output[..used], "KNIX_TTY_JOB_PASSED\r\n") { 42 } else { 82 };
+              contains(output[..used], result) { 42 } else { 82 };
 }
 
 export fn knix_fixture_main(argc: i32) -> i32 {
-    if argc > 1 { return run_bash(); }
+    if argc > 1 { return run_bash(argc > 2); }
     if call(knix_abi::SYS_OPEN, address("/dev/tty\0"), RDWR) != knix_abi::ERR_NXIO { return 50; }
     let simple = check_termios();
     if simple != 0 { return simple; }

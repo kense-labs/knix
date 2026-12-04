@@ -162,6 +162,18 @@ snapshot supplied through `--stdin`.
 [Linux pty(7)](https://man7.org/linux/man-pages/man7/pty.7.html)
 [Linux termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html)
 
+The Windows profile supports `poll`, `ppoll`, `select`, and `pselect6` with
+readiness, timeout, hangup, and signal interruption. A wait can cover up to
+64 poll records. `epoll_create`, `epoll_create1`, and `epoll_ctl` manage
+event sets for pipes, terminals, streams, and nested sets. `epoll_wait`,
+`epoll_pwait`, and `epoll_pwait2` deliver level-triggered, edge-triggered,
+or one-shot notifications. The profile bounds epoll to 512 registrations
+per launch and up to five event sets along a nested path. The worker rejects
+`EPOLLEXCLUSIVE` with `EINVAL`.
+[Linux poll(2)](https://man7.org/linux/man-pages/man2/poll.2.html) ·
+[Linux select(2)](https://man7.org/linux/man-pages/man2/select.2.html) ·
+[Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)
+
 Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, and
 `rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
 and `tgkill` target threads within the current launch. The dispatcher applies
@@ -269,8 +281,10 @@ read, controlling-terminal acquisition, a background read stopped by
 `SIGTTIN`, a foreground-group transition, resize and interrupt signals,
 and hangup after the last master reference closes. It also checks that a
 child can release its own controlling terminal and that a blocked read
-respects a change to the foreground process group. The process fixture
-covers private memory, inherited file offsets,
+respects a change to the foreground process group. The readiness fixture
+covers waits across processes, temporary signal masks, nested event sets,
+edge and one-shot notifications, and descriptor reuse. The process
+fixture covers private memory, inherited file offsets,
 blocking pipes across processes, child image replacement, child status and
 reaping. The replacement fixtures check arguments, environment, descriptor
 inheritance, failed calls, successive replacements from a sibling thread,
@@ -334,7 +348,11 @@ With `set -m`, the shell also creates a background process group, observes
 its stop, continues the group, and collects the eventual exit code.
 The terminal fixture's `bash` mode launches the same ELF on a guest PTY.
 Bash accepts input from the master, stops a background job, and resumes it
-in the foreground with `fg`.
+in the foreground with `fg`. To test default Readline, use the same loader
+and library grants, add `--ro /bash .\bash.elf`, and invoke
+`-- .\terminal-x86-64.elf bash readline`. The fixture types a command
+through the master, erases a character, and checks that Bash runs the
+corrected command and exits with status 42.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

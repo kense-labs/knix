@@ -1,0 +1,122 @@
+import std;
+import application.file_calls;
+import application.windows_code;
+import application.windows_ready_sources;
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.resources.descriptor_table;
+import domain.resources.event_polls;
+import domain.resources.pipes;
+import domain.resources.terminals;
+import platform.windows_api;
+import shim.elf64;
+import shim.linux_stat;
+import shim.linux_x86_64.readiness;
+import shim.linux_x86_64.syscall;
+import shim.x86_64.code_map;
+
+namespace knix_windows_event_polls;
+
+fn create(table: knix_resources::DescriptorTable&, operation: u64, argument: u64) -> i64 {
+    let flags = argument & 0xffffffff;
+    if operation == knix_abi::SYS_EPOLL_CREATE {
+        if (flags as! i32) <= 0 { return knix_abi::ERR_INVAL; }
+    } else if (flags & ~knix_io::O_CLOEXEC) != 0 { return knix_abi::ERR_INVAL; }
+    let close_on_exec = operation == knix_abi::SYS_EPOLL_CREATE1 && flags != 0;
+    return knix_io::fd_result(knix_resources::open_resource(table, .EventPoll, 0, close_on_exec, 2));
+}
+
+fn control(polls: knix_event_polls::EventPolls&, table: const knix_resources::DescriptorTable&,
+           memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+           epfd: u64, operation: u64, fd: u64, address: u64) -> i64 {
+    let owner = knix_resources::slot(table, knix_resources::GuestFd { (epfd & 0xffffffff) as i64 });
+    let descriptor = (fd & 0xffffffff) as i64;
+    let target = knix_resources::slot(table, knix_resources::GuestFd { descriptor });
+    if owner < 0 || target < 0 { return knix_abi::ERR_BADF; }
+    if owner == target || table.descriptions[owner].kind != .EventPoll { return knix_abi::ERR_INVAL; }
+    let kind = table.descriptions[target].kind;
+    if kind == .File || kind == .Directory { return knix_abi::ERR_PERM; }
+    let index = knix_event_polls::find(polls, owner, descriptor, target);
+    if operation == knix_ready_abi::EPOLL_CTL_DEL {
+        if index < 0 { return knix_abi::ERR_NOENT; }
+        knix_event_polls::remove(polls, index);
+        return 0;
+    }
+    if operation != knix_ready_abi::EPOLL_CTL_ADD && operation != knix_ready_abi::EPOLL_CTL_MOD { return knix_abi::ERR_INVAL; }
+    let width = knix_ready_abi::EPOLL_EVENT_BYTES as u64;
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < width {
+        return knix_abi::ERR_FAULT;
+    }
+    var bytes: u8[knix_ready_abi::EPOLL_EVENT_BYTES] = [0; knix_ready_abi::EPOLL_EVENT_BYTES];
+    knix_windows_code::read(code, address, bytes[..]);
+    let interest = knix_elf::le32(bytes[..], 0);
+    if (interest & knix_ready_abi::EPOLL_EXCLUSIVE) != 0 { return knix_abi::ERR_INVAL; }
+    let nested = kind == .EventPoll;
+    let watch = knix_event_polls::Registration {
+        owner: owner, owner_identity: table.descriptions[owner].identity,
+        descriptor: descriptor, target: target, target_identity: table.descriptions[target].identity, nested: nested,
+        interest: interest | knix_ready_abi::POLLERR | knix_ready_abi::POLLHUP,
+        edge: (interest & knix_ready_abi::EPOLL_EDGE) != 0,
+        oneshot: (interest & knix_ready_abi::EPOLL_ONESHOT) != 0,
+        data: knix_elf::le64(bytes[..], 4),
+    };
+    if operation == knix_ready_abi::EPOLL_CTL_ADD {
+        if index >= 0 { return knix_abi::ERR_EXIST; }
+        if polls.registrations.len == knix_event_polls::WATCH_LIMIT { return knix_abi::ERR_NOSPC; }
+        if nested && !knix_event_polls::permits_nesting(polls, owner, target) { return knix_abi::ERR_LOOP; }
+        polls.registrations.push(watch);
+    } else {
+        if index < 0 { return knix_abi::ERR_NOENT; }
+        polls.registrations[index] = watch;
+    }
+    return 0;
+}
+
+fn refresh(polls: knix_event_polls::EventPolls&, table: const knix_resources::DescriptorTable&,
+           pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&) {
+    if polls.registrations.len == 0 { return; }
+    knix_event_polls::purge(polls, table);
+    var nested = false;
+    for watch, index in polls.registrations {
+        if watch.nested { nested = true; }
+        else { refresh_watch(polls, table, pipes, terminals, index); }
+    }
+    if !nested { return; }
+    // Each pass propagates readiness through another event set in the bounded acyclic graph.
+    for level in knix_event_polls::MAX_LINKS {
+        for watch, index in polls.registrations {
+            if watch.nested { refresh_watch(polls, table, pipes, terminals, index); }
+        }
+    }
+}
+
+fn refresh_watch(polls: knix_event_polls::EventPolls&, table: const knix_resources::DescriptorTable&,
+                 pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&, index: i64) {
+    let watch = polls.registrations[index];
+    if !watch.enabled { return; }
+    let events = knix_windows_ready_sources::events(table, pipes, terminals, polls, watch.target);
+    let reads, writes = knix_windows_ready_sources::generations(table, pipes, terminals, polls, watch.target);
+    knix_event_polls::refresh(polls, index, events, knix_ready_abi::READABLE, knix_ready_abi::WRITABLE, reads, writes);
+}
+
+fn receive(polls: knix_event_polls::EventPolls&, fd: i64, limit: i64, memory: const knix_execution::GuestMemory&, address: u64) -> i64 {
+    let through = polls.sequence;
+    let width = knix_ready_abi::EPOLL_EVENT_BYTES as u64;
+    var count: i64 = 0;
+    for offset in min(limit, polls.registrations.len) {
+        let index = knix_event_polls::next(polls, fd, through);
+        if index < 0 { break; }
+        let pointer = address + (offset as u64) * width;
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { pointer }, knix_execution::CAN_WRITE) < width {
+            return if count == 0 { knix_abi::ERR_FAULT } else { count };
+        }
+        let watch = polls.registrations[index];
+        var bytes: u8[knix_ready_abi::EPOLL_EVENT_BYTES] = [0; knix_ready_abi::EPOLL_EVENT_BYTES];
+        knix_stat::put_field(bytes[..], 0, watch.current, 4);
+        knix_stat::put_field(bytes[..], 4, watch.data, 8);
+        knix_win::copy_native_bytes(pointer, bytes[0], width);
+        knix_event_polls::delivered(polls, index);
+        count += 1;
+    }
+    return count;
+}

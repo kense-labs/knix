@@ -118,10 +118,18 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
           knix_execution::terminal_stop(pending_signal.number as u64) {
         pending_signal = next_signal(signals, shared, actions);
     }
+    let saved_mask = if signals.restore_saved_mask { signals.saved_mask } else { signals.blocked };
+    signals.restore_saved_mask = false;
     let number = pending_signal.number;
-    if number == 0 { return 0; }
+    if number == 0 {
+        signals.blocked = saved_mask;
+        return 0;
+    }
     let handler = actions.handlers[number];
-    if handler == 0 { return (128 + number) as u32; }
+    if handler == 0 {
+        signals.blocked = saved_mask;
+        return (128 + number) as u32;
+    }
     let restorer = actions.restorers[number];
     let action_flags = actions.flags[number];
     if (action_flags & knix_x64_signal_frame::SA_RESTORER) == 0 || !executable(memory, code, handler) ||
@@ -149,9 +157,9 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     let guest_flags = flags | (if state.backward { knix_x64_signal_frame::DIRECTION_FLAG } else { 0 });
     knix_stat::put_field(frame[..], knix_x64_signal_frame::EFLAGS, guest_flags, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SELECTORS, 0x002b000000000033, 8);
-    knix_stat::put_field(frame[..], knix_x64_signal_frame::OLD_MASK, signals.blocked, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::OLD_MASK, saved_mask, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::FP_STATE, fx, 8);
-    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_MASK, signals.blocked, 8);
+    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_MASK, saved_mask, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO, number as u64, 4);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 8, pending_signal.code, 4);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 16, pending_signal.sender as u64, 4);

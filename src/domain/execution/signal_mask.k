@@ -42,6 +42,8 @@ fn terminal_stop(number: u64) -> bool { return number >= SIG_TSTP && number <= S
 
 struct SignalState {
     blocked: u64 = 0,
+    saved_mask: u64 = 0,
+    restore_saved_mask: bool = false,
     stack: AlternateStack = AlternateStack {},
     pending: PendingSignal[..PENDING_LIMIT] = [],
 }

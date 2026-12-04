@@ -4,7 +4,7 @@ let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave }
+enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave, EventPoll }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
 
@@ -20,12 +20,14 @@ struct OpenFileDescription {
     offset: u64 = 0,
     references: i64 = 0,
     status_flags: u64 = 0,
+    identity: u64 = 0,
 }
 
 struct DescriptorTable {
     entries: i64[64] = [-1; 64],
     descriptions: OpenFileDescription[64] = [OpenFileDescription {}; 64],
     close_on_exec: bool[64] = [false; 64],
+    next_identity: u64 = 1,
 }
 
 struct DescriptorBindings {
@@ -70,7 +72,8 @@ fn install_at(table: DescriptorTable&, fd: GuestFd, kind: ResourceKind, resource
     if fd.value < 0 || fd.value >= FD_LIMIT || slot(table, fd) != INVALID_FD { return false; }
     for i in FD_LIMIT {
         if table.descriptions[i].references == 0 {
-            table.descriptions[i] = OpenFileDescription { kind, resource, 0, 1, status_flags };
+            table.descriptions[i] = OpenFileDescription { kind, resource, 0, 1, status_flags, table.next_identity };
+            table.next_identity += 1;
             table.entries[fd.value] = i;
             table.close_on_exec[fd.value] = close_on_exec;
             return true;

@@ -8,6 +8,8 @@ let ATOMIC_BYTES: u64 = 4096;
 struct PipeBuffer {
     head: i64 = 0,
     size: i64 = 0,
+    writes: u64 = 0,
+    space_reopened: u64 = 0,
 }
 
 root struct Pipes {
@@ -47,6 +49,7 @@ fn append(pipes: Pipes&, pipe: i64, bytes: const u8[:]) -> bool {
     let tail = pipes.buffers[pipe].head + pipes.buffers[pipe].size;
     for byte, index in bytes { pipes.storage[base + ((tail + index) % CAPACITY)] = byte; }
     pipes.buffers[pipe].size += bytes.len;
+    pipes.buffers[pipe].writes += 1;
     return true;
 }
 
@@ -56,6 +59,7 @@ fn take(pipes: Pipes&, pipe: i64, bytes: u8[:]) -> bool {
     let head = pipes.buffers[pipe].head;
     for index in bytes.len { bytes[index] = pipes.storage[base + ((head + index) % CAPACITY)]; }
     pipes.buffers[pipe].head = (head + bytes.len) % CAPACITY;
+    if pipes.buffers[pipe].size == CAPACITY && bytes.len != 0 { pipes.buffers[pipe].space_reopened += 1; }
     pipes.buffers[pipe].size -= bytes.len;
     return true;
 }
