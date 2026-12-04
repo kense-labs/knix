@@ -79,8 +79,17 @@ fn thread_vectors(bytes: u8[>..]&, restore: bool) {
     }
 }
 
-fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
+// Set only before launch or while the carrier is parked in this handler.
+fn set_ranges(gate: const Gate&, ranges: const u64[:]) -> bool {
     if ranges.len == 0 || ranges.len > 66 || ranges.len % 2 != 0 { return false; }
+    let count = (ranges.len / 2) as u64;
+    knix_win::copy_native_words(gate.mailbox + 16, ranges[0], (ranges.len * 8) as u64);
+    knix_win::copy_native_words(gate.mailbox + 8, count, 8);
+    return true;
+}
+
+fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
+    if !set_ranges(gate, ranges) { return false; }
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
     let kernel = knix_win::module_handle(kernel32[0]);
     if kernel == 0 { return false; }
@@ -110,12 +119,11 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     bytes.append("\x0f\xae\x94\x24\xa0\x00\x00\x00"); // Restore the thread launcher's MXCSR.
     bytes.append("\x48\x81\xc4\xb0\x00\x00\x00\x41\x5f\x41\x5e\x41\x5d\x41\x5c\x5f\x5e\x5d\x5b\xc3");
 
-    // Win64 VEH receives EXCEPTION_POINTERS in RCX. Check the sealed code ranges.
+    // Win64 VEH receives EXCEPTION_POINTERS in RCX. Check the active guest ranges.
     let handler_offset = bytes.len as u64;
     bytes.append("\x48\x8b\x01\x48\x8b\x40\x10"); // RAX = ExceptionRecord->ExceptionAddress.
-    bytes.append("\x48\x8d\x15\x00\x00\x00\x00"); // LEA RDX,[RIP+range_table].
-    let table_offset = bytes.len - 4;
-    movabs(bytes, 8, (ranges.len / 2) as u64);
+    movabs(bytes, 2, gate.mailbox + 8);
+    bytes.append("\x4c\x8b\x02\x48\x83\xc2\x08"); // Load the range count into R8 and advance to the first pair.
     let compare = bytes.len;
     bytes.append("\x48\x3b\x02\x72\x06\x48\x3b\x42\x08\x72\x00"); // Lower and exclusive upper bounds.
     let matched = bytes.len - 1;
@@ -134,11 +142,6 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     bytes.append("\xff\xd0");
     // Return -1 (CONTINUE_EXECUTION) on a signaled result or zero (CONTINUE_SEARCH).
     bytes.append("\x85\xc0\x0f\x94\xc0\x0f\xb6\xc0\xf7\xd8\x48\x83\xc4\x28\xc3");
-    let table_displacement = (bytes.len - table_offset - 4) as u32;
-    for i in 4 { bytes[table_offset + i] = ((table_displacement >> (i * 8)) & 255) as u8; }
-    for bound in ranges {
-        for i in 8 { bytes.push(((bound >> (i * 8)) & 255) as u8); }
-    }
     knix_win::copy_native_bytes(gate.code, bytes[0], bytes.len as u64);
     var previous: u32 = 0;
     if knix_win::virtual_protect(gate.code, 4096, 0x20, previous) == 0 ||

@@ -192,12 +192,14 @@ Windows exception delivery uses the native stack throughout.
 For `execve`, the dispatcher copies the pathname and vectors from readable
 guest ranges, resolves the executable in the snapshot table, and prepares
 the candidate load plan, instruction index, and initial stack while the
-current thread is stopped. A rejected candidate returns an error using
-the current context. After acceptance, the worker releases sibling
-thread waits, closes descriptors marked `FD_CLOEXEC`, and retires the native
-execution context and guest mappings. It then enters the prepared image
-inside the same worker. The execution deadline and output budget span
-all images in the guest process. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
+current thread is stopped. It saves the committed pages and their protections
+from the current guest reservations before loading the candidate. If the
+candidate cannot be mapped, the dispatcher restores the previous mappings and
+returns `ENOMEM` once the previous address space is usable. After a successful
+load, the worker releases sibling thread waits and closes descriptors marked
+`FD_CLOEXEC`. The same native thread enters the new image with reset guest
+registers, TLS and floating-point state. The execution deadline and output
+budget span all images in the guest process. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
 
 The host broker checks the output record descriptor and
 length before relaying bytes to stdout or stderr. The worker sends its reply

@@ -14,6 +14,7 @@ import application.windows_instructions;
 import application.windows_pages;
 import application.windows_pipes;
 import application.windows_signals;
+import application.windows_space;
 import application.windows_threads;
 import domain.execution.address_space;
 import domain.execution.page_arena;
@@ -41,14 +42,12 @@ let FAILED_INITIAL_STACK: u64 = 7;
 let FAILED_GUEST_START: u64 = 8;
 let FAILED_GUEST_DISPATCH: u64 = 9;
 let FAILED_GUEST_ARENA: u64 = 10;
-let IMAGE_REPLACED: i64 = -2;
 
 struct Process {
     table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {},
     signals: knix_execution::SignalState = knix_execution::SignalState {},
     shared_signals: knix_execution::SignalState = knix_execution::SignalState {},
     actions: knix_execution::SignalActions = knix_execution::SignalActions {},
-    next_tid: i32 = 2,
     deadline: i64 = 0,
     used: u64 = 0,
 }
@@ -142,7 +141,8 @@ fn report_instruction(output: u64, used: u64&, ip: u64) {
     knix_win::copy_native_bytes(target, message[0], length);
 }
 
-fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::LoadPlan&,
+fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::Mappings&,
+             plan: const knix_execution::LoadPlan&,
              sp: u64, code_map: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
              input: const u8[:], output: u64, process: Process&, pipes: knix_pipes::Pipes&,
              next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&) -> i64 {
@@ -160,7 +160,6 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
     var threads = knix_windows_threads::Threads {};
     var slot: i64 = 0;
     knix_execution::add_thread(threads.group, slot, 0, 0);
-    threads.group.next_id = process.next_tid;
     threads.group.cursor = 1;
     while true {
         let now = knix_windows_threads::monotonic_ms();
@@ -235,15 +234,39 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             } else if operation == knix_abi::SYS_EXECVE {
                 result = knix_windows_exec::replace(memory, code_map, files, arg0, arg1, arg2, next, next_code);
                 if result == 0 {
+                    let replacement = knix_windows_space::replace(mappings, next, next_code);
+                    if replacement == .Inconsistent { return -1; }
+                    if replacement == .Unavailable { result = knix_abi::ERR_NOMEM; }
+                }
+                if result == 0 {
                     for i in knix_execution::THREAD_LIMIT {
                         if pipe_requests.entries[i].description >= 0 { knix_windows_pipes::finish(pipe_requests, i, table); }
                     }
                     knix_resources::close_exec_descriptors(table);
                     knix_execution::reset_for_exec(actions);
                     signals.stack = knix_execution::AlternateStack {};
-                    process.next_tid = threads.group.next_id;
-                    let retired = exit_guest(gate, context, 0);
-                    return if retired == 0 { IMAGE_REPLACED } else { -1 };
+                    if !knix_windows_gate::set_ranges(gate, next.ranges[..]) { return -1; }
+                    knix_x64_code::replace(code_map, knix_execution::PageRange { 0, knix_execution::USER_END }, next_code);
+                    code_map.time_slicing = next_code.time_slicing;
+                    memory = knix_execution::GuestMemory { image: next.program.plan };
+                    state = knix_windows_instructions::initial_state(next.stack_pointer);
+                    knix_windows_instructions::reset_fx(state, context);
+                    let next_tid = threads.group.next_id;
+                    threads.group = knix_execution::ThreadGroup {};
+                    slot = 0;
+                    knix_execution::add_thread(threads.group, slot, 0, 0);
+                    threads.group.next_id = next_tid;
+                    threads.group.cursor = 1;
+                    quantum_end = deadline;
+                    for register in regs.len {
+                        if register != knix_windows_gate::RSP { regs[register] = 0; }
+                    }
+                    regs[knix_windows_gate::RIP] = next.program.transfer.value;
+                    flags = 0x202;
+                    knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
+                    knix_win::copy_native_words(register_address, regs[0], register_bytes);
+                    if knix_win::signal_event(gate.resume) == 0 { return -1; }
+                    continue;
                 }
             } else if pipe >= 0 {
                 let response, broken = knix_windows_pipes::submit(pipe_requests, slot, memory, code_map, table, pipes,
@@ -419,70 +442,18 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
     return -1;
 }
 
-fn map_image(image: const u8[:], segments: const knix_execution::LoadSegment[:],
-             code_map: const knix_x64_code::CodeMap&) -> u64 {
-    var lower = knix_execution::USER_END;
-    var upper: u64 = 0;
-    for segment in segments {
-        let range = knix_execution::page_range(segment.address, segment.memory_size);
-        lower = min(lower, range.start & ~65535);
-        upper = max(upper, range.limit);
-    }
-    if lower >= upper || upper - lower > knix_execution::MAX_MAPPED_BYTES { return 0; }
-    let reserve = knix_win::virtual_alloc(lower, upper - lower, 0x2000, 1);
-    if reserve == 0 { return 0; }
-    var complete = false;
-    defer { if !complete { knix_win::virtual_free(reserve, 0, 0x8000); } }
-    if reserve != lower { return 0; }
-    for segment in segments {
-        let range = knix_execution::page_range(segment.address, segment.memory_size);
-        let length = range.limit - range.start;
-        if knix_win::virtual_alloc(range.start, length, 0x1000, 4) != range.start { return 0; }
-        if segment.file_size != 0 {
-            let prefix = segment.address.value - range.start;
-            knix_win::copy_native_bytes(range.start, image[(segment.file_offset - prefix) as i64], prefix + segment.file_size);
-        }
-        if (segment.permissions & knix_execution::CAN_EXEC) != 0 {
-            let region = knix_x64_code::region_at(code_map, segment.address.value);
-            if region.size == 0 { return 0; }
-            knix_win::copy_native_bytes(segment.address.value, code_map.prepared[region.offset], region.size as u64);
-        }
-        if !knix_windows_pages::protect(range, segment.permissions) { return 0; }
-    }
-    complete = true;
-    return reserve;
-}
-
 fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x64_code::CodeMap&,
              next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&,
              files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64,
              process: Process&, pipes: knix_pipes::Pipes&, reply: u64[:]) -> i64 {
-    if process.deadline != 0 && knix_windows_threads::monotonic_ms() >= process.deadline { return 124; }
-    let program = executable.program;
-    let plan = program.plan;
-    let image = executable.image[..];
-    reply[3] = FAILED_IMAGE_MAPPING;
-    let mapped = map_image(image, plan.segments[..program.main_segment_count], code_map);
-    if mapped == 0 { return -1; }
-    defer knix_win::virtual_free(mapped, 0, 0x8000);
-    var interpreter: u64 = 0;
-    defer { if interpreter != 0 { knix_win::virtual_free(interpreter, 0, 0x8000); } }
-    if program.main_segment_count < plan.segments.len {
-        interpreter = map_image(image, plan.segments[program.main_segment_count..], code_map);
-        if interpreter == 0 { return -1; }
+    var mappings = knix_windows_space::Mappings {};
+    defer knix_windows_space::release(mappings);
+    let load_error = knix_windows_space::load(mappings, executable, code_map);
+    if load_error != .None {
+        reply[3] = if load_error == .Arena { FAILED_GUEST_ARENA }
+                   else if load_error == .Stack { FAILED_GUEST_STACK } else { FAILED_IMAGE_MAPPING };
+        return -1;
     }
-    reply[3] = FAILED_GUEST_ARENA;
-    let arena = knix_win::virtual_alloc(knix_execution::ARENA_START, knix_execution::ARENA_END - knix_execution::ARENA_START, 0x2000, 1);
-    if arena == 0 { return -1; }
-    defer knix_win::virtual_free(arena, 0, 0x8000);
-    if arena != knix_execution::ARENA_START { return -1; }
-    reply[3] = FAILED_GUEST_STACK;
-    let stack = knix_win::virtual_alloc(knix_execution::STACK_BASE, knix_execution::STACK_SIZE, 0x3000, 4);
-    if stack == 0 { return -1; }
-    defer knix_win::virtual_free(stack, 0, 0x8000);
-    if stack != knix_execution::STACK_BASE { return -1; }
-    let sp = executable.stack_pointer;
-    knix_win::copy_native_bytes(sp, executable.stack[0], executable.stack.len as u64);
     var gate = knix_windows_gate::Gate {};
     defer knix_windows_gate::close(gate);
     let gate_error = knix_windows_gate::open(gate);
@@ -491,10 +462,11 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
         return -1;
     }
     reply[3] = FAILED_GUEST_START;
-    if !knix_windows_gate::start(gate, program.transfer.value, executable.ranges[..]) { return -1; }
-    if process.deadline == 0 { process.deadline = knix_windows_threads::monotonic_ms() + 4000; }
+    if !knix_windows_gate::start(gate, executable.program.transfer.value, executable.ranges[..]) { return -1; }
+    process.deadline = knix_windows_threads::monotonic_ms() + 4000;
     reply[3] = FAILED_GUEST_DISPATCH;
-    return dispatch(gate, plan, sp, code_map, files, input, output, process, pipes, next, next_code);
+    return dispatch(gate, mappings, executable.program.plan, executable.stack_pointer, code_map,
+                    files, input, output, process, pipes, next, next_code);
 }
 
 fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
@@ -518,22 +490,10 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: con
     var pipes = knix_pipes::Pipes {};
     var second = knix_windows_exec::Executable {};
     var second_code = knix_x64_code::CodeMap {};
-    var first_active = true;
-    while true {
-        let status = if first_active {
-            run_image(first, first_code, second, second_code, files, input, output, process, pipes, reply)
-        } else {
-            run_image(second, second_code, first, first_code, files, input, output, process, pipes, reply)
-        };
-        if status == IMAGE_REPLACED {
-            first_active = !first_active;
-            continue;
-        }
-        if status >= 0 {
-            reply[1] = status as u64;
-            reply[2] = process.used;
-            reply[3] = 0;
-        }
-        return;
+    let status = run_image(first, first_code, second, second_code, files, input, output, process, pipes, reply);
+    if status >= 0 {
+        reply[1] = status as u64;
+        reply[2] = process.used;
+        reply[3] = 0;
     }
 }

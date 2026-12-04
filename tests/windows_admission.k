@@ -1,7 +1,13 @@
 import knix_core from "../src";
+import knix_core.application.windows_exec;
+import knix_core.application.windows_pages;
+import knix_core.application.windows_space;
 import knix_core.domain.execution.address_space;
+import knix_core.domain.resources.virtual_files;
+import knix_core.platform.windows_api;
 import knix_core.shim.elf64;
 import knix_core.shim.linux_stat;
+import knix_core.shim.x86_64.code_map;
 import os;
 import std;
 
@@ -90,6 +96,53 @@ fn check_exec(knix: const u8[:], fixture: const u8[:]) -> bool {
            check_output(knix, request, "exec empty vectors passed\n", 42, grants, "empty") &&
            check_output(knix, thread, "exec from sibling thread passed\nrepeated exec passed\n", 42, grants, "") &&
            check(knix, "run", request, 124, "", grants, "loop");
+}
+
+fn check_address_space_replacement(fixture: const u8[:]) -> bool {
+    let start: u64 = 0x510000000000;
+    let page = knix_execution::PAGE_SIZE;
+    let hidden = start + page * 2;
+    let executable = hidden + page;
+    var mappings = knix_windows_space::Mappings {};
+    defer knix_windows_space::release(mappings);
+    if !knix_windows_space::reserve(mappings, knix_execution::PageRange { start, start + page * 4 }) ||
+       !knix_windows_space::commit(start, page) || !knix_windows_space::commit(hidden, page * 2) { return false; }
+    let value: u64 = 0x123456789abcdef0;
+    knix_win::copy_native_words(start, value, 8);
+    knix_win::copy_native_words(hidden, value, 8);
+    knix_win::copy_native_words(executable, value, 8);
+    let hidden_page = knix_execution::PageRange { hidden, executable };
+    let executable_page = knix_execution::PageRange { executable, executable + page };
+    if !knix_windows_pages::protect(hidden_page, 0) ||
+       !knix_windows_pages::protect(executable_page, knix_execution::CAN_READ | knix_execution::CAN_EXEC) { return false; }
+
+    var candidate = knix_windows_exec::Executable {};
+    var code = knix_x64_code::CodeMap {};
+    let files = knix_resources::VirtualFiles {};
+    var args: u8[4] = [97, 114, 103, 0];
+    if !read_file(fixture, candidate.image) || knix_windows_exec::prepare(candidate, code, files, args[..], []) != 0 {
+        return false;
+    }
+    // Deliberately fail the new arena reservation after the candidate image has been mapped.
+    let arena = knix_execution::ARENA_START;
+    let blocker = knix_win::virtual_alloc(arena, page, knix_windows_space::MEM_RESERVE, 1);
+    if blocker == 0 { return false; }
+    defer knix_win::virtual_free(blocker, 0, knix_windows_space::MEM_RELEASE);
+    if blocker != arena || knix_windows_space::replace(mappings, candidate, code) != .Unavailable { return false; }
+
+    var info = knix_win::MemoryInfo {};
+    let info_size = knix_windows_space::MEMORY_INFO_BYTES;
+    if knix_win::query_memory(start + page, info, info_size) != info_size ||
+       info.state != knix_windows_space::MEM_RESERVE || info.allocation != start ||
+       knix_win::query_memory(hidden, info, info_size) != info_size || info.protection != 1 ||
+       knix_win::query_memory(executable, info, info_size) != info_size || info.protection != 0x20 { return false; }
+    if !knix_windows_pages::protect(hidden_page, knix_execution::CAN_READ) { return false; }
+    var actual: u64 = 0;
+    for address in [start, hidden, executable] {
+        knix_win::read_native_words(actual, address, 8);
+        if actual != value { return false; }
+    }
+    return true;
 }
 
 fn check_directories(knix: const u8[:], fixture: const u8[:]) -> bool {
@@ -381,6 +434,10 @@ fn main() {
         exit(2);
     }
     let knix = argv[1];
+    if !check_address_space_replacement(argv[2]) {
+        write_stderr("Windows address space rollback failed\n");
+        exit(1);
+    }
     if !check(knix, "inspect", argv[2], 0) || !check(knix, "admit", argv[2], 0) ||
        !check(knix, "admit", argv[3], 126) || !check(knix, "admit", argv[4], 126) ||
        !check(knix, "admit", knix, 126) || !check(knix, "--admission-worker", "", 125) ||
