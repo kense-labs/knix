@@ -149,7 +149,7 @@ fn view_byte(backings: const Backings&, lease: Lease, page: u64, offset: u64) ->
 }
 
 fn futex_location(backings: const Backings&, memory: const knix_execution::GuestMemory&, address: u64,
-                  private: bool) -> knix_execution::FutexLocation {
+                  private: bool, address_space_id: u64) -> knix_execution::FutexLocation {
     if !private {
         for binding in memory.shared_ranges.entries {
             if address < binding.pages.start || address >= binding.pages.limit { continue; }
@@ -163,5 +163,6 @@ fn futex_location(backings: const Backings&, memory: const knix_execution::Guest
             };
         }
     }
-    return knix_execution::FutexLocation { key: knix_execution::FutexKey { address, private } };
+    let key = knix_execution::FutexKey { address: address, process_private: private, address_space_id: address_space_id };
+    return knix_execution::FutexLocation { key: key };
 }

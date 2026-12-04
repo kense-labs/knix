@@ -12,6 +12,8 @@ namespace knix_futex;
 
 let WAIT: u64 = 0;
 let WAKE: u64 = 1;
+let REQUEUE: u64 = 3;
+let CMP_REQUEUE: u64 = 4;
 let WAIT_BITSET: u64 = 9;
 let WAKE_BITSET: u64 = 10;
 let PRIVATE: u64 = 128;
@@ -40,33 +42,56 @@ fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: 
     let wake = fn(threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, bitset: u32, limit: i64) -> i64 {
         return knix_execution::wake_futex(threads, key, bitset, limit);
     };
-    return dispatch_with_keys(group, slot, memory, frame, deadline, read, now, locate, wake);
+    let requeue = fn(threads: knix_execution::ThreadGroup&, source: knix_execution::FutexKey,
+                     destination: knix_execution::FutexLocation, limit: i64) -> i64 {
+        return knix_execution::requeue_futex(threads, source, destination, limit);
+    };
+    return dispatch_with_keys(group, slot, memory, frame, deadline, read, now, locate, wake, requeue);
 }
 
-fn dispatch_with_keys<Read, Clock, Locate, Wake>(group: knix_execution::ThreadGroup&, slot: i64,
+fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue>(group: knix_execution::ThreadGroup&, slot: i64,
                        memory: const knix_execution::GuestMemory&, frame: const u64[:], deadline: i64,
-                       read: Read, now: Clock, locate: Locate, wake: Wake) -> i64, bool {
+                       read: Read, now: Clock, locate: Locate, wake: Wake, requeue: Requeue) -> i64, bool {
     let flags = frame[2] & 0xffffffff;
     let command = flags & ~(PRIVATE | REALTIME);
-    if command != WAIT && command != WAKE && command != WAIT_BITSET && command != WAKE_BITSET {
+    let moving = command == REQUEUE || command == CMP_REQUEUE;
+    let waiting = command == WAIT || command == WAIT_BITSET;
+    let waking = command == WAKE || command == WAKE_BITSET;
+    if !moving && !waiting && !waking {
         return knix_abi::ERR_NOSYS, false;
     }
     let wall = (flags & REALTIME) != 0;
     if wall && command != WAIT_BITSET { return knix_abi::ERR_NOSYS, false; }
 
+    let value = (frame[3] & 0xffffffff) as u32;
+    let move_limit = frame[4] & 0xffffffff;
+    if moving && (value > 2147483647 || move_limit > 2147483647) { return knix_abi::ERR_INVAL, false; }
     let address = frame[1];
-    if (address & 3) != 0 { return knix_abi::ERR_INVAL, false; }
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
-                                  knix_execution::CAN_READ) < 4 { return knix_abi::ERR_FAULT, false; }
-    let location = locate(address, (flags & PRIVATE) != 0);
+    let private = (flags & PRIVATE) != 0;
+    let address_error = check_key(memory, address, !private || waiting);
+    if address_error < 0 { return address_error, false; }
+    let location = locate(address, private);
+
+    if moving {
+        let target = frame[5];
+        let target_error = check_key(memory, target, !private);
+        if target_error < 0 { return target_error, false; }
+        if command == CMP_REQUEUE {
+            let expected = (frame[6] & 0xffffffff) as u32;
+            let compared = compare_word(memory, address, expected, read);
+            if compared < 0 { return compared, false; }
+        }
+        let destination = locate(target, private);
+        let woken = wake(group, location.key, 0xffffffff, value);
+        return woken + requeue(group, location.key, destination, move_limit as i64), false;
+    }
 
     var bitset: u32 = 0xffffffff;
     if command == WAIT_BITSET || command == WAKE_BITSET {
         bitset = (frame[6] & 0xffffffff) as u32;
         if bitset == 0 { return knix_abi::ERR_INVAL, false; }
     }
-    let value = (frame[3] & 0xffffffff) as u32;
-    if command == WAKE || command == WAKE_BITSET {
+    if waking {
         if value > 2147483647 { return knix_abi::ERR_INVAL, false; }
         return wake(group, location.key, bitset, value), false;
     }
@@ -74,9 +99,8 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake>(group: knix_execution::ThreadGr
     let expires, status = expiration(memory, frame[4], command == WAIT_BITSET, wall, deadline, read, now);
     if status < 0 { return status, false; }
 
-    var word: u8[4] = [0; 4];
-    if read(address, word[..]) != 4 { return knix_abi::ERR_FAULT, false; }
-    if knix_elf::le32(word[..], 0) != value { return knix_abi::ERR_AGAIN, false; }
+    let compared = compare_word(memory, address, value, read);
+    if compared < 0 { return compared, false; }
     if expires >= 0 && expires <= now() {
         return knix_abi::ERR_TIMEDOUT, false;
     }
@@ -85,6 +109,21 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake>(group: knix_execution::ThreadGr
     // ordered with every write or wake performed by another guest thread.
     knix_execution::park_futex(group, slot, location.key, bitset, expires, location.lease);
     return 0, true;
+}
+
+fn check_key(memory: const knix_execution::GuestMemory&, address: u64, mapped: bool) -> i64 {
+    if (address & 3) != 0 { return knix_abi::ERR_INVAL; }
+    let guest = knix_execution::GuestAddress { address };
+    if !knix_execution::within(guest, 4, 0, knix_execution::USER_END) ||
+       (mapped && knix_execution::accessible(memory, guest, knix_execution::CAN_READ) < 4) { return knix_abi::ERR_FAULT; }
+    return 0;
+}
+
+fn compare_word<Read>(memory: const knix_execution::GuestMemory&, address: u64, expected: u32, read: Read) -> i64 {
+    var word: u8[4] = [0; 4];
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < 4 ||
+       read(address, word[..]) != 4 { return knix_abi::ERR_FAULT; }
+    return if knix_elf::le32(word[..], 0) == expected { 0 } else { knix_abi::ERR_AGAIN };
 }
 
 fn expiration<Read, Clock>(memory: const knix_execution::GuestMemory&, address: u64,

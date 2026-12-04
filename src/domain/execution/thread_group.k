@@ -11,6 +11,7 @@ struct FutexKey {
     address: u64 = 0,
     process_private: bool = false,
     backing: u64 = 0,
+    address_space_id: u64 = 0,
 }
 
 struct FutexLocation {
@@ -72,7 +73,7 @@ fn next_thread(group: ThreadGroup&) -> i64 {
 fn next_ready_thread<Ready>(group: ThreadGroup&, ready: Ready) -> i64 {
     for offset in THREAD_LIMIT {
         let slot = (group.cursor + offset) % THREAD_LIMIT;
-        if group.entries[slot].id != 0 && group.entries[slot].wait.key.address == 0 && ready(slot) {
+        if group.entries[slot].id != 0 && group.entries[slot].wait.order == 0 && ready(slot) {
             group.cursor = (slot + 1) % THREAD_LIMIT;
             return slot;
         }
@@ -105,27 +106,46 @@ fn ready_futex(group: ThreadGroup&, slot: i64, status: i64) {
     group.entries[slot].reply = status;
 }
 
+fn move_futex(group: ThreadGroup&, slot: i64, destination: FutexLocation) {
+    let wait: FutexWait& = group.entries[slot].wait;
+    wait.key = destination.key;
+    wait.lease = destination.lease;
+}
+
 fn expire_futex(group: ThreadGroup&, now: i64, status: i64) {
     for slot in THREAD_LIMIT {
         let wait = group.entries[slot].wait;
-        if wait.key.address != 0 && wait.expires >= 0 && wait.expires <= now {
+        if wait.order != 0 && wait.expires >= 0 && wait.expires <= now {
             ready_futex(group, slot, status);
         }
     }
 }
 
-fn first_futex_waiter(group: const ThreadGroup&, key: FutexKey, bitset: u32) -> i64, u64 {
+fn first_futex_waiter(group: const ThreadGroup&, key: FutexKey, bitset: u32, minimum_order: u64 = 1) -> i64, u64 {
     var selected: i64 = -1;
     var oldest: u64 = 0;
     for slot in THREAD_LIMIT {
         let wait = group.entries[slot].wait;
-        if wait.key == key && (wait.bitset & bitset) != 0 &&
+        if wait.order >= minimum_order && wait.key == key && (wait.bitset & bitset) != 0 &&
            (selected < 0 || wait.order < oldest) {
             oldest = wait.order;
             selected = slot;
         }
     }
     return selected, oldest;
+}
+
+fn requeue_futex(group: ThreadGroup&, source: FutexKey, destination: FutexLocation, limit: i64) -> i64 {
+    var moved: i64 = 0;
+    var minimum_order: u64 = 1;
+    while moved < limit {
+        let slot, order = first_futex_waiter(group, source, 0xffffffff, minimum_order);
+        if slot < 0 { break; }
+        move_futex(group, slot, destination);
+        minimum_order = order + 1;
+        moved += 1;
+    }
+    return moved;
 }
 
 fn wake_futex(group: ThreadGroup&, key: FutexKey, bitset: u32, limit: i64) -> i64 {

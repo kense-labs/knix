@@ -508,7 +508,11 @@ section and restore views with their own mapping protections.
 The dispatcher identifies a shared futex by the backing object and its byte
 offset. It orders matching waiters across guest address spaces and keeps the
 backing alive while a thread waits, including after its mapping is removed.
-Private futexes use the address-space identity and guest address.
+Address-space-local futexes use the identity of the address space that
+supplied the guest address. The dispatcher validates both keys and completes
+any requested comparison before waking or moving waiters. A moved waiter
+retains its deadline, bitset, and wait order, and holds the destination
+backing if the key refers to shared memory.
 [Linux futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)
 
 ## Platform qualification

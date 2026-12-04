@@ -188,12 +188,12 @@ fn thread_exit_waker(session: const guest::Session&, memory: const knix_executio
     let registry: const knix_execution::ProcessRegistry& = session.processes;
     let backings: const shared::Backings& = session.backings;
     let active = session.active;
-    let space = session.spaces.active;
+    let scope = registry.entries[active].exec_state_id;
     return fn[registry: const knix_execution::ProcessRegistry&, backings: const shared::Backings&,
-              memory: const knix_execution::GuestMemory&, active: i64, space: i64, banks: guest::ParkedProcess[:]]
+              memory: const knix_execution::GuestMemory&, active: i64, scope: u64, banks: guest::ParkedProcess[:]]
               (group: knix_execution::ThreadGroup&, address: u64) {
-        let location = shared::futex_location(backings, memory, address, false);
-        guest::wake_futex(registry, active, space, group, banks, location.key, 0xffffffff, 1);
+        let location = shared::futex_location(backings, memory, address, false, scope);
+        guest::wake_futex(registry, active, group, banks, location.key, 0xffffffff, 1);
     };
 }
 
@@ -577,18 +577,23 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             let backings: const shared::Backings& = session.backings;
             let registry: const knix_execution::ProcessRegistry& = session.processes;
             let active = session.active;
-            let space = session.spaces.active;
-            let locate = fn[backings: const shared::Backings&, memory: const knix_execution::GuestMemory&]
+            let scope = caller.exec_state_id;
+            let locate = fn[backings: const shared::Backings&, memory: const knix_execution::GuestMemory&, scope: u64]
                            (address: u64, private: bool) -> knix_execution::FutexLocation {
-                return shared::futex_location(backings, memory, address, private);
+                return shared::futex_location(backings, memory, address, private, scope);
             };
-            let wake = fn[registry: const knix_execution::ProcessRegistry&, active: i64, space: i64,
+            let wake = fn[registry: const knix_execution::ProcessRegistry&, active: i64,
                            banks: guest::ParkedProcess[:]](group: knix_execution::ThreadGroup&, key: knix_execution::FutexKey,
                                                           bitset: u32, limit: i64) -> i64 {
-                return guest::wake_futex(registry, active, space, group, banks, key, bitset, limit);
+                return guest::wake_futex(registry, active, group, banks, key, bitset, limit);
+            };
+            let requeue = fn[registry: const knix_execution::ProcessRegistry&, active: i64, banks: guest::ParkedProcess[:]]
+                            (group: knix_execution::ThreadGroup&, source: knix_execution::FutexKey,
+                             destination: knix_execution::FutexLocation, limit: i64) -> i64 {
+                return guest::requeue_futex(registry, active, group, banks, source, destination, limit);
             };
             let response, waits = knix_futex::dispatch_with_keys(threads.group, slot, memory, frame[..], deadline, read,
-                fn() -> i64 { return knix_windows_threads::monotonic_ms(); }, locate, wake);
+                fn() -> i64 { return knix_windows_threads::monotonic_ms(); }, locate, wake, requeue);
             result = response;
             trap.parked = waits;
             if waits {

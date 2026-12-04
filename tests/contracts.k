@@ -590,6 +590,12 @@ fn check_threads() {
     assert(knix_execution::wake_futex(group, local, 2, 1) == 0);
     assert(knix_execution::wake_futex(group, local, 1, 1) == 1);
     assert(group.entries[2].reply_pending && !group.entries[1].reply_pending);
+    assert(knix_execution::requeue_futex(group, local, knix_execution::FutexLocation { local }, 2) == 1);
+    let target = knix_execution::FutexKey { process_private: true, address_space_id: 12 };
+    assert(knix_execution::requeue_futex(group, local, knix_execution::FutexLocation { target, 4 }, 2) == 1);
+    assert(group.entries[1].wait.bitset == 1 && group.entries[1].wait.lease == 4);
+    assert(knix_execution::wake_futex(group, local, 1, 1) == 0);
+    assert(knix_execution::next_thread(group) == 2);
     knix_execution::expire_futex(group, 99, -110);
     assert(!group.entries[1].reply_pending);
     knix_execution::expire_futex(group, 100, -110);

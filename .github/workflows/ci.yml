@@ -18,7 +18,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build and verify contracts
         run: make check K="$(sh scripts/toolchain.sh)"
-      - name: Verify signal, event, timer, and process descriptors on Linux x86-64
+      - name: Verify Linux x86-64 descriptors and futexes
         if: matrix.runner == 'ubuntu-24.04'
         run: |
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_signalfd.k build/linux-signalfd-x86-64.elf static
@@ -33,3 +33,5 @@ jobs:
           timeout 10s ./build/linux-clone-pidfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_pidfd_getfd.k build/linux-pidfd-getfd-x86-64.elf static
           timeout 10s ./build/linux-pidfd-getfd-x86-64.elf
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_requeue.k build/linux-futex-requeue-x86-64.elf static
+          timeout 10s ./build/linux-futex-requeue-x86-64.elf

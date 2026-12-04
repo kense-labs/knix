@@ -95,7 +95,7 @@ fn wake_interrupted_waiters(threads: knix_execution::ThreadGroup&,
     var shared_signal = 0;
     for slot in knix_execution::THREAD_LIMIT {
         let thread = threads.entries[slot];
-        if thread.wait.key.address == 0 { continue; }
+        if thread.wait.order == 0 { continue; }
         var pending: u64 = 0;
         let status = knix_linux_signal::pending(thread.kernel_id, 0, pending);
         if status < 0 { return status; }

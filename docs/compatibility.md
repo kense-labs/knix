@@ -432,10 +432,12 @@ Futexes support `FUTEX_WAIT`, `FUTEX_WAKE`, their bitset forms, and private
 keys. The dispatcher handles deadlines, signals that interrupt a wait, and
 `SA_RESTART` for untimed waits. Shared waits and wakes use the backing
 object and byte offset across guest address spaces, including distinct
-aliases of the same workspace page. Private keys stay in their address space.
-Robust owner-death cleanup can wake a guest using another alias. Priority
-inheritance and futex requeue operations are pending.
+aliases of the same workspace page. `FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE`
+can wake waiters and move remaining waiters to a shared or address-space-local
+key. Requeued waiters retain their bitsets and deadlines. Robust owner-death
+cleanup can wake a guest using another alias. Priority inheritance is pending.
 [Linux futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)
+[Linux FUTEX_CMP_REQUEUE(2const)](https://man7.org/linux/man-pages/man2/FUTEX_CMP_REQUEUE.2const.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

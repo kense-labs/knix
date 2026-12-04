@@ -192,7 +192,10 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     }
     let futex_file = str(path, "/shared-futex.bin");
     defer delete_file(futex_file);
+    let requeue_file = str(path, "/requeue.bin");
+    defer delete_file(requeue_file);
     if !check(knix, "run", beside(fixture, "shared-futex-x86-64.elf"), 0, "", grant, "workspace") { return false; }
+    if !check(knix, "run", beside(fixture, "futex-requeue-x86-64.elf"), 0, "", grant, "workspace") { return false; }
     return true;
 }
 
@@ -743,6 +746,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "clone-pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "pidfd-getfd-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "futex-requeue-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

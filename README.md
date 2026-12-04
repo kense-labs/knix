@@ -58,8 +58,9 @@ open file description with another permitted process in the same launch.
 `waitid` can observe a child's status without reaping it. Anonymous shared
 mappings survive `fork`.
 Futex waits and wakes can use different virtual addresses for the same
-word in shared memory. Other guest processes and threads can run while
-pipe or terminal I/O waits.
+word in shared memory. `FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE` move waiters
+between futexes while retaining their deadlines. Other guest processes and
+threads can run while pipe or terminal I/O waits.
 Guest programs can open a pseudoterminal through `/dev/ptmx` and its peer
 under `/dev/pts`, attach a controlling terminal, and select its foreground
 process group. Terminal input, output, and window size changes can wake
