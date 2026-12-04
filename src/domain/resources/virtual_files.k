@@ -5,6 +5,8 @@ namespace knix_resources;
 let MAX_FILES: i64 = 16;
 let MAX_PATH: i64 = 4096;
 let MAX_FILE_BYTES: i64 = 8 * 1024 * 1024;
+let MAX_RUNTIME_FILES: i64 = 3;
+let MAX_RUNTIME_BYTES: i64 = 2048;
 
 struct FileId {
     value: i64 = -1,
@@ -29,9 +31,11 @@ struct FileRecord {
 }
 
 root struct VirtualFiles {
-    records: FileRecord[..16] = [],
+    records: FileRecord[..(MAX_FILES + MAX_RUNTIME_FILES)] = [],
     names: u8[>..] = [],
     storage: u8[>..] = [],
+    grants: i64 = 0,
+    grant_bytes: i64 = 0,
 }
 
 fn path_key_into(path: const u8[:], out: u8[:]) -> i64 {
@@ -73,11 +77,9 @@ fn find_file(files: const VirtualFiles&, key: const u8[:]) -> FileId {
     return FileId {};
 }
 
-fn add_file(files: VirtualFiles&, path: const u8[:], data: const u8[:]) -> bool {
+fn insert_file(files: VirtualFiles&, path: const u8[:], data: const u8[:]) -> bool {
     var key: u8[>..] = [];
-    if files.records.len == MAX_FILES || data.len > MAX_FILE_BYTES - files.storage.len || !path_key(path, key) {
-        return false;
-    }
+    if !path_key(path, key) { return false; }
     for i in files.records.len {
         let existing = file_path(files, FileId { i });
         if existing == key || descendant(existing, key) || descendant(key, existing) { return false; }
@@ -87,6 +89,22 @@ fn add_file(files: VirtualFiles&, path: const u8[:], data: const u8[:]) -> bool 
     files.storage.append(data);
     return true;
 }
+
+fn add_file(files: VirtualFiles&, path: const u8[:], data: const u8[:]) -> bool {
+    if files.grants == MAX_FILES || files.records.len != files.grants || data.len > remaining_bytes(files) ||
+       !insert_file(files, path, data) { return false; }
+    files.grants += 1;
+    files.grant_bytes += data.len;
+    return true;
+}
+
+fn add_runtime_file(files: VirtualFiles&, path: const u8[:], data: const u8[:]) -> bool {
+    if files.records.len - files.grants == MAX_RUNTIME_FILES ||
+       data.len > MAX_RUNTIME_BYTES - (files.storage.len - files.grant_bytes) { return false; }
+    return insert_file(files, path, data);
+}
+
+fn has_runtime_files(files: const VirtualFiles&) -> bool { return files.records.len > files.grants; }
 
 fn file_path(files: const VirtualFiles&, id: FileId) -> const u8[:] {
     let record = files.records[id.value];
@@ -190,16 +208,16 @@ fn file_size(files: const VirtualFiles&, id: FileId) -> i64 {
 }
 
 fn remaining_bytes(files: const VirtualFiles&) -> i64 {
-    return MAX_FILE_BYTES - files.storage.len;
+    return MAX_FILE_BYTES - files.grant_bytes;
 }
 
-fn snapshot_count(files: const VirtualFiles&) -> i64 { return files.records.len; }
+fn snapshot_count(files: const VirtualFiles&) -> i64 { return files.grants; }
 
 fn snapshot_offset(files: const VirtualFiles&, id: FileId) -> i64 {
     return files.records[id.value].data_start;
 }
 
-fn snapshot_bytes(files: const VirtualFiles&) -> const u8[:] { return files.storage[..]; }
+fn snapshot_bytes(files: const VirtualFiles&) -> const u8[:] { return files.storage[..files.grant_bytes]; }
 
 fn file_bytes(files: const VirtualFiles&, id: FileId, offset: u64, count: i64) -> const u8[:] {
     let record = files.records[id.value];

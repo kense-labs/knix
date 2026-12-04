@@ -254,6 +254,15 @@ Ubuntu `stat -f` and compares it with Windows volume information.
 [Linux statfs(2)](https://man7.org/linux/man-pages/man2/statfs.2.html)
 [Windows volume capacity](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-_file_fs_full_size_information)
 
+The Windows guest publishes its mount tree through `/proc/self/mountinfo`,
+with mount IDs and device numbers that agree with its file metadata.
+`/proc/self/mounts` and `/proc/mounts` expose the same mounts in the older
+format. `/work` appears when a writable workspace is granted. The Windows
+execution profile covers scalar SSE moves, conversions, arithmetic and
+comparisons, with guest rounding modes and checked memory operands.
+Ubuntu `df` reports the workspace's filesystem type, capacity and use percentage.
+[Linux mount information](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html)
+
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
 `writev`. Both endpoints support `F_GETPIPE_SZ`, and `F_SETFL` can toggle

@@ -22,6 +22,7 @@ struct FileMetadata {
     created: FileTime = FileTime {},
     file_times: bool = false,
     birth_time: bool = false,
+    mount_id: u64 = 0,
 }
 
 fn can_access(file: FileMetadata, uid: u32, gid: u32, mode: u32) -> bool {

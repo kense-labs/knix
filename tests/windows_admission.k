@@ -655,6 +655,9 @@ fn main() {
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
+       !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 42, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 139, "", "", "fault") ||
+       !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 136, "", "", "unmasked\0exception") ||
        !check_atomic_memory(knix, argv[2]) || !check_memory_multiply(knix, argv[2]) || !check_fx_state(knix, argv[2]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");

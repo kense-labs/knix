@@ -49,8 +49,9 @@ windows-inspect: windows-x64
 
 windows-x64 windows-user-mode:
 	mkdir -p build/$@
+	$(K) run scripts/windows_sse.k $(KFLAGS) > build/$@/knix-windows-sse.S
 	$(K) -o build/$@/knix.c --standalone $(KFLAGS) windows_user_mode.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 build/$@/knix.c -lws2_32 -lbcrypt \
+	$(ZIG) cc -target x86_64-windows-gnu -O2 build/$@/knix.c build/$@/knix-windows-sse.S -lws2_32 -lbcrypt \
 		-o build/$@/knix.exe
 
 windows-admission-test: windows-user-mode
@@ -113,6 +114,9 @@ windows-admission-test: windows-user-mode
 		python3 tests/fixtures/build.py tests/fixtures/windows_xattrs.k build/windows-user-mode/xattrs-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_statfs.k build/windows-user-mode/statfs-x86-64.elf static
+	$(K) run tests/fixtures/windows_sse.k $(KFLAGS) > build/windows-user-mode/sse-x86-64.S
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		build/windows-user-mode/sse-x86-64.S -o build/windows-user-mode/sse-x86-64.elf
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_workspace_pages.k build/windows-user-mode/workspace-pages-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \

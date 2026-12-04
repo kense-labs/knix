@@ -263,7 +263,14 @@ fn check_contracts() {
     check_deferred_code();
     let packed_add = knix_x64_user::decode("\x66\x0f\xd4\xc2");
     assert(packed_add.length == 4 && !packed_add.intercept);
-    assert(knix_x64_user::decode("\x66\x0f\xd4\x02").length == 0);
+    let memory_add = knix_x64_user::decode("\x66\x0f\xd4\x02");
+    assert(memory_add.op == .VectorAddQwords && memory_add.intercept && memory_add.aligned && memory_add.src.width == 16);
+    let double_load = knix_x64_user::decode("\xf2\x44\x0f\x10\x01");
+    assert(double_load.op == .ScalarFloatMove && double_load.intercept && double_load.dst.reg == 8 && double_load.src.width == 8);
+    let leading = knix_x64_user::decode("\xf3\x48\x0f\xbd\xc2");
+    assert(leading.op == .CountZeros && leading.intercept && leading.store && leading.dst.width == 8);
+    assert(knix_x64_user::decode("\x48\x0f\xa4\xc1").length == 0);
+    assert(knix_x64_user::decode("\x48\x0f\xa5\xc4").length == 0);
     let memory_multiplier = knix_x64_user::decode("\x6b\x06\xff");
     assert(memory_multiplier.op == .MultiplyImmediate && memory_multiplier.intercept && memory_multiplier.length == 3);
     assert(memory_multiplier.src.location == .Memory && memory_multiplier.src.reg == 6 && memory_multiplier.dst.width == 4);
@@ -636,6 +643,12 @@ fn check_deferred_code() {
 fn check_input_snapshot() {
     var files = knix_resources::VirtualFiles {};
     assert(knix_resources::add_file(files, "/input", "path"));
+    let allowance = knix_resources::remaining_bytes(files);
+    assert(knix_resources::add_runtime_file(files, "/proc/self/mountinfo", "guest mounts"));
+    assert(!knix_resources::add_runtime_file(files, "/input", "collision"));
+    let mountinfo = knix_resources::find_file(files, "/proc/self/mountinfo");
+    assert(mountinfo.value >= 0 && knix_resources::file_bytes(files, mountinfo, 0, 12) == "guest mounts");
+    assert(knix_resources::snapshot_bytes(files) == "path" && knix_resources::remaining_bytes(files) == allowance);
     var packet: u8[>..] = [];
     var restored = knix_resources::VirtualFiles {};
     var input_size: i64 = 0;
@@ -644,6 +657,7 @@ fn check_input_snapshot() {
     let start = knix_file_snapshots::RECORD_BYTES;
     assert(packet[start..start + input_size] == "stdin" && knix_resources::snapshot_count(restored) == 1);
     assert(knix_resources::file_bytes(restored, knix_resources::FileId { 0 }, 0, 4) == "path");
+    assert(knix_resources::find_file(restored, "/proc/self/mountinfo").value < 0);
     var empty = knix_resources::VirtualFiles {};
     assert(!knix_file_snapshots::unpack(packet[..start + 4], empty, input_size));
 

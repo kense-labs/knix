@@ -19,6 +19,9 @@ fn main() {
 
         .text
         .globl START(KNIX_K_RUNTIME_VERSION), k_panic
+        .weak k_abort, k_idxfail
+        .set k_abort, k_panic
+        .set k_idxfail, k_panic
         #if defined(__x86_64__)
         #if defined(KNIX_FIXTURE_LIBC)
         .globl main, knix_fixture_errno, knix_fixture_errno_address, knix_fixture_copy_memory

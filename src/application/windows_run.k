@@ -15,6 +15,7 @@ import application.windows_devices;
 import application.windows_event_polls;
 import application.windows_files;
 import application.windows_instructions;
+import application.windows_mounts;
 import application.windows_pages;
 import application.windows_io;
 import application.windows_processes;
@@ -217,7 +218,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
     let insn = knix_x64_code::instruction_at(code_map, ip);
     if (code != 0xc000001d && code != 0x80000003) || !insn.intercept {
         let signal: u32 = if code == 0xc0000005 || code == 0xc0000096 { 11 }
-                          else if code == 0xc0000094 || code == 0xc0000095 { 8 }
+                          else if (code >= 0xc000008d && code <= 0xc0000095) || code == 0xc00002b4 || code == 0xc00002b5 { 8 }
                           else if code == 0x80000003 { 5 } else { 4 };
         return terminate(trap, signal, true);
     }
@@ -721,7 +722,7 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
                     files, input, output, session, pipes, terminals, next, next_code);
 }
 
-fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
+fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: knix_resources::VirtualFiles&,
            input: const u8[:], input_granted: bool, terminal: knix_terminal_transport::Handles,
            workspace: knix_workspace_transport::Events, identity: knix_policy::Identity, reply: u64[:]) {
     let live = terminal.mutex != 0;
@@ -749,6 +750,7 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: con
             output + knix_windows_admission::output_mapping_size(live, false), workspace
         };
     }
+    knix_windows_mounts::install(files, session.workspace);
     var pipes = knix_pipes::Pipes {};
     var terminals = knix_terminals::Terminals {};
     if live {

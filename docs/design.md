@@ -372,6 +372,13 @@ workspace root handle. The worker encodes the result in the Linux ABI. The
 snapshot tree and virtual devices derive their statistics from guest state.
 [Windows volume queries](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryvolumeinformationfile)
 
+The Windows worker builds the guest mount table from the snapshot root,
+virtual devices and any configured workspace. It derives `/work` device and
+volume information from the broker's root handle. The mount table and file
+metadata share mount IDs and device numbers. The table occupies reserved
+read-only files in the guest namespace and uses its own storage allowance.
+[Linux mount information](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html)
+
 A private data mapping of a workspace file uses positioned reads
 through the broker and independently owned pages in the worker. The worker
 prepares the bytes before replacing a guest address range.

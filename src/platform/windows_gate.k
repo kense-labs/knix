@@ -22,6 +22,8 @@ let R10: i64 = 10;
 let R11: i64 = 11;
 let RIP: i64 = 16;
 
+extern fn knix_windows_sse_scalar(key: u32, registers: u64&) -> i32;
+
 enum OpenError { None, Resources, Thread }
 
 struct Gate {

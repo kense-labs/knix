@@ -16,6 +16,7 @@ let AT_NO_AUTOMOUNT: u64 = 0x800;
 let AT_STATX_SYNC: u64 = 0x6000;
 let AT_EACCESS: u64 = 0x200;
 let STATX_RESERVED: u64 = 0x80000000;
+let STATX_MNT_ID: u64 = 0x1000;
 
 fn encode(buffer: u8[:], machine: u16, inode: u64, mode: u64, size: u64) -> i64 {
     return encode_metadata(buffer, machine, knix_resources::FileMetadata {
@@ -57,17 +58,19 @@ fn put_time(buffer: u8[:], offset: i64, time: knix_resources::FileTime) {
     put_field(buffer, offset + 8, time.nanoseconds, 4);
 }
 
+fn device_major(device: u64) -> u64 { return ((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000); }
+fn device_minor(device: u64) -> u64 { return (device & 0xff) | ((device >> 12) & 0xffffff00); }
+
 fn put_device(buffer: u8[:], offset: i64, device: u64) {
-    let major = ((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000);
-    let minor = (device & 0xff) | ((device >> 12) & 0xffffff00);
-    put_field(buffer, offset, major, 4);
-    put_field(buffer, offset + 4, minor, 4);
+    put_field(buffer, offset, device_major(device), 4);
+    put_field(buffer, offset + 4, device_minor(device), 4);
 }
 
 fn encode_statx(data: u8[:], file: knix_resources::FileMetadata) {
     for i in data.len { data[i] = 0; }
-    let mask = 0x71f | (if file.file_times { 0xe0 } else { 0 }) | (if file.birth_time { 0x800 } else { 0 });
-    put_field(data, 0, mask as u64, 4);
+    let mask: u64 = 0x71f | (if file.file_times { 0xe0 } else { 0 }) | (if file.birth_time { 0x800 } else { 0 }) |
+                    (if file.mount_id != 0 { STATX_MNT_ID } else { 0 });
+    put_field(data, 0, mask, 4);
     put_field(data, 4, file.block_size, 4);
     put_field(data, 16, file.links, 4);
     put_field(data, 20, file.uid, 4);
@@ -82,6 +85,7 @@ fn encode_statx(data: u8[:], file: knix_resources::FileMetadata) {
     put_time(data, 112, file.modified);
     put_device(data, 128, file.special_device);
     put_device(data, 136, file.device);
+    put_field(data, 144, file.mount_id, 8);
 }
 
 fn directory_record_size(name: const u8[:]) -> i64 { return (DIRECTORY_NAME_OFFSET + name.len + 8) & ~7; }

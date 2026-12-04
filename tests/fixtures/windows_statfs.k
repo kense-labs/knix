@@ -7,6 +7,7 @@ let CWD: u64 = 0xffffff9c;
 let FILE = "/work/fs-volume.bin\0";
 let LINK = "/work/fs-volume-link\0";
 let SNAPSHOT = "/snapshot/probe\0";
+let MOUNTINFO = "/proc/self/mountinfo\0";
 
 fn address(bytes: const u8[:]) -> u64 { return knix_linux_kernel::buffer_address(bytes); }
 
@@ -29,6 +30,44 @@ fn fstat(fd: u64, words: u64[16]&) -> i64 {
 fn same_mount(a: const u64[16]&, b: const u64[16]&) -> bool {
     return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[7] == b[7] &&
            a[8] == b[8] && a[9] == b[9] && a[10] == b[10];
+}
+
+fn contains(data: const u8[:], needle: const u8[:]) -> bool {
+    if needle.len > data.len { return false; }
+    for i in data.len - needle.len + 1 { if data[i..i + needle.len] == needle { return true; } }
+    return false;
+}
+
+fn read_table(path: const u8[:], out: u8[:]) -> i64 {
+    let fd = open(path);
+    if fd < 0 { return fd; }
+    defer call(knix_abi::SYS_CLOSE, fd as u64);
+    let size = call(knix_abi::SYS_READ, fd as u64, address(out), out.len as u64);
+    if size > 0 && call(knix_abi::SYS_READ, fd as u64, address(out), 1) != 0 { return -1; }
+    return size;
+}
+
+fn mount_tables(mounted: bool) -> bool {
+    var info: u8[768] = [0; 768];
+    let size = read_table(MOUNTINFO, info[..]);
+    if size <= 0 { return false; }
+    let table = info[..size];
+    if !contains(table, "1 1 0:0 / / ro,nosuid,nodev - ramfs snapshot ro\n") ||
+       !contains(table, "3 2 0:2 / /dev/pts") || !contains(table, "4 1 0:3 / /proc") ||
+       contains(table, " / /work ") != mounted || open(MOUNTINFO, 1) != knix_abi::ERR_ROFS { return false; }
+    var alias: u8[768] = [0; 768];
+    let one = read_table("/proc/self/mounts\0", info[..]);
+    let two = read_table("/proc/mounts\0", alias[..]);
+    if one <= 0 || one != two || info[..one] != alias[..two] || contains(info[..one], "workspace /work ntfs rw") != mounted {
+        return false;
+    }
+    var stats: u64[16] = [0; 16];
+    if stat(MOUNTINFO, stats) != 0 || stats[0] != knix_statfs::PROC { return false; }
+    var statx: u64[32] = [0; 32];
+    let path = if mounted { "/work\0" } else { MOUNTINFO };
+    return knix_linux_kernel::knix_linux_syscall(knix_abi::SYS_STATX as u32, CWD, address(path),
+                                                0, 0x1000, address(bytes_of(statx)), 0) == 0 &&
+           (statx[0] & 0x1000) != 0 && statx[18] == (if mounted { 5 } else { 4 });
 }
 
 fn virtual_checks() -> i32 {
@@ -95,6 +134,8 @@ fn workspace_checks() -> i32 {
 }
 
 export fn knix_fixture_main(argc: i32) -> i32 {
-    if argc == 1 { return virtual_checks(); }
+    let mounted = argc != 1;
+    if !mount_tables(mounted) { return 137; }
+    if !mounted { return virtual_checks(); }
     return workspace_checks();
 }

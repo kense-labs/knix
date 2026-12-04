@@ -12,6 +12,7 @@ let VALID: u64 = 0x20;
 let RAMFS: u64 = 0x858458f6;
 let TMPFS: u64 = 0x01021994;
 let DEVPTS: u64 = 0x1cd1;
+let PROC: u64 = 0x9fa0;
 let PIPEFS: u64 = 0x50495045;
 let ANON_INODE_FS: u64 = 0x09041934;
 let NTFS: u64 = 0x5346544e;

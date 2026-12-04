@@ -1,5 +1,6 @@
 import application.file_calls;
 import application.windows_code;
+import application.windows_mounts;
 import application.windows_paths;
 import application.windows_terminals;
 import application.windows_workspace_files;
@@ -7,7 +8,6 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
-import domain.resources.device_nodes;
 import domain.resources.file_metadata;
 import domain.resources.terminals;
 import domain.resources.virtual_files;
@@ -18,7 +18,6 @@ import shim.elf64;
 import shim.linux_stat;
 import shim.linux_statfs;
 import shim.linux_x86_64.syscall;
-import shim.linux_x86_64.terminal;
 import shim.linux_x86_64.workspace;
 import shim.x86_64.code_map;
 
@@ -172,6 +171,10 @@ fn timestamps(memory: const knix_execution::GuestMemory&, code: const knix_x64_c
 
 fn virtual_metadata(files: const knix_resources::VirtualFiles&, entry: knix_resources::PathEntry) -> knix_resources::FileMetadata {
     var result = knix_io::metadata(files, knix_resources::OpenFileDescription { kind: entry.kind, resource: entry.resource });
+    result.device = knix_windows_mounts::device(files, entry);
+    if paths::is_directory(entry.kind) || entry.kind == .File || entry.kind == .Character || knix_resources::is_terminal(entry.kind) {
+        result.mount_id = result.device + 1;
+    }
     if entry.kind == .File {
         let image = knix_resources::file_bytes(files, knix_resources::FileId { entry.resource }, 0, result.size as i64);
         if image.len < knix_elf::ELF_HEADER_SIZE || image[..4] != "\x7fELF" { return result; }
@@ -187,13 +190,14 @@ fn virtual_metadata(files: const knix_resources::VirtualFiles&, entry: knix_reso
 }
 
 fn virtual_filesystem(files: const knix_resources::VirtualFiles&, entry: knix_resources::PathEntry) -> knix_statfs::Statistics {
-    if entry.kind == .File || entry.kind == .Directory { return knix_io::snapshot_filesystem(files); }
-    let devpts = (entry.kind == .DeviceDirectory && entry.resource == knix_devices::PTS) ||
-                 (knix_resources::is_terminal(entry.kind) && entry.resource != knix_tty_abi::CTTY);
-    if devpts { return knix_statfs::Statistics { magic: knix_statfs::DEVPTS }; }
-    if entry.kind == .DeviceDirectory || entry.kind == .Character || knix_resources::is_terminal(entry.kind) {
-        return knix_statfs::Statistics { magic: knix_statfs::TMPFS };
+    let device = knix_windows_mounts::device(files, entry);
+    let virtual_flags = knix_statfs::VALID | knix_statfs::READ_ONLY | knix_statfs::NO_SUID | knix_statfs::NO_EXEC;
+    if device == knix_windows_mounts::PROC_DEVICE {
+        return knix_statfs::Statistics { magic: knix_statfs::PROC, flags: virtual_flags | knix_statfs::NO_DEV };
     }
+    if entry.kind == .File || entry.kind == .Directory { return knix_io::snapshot_filesystem(files); }
+    if device == knix_windows_mounts::PTS_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::DEVPTS, flags: virtual_flags }; }
+    if device == knix_windows_mounts::DEV_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::TMPFS, flags: virtual_flags }; }
     let magic = if entry.kind == .EventPoll { knix_statfs::ANON_INODE_FS } else { knix_statfs::PIPEFS };
     return knix_statfs::Statistics { magic: magic };
 }
@@ -245,6 +249,7 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
                                       location.require_directory, query.argument, query.extra);
         if native.result < 0 || query.operation != protocol::STAT { return native.result; }
         file = workspace::file_metadata(native);
+        file.mount_id = knix_windows_mounts::WORK_ID;
     } else {
         if by_path && knix_resources::is_terminal(entry.kind) {
             let _, status = knix_windows_terminals::stat_device(terminals, entry.resource);
