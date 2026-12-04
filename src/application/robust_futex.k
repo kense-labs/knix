@@ -23,35 +23,50 @@ fn set_list(thread: knix_execution::GuestThread&, head: u64, length: u64) -> i64
 
 fn get_list(group: const knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
             tid: u64, head_out: u64, size_out: u64) -> i64 {
+    let pid = group.entries[slot].kernel_id;
+    let write = fn[pid: i32](address: u64, bytes: const u8[:]) -> i64 { return knix_memory::write(pid, address, bytes); };
+    return get_list_with_writer(group, slot, memory, tid, head_out, size_out, write);
+}
+
+fn get_list_with_writer<Write>(group: const knix_execution::ThreadGroup&, slot: i64,
+                               memory: const knix_execution::GuestMemory&, tid: u64,
+                               head_out: u64, size_out: u64, write: Write) -> i64 {
     let id = tid & 0xffffffff;
     let target = if id == 0 { slot } else { knix_execution::thread_slot(group, id) };
     if target < 0 { return knix_abi::ERR_SRCH; }
-    let pid = group.entries[slot].kernel_id;
-    if !write_field(pid, memory, size_out, HEAD_SIZE) ||
-       !write_field(pid, memory, head_out, group.entries[target].robust_head) { return knix_abi::ERR_FAULT; }
+    if !write_field(memory, size_out, HEAD_SIZE, write) ||
+       !write_field(memory, head_out, group.entries[target].robust_head, write) { return knix_abi::ERR_FAULT; }
     return 0;
 }
 
-fn write_field(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, value: u64) -> bool {
+fn write_field<Write>(memory: const knix_execution::GuestMemory&, address: u64, value: u64, write: Write) -> bool {
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < 8 {
         return false;
     }
     var bytes: u8[8] = [0; 8];
     for i in 8 { bytes[i] = ((value >> (i * 8)) & 255) as u8; }
-    return knix_memory::write(pid, address, bytes[..]) == 8;
+    return write(address, bytes[..]) == 8;
 }
 
-fn read_field(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, out: u8[:]) -> bool {
+fn read_field<Read>(memory: const knix_execution::GuestMemory&, address: u64, out: u8[:], read: Read) -> bool {
     return knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) >=
-           (out.len as u64) && knix_memory::read(pid, address, out) == out.len;
+           (out.len as u64) && read(address, out) == out.len;
 }
 
 fn cleanup(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
            memory: const knix_execution::GuestMemory&) {
+    let pid = thread.kernel_id;
+    let read = fn[pid: i32](address: u64, bytes: u8[:]) -> i64 { return knix_memory::read(pid, address, bytes); };
+    let write = fn[pid: i32](address: u64, value: u32) -> bool { return knix_futex::write_word(pid, address, value); };
+    cleanup_with_access(group, thread, memory, read, write);
+}
+
+fn cleanup_with_access<Read, Write>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
+                                    memory: const knix_execution::GuestMemory&, read: Read, write: Write) {
     let head = thread.robust_head;
     if head == 0 { return; }
     var header: u8[HEAD_SIZE] = [0; HEAD_SIZE];
-    if !read_field(thread.kernel_id, memory, head, header[..]) { return; }
+    if !read_field(memory, head, header[..], read) { return; }
     let offset = knix_elf::le64(header[..], 8) as i64;
     let pending = knix_elf::le64(header[..], 16);
     var next = knix_elf::le64(header[..], 0);
@@ -59,19 +74,20 @@ fn cleanup(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThr
     for i in LIST_LIMIT {
         let node = next & ~PI_TAG;
         if node == head { break; }
-        let has_link = read_field(thread.kernel_id, memory, node, link[..]);
+        let has_link = read_field(memory, node, link[..], read);
         if node != (pending & ~PI_TAG) && (next & PI_TAG) == 0 &&
-           !release_owner(group, thread, memory, node, offset, false) { return; }
+           !release_owner(group, thread, memory, node, offset, false, read, write) { return; }
         if !has_link { return; }
         next = knix_elf::le64(link[..], 0);
     }
     if pending != 0 && (pending & PI_TAG) == 0 {
-        release_owner(group, thread, memory, pending, offset, true);
+        release_owner(group, thread, memory, pending, offset, true, read, write);
     }
 }
 
-fn release_owner(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
-                 memory: const knix_execution::GuestMemory&, node: u64, offset: i64, pending: bool) -> bool {
+fn release_owner<Read, Write>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
+                              memory: const knix_execution::GuestMemory&, node: u64, offset: i64,
+                              pending: bool, read: Read, write: Write) -> bool {
     var address = node;
     if offset < 0 {
         let distance = (-(offset + 1)) as u64 + 1;
@@ -85,7 +101,7 @@ fn release_owner(group: knix_execution::ThreadGroup&, thread: knix_execution::Gu
         address += distance;
     }
     var bytes: u8[4] = [0; 4];
-    if (address & 3) != 0 || !read_field(thread.kernel_id, memory, address, bytes[..]) { return false; }
+    if (address & 3) != 0 || !read_field(memory, address, bytes[..], read) { return false; }
     let value = knix_elf::le32(bytes[..], 0);
     let owner = value & OWNER_MASK;
     let key = knix_execution::FutexKey { address, false };
@@ -95,7 +111,7 @@ fn release_owner(group: knix_execution::ThreadGroup&, thread: knix_execution::Gu
         // Cleanup runs with every guest thread stopped, so the word cannot change before the write.
         let updated = (value & WAITERS) | OWNER_DIED;
         if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < 4 ||
-           !knix_futex::write_word(thread.kernel_id, address, updated) { return false; }
+           !write(address, updated) { return false; }
         if (value & WAITERS) != 0 { knix_execution::wake_futex(group, key, 0xffffffff, 1); }
     }
     return true;

@@ -137,8 +137,9 @@ has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
 `writev`. Both endpoints support `F_GETPIPE_SZ`, and `F_SETFL` can toggle
 nonblocking mode. Duplicating an endpoint keeps it open until the last alias
 closes. Reads drain queued bytes before reaching EOF. A write with no reader
-returns `EPIPE` and generates a guest `SIGPIPE`. The single-thread profile
-applies the execution deadline when a blocking pipe operation cannot advance.
+returns `EPIPE` and generates a guest `SIGPIPE`. A blocking pipe operation
+that cannot advance waits for the execution deadline. Pipe readiness wakeups
+between guest threads are pending.
 
 Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, and
 `rt_sigreturn`. The guest can signal its own virtual process or thread
@@ -148,6 +149,22 @@ disposition at syscall boundaries. Caught signals use a Linux x86-64
 and SSE state. The handler can modify the saved context before returning.
 Job-control stops, alternate signal stacks, and delivery from other processes
 are outside this profile. Synchronous CPU faults still terminate the guest.
+
+`clone` and `clone3` create up to 32 threads in one guest process. Threads
+share the address space, file descriptors, and signal dispositions. Each
+thread has its own virtual TID, Linux stack pointer, FS base, and signal mask.
+The dispatcher schedules threads at syscalls and uses a 10 ms quantum at
+instruction stops. The first child enables checked backward branches so
+register-only loops can yield the CPU. Thread exit clears the address from
+`CLONE_CHILD_CLEARTID` or `set_tid_address` and wakes a waiter.
+[Linux clone(2)](https://man7.org/linux/man-pages/man2/clone.2.html)
+[Linux set_tid_address(2)](https://man7.org/linux/man-pages/man2/set_tid_address.2.html)
+
+Futexes support `FUTEX_WAIT`, `FUTEX_WAKE`, their bitset forms, and private
+keys. The dispatcher handles deadlines, signals that interrupt a wait, and
+`SA_RESTART` for untimed waits. Robust-list registration, queries, and cleanup
+are available. Priority-inheritance futexes and separate guest processes
+remain outside this profile. [Linux FUTEX_WAIT(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT.2const.html)
 
 The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
@@ -161,8 +178,8 @@ segment is mapped or removed. Execute permission is established at mapping
 time. Removing it or unmapping code requires covering the complete segment.
 
 Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`,
-`gettid`, `exit`, `exit_group`, the single-thread `set_tid_address` return value,
-and `arch_prctl` for `ARCH_SET_FS` and `ARCH_GET_FS`. `clock_gettime` exposes the
+`gettid`, `sched_yield`, `exit`, `exit_group`, and `arch_prctl` for
+`ARCH_SET_FS` and `ARCH_GET_FS`. `clock_gettime` exposes the
 host realtime and monotonic clocks through the Linux x86-64 `timespec` layout.
 Unimplemented syscalls return `ENOSYS`.
 Output is buffered and capped at 4 MiB including record headers. The execution
@@ -179,13 +196,16 @@ after unmapping. A deferred-code fixture covers skipping an unsupported
 instruction, reading its original ELF bytes, and rejecting transfers to an
 unsupported instruction or a known instruction interior. Native fixtures also
 exercise checked indirect transfers with the `NOTRACK` prefix, SSE2 memory
-operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and single-thread
-`CMPXCHG`, `XCHG` and `XADD` on writable guest memory. Negative cases also
+operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and
+`CMPXCHG`, `XCHG` and `XADD` on writable guest memory. Thread fixtures check
+`clone3` argument sizes and TLS, musl condition variables and joins, robust
+mutex recovery, futex interruption and restart, and scheduling through a
+register-only loop. Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
 pages, and an execution deadline. A Windows Server 2025 run completed a Linux
 ELF linked against Ubuntu glibc 2.39 (`2.39-0ubuntu8.12`). The fixture exercised
 initialized and zero-filled TLS, `getpid`, `write`, and exit status 42. Broader
-glibc workloads, thread groups, and native Windows qualification with hardware
+glibc workloads, multiple guest processes, and native Windows qualification with hardware
 virtualization disabled remain milestones.
 
 On the hosted Windows Server 2025 runner, the AppContainer and glibc fixture

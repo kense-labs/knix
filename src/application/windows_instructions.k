@@ -19,7 +19,7 @@ let FX_MXCSR_OFFSET: i64 = 24;
 let FX_MXCSR_MASK: u64 = 0xffbf;
 
 struct State {
-    stack_pointer: u64,
+    stack_pointer: u64 = 0,
     fs_base: u64 = 0,
     fault: i64 = 139,
     backward: bool = false,
@@ -74,8 +74,7 @@ fn move_to(memory: const knix_execution::GuestMemory&, state: State&, operand: k
     let mask = knix_x64_user::mask(operand.width);
     if operand.location == .Register {
         let merged = if operand.width == 4 { value & mask } else { (regs[operand.reg] & ~mask) | (value & mask) };
-        if operand.reg == knix_windows_gate::RSP &&
-           (merged < knix_execution::STACK_BASE || merged > knix_execution::STACK_TOP) { return false; }
+        if operand.reg == knix_windows_gate::RSP && merged >= knix_execution::USER_END { return false; }
         regs[operand.reg] = merged;
         return true;
     }
@@ -90,19 +89,27 @@ fn move_to(memory: const knix_execution::GuestMemory&, state: State&, operand: k
     return true;
 }
 
-fn stack_push(regs: u64[:], value: u64) -> bool {
+fn stack_push(memory: const knix_execution::GuestMemory&, state: State&, regs: u64[:], value: u64) -> bool {
     let pointer = regs[knix_windows_gate::RSP];
-    if pointer < knix_execution::STACK_BASE + 8 || pointer > knix_execution::STACK_TOP { return false; }
+    let main_stack = pointer >= knix_execution::STACK_BASE + 8 && pointer <= knix_execution::STACK_TOP;
+    if pointer < 8 || (!main_stack && !check_access(memory, state, pointer - 8, 8, knix_execution::CAN_WRITE)) { return false; }
     knix_win::copy_native_words(pointer - 8, value, 8);
     regs[knix_windows_gate::RSP] = pointer - 8;
     return true;
 }
 
-fn stack_pop(regs: u64[:]) -> u64, bool {
+fn stack_pop(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&,
+             regs: u64[:]) -> u64, bool {
     let pointer = regs[knix_windows_gate::RSP];
-    if pointer < knix_execution::STACK_BASE || pointer > knix_execution::STACK_TOP - 8 { return 0, false; }
     var value: u64 = 0;
-    knix_win::read_native_words(value, pointer, 8);
+    if pointer >= knix_execution::STACK_BASE && pointer <= knix_execution::STACK_TOP - 8 {
+        knix_win::read_native_words(value, pointer, 8);
+    } else {
+        if !check_access(memory, state, pointer, 8, knix_execution::CAN_READ) { return 0, false; }
+        var bytes: u8[8] = [0; 8];
+        knix_windows_code::read(code, pointer, bytes[..]);
+        value = knix_x64_user::unsigned_imm(bytes[..], 8);
+    }
     regs[knix_windows_gate::RSP] = pointer + 8;
     return value, true;
 }
@@ -111,8 +118,8 @@ fn transfer(memory: const knix_execution::GuestMemory&, state: State&, insn: kni
             regs: u64[:], next_ip: u64, flags: u64, code: const knix_x64_code::CodeMap&) -> i64 {
     var target = next_ip + (insn.displacement as! u64);
     if insn.flow == .Return {
-        let pointer, ok = stack_pop(regs);
-        if !ok { return 139; }
+        let pointer, ok = stack_pop(memory, state, code, regs);
+        if !ok { return state.fault; }
         target = pointer;
     } else if insn.flow == .Branch {
         if !knix_x64_user::condition(insn.condition, flags) { target = next_ip; }
@@ -123,7 +130,7 @@ fn transfer(memory: const knix_execution::GuestMemory&, state: State&, insn: kni
     }
     if !knix_x64_code::permits_entry(code, target) ||
        knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_EXEC) == 0 { return 139; }
-    if (insn.flow == .Call || insn.flow == .IndirectCall) && !stack_push(regs, next_ip) { return 139; }
+    if (insn.flow == .Call || insn.flow == .IndirectCall) && !stack_push(memory, state, regs, next_ip) { return state.fault; }
     regs[knix_windows_gate::RIP] = target;
     return 0;
 }
@@ -290,17 +297,17 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     }
     if insn.op == .Push {
         let value, ok = read(memory, state, code, insn.src, regs, next_ip);
-        return ok && stack_push(regs, value);
+        return ok && stack_push(memory, state, regs, value);
     }
     if insn.op == .Leave {
         regs[knix_windows_gate::RSP] = regs[knix_windows_gate::RBP];
-        let value, ok = stack_pop(regs);
+        let value, ok = stack_pop(memory, state, code, regs);
         if !ok { return false; }
         regs[knix_windows_gate::RBP] = value;
         return true;
     }
     if insn.op == .Pop {
-        let value, ok = stack_pop(regs);
+        let value, ok = stack_pop(memory, state, code, regs);
         return ok && move_to(memory, state, insn.dst, regs, next_ip, value);
     }
     if insn.op == .VectorMove || insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes {
@@ -321,6 +328,13 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     if insn.op == .Not { return move_to(memory, state, insn.dst, regs, next_ip, ~source); }
     if insn.op == .Negate {
         let result = knix_x64_user::evaluate(.Subtract, insn.dst.width, 0, source, flags);
+        return move_to(memory, state, insn.dst, regs, next_ip, result);
+    }
+    if insn.op == .Increment || insn.op == .Decrement {
+        let carry = flags & 1;
+        let op = if insn.op == .Increment { knix_x64_user::Op.Add } else { knix_x64_user::Op.Subtract };
+        let result = knix_x64_user::evaluate(op, insn.dst.width, source, 1, flags);
+        flags = (flags & ~1) | carry;
         return move_to(memory, state, insn.dst, regs, next_ip, result);
     }
     if insn.op == .Extend {

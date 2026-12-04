@@ -66,19 +66,16 @@ fn mask(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::C
 }
 
 fn pending(memory: const knix_execution::GuestMemory&, signals: const knix_execution::SignalState&,
-           output: u64, size: u64) -> i64 {
+           shared: const knix_execution::SignalState&, output: u64, size: u64) -> i64 {
     if size != 8 { return knix_abi::ERR_INVAL; }
     if output == 0 || !window(memory, output, 8, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }
-    let pending_signals = knix_execution::pending_mask(signals) & signals.blocked;
+    let pending_signals = (knix_execution::pending_mask(signals) | knix_execution::pending_mask(shared)) & signals.blocked;
     knix_win::copy_native_words(output, pending_signals, 8);
     return 0;
 }
 
-fn send(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
-        operation: u64, pid: u64, target: u64, signal: u64) -> i64 {
-    let directed = operation != knix_abi::SYS_KILL;
-    if pid != 1 || (operation == knix_abi::SYS_TGKILL && target != 1) { return knix_abi::ERR_SRCH; }
-    let number = if operation == knix_abi::SYS_TGKILL { signal } else { target };
+fn queue(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
+         number: u64, directed: bool) -> i64 {
     if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
     if number == 0 { return 0; }
     // Stopping the sole task requires a job-control peer.
@@ -88,14 +85,22 @@ fn send(signals: knix_execution::SignalState&, actions: const knix_execution::Si
     return if queued { 0 } else { knix_abi::ERR_AGAIN };
 }
 
+fn next_signal(signals: knix_execution::SignalState&, shared: knix_execution::SignalState&,
+               actions: const knix_execution::SignalActions&) -> knix_execution::PendingSignal {
+    let directed = knix_execution::take_signal(signals, actions);
+    if directed.number != 0 { return directed; }
+    return knix_execution::take_pending(shared, actions, signals.blocked);
+}
+
 fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
+           shared: knix_execution::SignalState&,
            actions: knix_execution::SignalActions&, regs: u64[:], context: u64, flags: u64) -> u32 {
-    var pending_signal = knix_execution::take_signal(signals, actions);
+    var pending_signal = next_signal(signals, shared, actions);
     // This process group is orphaned. Default terminal job-control stops are ignored.
     while actions.handlers[pending_signal.number] == 0 &&
           (pending_signal.number == 20 || pending_signal.number == 21 || pending_signal.number == 22) {
-        pending_signal = knix_execution::take_signal(signals, actions);
+        pending_signal = next_signal(signals, shared, actions);
     }
     let number = pending_signal.number;
     if number == 0 { return 0; }
@@ -108,7 +113,7 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
 
     let fx_size = knix_windows_instructions::FX_AREA as u64;
     let frame_size = knix_x64_signal_frame::SIZE as u64;
-    if state.stack_pointer < knix_execution::STACK_BASE + knix_x64_signal_frame::RED_ZONE + fx_size + frame_size + 16 {
+    if state.stack_pointer < knix_x64_signal_frame::RED_ZONE + fx_size + frame_size + 16 {
         return 139;
     }
     let fx = (state.stack_pointer - knix_x64_signal_frame::RED_ZONE - fx_size) & ~15;
@@ -156,7 +161,7 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
 fn restore(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
            regs: u64[:], context: u64, flags: u64&) -> bool {
-    if state.stack_pointer < knix_execution::STACK_BASE + 8 { return false; }
+    if state.stack_pointer <= 8 { return false; }
     let frame_address = state.stack_pointer - 8; // The handler's RET consumed the restorer word.
     let size = knix_x64_signal_frame::SIZE;
     if !window(memory, frame_address, size as u64, knix_execution::CAN_READ) { return false; }
@@ -164,7 +169,7 @@ fn restore(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     knix_windows_code::read(code, frame_address, frame[..]);
     let sp = knix_elf::le64(frame[..], knix_x64_signal_frame::GENERAL_REGISTERS + 15 * 8);
     let ip = knix_elf::le64(frame[..], knix_x64_signal_frame::GENERAL_REGISTERS + 16 * 8);
-    if sp < knix_execution::STACK_BASE || sp > knix_execution::STACK_TOP || !executable(memory, code, ip) { return false; }
+    if sp >= knix_execution::USER_END || !executable(memory, code, ip) { return false; }
     let fx = knix_elf::le64(frame[..], knix_x64_signal_frame::FP_STATE);
     if fx == 0 {
         knix_windows_instructions::reset_fx(state, context);

@@ -18,6 +18,7 @@ root struct CodeMap {
     original: u8[>..] = [],
     prepared: u8[>..] = [],
     marks: u8[>..] = [],
+    time_slicing: bool = false,
 }
 
 fn region_at(map: const CodeMap&, address: u64) -> Region {
@@ -72,7 +73,8 @@ fn index(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
             deferred = true;
             break;
         }
-        map.marks[begin + offset] = if insn.intercept { knix_x64_user::TRAP } else { knix_x64_user::INSTRUCTION };
+        let trap = insn.intercept || (map.time_slicing && backward_branch(insn));
+        map.marks[begin + offset] = if trap { knix_x64_user::TRAP } else { knix_x64_user::INSTRUCTION };
         offset = next;
     }
     map.original.append(code);
@@ -82,6 +84,10 @@ fn index(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
 
 fn falls_through(flow: knix_x64_user::Flow) -> bool {
     return flow != .Jump && flow != .IndirectJump && flow != .Return && flow != .Fault;
+}
+
+fn backward_branch(insn: knix_x64_user::Instruction) -> bool {
+    return (insn.flow == .Branch || insn.flow == .Jump) && insn.displacement <= -insn.length;
 }
 
 fn seal(map: CodeMap&) -> bool {
@@ -110,7 +116,7 @@ fn seal(map: CodeMap&) -> bool {
         var offset = region.offset;
         while offset < end {
             let insn = knix_x64_user::decode(map.original[offset..end]);
-            if insn.intercept {
+            if map.marks[offset] == knix_x64_user::TRAP {
                 patch_trap(map.prepared[..], offset, insn.length);
             }
             offset += insn.length;
@@ -127,6 +133,20 @@ fn patch_trap(bytes: u8[:], start: i64, length: i64) {
     }
 }
 
+fn trap_backward_branches(map: CodeMap&, region: Region) -> bool {
+    let end = region.offset + region.size;
+    var changed = false;
+    for offset in region.offset..end {
+        if map.marks[offset] != knix_x64_user::INSTRUCTION { continue; }
+        let insn = knix_x64_user::decode(map.original[offset..end]);
+        if !backward_branch(insn) { continue; }
+        map.marks[offset] = knix_x64_user::TRAP;
+        patch_trap(map.prepared[..], offset, insn.length);
+        changed = true;
+    }
+    return changed;
+}
+
 fn verified_local_target(map: const CodeMap&, region: Region, next: i64, displacement: i64) -> bool {
     let target = next + displacement;
     if target < region.offset || target >= region.offset + region.size { return false; }
@@ -137,6 +157,7 @@ fn verified_local_target(map: const CodeMap&, region: Region, next: i64, displac
 // Both destinations must stay valid for the lifetime of this code region.
 fn restore_direct_branch(map: CodeMap&, address: u64, insn: knix_x64_user::Instruction) -> bool {
     if insn.flow != .Branch && insn.flow != .Jump { return false; }
+    if map.time_slicing && backward_branch(insn) { return false; }
     let region = region_at(map, address);
     if !region.deferred { return false; }
     let start = region.offset + ((address - region.address) as i64);
@@ -166,7 +187,8 @@ fn prepare_block(map: CodeMap&, address: u64) -> i64 {
         }
         // A validated target in the same segment stays valid until the whole segment is removed.
         let direct = insn.flow == .Branch || insn.flow == .Jump;
-        let trap = insn.intercept || (direct && !verified_local_target(map, region, offset + insn.length, insn.displacement));
+        let trap = insn.intercept || (map.time_slicing && backward_branch(insn)) ||
+                   (direct && !verified_local_target(map, region, offset + insn.length, insn.displacement));
         for j in insn.length {
             map.marks[offset + j] = INTERIOR;
             map.prepared[offset + j] = map.original[offset + j];

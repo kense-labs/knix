@@ -108,7 +108,7 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
         return knix_abi::ERR_ACCES, true;
     }
 
-    var addition = knix_x64_code::CodeMap {};
+    var addition = knix_x64_code::CodeMap { time_slicing: code.time_slicing };
     var remaining = code.regions.len;
     if removes_code {
         remaining = knix_x64_code::count_after_removal(code, range);

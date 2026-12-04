@@ -25,6 +25,15 @@ fn write_word(pid: i32, address: u64, word: u32) -> bool {
 
 fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
             frame: const u64[:], deadline: i64) -> i64, bool {
+    let pid = group.entries[slot].kernel_id;
+    let read = fn[pid: i32](address: u64, bytes: u8[:]) -> i64 { return knix_memory::read(pid, address, bytes); };
+    let now = fn() -> i64 { return knix_platform::knix_monotonic_ms(); };
+    return dispatch_with_reader(group, slot, memory, frame, deadline, read, now);
+}
+
+fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: i64,
+                                    memory: const knix_execution::GuestMemory&, frame: const u64[:],
+                                    deadline: i64, read: Read, now: Clock) -> i64, bool {
     let flags = frame[2] & 0xffffffff;
     let command = flags & ~(PRIVATE | REALTIME);
     if command != WAIT && command != WAKE && command != WAIT_BITSET && command != WAKE_BITSET {
@@ -50,14 +59,13 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_e
         return knix_execution::wake_futex(group, key, bitset, value), false;
     }
 
-    let native = group.entries[slot].kernel_id;
-    let expires, status = expiration(native, memory, frame[4], command == WAIT_BITSET, wall, deadline);
+    let expires, status = expiration(memory, frame[4], command == WAIT_BITSET, wall, deadline, read, now);
     if status < 0 { return status, false; }
 
     var word: u8[4] = [0; 4];
-    if knix_memory::read(native, address, word[..]) != 4 { return knix_abi::ERR_FAULT, false; }
+    if read(address, word[..]) != 4 { return knix_abi::ERR_FAULT, false; }
     if knix_elf::le32(word[..], 0) != value { return knix_abi::ERR_AGAIN, false; }
-    if expires >= 0 && expires <= knix_platform::knix_monotonic_ms() {
+    if expires >= 0 && expires <= now() {
         return knix_abi::ERR_TIMEDOUT, false;
     }
 
@@ -67,20 +75,20 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_e
     return 0, true;
 }
 
-fn expiration(pid: i32, memory: const knix_execution::GuestMemory&, address: u64,
-              absolute: bool, wall: bool, deadline: i64) -> i64, i64 {
+fn expiration<Read, Clock>(memory: const knix_execution::GuestMemory&, address: u64,
+                           absolute: bool, wall: bool, deadline: i64, read: Read, now: Clock) -> i64, i64 {
     if address == 0 { return -1, 0; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                   knix_execution::CAN_READ) < 16 { return -1, knix_abi::ERR_FAULT; }
     var data: u8[16] = [0; 16];
-    if knix_memory::read(pid, address, data[..]) != 16 { return -1, knix_abi::ERR_FAULT; }
+    if read(address, data[..]) != 16 { return -1, knix_abi::ERR_FAULT; }
     let sec = knix_elf::le64(data[..], 0);
     let ns = knix_elf::le64(data[..], 8);
     if sec > 0x7fffffffffffffff || ns >= 1000000000 { return -1, knix_abi::ERR_INVAL; }
     if sec > 9223372036854774 { return -1, 0; }
     let time = (sec as i64) * 1000 + (((ns + 999999) / 1000000) as i64);
 
-    let current = knix_platform::knix_monotonic_ms();
+    let current = now();
     var interval = time;
     if absolute {
         var origin = current;

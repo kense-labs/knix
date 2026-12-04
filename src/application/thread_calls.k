@@ -27,16 +27,21 @@ struct CloneRequest {
 }
 
 fn decode_clone(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> CloneRequest, i64 {
+    let read = fn[pid: i32](address: u64, bytes: u8[:]) -> i64 { return knix_memory::read(pid, address, bytes); };
+    return decode_request(memory, frame, read);
+}
+
+fn decode_request<Read>(memory: const knix_execution::GuestMemory&, frame: const u64[:], read: Read) -> CloneRequest, i64 {
     var request = CloneRequest { frame[1], frame[2], frame[3], frame[4], frame[5] };
     if frame[0] == knix_abi::SYS_CLONE3 {
-        let decoded, status = decode_clone3(pid, memory, frame[1], frame[2]);
+        let decoded, status = decode_clone3(memory, frame[1], frame[2], read);
         if status < 0 { return decoded, status; }
         request = decoded;
     }
     return request, validate_clone(memory, request);
 }
 
-fn decode_clone3(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, size: u64) -> CloneRequest, i64 {
+fn decode_clone3<Read>(memory: const knix_execution::GuestMemory&, address: u64, size: u64, read: Read) -> CloneRequest, i64 {
     if size < CLONE_ARGS_MIN { return CloneRequest {}, knix_abi::ERR_INVAL; }
     if size > knix_execution::PAGE_SIZE { return CloneRequest {}, knix_abi::ERR_2BIG; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < size {
@@ -44,7 +49,7 @@ fn decode_clone3(pid: i32, memory: const knix_execution::GuestMemory&, address: 
     }
     var args: u8[knix_execution::PAGE_SIZE] = [0; knix_execution::PAGE_SIZE];
     let count = size as i64;
-    if knix_memory::read(pid, address, args[..count]) != count { return CloneRequest {}, knix_abi::ERR_FAULT; }
+    if read(address, args[..count]) != count { return CloneRequest {}, knix_abi::ERR_FAULT; }
     if count > CLONE_ARGS_SIZE {
         for byte in args[CLONE_ARGS_SIZE..count] {
             if byte != 0 { return CloneRequest {}, knix_abi::ERR_2BIG; }

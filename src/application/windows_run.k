@@ -2,18 +2,23 @@ import std;
 import os;
 import application.clock_calls;
 import application.file_calls;
+import application.futex;
 import application.page_requests;
 import application.program_image;
 import application.random_calls;
+import application.robust_futex;
+import application.thread_calls;
 import application.windows_code;
 import application.windows_files;
 import application.windows_instructions;
 import application.windows_pages;
 import application.windows_pipes;
 import application.windows_signals;
+import application.windows_threads;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
+import domain.execution.thread_group;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.pipes;
@@ -142,17 +147,23 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
              sp: u64, code_map: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
              input: const u8[:], input_granted: bool, output: u64, used: u64&) -> i64 {
     let handles: u64[2] = [gate.ready, gate.thread];
-    let deadline = knix_win::tick_count() + 4000;
+    let deadline = knix_windows_threads::monotonic_ms() + 4000;
+    var quantum_end = deadline;
     var state = knix_windows_instructions::initial_state(sp);
     var memory = knix_execution::GuestMemory { image: plan };
     var table = knix_resources::DescriptorTable {};
     var pipes = knix_pipes::Pipes {};
     var signals = knix_execution::SignalState {};
+    var shared_signals = knix_execution::SignalState {};
     var actions = knix_execution::SignalActions {};
+    var threads = knix_windows_threads::Threads {};
+    var slot: i64 = 0;
+    knix_execution::add_thread(threads.group, slot, 0, 0);
+    threads.group.cursor = 1;
     if input_granted { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0); }
     knix_io::install_streams(table, knix_policy::GrantSet { stdout: true, stderr: true });
     while true {
-        let now = knix_win::tick_count();
+        let now = knix_windows_threads::monotonic_ms();
         if now >= deadline { return 124; }
         let event = knix_win::wait_for_handles(2, handles[0], 0, (deadline - now) as u32);
         if event == 258 { return 124; }
@@ -195,21 +206,32 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
         if (insn.length == 1) != (code == 0x80000003) { return -1; }
         var flags: u64 = 0;
         knix_win::read_native_words(flags, context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
+        var parked = false;
+        var departed = false;
         if insn.flow == .Syscall && (regs[knix_windows_gate::RAX] & 0xffffffff) == knix_abi::SYS_RT_SIGRETURN {
             if !knix_windows_signals::restore(memory, code_map, state, signals, regs[..], context, flags) {
                 return exit_guest(gate, context, 139);
             }
             knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
         } else if insn.flow == .Syscall {
+            if threads.group.active > 1 {
+                knix_execution::expire_futex(threads.group, knix_windows_threads::monotonic_ms(), knix_abi::ERR_TIMEDOUT);
+            }
             let operation = regs[knix_windows_gate::RAX] & 0xffffffff;
             let arg0 = regs[knix_windows_gate::RDI];
             let arg1 = regs[knix_windows_gate::RSI];
             let arg2 = regs[knix_windows_gate::RDX];
-            if operation == knix_abi::SYS_EXIT || operation == knix_abi::SYS_EXIT_GROUP {
+            if operation == knix_abi::SYS_EXIT_GROUP {
                 return exit_guest(gate, context, knix_abi::exit_status(arg0) as u32);
             }
             var result = knix_abi::ERR_NOSYS;
-            if operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_WRITEV {
+            if operation == knix_abi::SYS_EXIT {
+                let status = knix_abi::exit_status(arg0);
+                knix_windows_threads::exit_thread(threads, slot, memory, code_map, status);
+                if threads.group.active == 0 { return exit_guest(gate, context, status as u32); }
+                departed = true;
+                result = 0;
+            } else if operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_WRITEV {
                 let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
                 let description, found = knix_resources::describe(table, fd);
                 if !found || (description.kind != .Stream && description.kind != .PipeWrite) {
@@ -223,23 +245,73 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                     result = write_guest_stream(memory, code_map, output, used, description.resource as u64, arg1, arg2);
                 }
             } else if operation == knix_abi::SYS_RT_SIGACTION {
-                result = knix_windows_signals::action(memory, code_map, signals, actions, arg0 & 0xffffffff,
+                let number = arg0 & 0xffffffff;
+                result = knix_windows_signals::action(memory, code_map, signals, actions, number,
                                                       arg1, arg2, regs[knix_windows_gate::R10]);
+                if result == 0 && arg1 != 0 && knix_execution::discard_signal(actions, number as i64) {
+                    knix_execution::clear_pending(shared_signals, number as i32);
+                    for target in knix_execution::THREAD_LIMIT {
+                        if target != slot && threads.group.entries[target].id != 0 {
+                            knix_execution::clear_pending(threads.saved[target].signals, number as i32);
+                        }
+                    }
+                }
             } else if operation == knix_abi::SYS_RT_SIGPROCMASK {
                 result = knix_windows_signals::mask(memory, code_map, signals, arg0 & 0xffffffff, arg1, arg2, regs[knix_windows_gate::R10]);
             } else if operation == knix_abi::SYS_RT_SIGPENDING {
-                result = knix_windows_signals::pending(memory, signals, arg0, arg1);
+                result = knix_windows_signals::pending(memory, signals, shared_signals, arg0, arg1);
             } else if operation == knix_abi::SYS_KILL || operation == knix_abi::SYS_TKILL || operation == knix_abi::SYS_TGKILL {
-                result = knix_windows_signals::send(signals, actions, operation, arg0 & 0xffffffff, arg1 & 0xffffffff, arg2 & 0xffffffff);
+                let frame: u64[4] = [operation, arg0, arg1, arg2];
+                result = knix_windows_threads::signal(threads, slot, signals, shared_signals, actions, frame[..]);
             } else if operation == knix_abi::SYS_ARCH_PRCTL {
                 result = knix_windows_instructions::arch_prctl(memory, state, arg0 & 0xffffffff, arg1);
-            } else if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID || operation == knix_abi::SYS_SET_TID_ADDRESS {
+            } else if operation == knix_abi::SYS_GETPID {
                 result = 1;
+            } else if operation == knix_abi::SYS_GETTID {
+                result = threads.group.entries[slot].id;
+            } else if operation == knix_abi::SYS_SET_TID_ADDRESS {
+                threads.group.entries[slot].clear_tid = arg0;
+                result = threads.group.entries[slot].id;
+            } else if operation == knix_abi::SYS_SET_ROBUST_LIST {
+                result = knix_robust::set_list(threads.group.entries[slot], arg0, arg1);
+            } else if operation == knix_abi::SYS_GET_ROBUST_LIST {
+                let write = fn(address: u64, bytes: const u8[:]) -> i64 {
+                    knix_win::copy_native_bytes(address, bytes[0], bytes.len as u64);
+                    return bytes.len;
+                };
+                result = knix_robust::get_list_with_writer(threads.group, slot, memory, arg0, arg1, arg2, write);
+            } else if operation == knix_abi::SYS_SCHED_YIELD {
+                result = 0;
+            } else if operation == knix_abi::SYS_CLONE || operation == knix_abi::SYS_CLONE3 || operation == knix_abi::SYS_FUTEX {
+                let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
+                                     regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
+                let read = fn[code_map: const knix_x64_code::CodeMap&](address: u64, bytes: u8[:]) -> i64 {
+                    knix_windows_code::read(code_map, address, bytes);
+                    return bytes.len;
+                };
+                if operation == knix_abi::SYS_FUTEX {
+                    let response, waits = knix_futex::dispatch_with_reader(threads.group, slot, memory, frame[..], deadline, read,
+                        fn() -> i64 { return knix_windows_threads::monotonic_ms(); });
+                    result = response;
+                    parked = waits;
+                } else {
+                    let request, status = knix_threads::decode_request(memory, frame[..], read);
+                    result = status;
+                    if status == 0 {
+                        let child = knix_execution::free_thread(threads.group);
+                        result = knix_abi::ERR_AGAIN;
+                        if child >= 0 {
+                            if !knix_windows_code::enable_time_slicing(code_map) { return -1; }
+                            result = knix_windows_threads::create(threads, child, request, regs[..], flags, ip + 2,
+                                                                 context, state, signals.blocked);
+                        }
+                    }
+                }
             } else if operation == knix_abi::SYS_CLOCK_GETTIME {
                 result = clock_gettime(memory, arg0, arg1);
             } else if operation == knix_abi::SYS_GETRANDOM {
-                let write = fn[deadline: u64](address: u64, data: const u8[:]) -> i64 {
-                    if knix_win::tick_count() >= deadline { return knix_abi::ERR_TIMEDOUT; }
+                let write = fn[deadline: i64](address: u64, data: const u8[:]) -> i64 {
+                    if knix_windows_threads::monotonic_ms() >= deadline { return knix_abi::ERR_TIMEDOUT; }
                     knix_win::copy_native_bytes(address, data[0], data.len as u64);
                     return data.len;
                 };
@@ -262,7 +334,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             }
             if result == knix_windows_pipes::WAIT {
                 // A second guest task is needed to advance a blocking pipe operation.
-                let blocked_at = knix_win::tick_count();
+                let blocked_at = knix_windows_threads::monotonic_ms();
                 if blocked_at >= deadline { return 124; }
                 return if knix_win::wait(gate.thread, (deadline - blocked_at) as u32) == 258 { 124 } else { -1 };
             }
@@ -285,8 +357,25 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             if fault != 0 { return exit_guest(gate, context, fault as u32); }
             knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
         }
-        if insn.flow == .Syscall && signals.pending.len != 0 {
-            let status = knix_windows_signals::deliver(memory, code_map, state, signals, actions, regs[..], context, flags);
+        var switched = false;
+        if parked || departed || (threads.group.active > 1 && (insn.flow == .Syscall || now >= quantum_end)) {
+            let next, status = knix_windows_threads::select(threads.group, gate.thread, deadline);
+            if next < 0 { return status; }
+            if next != slot {
+                if !departed { knix_windows_threads::save(threads.saved[slot], regs[..], flags, context, state, signals); }
+                if !knix_windows_threads::restore(threads.saved[next], regs[..], flags, context, state, signals) { return -1; }
+                knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
+                switched = true;
+                slot = next;
+            }
+            knix_windows_threads::reply(threads.group, slot, regs[..]);
+            if !knix_windows_signals::executable(memory, code_map, regs[knix_windows_gate::RIP]) {
+                return exit_guest(gate, context, 139);
+            }
+            quantum_end = knix_windows_threads::monotonic_ms() + knix_windows_threads::QUANTUM_MS;
+        }
+        if (insn.flow == .Syscall || switched) && (signals.pending.len != 0 || shared_signals.pending.len != 0) {
+            let status = knix_windows_signals::deliver(memory, code_map, state, signals, shared_signals, actions, regs[..], context, flags);
             if status != 0 { return exit_guest(gate, context, status); }
         }
         knix_win::copy_native_words(register_address, regs[0], register_bytes);

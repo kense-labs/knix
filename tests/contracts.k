@@ -215,6 +215,11 @@ fn check_contracts() {
     let locked_or = knix_x64_user::decode("\xf0\x83\x0c\x24\x01");
     assert(locked_or.length == 5 && locked_or.op == .Or && locked_or.intercept);
     assert(knix_x64_user::decode("\xf0\x83\xc8\x01").length == 0);
+    let locked_and = knix_x64_user::decode("\xf0\x21\x47\x04");
+    assert(locked_and.length == 4 && locked_and.op == .And && locked_and.intercept);
+    let locked_dec = knix_x64_user::decode("\xf0\x41\xff\x4e\x08");
+    assert(locked_dec.length == 5 && locked_dec.op == .Decrement && locked_dec.intercept);
+    assert(knix_x64_user::decode("\xf0\x83\x38\x01").length == 0);
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));
@@ -507,6 +512,12 @@ fn check_deferred_code() {
     assert(knix_x64_code::prepare_block(loop_code, base) == 3);
     assert(knix_x64_code::mark_at(loop_code, base + 1) == knix_x64_user::INSTRUCTION && loop_code.prepared[1..3] == "\x75\xfd");
     assert(knix_x64_code::pending_at(loop_code, base + 3) && loop_code.prepared[3] == 0xcc);
+    let loop_region = knix_x64_code::region_at(loop_code, base);
+    assert(knix_x64_code::trap_backward_branches(loop_code, loop_region));
+    loop_code.time_slicing = true;
+    let loop_branch = knix_x64_code::instruction_at(loop_code, base + 1);
+    assert(loop_branch.intercept && loop_code.prepared[1..3] == "\x0f\x0b");
+    assert(!knix_x64_code::restore_direct_branch(loop_code, base + 1, loop_branch));
 
     var forward = knix_x64_code::CodeMap {};
     assert(knix_x64_code::index(forward, base, "\x75\x01\xc3\xc3\x0f\xb9\xc0") && knix_x64_code::seal(forward));

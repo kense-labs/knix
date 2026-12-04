@@ -8,7 +8,7 @@ let RSP: i64 = 4;
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
 enum Op {
     None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate,
-    Exchange, ExchangeAdd, CompareExchange,
+    Exchange, ExchangeAdd, CompareExchange, Increment, Decrement,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes,
     Push, Pop, Leave, LoadString, MoveString, StoreString,
     StringDirection, CpuId, ReadClock, ReadShadowStack, FxState
@@ -182,10 +182,11 @@ fn decode(input: const u8[:]) -> Instruction {
     let exchange = opcode == 0x86 || opcode == 0x87;
     let locked_exchange = opcode == 0x0f && offset < code.len &&
                           (code[offset] == 0xb0 || code[offset] == 0xb1 || code[offset] == 0xc0 || code[offset] == 0xc1);
-    let locked_or = opcode == 0x08 || opcode == 0x09 ||
-                    ((opcode == 0x80 || opcode == 0x81 || opcode == 0x83) &&
-                     offset < code.len && (code[offset] & 0x38) == 0x08);
-    if locked && (repeat != 0 || (!exchange && !locked_exchange && !locked_or)) {
+    let locked_arithmetic = (opcode < 0x38 && (opcode & 7) <= 1) ||
+                            ((opcode == 0x80 || opcode == 0x81 || opcode == 0x83) &&
+                             offset < code.len && (code[offset] & 0x38) != 0x38);
+    let increment_group = (opcode == 0xfe || opcode == 0xff) && offset < code.len && (code[offset] & 0x30) == 0;
+    if locked && (repeat != 0 || (!exchange && !locked_exchange && !locked_arithmetic && !increment_group)) {
         return Instruction {};
     }
     var width: u64 = if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
@@ -289,7 +290,7 @@ fn decode(input: const u8[:]) -> Instruction {
     if vector || compare_bytes || min_bytes { width = 16; }
     else if transfer || stack_push || qword_load || qword_store || lane { width = 8; }
     else if set_condition || byte_shift || opcode == 0x80 || opcode == 0x84 || opcode == 0x86 || opcode == 0x88 ||
-            opcode == 0x8a || opcode == 0xc6 || opcode == 0xf6 || (compare_exchange && second == 0xb0) ||
+            opcode == 0x8a || opcode == 0xc6 || opcode == 0xf6 || opcode == 0xfe || (compare_exchange && second == 0xb0) ||
             (exchange_add && second == 0xc0) ||
             (opcode < 0x3c && (opcode & 7) <= 2 && (opcode & 1) == 0) {
         width = 1;
@@ -318,6 +319,10 @@ fn decode(input: const u8[:]) -> Instruction {
         let op = if exchange { Op.Exchange } else if compare_exchange { Op.CompareExchange } else { Op.ExchangeAdd };
         return Instruction { length: offset, op: op, dst: rm, src: reg, intercept: memory };
     }
+    if increment_group {
+        let op = if group == 0 { Op.Increment } else { Op.Decrement };
+        return Instruction { length: offset, op: op, dst: rm, src: rm, intercept: memory_or_stack(rm) };
+    }
     if (opcode == 0xf6 || opcode == 0xf7) && (group == 2 || group == 3) {
         let op = if group == 2 { Op.Not } else { Op.Negate };
         return Instruction { length: offset, op: op, dst: rm, src: rm, intercept: memory_or_stack(rm) };
@@ -327,6 +332,9 @@ fn decode(input: const u8[:]) -> Instruction {
     }
     if !fs && opcode == 0x0f && (second == 0xbc || second == 0xbd) &&
        !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
+    if !fs && opcode == 0x0f && second == 0x57 && rm.location == .Register {
+        return Instruction { length: offset };
+    }
     if !fs && opcode == 0x0f && (second == 0xa3 || second == 0xab || second == 0xb3 || second == 0xbb) &&
        !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
     if !fs && opcode == 0x0f && second == 0xba && group == 4 && !memory_or_stack(rm) && offset < code.len {
@@ -338,8 +346,7 @@ fn decode(input: const u8[:]) -> Instruction {
         return if code.len - offset >= size { Instruction { length: offset + size } } else { Instruction {} };
     }
     let shift_group = group == 0 || group == 1 || group == 4 || group == 5 || group == 7;
-    if (!fs && opcode == 0xff && group <= 1) ||
-       (!fs && (byte_shift || opcode == 0xc1 || opcode == 0xd1 || opcode == 0xd3) && shift_group) {
+    if !fs && (byte_shift || opcode == 0xc1 || opcode == 0xd1 || opcode == 0xd3) && shift_group {
         if memory_or_stack(rm) { return Instruction {}; }
         if opcode == 0xc0 || opcode == 0xc1 {
             if offset == code.len { return Instruction {}; }

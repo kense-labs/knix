@@ -149,9 +149,10 @@ A Windows vectored exception handler transfers contexts to the K dispatcher
 within the worker. Register-only instructions and prevalidated direct branches
 run on the native thread. K checks memory accesses against the guest load plan,
 stack, and page arena, and rejects transfers into a known instruction interior.
-While the guest is parked, K can handle a bounded sequence of already prepared
-traps before returning to native execution. Read-modify-write instructions on
-private guest pages execute while the sole guest thread is parked.
+While the native thread is parked, K can handle a bounded sequence of already
+prepared traps before returning to native execution. One guest thread runs at a
+time. Read-modify-write operations and futex compare-and-park run in the
+dispatcher while the native thread is stopped.
 Legacy floating-point state transfers use guest-owned x87 state and copy vector
 registers and validated MXCSR through the stopped thread's Windows context.
 Guest data reads from code segments use the original bytes. After the dispatcher
@@ -169,12 +170,18 @@ The guest stays stopped while the adapter changes pages and updates the
 instruction index. A native failure during a page change terminates the worker
 before it can resume.
 
-The dispatcher maintains a separate Linux stack pointer and models the FS base
-for the single guest thread. It uses the shared signal domain for dispositions,
-masks, and pending signals and writes a Linux signal frame on the guest stack
-while the native thread is stopped. On signal return it checks
-the guest instruction target, stack pointer, and MXCSR before restoring the
-context. Windows exception delivery continues on the native stack throughout.
+The dispatcher uses the shared thread group and parks futex waiters until a
+wake, signal, or deadline. Each thread has its own guest registers, Linux
+stack pointer, FS base, floating-point state, and signal mask. K switches
+these values in the stopped native context. Creating the first child adds
+traps to backward direct branches in existing executable regions and in code
+prepared after that point. A register-only loop can then return to the
+dispatcher when its quantum expires.
+
+The shared signal domain stores dispositions and pending signals. The
+dispatcher writes Linux signal frames on guest stacks and validates the
+instruction target, stack pointer, and MXCSR before restoring the frame.
+Windows exception delivery uses the native stack throughout.
 
 The host broker checks the output record descriptor and
 length before relaying bytes to stdout or stderr. The worker sends its reply
@@ -182,10 +189,10 @@ through the inherited pipe after tearing down the guest thread. It then stops
 the disposable process with Win32. The AppContainer token, Job Object, and
 restricted inherited handles establish the process isolation boundary.
 
-Native Windows x64 tests cover static musl TLS, authorized interpreter
-handoff, private snapshot-backed mappings and runtime execution from an authorized
-shared object. Release qualification also requires verifying program and library
-digests, executing glibc workloads, threads, signals, futexes and a native
+Native Windows x64 tests cover static musl TLS and thread synchronization,
+authorized interpreter handoff, private snapshot-backed mappings, and runtime
+execution from an authorized shared object. Release qualification also
+requires verifying program and library digests, broader glibc workloads, and a native
 Windows run with hardware virtualization disabled. The negative cases cover
 rejected images, writes to executable pages, ungranted host files and network
 access, and worker cleanup after a broker crash.

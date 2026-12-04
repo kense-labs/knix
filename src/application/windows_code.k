@@ -47,3 +47,14 @@ fn publish(code: const knix_x64_code::CodeMap&, address: u64, length: i64) -> bo
     }
     return knix_win::flush_instructions(knix_win::current_process(), address, length as u64) != 0;
 }
+
+// Calls, returns and indirect transfers already cross the dispatcher. Trap backward
+// direct branches before a second task can enter a native register-only loop.
+fn enable_time_slicing(code: knix_x64_code::CodeMap&) -> bool {
+    if code.time_slicing { return true; }
+    for region in code.regions {
+        if knix_x64_code::trap_backward_branches(code, region) && !publish(code, region.address, region.size) { return false; }
+    }
+    code.time_slicing = true;
+    return true;
+}

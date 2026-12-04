@@ -380,6 +380,14 @@ fn main() {
        !check(knix, "run", beside(argv[2], "pipes-x86-64.elf"), 141, "", "", "default\0SIGPIPE") ||
        !check(knix, "run", beside(argv[2], "signals-x86-64.elf"), 42, "", "", "") ||
        !check(knix, "run", beside(argv[2], "signals-x86-64.elf"), 139, "", "", "invalid-context") ||
+       !check_output(knix, beside(argv[2], "clone3-x86-64.elf"), "guest clone3 threads and ABI passed\n", 42, "", "") ||
+       !check_output(knix, beside(argv[2], "pthread-x86-64.elf"), "guest pthread condition and join passed\n", 42, "", "") ||
+       !check_output(knix, beside(argv[2], "robust-mutex-x86-64.elf"), "guest robust futex recovery passed\n", 42, "", "") ||
+       !check_output(knix, beside(argv[2], "robust-mutex-x86-64.elf"), "guest robust futex recovery passed\n", 42, "", "pending") ||
+       !check_output(knix, beside(argv[2], "robust-mutex-x86-64.elf"), "guest robust futex recovery passed\n", 42, "", "pending-unlock") ||
+       !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "restart") ||
+       !check(knix, "run", beside(argv[2], "thread-slice-x86-64.elf"), 42, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
