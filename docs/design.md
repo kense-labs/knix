@@ -189,6 +189,16 @@ dispatcher writes Linux signal frames on guest stacks and validates the
 instruction target, stack pointer, and MXCSR before restoring the frame.
 Windows exception delivery uses the native stack throughout.
 
+For `execve`, the dispatcher copies the pathname and vectors from readable
+guest ranges, resolves the executable in the snapshot table, and prepares
+the candidate load plan, instruction index, and initial stack while the
+current thread is stopped. A rejected candidate returns an error using
+the current context. After acceptance, the worker releases sibling
+thread waits, closes descriptors marked `FD_CLOEXEC`, and retires the native
+execution context and guest mappings. It then enters the prepared image
+inside the same worker. The execution deadline and output budget span
+all images in the guest process. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
+
 The host broker checks the output record descriptor and
 length before relaying bytes to stdout or stderr. The worker sends its reply
 through the inherited pipe after tearing down the guest thread. It then stops

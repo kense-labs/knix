@@ -141,6 +141,17 @@ fn check_stack() {
     assert(stack[272..283] == "./hello\x00\x00x\x00");
     assert(stack[283..299] == entropy[..]);
     assert(knix_stack::build_stack(argv[..0], plan, entropy[..], stack) == 0 && stack.len == 0);
+
+    let env: const u8[:][1] = ["X=y"];
+    let path = "/bin/replacement";
+    let size = knix_stack::stack_size(argv[..], env[..], path);
+    stack.resize(size, 0);
+    let replaced = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP, stack[..], env[..], path);
+    let env_pointer = knix_elf::le64(stack, 40);
+    assert(knix_elf::le64(stack, 48) == 0 && env_pointer == replaced + 291);
+    assert(stack[291..295] == "X=y\x00");
+    assert(knix_elf::le64(stack, 232) == 31 && knix_elf::le64(stack, 240) == replaced + 295);
+    assert(stack[295..295 + path.len] == path && stack[295 + path.len] == 0);
 }
 
 fn check_linux_signal_projection() {
@@ -208,6 +219,10 @@ fn check_contracts() {
     assert(knix_x64_user::decode("\x66\x0f\x76\x00").length == 0);
     let packed_min = knix_x64_user::decode("\x66\x0f\xda\x40\x50");
     assert(packed_min.op == .VectorMinBytes && packed_min.intercept && packed_min.aligned && packed_min.src.width == 16);
+    let packed_and = knix_x64_user::decode("\x66\x0f\xdb\x00");
+    assert(packed_and.op == .VectorAnd && packed_and.intercept && packed_and.src.width == 16);
+    assert(knix_x64_user::decode("\xf2\x0f\x70\xc8\x00").length == 5);
+    assert(knix_x64_user::decode("\xf2\x0f\x70\x08\x00").length == 0);
     let bit_test = knix_x64_user::decode("\x0f\xba\xe3\x13");
     assert(bit_test.length == 4 && !bit_test.intercept);
     assert(knix_x64_user::decode("\x0f\xba\x20\x13").length == 0);

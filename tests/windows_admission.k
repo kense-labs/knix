@@ -76,6 +76,22 @@ fn beside(path: const u8[:], name: const u8[:]) -> u8[>..] {
     return str(path[..split], name);
 }
 
+fn check_exec(knix: const u8[:], fixture: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    if !temp_dir(directory) { return false; }
+    let path = str(directory[..], "/knix-exec-", getpid(), "-", random_seed(), ".input");
+    if !write_file(path, "abcdef") { return false; }
+    defer delete_file(path);
+    let request = beside(fixture, "exec-request-x86-64.elf");
+    let thread = beside(fixture, "exec-thread-x86-64.elf");
+    let target = beside(fixture, "exec-target-x86-64.elf");
+    let grants = str("--ro\0/target\0", target, "\0--ro\0/data\0", path, "\0");
+    return check_output(knix, request, "before exec\nexec image replacement passed\n", 42, grants, "") &&
+           check_output(knix, request, "exec empty vectors passed\n", 42, grants, "empty") &&
+           check_output(knix, thread, "exec from sibling thread passed\nrepeated exec passed\n", 42, grants, "") &&
+           check(knix, "run", request, 124, "", grants, "loop");
+}
+
 fn check_directories(knix: const u8[:], fixture: const u8[:]) -> bool {
     var directory: u8[>..] = [];
     if !temp_dir(directory) { return false; }
@@ -394,6 +410,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "") ||
        !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "restart") ||
        !check(knix, "run", beside(argv[2], "thread-slice-x86-64.elf"), 42, "", "", "") ||
+       !check_exec(knix, argv[2]) ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

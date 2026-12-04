@@ -173,6 +173,21 @@ keys. The dispatcher handles deadlines, signals that interrupt a wait, and
 are available. Priority-inheritance futexes and separate guest processes
 remain outside this profile. [Linux FUTEX_WAIT(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT.2const.html)
 
+`execve` replaces the guest image with an ELF from a launch file grant.
+`PT_INTERP` also resolves through the launch snapshots. The new stack
+carries the supplied arguments and environment and an `AT_EXECFN` entry
+for the requested path. Each vector can contain up to 256 entries, with
+a shared 32 KiB string budget that includes the path. An empty argument
+vector supplies an empty `argv[0]`.
+
+Successful replacement retires sibling threads and resets the address
+space and caught signal dispositions. It preserves the virtual PID,
+ignored dispositions, the calling thread's signal mask and pending signals,
+and descriptors without `FD_CLOEXEC`. Open-description offsets and pipe
+buffers survive through those descriptors. A rejected target or invalid
+argument returns an error to the original image. Script handlers and
+`execveat` are outside this profile. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
+
 The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
@@ -209,7 +224,9 @@ operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and
 mutex recovery, futex interruption and restart, and scheduling through a
 register-only loop. Pipe fixtures also check wakeups after descriptor reuse,
 EOF, completion of an 80 KiB vectored write, and partial writes when a reader
-closes. Negative cases also
+closes. The replacement fixtures check arguments, environment, descriptor
+inheritance, failed calls, successive replacements from a sibling thread,
+and an execution deadline shared across replacements. Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
 pages, and an execution deadline. A Windows Server 2025 run completed a Linux
 ELF linked against Ubuntu glibc 2.39 (`2.39-0ubuntu8.12`). The fixture exercised
@@ -262,6 +279,8 @@ The same Bash executable uses an anonymous pipe for a short here-string such
 as `-c 'read -r line <<< KNIX_PIPE_PASS; echo $line'`.
 It also handles a self-directed signal with
 `-c 'trap ''echo KNIX_TRAP_PASS'' USR1; kill -USR1 $$'` in PowerShell.
+With a granted executable at `/target`, Bash's `-c 'exec /target bash'`
+replaces the shell with that executable.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

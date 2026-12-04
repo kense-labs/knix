@@ -123,6 +123,14 @@ fn set_signal_action(actions: SignalActions&, number: u64, handler: u64, flags: 
     actions.masks[index] = mask;
 }
 
+fn reset_for_exec(actions: SignalActions&) {
+    for offset in SIGNAL_COUNT as i64 {
+        let number = offset + 1;
+        let handler: u64 = if actions.handlers[number] == 1 { 1 } else { 0 };
+        set_signal_action(actions, number as u64, handler, 0);
+    }
+}
+
 fn deliver_signal(actions: SignalActions&, number: i32) {
     if actions.handlers[number] > 1 && (actions.flags[number] & RESET_HANDLER) != 0 {
         set_signal_action(actions, number as u64, 0, 0);

@@ -1,0 +1,143 @@
+import os;
+import application.program_image;
+import application.windows_code;
+import application.windows_files;
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.resources.virtual_files;
+import shim.elf64;
+import shim.initial_stack;
+import shim.linux_x86_64.syscall;
+import shim.x86_64.code_map;
+
+namespace knix_windows_exec;
+
+let UNSUPPORTED_CODE: u64 = 258;
+let INVALID_ARGUMENTS: u64 = 259;
+let STACK_ENTROPY_FAILED: u64 = 266;
+
+root struct Executable {
+    image: u8[>..] = [],
+    program: knix_program::ProgramImage = knix_program::ProgramImage {},
+    ranges: u64[..66] = [],
+    stack: u8[>..] = [],
+    stack_pointer: u64 = 0,
+}
+
+fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
+    var start: i64 = 0;
+    for index in packed.len {
+        if packed[index] != 0 { continue; }
+        if strings.len == knix_stack::MAX_ARG_COUNT { return false; }
+        strings.push(packed[start..index]);
+        start = index + 1;
+    }
+    return start == packed.len;
+}
+
+fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
+           packed_args: u8[:], packed_env: u8[:], path: const u8[:] = "") -> u64 {
+    let problem = knix_program::plan_program(executable.image, files, knix_elf::X86_64, executable.program);
+    if problem != 0 { return problem as u64; }
+    let plan = executable.program.plan;
+    code.regions.clear();
+    code.original.clear();
+    code.prepared.clear();
+    code.marks.clear();
+    code.time_slicing = false;
+    executable.ranges.clear();
+    for segment in plan.segments {
+        if (segment.permissions & knix_execution::CAN_EXEC) == 0 { continue; }
+        let start = segment.file_offset as i64;
+        let end = start + (segment.file_size as i64);
+        if segment.file_size != segment.memory_size ||
+           !knix_x64_code::index(code, segment.address.value, executable.image[start..end]) {
+            return UNSUPPORTED_CODE;
+        }
+        executable.ranges.push(segment.address.value);
+        executable.ranges.push(segment.address.value + segment.file_size);
+    }
+    if !knix_x64_code::permits_entry(code, plan.entry.value) ||
+       !knix_x64_code::permits_entry(code, executable.program.transfer.value) || !knix_x64_code::seal(code) {
+        return UNSUPPORTED_CODE;
+    }
+    executable.ranges.push(knix_execution::ARENA_START);
+    executable.ranges.push(knix_execution::ARENA_END);
+
+    var argv: const u8[:][>..] = [];
+    var env: const u8[:][>..] = [];
+    if !unpack_strings(packed_args, argv) || !unpack_strings(packed_env, env) { return INVALID_ARGUMENTS; }
+    let size = knix_stack::stack_size(argv[..], env[..], path);
+    if size == 0 || (size as u64) > knix_execution::STACK_SIZE { return INVALID_ARGUMENTS; }
+    var entropy: u8[16] = [0; 16];
+    if !random_bytes(entropy[..]) { return STACK_ENTROPY_FAILED; }
+    executable.stack.resize(size, 0);
+    executable.stack_pointer = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP,
+                                                      executable.stack[..], env[..], path);
+    return if executable.stack_pointer == 0 { INVALID_ARGUMENTS } else { 0 };
+}
+
+fn capture_vector(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                  vector: u64, packed: u8[>..]&, remaining: i64&) -> i64 {
+    if vector == 0 { return 0; }
+    if vector >= knix_execution::USER_END { return knix_abi::ERR_FAULT; }
+    var pointer: u8[8] = [0; 8];
+    var bytes: u8[>..] = [];
+    bytes.resize(remaining, 0);
+    for i in knix_stack::MAX_ARG_COUNT + 1 {
+        let slot = vector + (i as u64) * 8;
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { slot }, knix_execution::CAN_READ) < 8 {
+            return knix_abi::ERR_FAULT;
+        }
+        knix_windows_code::read(code, slot, pointer[..]);
+        let address = knix_elf::le64(pointer[..], 0);
+        if address == 0 { return 0; }
+        if i == knix_stack::MAX_ARG_COUNT || remaining == 0 { return knix_abi::ERR_2BIG; }
+        let length = knix_windows_files::read_path(memory, code, address, bytes[..remaining]);
+        if length == knix_abi::ERR_NAMETOOLONG { return knix_abi::ERR_2BIG; }
+        if length < 0 { return length; }
+        packed.append(bytes[..length + 1]);
+        remaining -= length + 1;
+    }
+    return knix_abi::ERR_2BIG;
+}
+
+fn errno(problem: u64) -> i64 {
+    if problem == 0 { return 0; }
+    if problem == (knix_program::MISSING_INTERPRETER as u64) { return knix_abi::ERR_NOENT; }
+    if problem == (knix_program::INVALID_INTERPRETER as u64) { return knix_abi::ERR_LIBBAD; }
+    if problem == INVALID_ARGUMENTS { return knix_abi::ERR_2BIG; }
+    if problem == STACK_ENTROPY_FAILED { return knix_abi::ERR_IO; }
+    if problem == (knix_program::IMAGE_LIMIT as u64) { return knix_abi::ERR_NOMEM; }
+    return knix_abi::ERR_NOEXEC;
+}
+
+fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+           files: const knix_resources::VirtualFiles&, pathname: u64, argv: u64, env: u64,
+           executable: Executable&, prepared_code: knix_x64_code::CodeMap&) -> i64 {
+    var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    let length = knix_windows_files::read_path(memory, code, pathname, path[..]);
+    if length < 0 { return length; }
+    let view = path[..length];
+    let entry, status = knix_resources::resolve_path(files, knix_resources::DirectoryId {}, view);
+    if status == .NotDirectory { return knix_abi::ERR_NOTDIR; }
+    if status != .Found { return knix_abi::ERR_NOENT; }
+    if entry.kind != .File { return knix_abi::ERR_ACCES; }
+
+    var args: u8[>..] = [];
+    var environment: u8[>..] = [];
+    var remaining = knix_stack::MAX_ARG_BYTES - length - 1;
+    let args_status = capture_vector(memory, code, argv, args, remaining);
+    if args_status < 0 { return args_status; }
+    if args.len == 0 {
+        args.push(0);
+        remaining -= 1;
+    }
+    let env_status = capture_vector(memory, code, env, environment, remaining);
+    if env_status < 0 { return env_status; }
+
+    executable.image.clear();
+    executable.image.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
+                                                       0, knix_execution::MAX_IMAGE_BYTES));
+    return errno(prepare(executable, prepared_code, files, args[..], environment[..], view));
+}

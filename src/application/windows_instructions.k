@@ -146,13 +146,15 @@ fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code
     let xmm = context + knix_windows_gate::CONTEXT_XMM_OFFSET + (reg as u64) * 16 + insn.lane;
     if store {
         knix_win::copy_native_range(address, xmm, mem.width);
-    } else if insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes {
+    } else if insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes || insn.op == .VectorAnd {
         var source: u8[16] = [0; 16];
         var destination: u8[16] = [0; 16];
         knix_windows_code::read(code, address, source[..]);
         knix_win::read_native_bytes(destination[0], xmm, 16);
         if insn.op == .VectorMinBytes {
             for i in 16 { destination[i] = min(destination[i], source[i]); }
+        } else if insn.op == .VectorAnd {
+            for i in 16 { destination[i] &= source[i]; }
         } else {
             for i in 16 { destination[i] = if destination[i] == source[i] { 255 } else { 0 }; }
         }
@@ -310,7 +312,7 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
         let value, ok = stack_pop(memory, state, code, regs);
         return ok && move_to(memory, state, insn.dst, regs, next_ip, value);
     }
-    if insn.op == .VectorMove || insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes {
+    if insn.op == .VectorMove || insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes || insn.op == .VectorAnd {
         return vector_memory(memory, state, code, insn, regs, next_ip, context);
     }
     if insn.op == .VectorScalar { return vector_scalar(memory, state, code, insn, regs, next_ip, context); }

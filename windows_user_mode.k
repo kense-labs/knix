@@ -3,6 +3,7 @@ import knix_core.application.file_snapshots;
 import knix_core.application.inspect;
 import knix_core.application.program_image;
 import knix_core.application.windows_admission;
+import knix_core.application.windows_exec;
 import knix_core.application.windows_run;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.resources.virtual_files;
@@ -18,20 +19,20 @@ let ADMISSION_TIMEOUT_MS: u32 = 5000;
 let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--stdin HOST_FILE] [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
-    var image: u8[>..] = [];
+    var executable = knix_windows_exec::Executable {};
     var packed: u8[>..] = [];
     var snapshots: u8[>..] = [];
     if !knix_windows_admission::worker_read_input(knix_execution::MAX_IMAGE_BYTES, knix_stack::MAX_ARG_BYTES,
-                                                   knix_file_snapshots::MAX_PACKET_BYTES, image, packed, snapshots) { return 125; }
+                                                   knix_file_snapshots::MAX_PACKET_BYTES, executable.image, packed, snapshots) { return 125; }
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
-    if packed.len == 0 { knix_windows_image::inspect_static_image(image[..], reply[..]); }
+    if packed.len == 0 { knix_windows_image::inspect_static_image(executable.image[..], reply[..]); }
     else {
         var files = knix_resources::VirtualFiles {};
         var input_size: i64 = -1;
         if !knix_file_snapshots::unpack(snapshots[..], files, input_size) { return 125; }
         let start = if input_size >= 0 { knix_file_snapshots::RECORD_BYTES } else { 0 };
         let end = if input_size >= 0 { start + input_size } else { 0 };
-        knix_windows_run::execute(image, packed[..], files, snapshots[start..end], input_size >= 0, reply[..]);
+        knix_windows_run::execute(executable, packed[..], files, snapshots[start..end], input_size >= 0, reply[..]);
     }
     return if knix_windows_admission::worker_reply(reply[..]) { 0 } else { 125 };
 }
@@ -123,8 +124,8 @@ fn run(argv: u8[:][:], inputs: u8[:][:], stdin_path: const u8[:]) -> i64 {
         return 125;
     }
     if reply[0] != 0 {
-        let message = if reply[0] == knix_windows_run::UNSUPPORTED_CODE { "ELF code is outside the Windows execution subset" }
-                      else if reply[0] == knix_windows_run::INVALID_ARGUMENTS { "invalid guest arguments" }
+        let message = if reply[0] == knix_windows_exec::UNSUPPORTED_CODE { "ELF code is outside the Windows execution subset" }
+                      else if reply[0] == knix_windows_exec::INVALID_ARGUMENTS { "invalid guest arguments" }
                       else { knix_program::reason(reply[0] as i64) };
         write_stderr(str("knix: ", message, "\n"));
         return 126;

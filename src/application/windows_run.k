@@ -4,11 +4,11 @@ import application.clock_calls;
 import application.file_calls;
 import application.futex;
 import application.page_requests;
-import application.program_image;
 import application.random_calls;
 import application.robust_futex;
 import application.thread_calls;
 import application.windows_code;
+import application.windows_exec;
 import application.windows_files;
 import application.windows_instructions;
 import application.windows_pages;
@@ -26,16 +26,12 @@ import domain.resources.virtual_files;
 import platform.windows_admission;
 import platform.windows_api;
 import platform.windows_gate;
-import shim.initial_stack;
-import shim.elf64;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 import shim.x86_64.user_mode;
 
 namespace knix_windows_run;
 
-let UNSUPPORTED_CODE: u64 = 258;
-let INVALID_ARGUMENTS: u64 = 259;
 let FAILED_IMAGE_MAPPING: u64 = 1;
 let FAILED_STREAM_MAPPING: u64 = 2;
 let FAILED_GATE_RESOURCES: u64 = 3;
@@ -45,6 +41,17 @@ let FAILED_INITIAL_STACK: u64 = 7;
 let FAILED_GUEST_START: u64 = 8;
 let FAILED_GUEST_DISPATCH: u64 = 9;
 let FAILED_GUEST_ARENA: u64 = 10;
+let IMAGE_REPLACED: i64 = -2;
+
+struct Process {
+    table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {},
+    signals: knix_execution::SignalState = knix_execution::SignalState {},
+    shared_signals: knix_execution::SignalState = knix_execution::SignalState {},
+    actions: knix_execution::SignalActions = knix_execution::SignalActions {},
+    next_tid: i32 = 2,
+    deadline: i64 = 0,
+    used: u64 = 0,
+}
 
 fn failure_reason(code: u64) -> const u8[:] {
     if code == FAILED_IMAGE_MAPPING { return "mapping guest image"; }
@@ -137,24 +144,24 @@ fn report_instruction(output: u64, used: u64&, ip: u64) {
 
 fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::LoadPlan&,
              sp: u64, code_map: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
-             input: const u8[:], input_granted: bool, output: u64, used: u64&) -> i64 {
+             input: const u8[:], output: u64, process: Process&, pipes: knix_pipes::Pipes&,
+             next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&) -> i64 {
     let handles: u64[2] = [gate.ready, gate.thread];
-    let deadline = knix_windows_threads::monotonic_ms() + 4000;
+    let deadline = process.deadline;
     var quantum_end = deadline;
     var state = knix_windows_instructions::initial_state(sp);
     var memory = knix_execution::GuestMemory { image: plan };
-    var table = knix_resources::DescriptorTable {};
-    var pipes = knix_pipes::Pipes {};
+    let table: knix_resources::DescriptorTable& = process.table;
     var pipe_requests = knix_windows_pipes::PipeRequests {};
-    var signals = knix_execution::SignalState {};
-    var shared_signals = knix_execution::SignalState {};
-    var actions = knix_execution::SignalActions {};
+    let signals: knix_execution::SignalState& = process.signals;
+    let shared_signals: knix_execution::SignalState& = process.shared_signals;
+    let actions: knix_execution::SignalActions& = process.actions;
+    let used: u64& = process.used;
     var threads = knix_windows_threads::Threads {};
     var slot: i64 = 0;
     knix_execution::add_thread(threads.group, slot, 0, 0);
+    threads.group.next_id = process.next_tid;
     threads.group.cursor = 1;
-    if input_granted { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0); }
-    knix_io::install_streams(table, knix_policy::GrantSet { stdout: true, stderr: true });
     while true {
         let now = knix_windows_threads::monotonic_ms();
         if now >= deadline { return 124; }
@@ -225,6 +232,19 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 if threads.group.active == 0 { return exit_guest(gate, context, status as u32); }
                 departed = true;
                 result = 0;
+            } else if operation == knix_abi::SYS_EXECVE {
+                result = knix_windows_exec::replace(memory, code_map, files, arg0, arg1, arg2, next, next_code);
+                if result == 0 {
+                    for i in knix_execution::THREAD_LIMIT {
+                        if pipe_requests.entries[i].description >= 0 { knix_windows_pipes::finish(pipe_requests, i, table); }
+                    }
+                    knix_resources::close_exec_descriptors(table);
+                    knix_execution::reset_for_exec(actions);
+                    signals.stack = knix_execution::AlternateStack {};
+                    process.next_tid = threads.group.next_id;
+                    let retired = exit_guest(gate, context, 0);
+                    return if retired == 0 { IMAGE_REPLACED } else { -1 };
+                }
             } else if pipe >= 0 {
                 let response, broken = knix_windows_pipes::submit(pipe_requests, slot, memory, code_map, table, pipes,
                                                                  pipe, operation, arg1, arg2);
@@ -433,95 +453,87 @@ fn map_image(image: const u8[:], segments: const knix_execution::LoadSegment[:],
     return reserve;
 }
 
-fn execute(image: u8[>..]&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
-           input: const u8[:], input_granted: bool, reply: u64[:]) {
-    var program = knix_program::ProgramImage {};
-    reply[0] = knix_program::plan_program(image, files, knix_elf::X86_64, program) as u64;
-    if reply[0] != 0 { return; }
+fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x64_code::CodeMap&,
+             next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&,
+             files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64,
+             process: Process&, pipes: knix_pipes::Pipes&, reply: u64[:]) -> i64 {
+    if process.deadline != 0 && knix_windows_threads::monotonic_ms() >= process.deadline { return 124; }
+    let program = executable.program;
     let plan = program.plan;
-    var code_map = knix_x64_code::CodeMap {};
-    var ranges: u64[..66] = [];
-    for segment in plan.segments {
-        if (segment.permissions & knix_execution::CAN_EXEC) == 0 { continue; }
-        let start = segment.file_offset as i64;
-        let end = start + (segment.file_size as i64);
-        if segment.file_size != segment.memory_size ||
-           !knix_x64_code::index(code_map, segment.address.value, image[start..end]) {
-            reply[0] = UNSUPPORTED_CODE;
-            return;
-        }
-        ranges.push(segment.address.value);
-        ranges.push(segment.address.value + segment.file_size);
-    }
-    if !knix_x64_code::permits_entry(code_map, plan.entry.value) ||
-       !knix_x64_code::permits_entry(code_map, program.transfer.value) || !knix_x64_code::seal(code_map) {
-        reply[0] = UNSUPPORTED_CODE;
-        return;
-    }
-
-    var argv: u8[:][>..] = [];
-    var begin: i64 = 0;
-    for i in packed_args.len {
-        if packed_args[i] != 0 { continue; }
-        if argv.len == knix_stack::MAX_ARG_COUNT { reply[0] = INVALID_ARGUMENTS; return; }
-        argv.push(packed_args[begin..i]);
-        begin = i + 1;
-    }
-    let stack_size = knix_stack::stack_size(argv);
-    if begin != packed_args.len || stack_size == 0 || (stack_size as u64) > knix_execution::STACK_SIZE {
-        reply[0] = INVALID_ARGUMENTS;
-        return;
-    }
-
-    reply[1] = 125;
+    let image = executable.image[..];
     reply[3] = FAILED_IMAGE_MAPPING;
-    let mapped = map_image(image[..], plan.segments[..program.main_segment_count], code_map);
-    if mapped == 0 { return; }
+    let mapped = map_image(image, plan.segments[..program.main_segment_count], code_map);
+    if mapped == 0 { return -1; }
     defer knix_win::virtual_free(mapped, 0, 0x8000);
     var interpreter: u64 = 0;
     defer { if interpreter != 0 { knix_win::virtual_free(interpreter, 0, 0x8000); } }
     if program.main_segment_count < plan.segments.len {
-        interpreter = map_image(image[..], plan.segments[program.main_segment_count..], code_map);
-        if interpreter == 0 { return; }
+        interpreter = map_image(image, plan.segments[program.main_segment_count..], code_map);
+        if interpreter == 0 { return -1; }
     }
     reply[3] = FAILED_GUEST_ARENA;
     let arena = knix_win::virtual_alloc(knix_execution::ARENA_START, knix_execution::ARENA_END - knix_execution::ARENA_START, 0x2000, 1);
-    if arena == 0 { return; }
+    if arena == 0 { return -1; }
     defer knix_win::virtual_free(arena, 0, 0x8000);
-    if arena != knix_execution::ARENA_START { return; }
-    ranges.push(knix_execution::ARENA_START);
-    ranges.push(knix_execution::ARENA_END);
+    if arena != knix_execution::ARENA_START { return -1; }
     reply[3] = FAILED_GUEST_STACK;
     let stack = knix_win::virtual_alloc(knix_execution::STACK_BASE, knix_execution::STACK_SIZE, 0x3000, 4);
-    if stack == 0 { return; }
+    if stack == 0 { return -1; }
     defer knix_win::virtual_free(stack, 0, 0x8000);
-    if stack != knix_execution::STACK_BASE { return; }
-    reply[3] = FAILED_STREAM_MAPPING;
-    let output = knix_windows_admission::worker_output();
-    if output == 0 { return; }
-    defer knix_win::unmap_view(output);
+    if stack != knix_execution::STACK_BASE { return -1; }
+    let sp = executable.stack_pointer;
+    knix_win::copy_native_bytes(sp, executable.stack[0], executable.stack.len as u64);
     var gate = knix_windows_gate::Gate {};
     defer knix_windows_gate::close(gate);
     let gate_error = knix_windows_gate::open(gate);
     if gate_error != .None {
         reply[3] = if gate_error == .Resources { FAILED_GATE_RESOURCES } else { FAILED_GUEST_THREAD };
+        return -1;
+    }
+    reply[3] = FAILED_GUEST_START;
+    if !knix_windows_gate::start(gate, program.transfer.value, executable.ranges[..]) { return -1; }
+    if process.deadline == 0 { process.deadline = knix_windows_threads::monotonic_ms() + 4000; }
+    reply[3] = FAILED_GUEST_DISPATCH;
+    return dispatch(gate, plan, sp, code_map, files, input, output, process, pipes, next, next_code);
+}
+
+fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
+           input: const u8[:], input_granted: bool, reply: u64[:]) {
+    var first_code = knix_x64_code::CodeMap {};
+    let prepared = knix_windows_exec::prepare(first, first_code, files, packed_args, []);
+    if prepared != 0 {
+        if prepared == knix_windows_exec::STACK_ENTROPY_FAILED { reply[3] = FAILED_INITIAL_STACK; }
+        else { reply[0] = prepared; }
         return;
     }
+    reply[1] = 125;
+    reply[3] = FAILED_STREAM_MAPPING;
+    let output = knix_windows_admission::worker_output();
+    if output == 0 { return; }
+    defer knix_win::unmap_view(output);
 
-    reply[3] = FAILED_INITIAL_STACK;
-    var data: u8[>..] = [];
-    data.resize(stack_size, 0);
-    var entropy: u8[16] = [0; 16];
-    if !random_bytes(entropy[..]) { return; }
-    let sp = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP, data[..]);
-    if sp == 0 || sp < knix_execution::STACK_BASE { return; }
-    knix_win::copy_native_bytes(sp, data[0], data.len as u64);
-    reply[3] = FAILED_GUEST_START;
-    if !knix_windows_gate::start(gate, program.transfer.value, ranges[..]) { return; }
-    var used: u64 = 0;
-    let status = dispatch(gate, plan, sp, code_map, files, input, input_granted, output, used);
-    if status < 0 { reply[3] = FAILED_GUEST_DISPATCH; return; }
-    reply[1] = status as u64;
-    reply[2] = used;
-    reply[3] = 0;
+    var process = Process {};
+    if input_granted { knix_resources::install_at(process.table, knix_resources::GuestFd { 0 }, .Input, 0); }
+    knix_io::install_streams(process.table, knix_policy::GrantSet { stdout: true, stderr: true });
+    var pipes = knix_pipes::Pipes {};
+    var second = knix_windows_exec::Executable {};
+    var second_code = knix_x64_code::CodeMap {};
+    var first_active = true;
+    while true {
+        let status = if first_active {
+            run_image(first, first_code, second, second_code, files, input, output, process, pipes, reply)
+        } else {
+            run_image(second, second_code, first, first_code, files, input, output, process, pipes, reply)
+        };
+        if status == IMAGE_REPLACED {
+            first_active = !first_active;
+            continue;
+        }
+        if status >= 0 {
+            reply[1] = status as u64;
+            reply[2] = process.used;
+            reply[3] = 0;
+        }
+        return;
+    }
 }

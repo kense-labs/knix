@@ -84,6 +84,13 @@ windows-admission-test: windows-user-mode
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/pipe_threads.k build/windows-user-mode/pipe-threads-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/exec_request.k build/windows-user-mode/exec-request-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/exec_target.k build/windows-user-mode/exec-target-x86-64.elf static
+	$(K) run tests/fixtures/windows_exec_thread.k $(KFLAGS) > build/windows-user-mode/exec-thread.S
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		build/windows-user-mode/exec-thread.S -o build/windows-user-mode/exec-thread-x86-64.elf
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_signals.k build/windows-user-mode/signals-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/clone3.k build/windows-user-mode/clone3-x86-64.elf static

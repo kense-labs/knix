@@ -89,6 +89,12 @@ fn set_close_on_exec(table: DescriptorTable&, fd: GuestFd, value: bool) {
     if slot(table, fd) != INVALID_FD { table.close_on_exec[fd.value] = value; }
 }
 
+fn close_exec_descriptors(table: DescriptorTable&) {
+    for index in FD_LIMIT {
+        if table.close_on_exec[index] { close_descriptor(table, GuestFd { index }); }
+    }
+}
+
 fn describe(table: const DescriptorTable&, fd: GuestFd) -> OpenFileDescription, bool {
     let index = slot(table, fd);
     if index == INVALID_FD { return OpenFileDescription {}, false; }
