@@ -13,6 +13,11 @@ import shim.x86_64.code_map;
 namespace knix_windows_files;
 
 let MAX_IO: u64 = 65536;
+let F_DUPFD: u64 = 0;
+let F_GETFD: u64 = 1;
+let F_SETFD: u64 = 2;
+let F_GETFL: u64 = 3;
+let F_DUPFD_CLOEXEC: u64 = 1030;
 
 fn read_path(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, address: u64, buffer: u8[:]) -> i64 {
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ);
@@ -36,7 +41,9 @@ fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     let entry, status = knix_io::find_path(files, table, directory, buffer[..length]);
     if status < 0 { return status; }
     if (flags & require_directory) != 0 && entry.kind != .Directory { return knix_abi::ERR_NOTDIR; }
-    return knix_io::fd_result(knix_resources::open_resource(table, entry.kind, entry.resource));
+    let status_flags = (flags & 0xffffffff) & ~knix_io::O_CLOEXEC;
+    return knix_io::fd_result(knix_resources::open_resource(table, entry.kind, entry.resource,
+                                                            (flags & knix_io::O_CLOEXEC) != 0, status_flags));
 }
 
 fn stat_file(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
@@ -62,16 +69,29 @@ fn stat_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     return stat_file(memory, files, description, address);
 }
 
-fn read_file(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&, id: knix_resources::FileId,
-             address: u64, length: u64, offset: u64) -> i64 {
-    if offset > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
-    let data = knix_resources::file_bytes(files, id, offset, min(length, MAX_IO) as i64);
+fn copy_read(memory: const knix_execution::GuestMemory&, address: u64, data: const u8[:]) -> i64 {
     if data.len == 0 { return 0; }
     let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE);
     let copied = min(writable, data.len as u64);
     if copied == 0 { return knix_abi::ERR_FAULT; }
     knix_win::copy_native_bytes(address, data[0], copied);
     return copied as i64;
+}
+
+fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                      description: knix_resources::OpenFileDescription, command: u64, argument: u64) -> i64 {
+    if command == F_GETFD { return if knix_resources::get_close_on_exec(table, fd) { 1 } else { 0 }; }
+    if command == F_SETFD {
+        knix_resources::set_close_on_exec(table, fd, (argument & 1) != 0);
+        return 0;
+    }
+    if command == F_GETFL { return description.status_flags as i64; }
+    if command == F_DUPFD || command == F_DUPFD_CLOEXEC {
+        let minimum = (argument & 0xffffffff) as i64;
+        if minimum >= knix_resources::FD_LIMIT { return knix_abi::ERR_INVAL; }
+        return knix_io::fd_result(knix_resources::duplicate(table, fd, minimum, command == F_DUPFD_CLOEXEC));
+    }
+    return knix_abi::ERR_INVAL;
 }
 
 fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
@@ -88,7 +108,8 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
 }
 
 fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
-             table: knix_resources::DescriptorTable&, operation: u64, arg0: u64, arg1: u64, arg2: u64, arg3: u64) -> i64 {
+             input: const u8[:], table: knix_resources::DescriptorTable&, operation: u64,
+             arg0: u64, arg1: u64, arg2: u64, arg3: u64) -> i64 {
     if operation == knix_abi::SYS_OPEN { return open_at(memory, code, files, table, knix_io::AT_FDCWD, arg0, arg1); }
     if operation == knix_abi::SYS_OPENAT { return open_at(memory, code, files, table, arg0, arg1, arg2); }
     if operation == knix_abi::SYS_NEWFSTATAT { return stat_at(memory, code, files, table, arg0, arg1, arg2, arg3); }
@@ -109,18 +130,35 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         return if knix_resources::close_descriptor(table, fd) { 0 } else { knix_abi::ERR_BADF };
     }
     if operation == knix_abi::SYS_DUP { return knix_io::fd_result(knix_resources::duplicate(table, fd)); }
+    if operation == knix_abi::SYS_DUP2 || operation == knix_abi::SYS_DUP3 {
+        let target = knix_resources::GuestFd { (arg1 & 0xffffffff) as i64 };
+        let flags = if operation == knix_abi::SYS_DUP3 { arg2 & 0xffffffff } else { 0 };
+        if operation == knix_abi::SYS_DUP3 && (fd.value == target.value || (flags & ~knix_io::O_CLOEXEC) != 0) {
+            return knix_abi::ERR_INVAL;
+        }
+        return knix_io::fd_result(knix_resources::duplicate_to(table, fd, target, flags != 0));
+    }
     if operation != knix_abi::SYS_FSTAT && operation != knix_abi::SYS_LSEEK &&
        operation != knix_abi::SYS_READ && operation != knix_abi::SYS_PREAD64 &&
-       operation != knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOSYS; }
+       operation != knix_abi::SYS_GETDENTS64 && operation != knix_abi::SYS_FCNTL { return knix_abi::ERR_NOSYS; }
 
     let description, found = knix_resources::describe(table, fd);
     if !found { return knix_abi::ERR_BADF; }
+    if operation == knix_abi::SYS_FCNTL { return descriptor_control(table, fd, description, arg1 & 0xffffffff, arg2); }
     if operation == knix_abi::SYS_FSTAT { return stat_file(memory, files, description, arg1); }
     if operation == knix_abi::SYS_GETDENTS64 {
         return read_directory(memory, files, table, fd, description, arg1, arg2 & 0xffffffff);
     }
     if description.kind == .Stream {
         return if operation == knix_abi::SYS_READ { knix_abi::ERR_BADF } else { knix_abi::ERR_SPIPE };
+    }
+    if description.kind == .Input {
+        if operation != knix_abi::SYS_READ { return knix_abi::ERR_SPIPE; }
+        let start = min(description.offset, input.len as u64) as i64;
+        let length = min(min(arg2, MAX_IO), (input.len - start) as u64) as i64;
+        let copied = copy_read(memory, arg1, input[start..start + length]);
+        if copied > 0 { knix_resources::seek(table, fd, description.offset + (copied as u64)); }
+        return copied;
     }
     if description.kind == .Directory {
         if operation == knix_abi::SYS_LSEEK {
@@ -133,7 +171,8 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         return knix_io::seek_file(table, fd, description.offset, knix_resources::file_size(files, id), arg1, arg2 & 0xffffffff);
     }
     let offset = if operation == knix_abi::SYS_READ { description.offset } else { arg3 };
-    let result = read_file(memory, files, id, arg1, arg2, offset);
+    if offset > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+    let result = copy_read(memory, arg1, knix_resources::file_bytes(files, id, offset, min(arg2, MAX_IO) as i64));
     if operation == knix_abi::SYS_READ && result > 0 { knix_resources::seek(table, fd, offset + (result as u64)); }
     return result;
 }

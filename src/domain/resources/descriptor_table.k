@@ -4,7 +4,7 @@ let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream, Directory }
+enum ResourceKind { File, Stream, Directory, Input }
 
 struct GuestFd {
     value: i64 = -1,
@@ -15,11 +15,13 @@ struct OpenFileDescription {
     resource: i64 = 0,
     offset: u64 = 0,
     references: i64 = 0,
+    status_flags: u64 = 0,
 }
 
 struct DescriptorTable {
     entries: i64[64] = [-1; 64],
     descriptions: OpenFileDescription[64] = [OpenFileDescription {}; 64],
+    close_on_exec: bool[64] = [false; 64],
 }
 
 fn slot(table: const DescriptorTable&, fd: GuestFd) -> i64 {
@@ -27,39 +29,62 @@ fn slot(table: const DescriptorTable&, fd: GuestFd) -> i64 {
     return table.entries[fd.value];
 }
 
-fn next_fd(table: const DescriptorTable&) -> i64 {
-    for i in FD_LIMIT {
+fn next_fd(table: const DescriptorTable&, minimum: i64 = 0) -> i64 {
+    for i in minimum..FD_LIMIT {
         if table.entries[i] == INVALID_FD { return i; }
     }
     return TABLE_FULL;
 }
 
-fn install_at(table: DescriptorTable&, fd: GuestFd, kind: ResourceKind, resource: i64) -> bool {
+fn install_at(table: DescriptorTable&, fd: GuestFd, kind: ResourceKind, resource: i64,
+              close_on_exec: bool = false, status_flags: u64 = 0) -> bool {
     if fd.value < 0 || fd.value >= FD_LIMIT || slot(table, fd) != INVALID_FD { return false; }
     for i in FD_LIMIT {
         if table.descriptions[i].references == 0 {
-            table.descriptions[i] = OpenFileDescription { kind, resource, 0, 1 };
+            table.descriptions[i] = OpenFileDescription { kind, resource, 0, 1, status_flags };
             table.entries[fd.value] = i;
+            table.close_on_exec[fd.value] = close_on_exec;
             return true;
         }
     }
     return false;
 }
 
-fn open_resource(table: DescriptorTable&, kind: ResourceKind, resource: i64) -> i64 {
+fn open_resource(table: DescriptorTable&, kind: ResourceKind, resource: i64,
+                 close_on_exec: bool = false, status_flags: u64 = 0) -> i64 {
     let number = next_fd(table);
-    if number < 0 || !install_at(table, GuestFd { number }, kind, resource) { return TABLE_FULL; }
+    if number < 0 || !install_at(table, GuestFd { number }, kind, resource, close_on_exec, status_flags) { return TABLE_FULL; }
     return number;
 }
 
-fn duplicate(table: DescriptorTable&, fd: GuestFd) -> i64 {
+fn duplicate(table: DescriptorTable&, fd: GuestFd, minimum: i64 = 0, close_on_exec: bool = false) -> i64 {
     let index = slot(table, fd);
-    if index == INVALID_FD { return INVALID_FD; }
-    let number = next_fd(table);
+    if index == INVALID_FD || minimum < 0 || minimum >= FD_LIMIT { return INVALID_FD; }
+    let number = next_fd(table, minimum);
     if number < 0 { return TABLE_FULL; }
     table.entries[number] = index;
+    table.close_on_exec[number] = close_on_exec;
     table.descriptions[index].references += 1;
     return number;
+}
+
+fn duplicate_to(table: DescriptorTable&, source: GuestFd, target: GuestFd, close_on_exec: bool) -> i64 {
+    let index = slot(table, source);
+    if index == INVALID_FD || target.value < 0 || target.value >= FD_LIMIT { return INVALID_FD; }
+    if source.value == target.value { return target.value; }
+    close_descriptor(table, target);
+    table.entries[target.value] = index;
+    table.close_on_exec[target.value] = close_on_exec;
+    table.descriptions[index].references += 1;
+    return target.value;
+}
+
+fn get_close_on_exec(table: const DescriptorTable&, fd: GuestFd) -> bool {
+    return slot(table, fd) != INVALID_FD && table.close_on_exec[fd.value];
+}
+
+fn set_close_on_exec(table: DescriptorTable&, fd: GuestFd, value: bool) {
+    if slot(table, fd) != INVALID_FD { table.close_on_exec[fd.value] = value; }
 }
 
 fn describe(table: const DescriptorTable&, fd: GuestFd) -> OpenFileDescription, bool {
@@ -79,6 +104,7 @@ fn close_descriptor(table: DescriptorTable&, fd: GuestFd) -> bool {
     let index = slot(table, fd);
     if index == INVALID_FD { return false; }
     table.entries[fd.value] = INVALID_FD;
+    table.close_on_exec[fd.value] = false;
     table.descriptions[index].references -= 1;
     if table.descriptions[index].references == 0 {
         table.descriptions[index] = OpenFileDescription {};

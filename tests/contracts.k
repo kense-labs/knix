@@ -1,3 +1,4 @@
+import knix_core.application.file_snapshots;
 import knix_core.application.optee_deadline;
 import knix_core.application.optee_fixtures;
 import knix_core.application.optee_guest;
@@ -194,6 +195,7 @@ fn check_contracts() {
     check_tee_fixture_ranges();
     check_tee_page_attributes();
     check_descriptors();
+    check_input_snapshot();
     check_directories();
     check_page_arena();
     check_executable_region_replacement();
@@ -509,6 +511,28 @@ fn check_deferred_code() {
     assert(knix_x64_code::seal(aligned) && knix_x64_code::pending_at(aligned, base + 4));
     assert(knix_x64_code::prepare_block(aligned, base + 4) == 6);
     assert(aligned.prepared[4..9] == "\xb8\x2a\x00\x00\x00");
+}
+
+fn check_input_snapshot() {
+    var files = knix_resources::VirtualFiles {};
+    assert(knix_resources::add_file(files, "/input", "path"));
+    var packet: u8[>..] = [];
+    var restored = knix_resources::VirtualFiles {};
+    var input_size: i64 = 0;
+    knix_file_snapshots::pack(files, "stdin", true, packet);
+    assert(knix_file_snapshots::unpack(packet[..], restored, input_size) && input_size == 5);
+    let start = knix_file_snapshots::RECORD_BYTES;
+    assert(packet[start..start + input_size] == "stdin" && knix_resources::snapshot_count(restored) == 1);
+    assert(knix_resources::file_bytes(restored, knix_resources::FileId { 0 }, 0, 4) == "path");
+    var empty = knix_resources::VirtualFiles {};
+    assert(!knix_file_snapshots::unpack(packet[..start + 4], empty, input_size));
+
+    knix_file_snapshots::pack(empty, "", false, packet);
+    assert(knix_file_snapshots::unpack(packet[..], empty, input_size) && input_size == -1);
+    knix_file_snapshots::pack(empty, "", true, packet);
+    assert(knix_file_snapshots::unpack(packet[..], empty, input_size) && input_size == 0);
+    packet.append("\0\0\0\0\0\0\0\0");
+    assert(!knix_file_snapshots::unpack(packet[..], empty, input_size));
 }
 
 fn check_descriptors() {

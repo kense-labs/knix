@@ -132,12 +132,13 @@ fn report_instruction(output: u64, used: u64&, ip: u64) {
 
 fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::LoadPlan&,
              sp: u64, code_map: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
-             output: u64, used: u64&) -> i64 {
+             input: const u8[:], input_granted: bool, output: u64, used: u64&) -> i64 {
     let handles: u64[2] = [gate.ready, gate.thread];
     let deadline = knix_win::tick_count() + 4000;
     var state = knix_windows_instructions::initial_state(sp);
     var memory = knix_execution::GuestMemory { image: plan };
     var table = knix_resources::DescriptorTable {};
+    if input_granted { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0); }
     knix_io::install_streams(table, knix_policy::GrantSet { stdout: true, stderr: true });
     while true {
         let now = knix_win::tick_count();
@@ -226,7 +227,8 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 }
                 result = response;
             } else {
-                result = knix_windows_files::dispatch(memory, code_map, files, table, operation, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
+                result = knix_windows_files::dispatch(memory, code_map, files, input, table,
+                                                      operation, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
             }
             regs[knix_windows_gate::RAX] = result as! u64;
             regs[knix_windows_gate::RIP] = ip + 2;
@@ -284,7 +286,8 @@ fn map_image(image: const u8[:], segments: const knix_execution::LoadSegment[:],
     return reserve;
 }
 
-fn execute(image: u8[>..]&, packed_args: u8[:], files: const knix_resources::VirtualFiles&, reply: u64[:]) {
+fn execute(image: u8[>..]&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
+           input: const u8[:], input_granted: bool, reply: u64[:]) {
     var program = knix_program::ProgramImage {};
     reply[0] = knix_program::plan_program(image, files, knix_elf::X86_64, program) as u64;
     if reply[0] != 0 { return; }
@@ -369,7 +372,7 @@ fn execute(image: u8[>..]&, packed_args: u8[:], files: const knix_resources::Vir
     reply[3] = FAILED_GUEST_START;
     if !knix_windows_gate::start(gate, program.transfer.value, ranges[..]) { return; }
     var used: u64 = 0;
-    let status = dispatch(gate, plan, sp, code_map, files, output, used);
+    let status = dispatch(gate, plan, sp, code_map, files, input, input_granted, output, used);
     if status < 0 { reply[3] = FAILED_GUEST_DISPATCH; return; }
     reply[1] = status as u64;
     reply[2] = used;

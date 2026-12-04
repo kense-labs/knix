@@ -112,8 +112,8 @@ for the architecture being qualified.
 executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
 the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
-worker. `knix run [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]` admits the
-main image and any interpreter named by `PT_INTERP` in the launch grants. It
+worker. `knix run [--stdin HOST_FILE] [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]`
+admits the main image and any interpreter named by `PT_INTERP` in the launch grants. It
 maps their segments, initializes the Linux argument stack, and starts the main
 image or interpreter on a native worker thread. Reached instructions must use
 the supported x86-64 subset. A segment with undecoded bytes is validated in
@@ -125,6 +125,12 @@ Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`
 from launch snapshots. Directory records use the same inode identities as
 `fstat`. Duplicated descriptors share the directory cursor, and `lseek` can
 rewind it. `getcwd` returns the guest's snapshot root `/`.
+`--stdin HOST_FILE` snapshots a regular host file before starting the worker
+and grants it as a forward-only descriptor 0. The input shares the 8 MiB byte
+limit with named grants. An empty snapshot supplies immediate EOF.
+`dup2`, `dup3`, and `fcntl` commands `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD`,
+`F_SETFD`, and `F_GETFL` support input redirection and restoration of an earlier
+descriptor binding. Duplicates share the underlying read cursor.
 The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
@@ -201,6 +207,10 @@ directory.
 
 The same Bash executable expands `/tree/*` and `/tree/sub/*` when launch grants
 include `/tree/top`, `/tree/sub/one`, and `/tree/sub/two`.
+With the same loader and library grants, add `--stdin .\input.txt` and use
+`-c 'read -r line; echo $line'` to read a line from the standard input snapshot.
+To use Bash input redirection, grant `--ro /input .\input.txt` and use
+`-c 'read -r line < /input; echo $line'`.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

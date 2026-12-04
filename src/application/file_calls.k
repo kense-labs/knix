@@ -9,13 +9,14 @@ namespace knix_io;
 
 let AT_FDCWD: u64 = 0xffffff9c;
 let O_NONBLOCK: u64 = 0x800;
+let O_CLOEXEC: u64 = 0x80000;
 let FSTATAT_FLAGS: u64 = 0x1900;
 
 fn install_streams(table: knix_resources::DescriptorTable&, grants: knix_policy::GrantSet) {
     for i in 2 {
         let fd = i + 1;
         if knix_policy::permits_stream(grants, fd as u64) {
-            knix_resources::install_at(table, knix_resources::GuestFd { fd }, .Stream, fd);
+            knix_resources::install_at(table, knix_resources::GuestFd { fd }, .Stream, fd, false, 1);
         }
     }
 }
@@ -30,7 +31,7 @@ fn readonly_flags(flags: u64, machine: u16) -> i64 {
     if (flags & 0x243) != 0 { return knix_abi::ERR_ROFS; }
     var largefile: u64 = 0x8000;
     if machine == knix_elf::AARCH64 { largefile = 0x20000; }
-    if (flags & ~(0x80000 | largefile)) != 0 { return knix_abi::ERR_INVAL; }
+    if (flags & ~(O_CLOEXEC | largefile)) != 0 { return knix_abi::ERR_INVAL; }
     return 0;
 }
 
@@ -79,6 +80,7 @@ fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_res
         size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
         mode = 0x8124;
     } else if description.kind == .Directory { mode = 0x416d; }
+    else if description.kind == .Input { mode = 0x1100; }
     let inode = knix_resources::inode(description.kind, description.resource);
     return knix_stat::encode(buffer, machine, inode, mode, size);
 }
