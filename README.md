@@ -22,8 +22,8 @@ The Windows x64 runner, native Linux controller and bootstrap, and macOS ELF
 inspector are written in K. Linux uses libc to create worker processes and a
 K-generated syscall entry for the controller and bootstrap. The macOS inspector
 uses K-generated adapters to call libSystem. The builds check the host ABI
-against C headers. The portable fallback and OP-TEE firmware still have
-handwritten C bindings. The K compiler emits C as a build artifact.
+against C headers. The portable fallback and OP-TEE kernel execution adapter
+still have handwritten C bindings. The K compiler emits C as a build artifact.
 
 On Linux, the controller checks the host page size and reads ELF images and file
 grants through the Linux kernel. K writes and seals the startup snapshot,
@@ -55,10 +55,11 @@ hardware virtualization. Executable mappings require a verified ELF code
 segment from a granted file.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
-Optional profiles have independent entry points. In the OP-TEE profile, K
-validates the ELF, controls the guest context lifetime, sets permissions on
-private secure-world pages and dispatches guest syscalls. The SEV-SNP collector
-builds Linux report requests in K. The K offline verifier uses OpenSSL to
+Optional profiles have independent entry points. The OP-TEE admission app and
+its runtime entry points are built from K. In the execution profile, K controls
+the guest context lifetime, sets permissions on private secure-world pages and
+dispatches guest syscalls. The SEV-SNP collector builds Linux report requests
+in K. The K offline verifier uses OpenSSL to
 authenticate reports and applies admission policy for launch measurements and
 the trusted computing base (TCB).
 [Domain model](docs/design.md)

@@ -78,17 +78,19 @@ windows-admission-test: windows-user-mode
 
 optee-ta-source:
 	mkdir -p build/optee/ta
+	$(K) run scripts/optee_runtime.k $(KFLAGS) > build/optee/ta/runtime.S
 	$(K) -o build/optee/ta/admission.c --header build/optee/ta/admission.h $(KFLAGS) optee.k
 	sed -n 's/^#define K_RUNTIME_VERSION /#define KNIX_K_RUNTIME_VERSION /p' \
 		build/optee/ta/admission.c > build/optee/ta/runtime_version.h
 	$(ZIG) cc -target aarch64-linux-musl -O2 -ffreestanding -fPIC -ffunction-sections -fdata-sections \
 		-c build/optee/ta/admission.c -o build/optee/ta/admission.o
 	$(ZIG) ar rcs build/optee/ta/libadmission.a build/optee/ta/admission.o
-	cp src/platform/optee/Makefile src/platform/optee/sub.mk src/platform/optee/*.c \
+	cp src/platform/optee/Makefile src/platform/optee/sub.mk src/platform/optee/admission_abi.c \
 		src/platform/optee/user_ta_header_defines.h build/optee/ta/
 
 optee-runner-source: optee-ta-source
 	mkdir -p build/optee/runner
+	cp build/optee/ta/runtime.S build/optee/runner/
 	$(K) -o build/optee/runner/runner_k.c --header build/optee/runner/runner_k.h $(KFLAGS) optee_runner.k
 	sed -n 's/^#define K_RUNTIME_VERSION /#define KNIX_K_RUNTIME_VERSION /p' \
 		build/optee/runner/runner_k.c > build/optee/runner/runtime_version.h
@@ -96,7 +98,7 @@ optee-runner-source: optee-ta-source
 		-fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
 		-c build/optee/runner/runner_k.c -o build/optee/runner/runner_k.o
 	$(ZIG) ar rcs build/optee/runner/libknix_runner.a build/optee/runner/runner_k.o
-	cp src/platform/optee/runtime.c src/platform/optee/runner/*.c src/platform/optee/runner/*.h \
+	cp src/platform/optee/runner/*.c src/platform/optee/runner/*.h \
 		src/platform/optee/runner/sub.mk build/optee/runner/
 
 snp-report:

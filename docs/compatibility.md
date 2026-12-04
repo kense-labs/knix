@@ -260,9 +260,11 @@ python3 tests/partition/workloads.py "$(sh scripts/toolchain.sh)" --glibc-root /
 The K trusted application validates OP-TEE command parameters and snapshots
 an AArch64 ELF image of up to 1 MiB into TA-owned memory. The shared K ELF
 validator reads bounded ranges from the snapshot. K returns the entry address
-and releases the snapshot. The OP-TEE 4.6 and TF-A 2.12 QEMU test exercises
-truncated and wrong-architecture images, invalid parameter types, unsupported
-commands, and repeated admission at the size limit in one session.
+and releases the snapshot. The build generates the TA initialization,
+finalization, and fault entry points from K. The OP-TEE 4.6 and TF-A 2.12
+QEMU test exercises truncated and wrong-architecture images, invalid parameter
+types, unsupported commands, and repeated admission at the size limit in one
+session.
 
 Generate the TA materials and the normal-world probe with K and Zig. Assemble
 the firmware on Linux with the AArch64 GNU toolchain, `dtc`, OpenSSL development
