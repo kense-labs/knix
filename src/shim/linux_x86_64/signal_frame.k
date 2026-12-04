@@ -1,3 +1,7 @@
+import domain.execution.signal_mask;
+import shim.elf64;
+import shim.linux_stat;
+
 namespace knix_x64_signal_frame;
 
 let SA_RESTORER: u64 = 0x04000000;
@@ -6,6 +10,7 @@ let ACTION_FLAGS: u64 = 0xdc000807;
 let SS_DISABLE: u64 = 2;
 let SIGNAL_INFO: i64 = 312;
 let INFO_SIZE: i64 = 128;
+let INFO_PREFIX_SIZE: i64 = 48;
 let USER_CONTEXT: i64 = 8;
 let GENERAL_REGISTERS: i64 = 48;
 let EFLAGS: i64 = 184;
@@ -19,3 +24,34 @@ let RED_ZONE: u64 = 128;
 let ARITHMETIC_FLAGS: u64 = 0x8d5;
 let DIRECTION_FLAG: u64 = 0x400;
 let FIXED_FLAGS: u64 = 0x202;
+
+fn known_info(number: u64, code: i32) -> bool {
+    if code <= 0 { return code >= -7 || code == -60; }
+    if code == 128 { return true; }
+    if number == 4 { return code <= 11; } // SIGILL.
+    if number == 7 { return code <= 5; } // SIGBUS.
+    if number == 8 { return code <= 15; } // SIGFPE.
+    if number == 11 { return code <= 10; } // SIGSEGV.
+    if number == 31 { return code <= 2; } // SIGSYS.
+    return code <= 6; // SIGTRAP, SIGCHLD, and poll-related codes.
+}
+
+fn read_info(bytes: const u8[:], number: u64) -> knix_execution::PendingSignal {
+    return knix_execution::PendingSignal {
+        number: number as! i32, code: knix_elf::le32(bytes, 8), sender: knix_elf::le32(bytes, 16) as! i32,
+        value: knix_elf::le64(bytes, 24), uid: knix_elf::le32(bytes, 20), errno: knix_elf::le32(bytes, 4),
+        padding: knix_elf::le32(bytes, 12), extra: [knix_elf::le64(bytes, 32), knix_elf::le64(bytes, 40)],
+    };
+}
+
+fn write_info(bytes: u8[:], signal: knix_execution::PendingSignal) {
+    knix_stat::put_field(bytes, 0, signal.number as u64, 4);
+    knix_stat::put_field(bytes, 4, signal.errno, 4);
+    knix_stat::put_field(bytes, 8, signal.code, 4);
+    knix_stat::put_field(bytes, 12, signal.padding, 4);
+    knix_stat::put_field(bytes, 16, signal.sender as u64, 4);
+    knix_stat::put_field(bytes, 20, if signal.posix_timer { signal.status } else { signal.uid }, 4);
+    knix_stat::put_field(bytes, 24, signal.value, 8);
+    knix_stat::put_field(bytes, 32, signal.extra[0], 8);
+    knix_stat::put_field(bytes, 40, signal.extra[1], 8);
+}

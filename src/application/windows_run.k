@@ -416,6 +416,14 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if operation == knix_abi::SYS_RT_SIGSUSPEND {
             result = knix_windows_signals::suspend(memory, code_map, signals, arg0, arg1);
             trap.parked = result == 0;
+        } else if operation == knix_abi::SYS_RT_SIGQUEUEINFO || operation == knix_abi::SYS_RT_TGSIGQUEUEINFO {
+            let directed = operation == knix_abi::SYS_RT_TGSIGQUEUEINFO;
+            let tgid = (arg0 & 0xffffffff) as! i32;
+            let id = if directed { (arg1 & 0xffffffff) as! i32 } else { tgid };
+            let number = (if directed { arg2 } else { arg1 }) & 0xffffffff;
+            let address = if directed { regs[knix_windows_gate::R10] } else { arg2 };
+            let info, status = knix_windows_signals::read_queued_info(memory, code_map, address, number);
+            result = if status == 0 { guest::queue_signal(session, process, banks, directed, tgid, id, info) } else { status };
         } else if operation == knix_abi::SYS_KILL {
             result = guest::kill(session, process, banks, (arg0 & 0xffffffff) as! i32, arg1 & 0xffffffff);
         } else if operation == knix_abi::SYS_TKILL {

@@ -196,7 +196,7 @@ fn expire(timers: knix_timers::Timers&, now_ms: i64, wake: i64&, events: Expirat
         if periods == 0 { continue; }
         let info = knix_execution::PendingSignal {
             number: timer.notify.number, code: knix_execution::SI_TIMER, sender: timer.id,
-            status: knix_timers::add_overruns(0, periods - 1), value: timer.notify.value,
+            status: knix_timers::add_overruns(0, periods - 1), value: timer.notify.value, posix_timer: true,
         };
         events.push(Expiration { info, timer.notify.tid, periods });
     }

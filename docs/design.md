@@ -249,6 +249,12 @@ the thread and process queues before completing the wait and considers its
 monotonic deadline when choosing how long to park the native thread.
 [Linux timer notifications](https://man7.org/linux/man-pages/man2/timer_create.2.html)
 
+The Linux x86-64 ABI shim decodes queued signal records and encodes the same
+record for signal handlers and synchronous waits. The dispatcher resolves the
+recipient within the launch and checks which event codes a caller can send to
+another task. The execution domain records the origin of each timer notification
+so it can track overruns and remove notifications for a deleted timer.
+
 `vfork` gives the child another reference to the parent's address space and
 parks the calling thread. Other threads remain eligible to run. The child
 can make changes to the shared pages and mappings until it exits or succeeds

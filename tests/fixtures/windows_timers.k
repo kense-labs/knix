@@ -9,6 +9,7 @@ namespace time = knix_linux_clock;
 let ALARM: u64 = knix_execution::SIG_ALARM;
 let MASK: u64 = 1 << 13;
 let TIMER_PATH = "/timers\0";
+let THREAD_STACK_SIZE: u64 = 64 * 1024;
 
 extern fn knix_fixture_timer_handler() -> u64;
 extern fn knix_fixture_timer_restorer() -> u64;
@@ -140,11 +141,11 @@ fn busy() -> i32 {
 
 fn directed() -> i32 {
     if !install() { return 218; }
-    let stack = call(knix_abi::SYS_MMAP, 0, 4096, 3, 0x22, 0xffffffffffffffff);
+    let stack = call(knix_abi::SYS_MMAP, 0, THREAD_STACK_SIZE, 3, 0x22, 0xffffffffffffffff);
     if stack < 0 { return 219; }
     var clear: u32[1] = [1];
     var result: i64[1] = [0];
-    let tid = knix_fixture_timer_thread((stack as u64) + 4096, address(bytes_of(clear)), address(bytes_of(result)));
+    let tid = knix_fixture_timer_thread((stack as u64) + THREAD_STACK_SIZE, address(bytes_of(clear)), address(bytes_of(result)));
     if tid <= 0 { return 220; }
     let event: u64[8] = [23, ((knix_timer_abi::SIGEV_THREAD_ID as u64) << 32) | ALARM, tid as u64, 0, 0, 0, 0, 0];
     let id = timer_create(time::MONOTONIC, address(bytes_of(event)));
@@ -277,6 +278,125 @@ fn synchronous_timeout() -> i32 {
     return if elapsed >= delay[1] { 0 } else { 243 };
 }
 
+let SI_QUEUE: u64 = 0xffffffff;
+let QUEUE_PAYLOAD: u64 = 0xffeeddccbbaa9988;
+let QUEUE_SIGNAL: u64 = 35;
+
+fn send_queued(pid: u64, number: u64, data: const u64[:], tid: u64 = 0) -> i64 {
+    let info = address(bytes_of(data));
+    if tid != 0 { return call(knix_abi::SYS_RT_TGSIGQUEUEINFO, pid, tid, number, info); }
+    return call(knix_abi::SYS_RT_SIGQUEUEINFO, pid, number, info);
+}
+
+fn receive_queued(bits: u64, number: u64, expected: const u64[:], timeout: u64) -> bool {
+    var info: u64[16] = [0xffffffffffffffff; 16];
+    if wait_signal(bits, address(bytes_of(info)), timeout) != (number as i64) ||
+       info[0] != ((expected[0] & 0xffffffff00000000) | number) { return false; }
+    for i in 1..6 { if info[i] != expected[i] { return false; } }
+    for i in 6..16 { if info[i] != 0 { return false; } }
+    return true;
+}
+
+fn realtime_payloads() -> i32 {
+    let normal: u64 = 10;
+    let bits = knix_execution::signal_bit(QUEUE_SIGNAL as i32) | knix_execution::signal_bit(normal as i32);
+    let pid = call(knix_abi::SYS_GETPID) as u64;
+    let uid = call(knix_abi::SYS_GETUID) as u64;
+    var first: u64[16] = [0; 16];
+    first[0] = 0x0000001700000299;
+    first[1] = 0x89abcdef00000000 | SI_QUEUE;
+    first[2] = (uid << 32) | pid;
+    first[3] = QUEUE_PAYLOAD;
+    first[4] = 0xdeaddeaddeaddead;
+    first[5] = 0xcafe112233445566;
+    first[6] = 1; // Linux ignores the expansion for recognized record layouts.
+    var second = first;
+    second[3] += 1;
+    if !set_mask(bits) || send_queued(pid, QUEUE_SIGNAL, first[..]) != 0 || send_queued(pid, QUEUE_SIGNAL, second[..]) != 0 ||
+       send_queued(pid, normal, first[..]) != 0 || send_queued(pid, normal, second[..]) != 0 { return 71; }
+    let zero: u64[2] = [0, 0];
+    let poll = address(bytes_of(zero));
+    if !receive_queued(bits, normal, first[..], poll) || !receive_queued(bits, QUEUE_SIGNAL, first[..], poll) ||
+       !receive_queued(bits, QUEUE_SIGNAL, second[..], poll) || wait_signal(bits, 0, poll) != knix_abi::ERR_AGAIN { return 72; }
+    let info = address(bytes_of(first));
+    if call(knix_abi::SYS_RT_SIGQUEUEINFO, pid, 0, info) != 0 ||
+       call(knix_abi::SYS_RT_SIGQUEUEINFO, pid, 65, 1) != knix_abi::ERR_FAULT ||
+       call(knix_abi::SYS_RT_SIGQUEUEINFO, pid, 65, info) != knix_abi::ERR_INVAL ||
+       call(knix_abi::SYS_RT_SIGQUEUEINFO, 0, QUEUE_SIGNAL, info) != knix_abi::ERR_SRCH ||
+       call(knix_abi::SYS_RT_TGSIGQUEUEINFO, 0, pid, QUEUE_SIGNAL, 1) != knix_abi::ERR_FAULT ||
+       call(knix_abi::SYS_RT_TGSIGQUEUEINFO, 0, pid, QUEUE_SIGNAL, info) != knix_abi::ERR_INVAL { return 73; }
+    first[1] = 0xffffffc0;
+    if send_queued(pid, QUEUE_SIGNAL, first[..]) != knix_abi::ERR_2BIG { return 74; }
+    first[6] = 0;
+    if send_queued(pid, QUEUE_SIGNAL, first[..]) != 0 || !receive_queued(bits, QUEUE_SIGNAL, first[..], poll) { return 75; }
+    return 0;
+}
+
+fn queued_process() -> i32 {
+    let shared: u64 = 10;
+    let bits = knix_execution::signal_bit(10) | knix_execution::signal_bit(QUEUE_SIGNAL as i32);
+    if !set_mask(bits) { return 76; }
+    let pid = call(knix_abi::SYS_GETPID) as u64;
+    let uid = call(knix_abi::SYS_GETUID) as u64;
+    let first: u64[16] = [shared, SI_QUEUE, (uid << 32) | pid, QUEUE_PAYLOAD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    var second = first;
+    second[0] = QUEUE_SIGNAL;
+    second[3] += 1;
+    let child = call(knix_abi::SYS_FORK);
+    if child == 0 {
+        let limit: u64[2] = [1, 0];
+        let timeout = address(bytes_of(limit));
+        return if receive_queued(bits, QUEUE_SIGNAL, second[..], timeout) &&
+                  receive_queued(bits, shared, first[..], timeout) { 0 } else { 77 };
+    }
+    if child < 0 { return 78; }
+    let target = child as u64;
+    var reserved = first;
+    reserved[1] = 0;
+    if send_queued(target, shared, reserved[..]) != knix_abi::ERR_PERM { return 79; }
+    reserved[1] = knix_execution::SI_TKILL;
+    if send_queued(target, shared, reserved[..], target) != knix_abi::ERR_PERM ||
+       send_queued(pid, QUEUE_SIGNAL, second[..], target) != knix_abi::ERR_SRCH ||
+       send_queued(target, QUEUE_SIGNAL, second[..], target) != 0 || send_queued(target, shared, first[..]) != 0 { return 80; }
+    var status: u32[1] = [0xffffffff];
+    return if call(knix_abi::SYS_WAIT4, target, address(bytes_of(status))) == child && status[0] == 0 { 0 } else { 81 };
+}
+
+fn queued_thread() -> i32 {
+    if !install() { return 82; }
+    let stack = call(knix_abi::SYS_MMAP, 0, THREAD_STACK_SIZE, 3, 0x22, 0xffffffffffffffff);
+    if stack < 0 { return 83; }
+    var clear: u32[1] = [1];
+    var result: i64[1] = [0];
+    let tid = knix_fixture_timer_thread((stack as u64) + THREAD_STACK_SIZE, address(bytes_of(clear)), address(bytes_of(result)));
+    let pid = call(knix_abi::SYS_GETPID) as u64;
+    let uid = call(knix_abi::SYS_GETUID) as u64;
+    let data: u64[16] = [ALARM, SI_QUEUE, (uid << 32) | pid, QUEUE_PAYLOAD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    if tid <= 0 || sleep(60_000_000) != 0 || send_queued(pid, ALARM, data[..], tid as u64) != 0 ||
+       sleep(230_000_000) != 0 || clear[0] != 0 || result[0] != knix_abi::ERR_INTR || knix_fixture_timer_count() != 1 { return 84; }
+    var record: u64[6] = [0; 6];
+    knix_fixture_timer_record(0, record);
+    return if record[0] == ALARM && record[1] == SI_QUEUE && record[2] == pid && record[3] == uid &&
+              record[4] == QUEUE_PAYLOAD && record[5] == (tid as u64) { 0 } else { 85 };
+}
+
+fn queued_timer_code() -> i32 {
+    if !set_mask(MASK) { return 86; }
+    let id = timer_create();
+    if id < 0 || arm(id, 30_000_000) != 0 || sleep(75_000_000) != 0 || pending() != MASK { return 87; }
+    let pid = call(knix_abi::SYS_GETPID) as u64;
+    let tid = call(knix_abi::SYS_GETTID) as u64;
+    let record: u64[16] = [ALARM, knix_execution::SI_TIMER, ((77 as u64) << 32) | (id as u64), QUEUE_PAYLOAD,
+                          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let zero: u64[2] = [0, 0];
+    let poll = address(bytes_of(zero));
+    if send_queued(pid, ALARM, record[..], tid) != 0 || !receive_queued(MASK, ALARM, record[..], poll) ||
+       call(knix_abi::SYS_TIMER_GETOVERRUN, id as u64) != 0 { return 88; }
+    if send_queued(pid, ALARM, record[..], tid) != 0 || call(knix_abi::SYS_TIMER_DELETE, id as u64) != 0 ||
+       !receive_queued(MASK, ALARM, record[..], poll) || wait_signal(MASK, 0, poll) != knix_abi::ERR_AGAIN { return 89; }
+    return 0;
+}
+
 export fn knix_fixture_main(argc: i32) -> i32 {
     if argc == 1 { return lifecycle(); }
     if argc == 2 { return queued(); }
@@ -289,5 +409,9 @@ export fn knix_fixture_main(argc: i32) -> i32 {
     if argc == 9 { return after_exec(); }
     if argc == 10 { return synchronous_timer(); }
     if argc == 11 { return synchronous_order(); }
-    return synchronous_timeout();
+    if argc == 12 { return synchronous_timeout(); }
+    if argc == 13 { return realtime_payloads(); }
+    if argc == 14 { return queued_process(); }
+    if argc == 15 { return queued_thread(); }
+    return queued_timer_code();
 }

@@ -112,8 +112,28 @@ fn queue(signals: knix_execution::SignalState&, actions: const knix_execution::S
          number: u64, directed: bool, sender: i32, uid: u32) -> i64 {
     if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
     if number == 0 { return 0; }
-    let source: u32 = if directed { 0xfffffffa } else { 0 }; // SI_TKILL or SI_USER.
+    let source: u32 = if directed { knix_execution::SI_TKILL } else { 0 };
     return post(signals, actions, knix_execution::PendingSignal { number: number as i32, code: source, sender: sender, uid: uid });
+}
+
+fn read_queued_info(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                    address: u64, number: u64) -> knix_execution::PendingSignal, i64 {
+    let prefix = knix_x64_signal_frame::INFO_PREFIX_SIZE;
+    if address == 0 || !window(memory, address, prefix as u64, knix_execution::CAN_READ) {
+        return knix_execution::PendingSignal {}, knix_abi::ERR_FAULT;
+    }
+    var bytes: u8[knix_x64_signal_frame::INFO_PREFIX_SIZE] = [0; knix_x64_signal_frame::INFO_PREFIX_SIZE];
+    knix_windows_code::read(code, address, bytes[..]);
+    let info = knix_x64_signal_frame::read_info(bytes[..], number);
+    if !knix_x64_signal_frame::known_info(number, info.code as! i32) {
+        let size = knix_x64_signal_frame::INFO_SIZE;
+        if !window(memory, address, size as u64, knix_execution::CAN_READ) { return info, knix_abi::ERR_FAULT; }
+        var extra: u8[knix_x64_signal_frame::INFO_SIZE - knix_x64_signal_frame::INFO_PREFIX_SIZE] =
+            [0; knix_x64_signal_frame::INFO_SIZE - knix_x64_signal_frame::INFO_PREFIX_SIZE];
+        knix_windows_code::read(code, address + (prefix as u64), extra[..]);
+        for byte in extra { if byte != 0 { return info, knix_abi::ERR_2BIG; } }
+    }
+    return info, 0;
 }
 
 fn post(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
@@ -151,27 +171,14 @@ fn wait_ready(wait: knix_execution::SignalWait, signals: const knix_execution::S
 }
 
 fn consumed(signal: knix_execution::PendingSignal, timers: knix_timers::Timers&) {
-    if signal.code == knix_execution::SI_TIMER {
+    if signal.posix_timer {
         let timer = knix_timers::timer_slot(timers, signal.sender);
         if timer >= 0 { timers.entries[timer].overrun = signal.status; }
     }
-    if signal.number == (knix_execution::SIG_ALARM as i32) && timers.real_waiting {
+    if signal.number == (knix_execution::SIG_ALARM as i32) && signal.process_directed && timers.real_waiting {
         // Keep the original period when advancing beyond missed deadlines.
         timers.real_waiting = false;
         knix_timers::expire(timers.real, knix_windows_time::now(.Monotonic));
-    }
-}
-
-fn encode_info(bytes: u8[:], signal: knix_execution::PendingSignal) {
-    knix_stat::put_field(bytes, 0, signal.number as u64, 4);
-    knix_stat::put_field(bytes, 8, signal.code, 4);
-    knix_stat::put_field(bytes, 16, signal.sender as u64, 4);
-    if signal.code == knix_execution::SI_TIMER {
-        knix_stat::put_field(bytes, 20, signal.status, 4);
-        knix_stat::put_field(bytes, 24, signal.value, 8);
-    } else {
-        knix_stat::put_field(bytes, 20, signal.uid, 4);
-        knix_stat::put_field(bytes, 24, signal.status, 4);
     }
 }
 
@@ -190,7 +197,7 @@ fn finish_wait(memory: const knix_execution::GuestMemory&, wait: knix_execution:
         let size = knix_x64_signal_frame::INFO_SIZE as u64;
         if !window(memory, wait.info, size, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }
         var info: u8[knix_x64_signal_frame::INFO_SIZE] = [0; knix_x64_signal_frame::INFO_SIZE];
-        encode_info(info[..], signal);
+        knix_x64_signal_frame::write_info(info[..], signal);
         knix_win::copy_native_bytes(wait.info, info[0], size);
     }
     return signal.number;
@@ -249,7 +256,7 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     knix_stat::put_field(frame[..], knix_x64_signal_frame::OLD_MASK, saved_mask, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::FP_STATE, fx, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_MASK, saved_mask, 8);
-    encode_info(frame[knix_x64_signal_frame::SIGNAL_INFO..], pending_signal);
+    knix_x64_signal_frame::write_info(frame[knix_x64_signal_frame::SIGNAL_INFO..], pending_signal);
 
     var saved_fx: u8[knix_windows_instructions::FX_AREA] = [0; knix_windows_instructions::FX_AREA];
     knix_windows_instructions::capture_fx(state, context, saved_fx[..]);

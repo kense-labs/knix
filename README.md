@@ -103,6 +103,7 @@ GNU `sleep` uses guest thread timers, so other guest tasks can run while
 the calling thread waits. GNU `timeout` uses guest process timers and
 signals to enforce deadlines, including fractional durations. Guest programs
 can consume selected pending signals with `sigwaitinfo` and `sigtimedwait`.
+`sigqueue` sends a value with a signal to another guest process.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings

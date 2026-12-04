@@ -360,6 +360,13 @@ deadline, and a null timeout waits indefinitely. Deadline expiry returns
 `EINTR`.
 [Linux sigwaitinfo(2)](https://man7.org/linux/man-pages/man2/sigtimedwait.2.html)
 
+`rt_sigqueueinfo` sends a signal and its data to a process in the launch.
+`rt_tgsigqueueinfo` checks that the target thread belongs to the requested
+process. Realtime instances of the same signal are received in arrival order.
+Repeated standard signals retain the first pending record in each queue.
+Handlers and synchronous waits receive the queued value and signal information.
+[Linux rt_sigqueueinfo(2)](https://man7.org/linux/man-pages/man2/rt_sigqueueinfo.2.html)
+
 `clone` and `clone3` create up to 32 threads in one guest process. Threads
 share the address space, file descriptors, and signal dispositions. Each
 thread has its own virtual TID, Linux stack pointer, FS base, and signal mask.

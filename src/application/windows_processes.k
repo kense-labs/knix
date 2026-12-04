@@ -511,7 +511,7 @@ fn send_child_notice(parent: Process&, child: const knix_execution::ProcessEntry
     let flags = parent.actions.flags[number];
     let terminal = code == CLD_EXITED || code == CLD_KILLED;
     if handler != 1 && (terminal || (flags & knix_execution::NO_CHILD_STOP) == 0) {
-        let info = knix_execution::PendingSignal { number: number, code: code, sender: child.pid, status: value, uid: uid };
+        let info = knix_execution::PendingSignal { number: number, code: code, sender: child.pid, value: value, uid: uid };
         knix_windows_threads::signal_process(parent.threads, parent.slot, parent.signals, parent.shared_signals,
                                             parent.actions, info);
     }
@@ -751,7 +751,7 @@ fn service_timers(session: Session&, process: Process&, banks: ParkedProcess[:],
         knix_windows_timers::expire(destination.timers, now, wake, events);
         for event in events {
             serviced = true;
-            if event.signal.code == knix_execution::SI_TIMER &&
+            if event.signal.posix_timer &&
                extend_timer_signal(destination, event.signal.sender, event.periods) { continue; }
             send_signal(session, process, banks, target, event.tid, event.signal);
         }
@@ -840,9 +840,21 @@ fn thread_kill(session: Session&, process: Process&, banks: ParkedProcess[:], tg
     if owner < 0 { return knix_abi::ERR_SRCH; }
     let sender = session.processes.entries[session.active].pid;
     let info = knix_execution::PendingSignal {
-        number: number as i32, code: 0xfffffffa, sender: sender, uid: session.workspace.identity.uid,
+        number: number as i32, code: knix_execution::SI_TKILL, sender: sender, uid: session.workspace.identity.uid,
     };
     return send_signal(session, process, banks, owner, tid, info);
+}
+
+fn queue_signal(session: Session&, process: Process&, banks: ParkedProcess[:], directed: bool, tgid: i32, id: i32,
+                info: knix_execution::PendingSignal) -> i64 {
+    if directed && (tgid <= 0 || id <= 0) { return knix_abi::ERR_INVAL; }
+    let tid = process.threads.group.entries[process.slot].id;
+    if id != tid && ((info.code as! i32) >= 0 || info.code == knix_execution::SI_TKILL) { return knix_abi::ERR_PERM; }
+    if id <= 0 { return knix_abi::ERR_SRCH; }
+    let target = if directed { thread_owner(session, process, banks, id) } else { process_slot(session, process, banks, id) };
+    if target < 0 || (directed && session.processes.entries[target].pid != tgid) { return knix_abi::ERR_SRCH; }
+    if info.number < 0 || (info.number as u64) > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
+    return send_signal(session, process, banks, target, if directed { id } else { 0 }, info);
 }
 
 

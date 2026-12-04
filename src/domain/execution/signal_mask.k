@@ -21,6 +21,7 @@ let RESTART: u64 = 0x10000000;
 let RESET_HANDLER: u64 = 0x80000000;
 let REALTIME_FIRST: i32 = 32;
 let SI_TIMER: u32 = 0xfffffffe;
+let SI_TKILL: u32 = 0xfffffffa;
 let PENDING_LIMIT: i64 = 128;
 
 struct SignalActions {
@@ -42,6 +43,11 @@ struct PendingSignal {
     status: u32 = 0,
     value: u64 = 0,
     uid: u32 = 0,
+    errno: u32 = 0,
+    padding: u32 = 0,
+    posix_timer: bool = false,
+    process_directed: bool = false,
+    extra: u64[2] = [0; 2],
 }
 
 fn terminal_stop(number: u64) -> bool { return number >= SIG_TSTP && number <= SIG_TTOU; }
@@ -83,7 +89,7 @@ fn enqueue_signal(state: SignalState&, actions: const SignalActions&, item: Pend
                   blocked_by_all: bool = false) -> bool {
     let bit = signal_bit(item.number);
     if !blocked_by_all && (state.blocked & bit) == 0 && discard_signal(actions, item.number) { return true; }
-    if item.code == SI_TIMER {
+    if item.posix_timer {
         if state.pending.len == PENDING_LIMIT + knix_timers::LIMIT { return false; }
     } else if item.number < REALTIME_FIRST {
         if (pending_mask(state) & bit) != 0 { return true; }
@@ -92,7 +98,7 @@ fn enqueue_signal(state: SignalState&, actions: const SignalActions&, item: Pend
         if state.pending.len >= realtime_limit {
             var ordinary: i64 = 0;
             for pending in state.pending {
-                if pending.code != SI_TIMER { ordinary += 1; }
+                if !pending.posix_timer { ordinary += 1; }
             }
             if ordinary >= realtime_limit { return false; }
         }
@@ -119,13 +125,13 @@ fn clear_timer_pending(state: SignalState&, timer: i32 = -1) {
     while index > 0 {
         index -= 1;
         let item = state.pending[index];
-        if item.code == SI_TIMER && (timer < 0 || item.sender == timer) { remove_pending(state, index); }
+        if item.posix_timer && (timer < 0 || item.sender == timer) { remove_pending(state, index); }
     }
 }
 
 fn extend_timer_pending(state: SignalState&, timer: i32, expirations: i64) -> bool {
     for entry, index in state.pending {
-        if entry.code == SI_TIMER && entry.sender == timer {
+        if entry.posix_timer && entry.sender == timer {
             state.pending[index].status = knix_timers::add_overruns(entry.status, expirations);
             return true;
         }

@@ -236,7 +236,11 @@ fn check_timers(knix: const u8[:], fixture: const u8[:]) -> bool {
            check(knix, "run", program, 0, "", exec_grant, "exec\0preserves\0alarm\0but\0clears\0posix\0timers") &&
            check(knix, "run", program, 0, "", "", "synchronous\0timer\0wait\0delivers\0data\0and\0overrun\0with\0deadline") &&
            check(knix, "run", program, 0, "", "", "thread\0queue\0precedes\0shared\0queue\0and\0consumes\0faulting\0output\0pointer") &&
-           check(knix, "run", program, 0, "", "", "signal\0wait\0reports\0interruption\0as\0well\0as\0elapsed\0deadline\0with\0separate\0errno");
+           check(knix, "run", program, 0, "", "", "signal\0wait\0reports\0interruption\0as\0well\0as\0elapsed\0deadline\0with\0separate\0errno") &&
+           check(knix, "run", program, 0, "", "", "realtime\0signals\0preserve\0each\0payload\0and\0standard\0signals\0retain\0the\0first\0payload") &&
+           check(knix, "run", program, 0, "", "", "queued\0signals\0respect\0process\0and\0thread\0addresses\0and\0reserved\0code\0rules\0for\0children") &&
+           check(knix, "run", program, 0, "", "", "a\0directed\0queued\0signal\0reaches\0the\0named\0guest\0thread\0and\0its\0installed\0handler\0unchanged") &&
+           check(knix, "run", program, 0, "", "", "user\0records\0with\0the\0timer\0code\0keep\0their\0payload\0independently\0of\0the\0actual\0timer\0state");
 }
 
 fn check_sleep(knix: const u8[:], fixture: const u8[:]) -> bool {

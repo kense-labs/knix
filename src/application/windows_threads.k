@@ -137,10 +137,12 @@ fn signal_thread(threads: Threads&, slot: i64, current: knix_execution::SignalSt
 }
 
 fn signal_process(threads: Threads&, slot: i64, current: knix_execution::SignalState&, shared: knix_execution::SignalState&,
-                 actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal) -> i64 {
+                  actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal) -> i64 {
     let target = unblocked_thread(threads, slot, current, signal.number);
-    if target < 0 { return knix_windows_signals::post(shared, actions, signal, true); }
-    return signal_thread(threads, slot, current, target, actions, signal);
+    var info = signal;
+    info.process_directed = true;
+    if target < 0 { return knix_windows_signals::post(shared, actions, info, true); }
+    return signal_thread(threads, slot, current, target, actions, info);
 }
 
 fn reply(group: knix_execution::ThreadGroup&, slot: i64, regs: u64[:]) {
