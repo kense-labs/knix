@@ -2,6 +2,7 @@ import knix_core from "../../src";
 import knix_core.platform.host_file;
 import knix_core.platform.linux_file;
 import knix_core.platform.linux_kernel;
+import knix_core.shim.linux_statfs;
 
 let AT_FDCWD: i32 = -100;
 let AT_EMPTY_PATH: u64 = 0x1000;
@@ -115,6 +116,22 @@ fn check_listing(path: u64, directory: u64, file: u64, child: u64) -> bool {
     return closedir(stream) == 0 && complete && seen == 15;
 }
 
+fn check_filesystem(path: u64, file: i32, guest: bool) -> bool {
+    var by_path: u64[16] = [255; 16];
+    var by_fd: u64[16] = [255; 16];
+    let path_out = knix_linux_kernel::buffer_address(bytes_of(by_path));
+    let fd_out = knix_linux_kernel::buffer_address(bytes_of(by_fd));
+    let statfs = knix_linux_kernel::number(137, 43);
+    let fstatfs = knix_linux_kernel::number(138, 44);
+    if knix_linux_kernel::invoke(statfs, path, path_out) != 0 ||
+       knix_linux_kernel::invoke(fstatfs, file as u64, fd_out) != 0 ||
+       knix_linux_kernel::invoke(fstatfs, file as u64, 0) != -14 ||
+       by_path[0] != by_fd[0] || by_path[1] == 0 || by_path[1] != by_fd[1] ||
+       by_path[2] != by_fd[2] || by_path[7] != by_fd[7] || by_fd[15] != 255 { return false; }
+    return !guest || (by_path[0] == knix_statfs::RAMFS && by_path[2] > 0 && by_path[3] == 0 &&
+                       by_fd[4] == 0 && (by_fd[10] & knix_statfs::READ_ONLY) != 0);
+}
+
 fn check_cursor(fd: i32, guest: bool) -> bool {
     // Each filesystem chooses its own record order. Open a separate cursor for comparison.
     let baseline = open_path(fd, ".\0", directory_flag() | knix_linux_kernel::CLOSE_ON_EXEC);
@@ -178,6 +195,7 @@ export fn knix_fixture_main(argc: i32, argv: const u64[3]&) -> i32 {
        getdents(file, knix_linux_kernel::buffer_address(first[..]), 1) != -20 { return 96; }
     if !check_cursor(dir, guest) { return 97; }
     if !check_listing(path, root_inode, top_inode, sub_inode) { return 98; }
+    if !check_filesystem(path, file, guest) { return 102; }
     if guest && (open_path(child, "../../proc/self/status\0") != -2 || open_path(dir, "top\0", 1) != -30) { return 99; }
     if knix_host_file::close(child) != 0 || knix_host_file::close(file) != 0 || knix_host_file::close(dir) != 0 { return 100; }
     let message = "guest directory snapshots passed\n";

@@ -9,6 +9,8 @@ struct Syscall {
 
 let CALLS = [
     Syscall { 23, knix_abi::SYS_DUP },
+    Syscall { 43, knix_abi::SYS_STATFS },
+    Syscall { 44, knix_abi::SYS_FSTATFS },
     Syscall { 56, knix_abi::SYS_OPENAT },
     Syscall { 57, knix_abi::SYS_CLOSE },
     Syscall { 61, knix_abi::SYS_GETDENTS64 },

@@ -78,8 +78,9 @@ NTFS workspaces support persistent Linux symbolic links and hard links. The
 guest resolves symbolic links inside its own namespace. Hard links share the
 same file contents and metadata across names.
 Linux programs can query file metadata with `statx` and check permissions with
-`faccessat2`. On NTFS, `chmod` and `chown` persist guest permissions and
-ownership with each workspace file and directory. New entries use the process
+`faccessat2`. `statfs` and `fstatfs` report capacity for `/work` and identify
+the guest's read-only snapshot filesystem. On NTFS, `chmod` and `chown` persist
+guest permissions and ownership with each workspace file and directory. New entries use the process
 umask and inherit their parent directory's group when setgid is enabled.
 The broker applies guest permissions alongside Windows access controls.
 Guest programs can update workspace access and modification times with

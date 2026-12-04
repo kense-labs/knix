@@ -221,6 +221,24 @@ fn stat(mount: const Mount&, token: u64, path: const u8[:], by_path: bool, direc
     return query(mount, protocol::STAT, token, path, by_path, directory);
 }
 
+fn volume(mount: const Mount&, token: u64, path: const u8[:], by_path: bool, directory: bool) -> protocol::Volume, i64 {
+    var request = protocol::request(protocol::STAT_FILESYSTEM, token);
+    request.path_length = path.len as u64;
+    request.count = max(path.len, protocol::VOLUME_BYTES) as u64;
+    request.flags = (if by_path { protocol::LOOKUP_PATH } else { 0 }) |
+                    (if directory { protocol::REQUIRE_DIRECTORY } else { 0 });
+    var output: u8[protocol::VOLUME_BYTES] = [0; protocol::VOLUME_BYTES];
+    let reply = call(mount.link, request, path, output[..]);
+    if reply.result < 0 { return protocol::Volume {}, reply.result; }
+    if reply.result != output.len { return protocol::Volume {}, knix_abi::ERR_IO; }
+    return protocol::Volume {
+        kind: knix_elf::le64(output[..], 0), allocation_unit: knix_elf::le64(output[..], 8),
+        blocks: knix_elf::le64(output[..], 16), free: knix_elf::le64(output[..], 24),
+        available: knix_elf::le64(output[..], 32), identity: knix_elf::le64(output[..], 40),
+        name_limit: knix_elf::le64(output[..], 48), read_only: knix_elf::le64(output[..], 56) != 0,
+    }, 0;
+}
+
 fn read_link(mount: const Mount&, token: u64, path: const u8[:], target: u8[:],
              directory: bool = false, by_path: bool = true) -> i64 {
     var request = protocol::request(protocol::READ_LINK, token);

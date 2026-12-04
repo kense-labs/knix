@@ -6,6 +6,7 @@ import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
 import shim.linux_stat;
+import shim.linux_statfs;
 import shim.linux_x86_64.syscall;
 import platform.linux_stream;
 
@@ -26,6 +27,13 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     if frame[0] == knix_abi::SYS_NEWFSTATAT {
         return stat_at(pid, memory, files, table, frame, buffer, machine);
     }
+    if frame[0] == knix_abi::SYS_STATFS {
+        let length = read_path(pid, memory, frame[1], buffer[..knix_resources::MAX_PATH]);
+        if length < 0 { return length; }
+        let _, status = find_path(files, table, AT_FDCWD, buffer[..length]);
+        if status < 0 { return status; }
+        return write_statfs(pid, memory, frame[2], buffer, snapshot_filesystem(files));
+    }
     if frame[0] == knix_abi::SYS_DUP { return fd_result(knix_resources::duplicate(table, fd)); }
     if frame[0] == knix_abi::SYS_CLOSE {
         if knix_resources::close_descriptor(table, fd) { return 0; }
@@ -33,7 +41,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     }
     if frame[0] != knix_abi::SYS_WRITE && frame[0] != knix_abi::SYS_READ &&
        frame[0] != knix_abi::SYS_PREAD64 && frame[0] != knix_abi::SYS_GETDENTS64 &&
-       frame[0] != knix_abi::SYS_LSEEK && frame[0] != knix_abi::SYS_FSTAT {
+       frame[0] != knix_abi::SYS_LSEEK && frame[0] != knix_abi::SYS_FSTAT && frame[0] != knix_abi::SYS_FSTATFS {
         return knix_abi::ERR_NOSYS;
     }
 
@@ -50,6 +58,11 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     }
     if frame[0] == knix_abi::SYS_FSTAT {
         return stat_file(pid, memory, files, description, frame[2], buffer, machine);
+    }
+    if frame[0] == knix_abi::SYS_FSTATFS {
+        let stats = if description.kind == .File || description.kind == .Directory { snapshot_filesystem(files) }
+                    else { knix_statfs::Statistics { magic: knix_statfs::PIPEFS } };
+        return write_statfs(pid, memory, frame[2], buffer, stats);
     }
     if frame[0] == knix_abi::SYS_GETDENTS64 {
         let address = frame[2];
@@ -148,6 +161,16 @@ fn stat_file(pid: i32, memory: const knix_execution::GuestMemory&, files: const 
     }
     if write_memory(pid, memory, address, data) != data.len { return knix_abi::ERR_FAULT; }
     return 0;
+}
+
+fn write_statfs(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, buffer: u8[:],
+                stats: knix_statfs::Statistics) -> i64 {
+    let data = buffer[..knix_statfs::BYTES];
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < (data.len as u64) {
+        return knix_abi::ERR_FAULT;
+    }
+    knix_statfs::encode(data, stats);
+    return if knix_memory::write(pid, address, data) == data.len { 0 } else { knix_abi::ERR_FAULT };
 }
 
 fn write_memory(pid: i32, memory: const knix_execution::GuestMemory&, address: u64, bytes: const u8[:]) -> i64 {

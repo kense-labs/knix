@@ -365,6 +365,13 @@ uses the guest namespace rules and exposes only the stored guest names.
 [Linux extended attributes](https://man7.org/linux/man-pages/man7/xattr.7.html)
 [Windows extended-attribute updates](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/be0bb27a-4954-4786-80a6-947df0e82a11)
 
+For filesystem statistics, the worker resolves the guest path or descriptor
+and uses the corresponding mount. The workspace broker validates the target
+handle and queries capacity and filesystem attributes through the retained
+workspace root handle. The worker encodes the result in the Linux ABI. The
+snapshot tree and virtual devices derive their statistics from guest state.
+[Windows volume queries](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntqueryvolumeinformationfile)
+
 A private data mapping of a workspace file uses positioned reads
 through the broker and independently owned pages in the worker. The worker
 prepares the bytes before replacing a guest address range.

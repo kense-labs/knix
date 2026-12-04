@@ -168,6 +168,12 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
        !check(knix, "run", xattrs, 0, "", root, "root\0check") ||
        !check(knix, "run", xattrs, 0, "", outside, "user\0outside\0check") ||
        !check(knix, "run", xattrs, 0, "", grant, "persist") { return false; }
+    let statfs = beside(fixture, "statfs-x86-64.elf");
+    let snapshot_grant = str("--ro\0/snapshot/probe\0", snapshot, "\0");
+    defer delete_file(str(path, "/fs-volume.bin"));
+    defer delete_file(str(path, "/fs-volume-link"));
+    if !check(knix, "run", statfs, 0, "", snapshot_grant, "") ||
+       !check(knix, "run", statfs, 0, "", str(grant, snapshot_grant), "workspace") { return false; }
     let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
     var shared_bytes: u8[>..] = [];
     if !check(knix, "run", shared_program, 0, "", grant, "") ||

@@ -1,9 +1,11 @@
+import domain.execution.address_space;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.file_metadata;
 import domain.resources.virtual_files;
 import shim.elf64;
 import shim.linux_stat;
+import shim.linux_statfs;
 import shim.linux_x86_64.syscall;
 
 namespace knix_io;
@@ -12,6 +14,16 @@ let AT_FDCWD: u64 = 0xffffff9c;
 let O_NONBLOCK: u64 = 0x800;
 let O_CLOEXEC: u64 = 0x80000;
 let FSTATAT_FLAGS: u64 = 0x1900;
+
+fn snapshot_filesystem(files: const knix_resources::VirtualFiles&) -> knix_statfs::Statistics {
+    let bytes = knix_resources::snapshot_bytes(files).len as u64;
+    return knix_statfs::Statistics {
+        block_size: knix_execution::PAGE_SIZE,
+        blocks: (bytes + knix_execution::PAGE_SIZE - 1) / knix_execution::PAGE_SIZE,
+        name_limit: (knix_resources::MAX_PATH - 2) as u64,
+        flags: knix_statfs::VALID | knix_statfs::READ_ONLY | knix_statfs::NO_SUID | knix_statfs::NO_DEV,
+    };
+}
 
 fn install_streams(table: knix_resources::DescriptorTable&, grants: knix_policy::GrantSet) {
     for i in 2 {

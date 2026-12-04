@@ -78,6 +78,7 @@ let GET_XATTR: u64 = 25;
 let SET_XATTR: u64 = 26;
 let LIST_XATTR: u64 = 27;
 let REMOVE_XATTR: u64 = 28;
+let STAT_FILESYSTEM: u64 = 29;
 let NOT_PERMITTED: i64 = -19;
 let TOO_MANY_LINKS: i64 = -20;
 let NO_ATTRIBUTE: i64 = -21;
@@ -90,6 +91,29 @@ let LOOKUP_PATH: u64 = 1;
 let REQUIRE_DIRECTORY: u64 = 2;
 let LINK_DESTINATION_SLASH: u64 = 4;
 let OP_NOT_SUPPORTED: i64 = -18;
+
+let VOLUME_UNKNOWN: u64 = 0;
+let VOLUME_NTFS: u64 = 1;
+let VOLUME_FAT: u64 = 2;
+let VOLUME_EXFAT: u64 = 3;
+let VOLUME_BYTES: i64 = 64;
+
+struct Volume {
+    kind: u64 = VOLUME_UNKNOWN,
+    allocation_unit: u64 = 0,
+    blocks: u64 = 0,
+    free: u64 = 0,
+    available: u64 = 0,
+    identity: u64 = 0,
+    name_limit: u64 = 0,
+    read_only: bool = false,
+}
+
+fn encode_volume(data: u8[:], volume: Volume) {
+    let words: u64[8] = [volume.kind, volume.allocation_unit, volume.blocks, volume.free,
+                         volume.available, volume.identity, volume.name_limit, if volume.read_only { 1 } else { 0 }];
+    for byte, i in bytes_of(words) { data[i] = byte; }
+}
 
 fn xattr_operation(operation: u64) -> bool { return operation >= GET_XATTR && operation <= REMOVE_XATTR; }
 

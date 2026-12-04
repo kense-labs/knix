@@ -39,6 +39,9 @@ let FILE_HARD_LINK_INFORMATION: u32 = 46;
 let FILE_STANDARD_LINK_INFORMATION: u32 = 54;
 let FILE_DISPOSITION_INFORMATION_EX: u32 = 64;
 let FILE_RENAME_INFORMATION_EX: u32 = 65;
+let FILE_FS_ATTRIBUTE_INFORMATION: u32 = 5;
+let FILE_FS_FULL_SIZE_INFORMATION: u32 = 7;
+let FILE_READ_ONLY_VOLUME: u64 = 0x80000;
 let DELETE_POSIX: u32 = 3;
 let RENAME_REPLACE_POSIX: u64 = 3;
 let TOKEN_LIMIT: i64 = protocol::HANDLE_LIMIT;
@@ -59,6 +62,7 @@ extern "ntdll.dll" {
     fn query_directory(handle: u64, event: u64, apc: u64, context: u64, status: u64&, bytes: u64,
                        length: u32, kind: u32, single: u8, name: u64, restart: u8) -> i32 = "NtQueryDirectoryFile";
     fn query_info(handle: u64, status: u64&, info: u64&, length: u32, kind: u32) -> i32 = "NtQueryInformationFile";
+    fn query_volume(handle: u64, status: u64&, info: u64&, length: u32, kind: u32) -> i32 = "NtQueryVolumeInformationFile";
     fn flush(handle: u64, status: u64&) -> i32 = "NtFlushBuffersFile";
     fn system_error(status: i32) -> u32 = "RtlNtStatusToDosError";
 }
@@ -1220,12 +1224,54 @@ fn parent_directory(workspace: Workspace&, token: u64) -> protocol::Reply {
 
 fn file_query(operation: u64) -> bool {
     return operation == protocol::STAT || operation == protocol::ACCESS ||
-           operation == protocol::SET_MODE || operation == protocol::SET_TIMES || operation == protocol::SET_OWNER;
+           operation == protocol::SET_MODE || operation == protocol::SET_TIMES || operation == protocol::SET_OWNER ||
+           operation == protocol::STAT_FILESYSTEM;
+}
+
+fn volume_kind(name: const u8[:]) -> u64 {
+    if name == "N\0T\0F\0S\0" { return protocol::VOLUME_NTFS; }
+    if name == "F\0A\0T\0" || name == "F\0A\0T\03\02\0" { return protocol::VOLUME_FAT; }
+    if name == "e\0x\0F\0A\0T\0" || name == "E\0X\0F\0A\0T\0" { return protocol::VOLUME_EXFAT; }
+    return protocol::VOLUME_UNKNOWN;
+}
+
+fn stat_volume(workspace: const Workspace&, handle: u64, data: u8[:]) -> i64 {
+    let file = metadata(workspace, handle);
+    if file.result < 0 { return file.result; }
+    if file.device != workspace.root_device { return protocol::DIFFERENT_DEVICE; }
+    var status: u64[2] = [0; 2];
+    var size: u64[4] = [0; 4];
+    let measured = query_volume(workspace.root, status[0], size[0], 32, FILE_FS_FULL_SIZE_INFORMATION);
+    if measured < 0 { return error(measured); }
+    let allocation = (size[3] & 0xffffffff) * (size[3] >> 32);
+    if status[1] != 32 || allocation == 0 || allocation > 0x7fffffffffffffff ||
+       (size[0] | size[1] | size[2]) > 0x7fffffffffffffff { return protocol::FAILED; }
+
+    var attributes: u64[16] = [0; 16];
+    let described = query_volume(workspace.root, status[0], attributes[0], 128, FILE_FS_ATTRIBUTE_INFORMATION);
+    // A truncated name still leaves the fixed attributes available.
+    if described < 0 && (described as! u32) != 0x80000005 { return error(described); }
+    let name_bytes = attributes[1] & 0xffffffff;
+    let name_limit = attributes[0] >> 32;
+    if status[1] < 12 || name_limit == 0 || name_limit > 0x7fffffff { return protocol::FAILED; }
+    let bytes = bytes_of(attributes);
+    let kind = if name_bytes <= min(status[1], bytes.len as u64) - 12 {
+        volume_kind(bytes[12..12 + (name_bytes as i64)])
+    } else { protocol::VOLUME_UNKNOWN };
+    let free = min(size[2], size[0]);
+    protocol::encode_volume(data, protocol::Volume {
+        kind: kind, allocation_unit: allocation, blocks: size[0], free: free, available: min(size[1], free),
+        identity: workspace.root_device, name_limit: name_limit, read_only: (attributes[0] & FILE_READ_ONLY_VOLUME) != 0,
+    });
+    return protocol::VOLUME_BYTES;
 }
 
 fn query_handle(workspace: const Workspace&, handle: u64, request: protocol::Request,
-                rights: u32 = 0) -> protocol::Reply, bool {
+                data: u8[:], rights: u32 = 0) -> protocol::Reply, bool {
     if request.operation == protocol::STAT { return stat_handle(workspace, handle), false; }
+    if request.operation == protocol::STAT_FILESYSTEM {
+        return protocol::Reply { result: stat_volume(workspace, handle, data) }, false;
+    }
     if request.operation == protocol::SET_TIMES {
         let result, fixed = set_node_times(workspace, handle, request.offset, request.extra, rights);
         return protocol::Reply { result: result }, fixed;
@@ -1441,7 +1487,8 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
                 handle, failure, created = open_relative(workspace, root, path, desired, FILE_OPEN, options);
                 if failure >= 0 { rights = desired; }
             }
-            if path.len != 0 && (failure == protocol::DENIED || failure == protocol::WRITE_PROTECTED) {
+            if request.operation != protocol::STAT_FILESYSTEM && path.len != 0 &&
+               (failure == protocol::DENIED || failure == protocol::WRITE_PROTECTED) {
                 handle, failure, created = open_relative(workspace, root, path, posix::WRITE_ATTRIBUTES, FILE_OPEN, options);
                 if failure >= 0 { rights = posix::WRITE_ATTRIBUTES; }
             }
@@ -1455,7 +1502,7 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
                 if status < 0 { return protocol::Reply { result: status }; }
                 preserve_access_time(handle);
             }
-            let reply, _ = query_handle(workspace, handle, request, rights);
+            let reply, _ = query_handle(workspace, handle, request, data, rights);
             return reply;
         }
         return protocol::Reply { result: node_change(workspace, root, request, path, data[length..]) };
@@ -1474,7 +1521,7 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
     if entry.handle == 0 { return protocol::Reply { result: protocol::INVALID_HANDLE }; }
     if querying {
         if request.flags != 0 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
-        let reply, fixed = query_handle(workspace, entry.handle, request, entry.metadata_rights);
+        let reply, fixed = query_handle(workspace, entry.handle, request, data, entry.metadata_rights);
         if fixed { workspace.entries[index].access_time_fixed = true; }
         return reply;
     }
@@ -1524,18 +1571,23 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
 fn serve(workspace: Workspace&, worker: u64, link: protocol::Link) -> bool {
     let request = protocol::read_request(link);
     let xattr = protocol::xattr_operation(request.operation);
+    let volume = request.operation == protocol::STAT_FILESYSTEM;
     let limit = if xattr { protocol::XATTR_PACKET_MAX } else { protocol::IO_LIMIT };
-    if request.count > (limit as u64) {
+    if request.count > (limit as u64) || (volume &&
+       (request.path_length >= (protocol::MAX_PATH as u64) ||
+        ((request.flags & protocol::LOOKUP_PATH) == 0 && request.path_length != 0) ||
+        request.target != 0 || request.offset != 0 || request.extra != 0 ||
+        request.count != max(request.path_length, protocol::VOLUME_BYTES as u64))) {
         return protocol::send_reply(link, protocol::Reply { result: protocol::INVALID_REQUEST });
     }
     var buffer: u8[protocol::XATTR_PACKET_MAX] = [0; protocol::XATTR_PACKET_MAX];
     let capacity = request.count as i64;
     let reading = request.operation == protocol::READ || request.operation == protocol::READ_LINK ||
                   request.operation == protocol::DIRECTORY_ENTRY || request.operation == protocol::MAP_SHARED ||
-                  request.operation == protocol::GET_PATH;
+                  request.operation == protocol::GET_PATH || volume;
     let data = link.base + protocol::HEADER_BYTES;
     let input = if xattr { protocol::xattr_input_size(request) }
-                else if request.operation == protocol::READ_LINK { min(request.path_length, request.count) as i64 }
+                else if request.operation == protocol::READ_LINK || volume { min(request.path_length, request.count) as i64 }
                 else if reading { 0 } else { capacity };
     if input < 0 { return protocol::send_reply(link, protocol::Reply { result: protocol::INVALID_REQUEST }); }
     if input > 0 { knix_win::read_native_bytes(buffer[0], data, input as u64); }

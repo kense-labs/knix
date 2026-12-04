@@ -30,7 +30,8 @@ The virtual root and every parent of a granted file are read-only directories.
 `openat` and `newfstatat` accept guest directory descriptors, and relative paths
 use the virtual root when passed `AT_FDCWD`. Parent components resolve within
 the snapshot tree. `getdents64` returns the virtual children with stable inode
-numbers and shares the directory cursor across `dup`. The musl and glibc
+numbers and shares the directory cursor across `dup`. `statfs` and `fstatfs`
+report the size of the read-only snapshot in guest pages. The musl and glibc
 fixtures exercise `opendir`, `readdir`, rewinding, and descriptor-relative
 lookup. The native cursor check compares records with an independent view of
 the same directory to account for filesystem iteration order. The guest check
@@ -242,6 +243,16 @@ extended-attribute budget limits the combined names and values. Security
 labels, file capabilities, and POSIX ACL writes return `EOPNOTSUPP`.
 [Linux extended attributes](https://man7.org/linux/man-pages/man7/xattr.7.html)
 [Windows extended-attribute capacity](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/be0bb27a-4954-4786-80a6-947df0e82a11)
+
+`statfs` follows guest symbolic links and `fstatfs` accepts open descriptors,
+including `O_PATH` descriptors and files that have since been unlinked.
+Under `/work` both calls report allocation units, capacity and available
+space for the granted volume. The snapshot tree reports its own read-only
+filesystem. Device directories, pipes and polling descriptors report their
+guest filesystem types. The native suite checks the workspace capacity with
+Ubuntu `stat -f` and compares it with Windows volume information.
+[Linux statfs(2)](https://man7.org/linux/man-pages/man2/statfs.2.html)
+[Windows volume capacity](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/ns-ntddk-_file_fs_full_size_information)
 
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
