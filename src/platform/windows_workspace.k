@@ -3,11 +3,13 @@ import platform.windows_api;
 import platform.windows_workspace_transport;
 import platform.windows_workspace_cache;
 import platform.windows_workspace_metadata;
+import platform.windows_workspace_xattrs;
 
 namespace knix_windows_workspace;
 namespace protocol = knix_workspace_transport;
 namespace shared = knix_workspace_cache;
 namespace posix = knix_windows_metadata;
+namespace xattrs = knix_windows_xattrs;
 
 let READ_DATA: u32 = 1;
 let WRITE_DATA: u32 = 2;
@@ -1333,7 +1335,71 @@ fn hard_link(workspace: const Workspace&, request: protocol::Request, data: cons
     return error(set_rename(source, status[0], workspace.scratch, max(24, 20 + length) as u32, FILE_LINK_INFORMATION));
 }
 
+fn file_xattr(workspace: const Workspace&, handle: u64, rights: u32,
+              request: protocol::Request, buffer: u8[:]) -> i64 {
+    let file = metadata(workspace, handle);
+    if file.result < 0 { return file.result; }
+    let name_start = request.path_length as i64;
+    let value_start = name_start + (request.extra as i64);
+    let name = buffer[name_start..value_start];
+    let amount = request.target as i64;
+    let writing = request.operation == protocol::SET_XATTR || request.operation == protocol::REMOVE_XATTR;
+    let root = protocol::owner(workspace.identity) == 0;
+    let listing = request.operation == protocol::LIST_XATTR;
+    let kind = xattrs::attribute_namespace(name);
+    if !listing {
+        for byte in name { if byte == 0 { return protocol::INVALID_REQUEST; } }
+        let access = xattrs::namespace_access(kind, root, writing);
+        if access < 0 { return access; }
+    }
+    let mutex = if writing { lock_metadata(file) } else { 0 };
+    if writing && mutex == 0 { return protocol::FAILED; }
+    defer { if writing { knix_win::release_mutex(mutex); knix_win::close_handle(mutex); } }
+    if !listing && kind == .User {
+        let mode, problem = posix::permissions(handle, file.attributes);
+        if problem < 0 { return problem; }
+        if mode.link_length != 0 { return if writing { protocol::NOT_PERMITTED } else { protocol::NO_ATTRIBUTE }; }
+        if writing && (file.attributes & protocol::DIRECTORY) != 0 && sticky_owner_required(workspace.identity, mode) {
+            return protocol::NOT_PERMITTED;
+        }
+        if !permitted(workspace.identity, mode, file.attributes, if writing { 2 } else { 4 }) { return protocol::DENIED; }
+    }
+    var target = handle;
+    let reopen = writing && (rights & posix::WRITE_EA) == 0;
+    if reopen {
+        let writable, problem = reopen_node(workspace, handle, file, posix::READ_EA | posix::WRITE_EA);
+        if problem < 0 { return problem; }
+        target = writable;
+    }
+    defer { if reopen { knix_win::close_handle(target); } }
+    let value_end = value_start + (if request.operation == protocol::SET_XATTR { amount } else { 0 });
+    return xattrs::access(target, request.operation, name, buffer[value_start..value_end],
+                          buffer[..(if writing { 0 } else { amount })], request.offset, root);
+}
+
+fn xattr_request(workspace: const Workspace&, request: protocol::Request, buffer: u8[:]) -> i64 {
+    if (request.flags & protocol::LOOKUP_PATH) == 0 {
+        let index = token_index(workspace, request.token);
+        if index < 0 { return protocol::INVALID_HANDLE; }
+        let entry = workspace.entries[index];
+        if entry.handle == 0 || (entry.flags & protocol::PATH_ONLY) != 0 { return protocol::INVALID_HANDLE; }
+        return file_xattr(workspace, entry.handle, entry.metadata_rights, request, buffer);
+    }
+    let root, close_root, failure = base_handle(workspace, request.token);
+    if failure < 0 { return failure; }
+    defer { if close_root { knix_win::close_handle(root); } }
+    let options = if (request.flags & protocol::REQUIRE_DIRECTORY) != 0 { DIRECTORY } else { 0 as u32 };
+    let path = buffer[..(request.path_length as i64)];
+    let handle, problem, _ = open_relative(workspace, root, path, 0, FILE_OPEN, options);
+    if problem < 0 { return problem; }
+    defer knix_win::close_handle(handle);
+    return file_xattr(workspace, handle, 0, request, buffer);
+}
+
 fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data: u8[:]) -> protocol::Reply {
+    if protocol::xattr_operation(request.operation) {
+        return protocol::Reply { result: xattr_request(workspace, request, data) };
+    }
     if request.operation == protocol::LINK {
         return protocol::Reply { result: hard_link(workspace, request, data) };
     }
@@ -1457,20 +1523,26 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
 
 fn serve(workspace: Workspace&, worker: u64, link: protocol::Link) -> bool {
     let request = protocol::read_request(link);
-    if request.count > (protocol::IO_LIMIT as u64) {
+    let xattr = protocol::xattr_operation(request.operation);
+    let limit = if xattr { protocol::XATTR_PACKET_MAX } else { protocol::IO_LIMIT };
+    if request.count > (limit as u64) {
         return protocol::send_reply(link, protocol::Reply { result: protocol::INVALID_REQUEST });
     }
-    var buffer: u8[protocol::IO_LIMIT] = [0; protocol::IO_LIMIT];
+    var buffer: u8[protocol::XATTR_PACKET_MAX] = [0; protocol::XATTR_PACKET_MAX];
     let capacity = request.count as i64;
     let reading = request.operation == protocol::READ || request.operation == protocol::READ_LINK ||
                   request.operation == protocol::DIRECTORY_ENTRY || request.operation == protocol::MAP_SHARED ||
                   request.operation == protocol::GET_PATH;
     let data = link.base + protocol::HEADER_BYTES;
-    let input = if request.operation == protocol::READ_LINK { min(request.path_length, request.count) }
-                else if reading { 0 } else { request.count };
-    if input > 0 { knix_win::read_native_bytes(buffer[0], data, input); }
+    let input = if xattr { protocol::xattr_input_size(request) }
+                else if request.operation == protocol::READ_LINK { min(request.path_length, request.count) as i64 }
+                else if reading { 0 } else { capacity };
+    if input < 0 { return protocol::send_reply(link, protocol::Reply { result: protocol::INVALID_REQUEST }); }
+    if input > 0 { knix_win::read_native_bytes(buffer[0], data, input as u64); }
     let reply = process(workspace, worker, request, buffer[..capacity]);
-    if reading && reply.result > 0 && reply.result <= capacity {
+    let output = if xattr { request.target > 0 && (request.operation == protocol::GET_XATTR ||
+                          request.operation == protocol::LIST_XATTR) } else { reading };
+    if output && reply.result > 0 && reply.result <= capacity {
         knix_win::copy_native_bytes(data, buffer[0], reply.result as u64);
     }
     return protocol::send_reply(link, reply);

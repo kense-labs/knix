@@ -15,6 +15,7 @@ let BACKUP_SEMANTICS: u32 = 0x02000000;
 let OPEN_REPARSE_POINT: u32 = 0x00200000;
 let MODE_NAME = "KNIX.MODE";
 let ACCESS_TIME_NAME = "KNIX.ATIME";
+let XATTR_NAME = "KNIX.XATTR";
 let MUTEX_PREFIX = "Global\\Knix.Metadata.";
 let MUTEX_NAME_UNITS = MUTEX_PREFIX.len + 8 + 1 + 16 + 1;
 let VALUE_AT = 8 + MODE_NAME.len + 1;
@@ -63,7 +64,7 @@ fn ea_header(name: const u8[:], size: i64, buffer: u8[:]) {
 }
 
 fn read_ea(handle: u64, name: const u8[:], record: u8[:]) -> i64 {
-    var selected: u8[6 + ACCESS_TIME_NAME.len] = [0; 6 + ACCESS_TIME_NAME.len];
+    var selected: u8[6 + XATTR_NAME.len] = [0; 6 + XATTR_NAME.len];
     selected[4] = name.len as u8;
     for byte, index in name { selected[5 + index] = byte; }
     var status: u64[2] = [0; 2];

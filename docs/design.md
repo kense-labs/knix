@@ -354,6 +354,17 @@ its native access timestamp under its own file-system policy.
 [Windows file extended attributes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_file_full_ea_information)
 [Windows file timestamps](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info)
 
+The worker decodes extended-attribute calls, resolves guest paths or
+descriptors, and copies bounded names and values across the workspace
+transport. The broker verifies the native handle, applies the guest mode
+and namespace checks, and saves guest names and binary values in a versioned
+NTFS extended attribute. The broker holds the per-inode mutex across each
+read-modify-write. This gives hard links and open descriptors the same view
+of the attributes and preserves updates across concurrent launches. Listing
+uses the guest namespace rules and exposes only the stored guest names.
+[Linux extended attributes](https://man7.org/linux/man-pages/man7/xattr.7.html)
+[Windows extended-attribute updates](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/be0bb27a-4954-4786-80a6-947df0e82a11)
+
 A private data mapping of a workspace file uses positioned reads
 through the broker and independently owned pages in the worker. The worker
 prepares the bytes before replacing a guest address range.

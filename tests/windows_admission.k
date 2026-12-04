@@ -160,6 +160,14 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     defer delete_file(saved_time);
     if !check(knix, "run", time_program, 0, "", grant, "") ||
        !check(knix, "run", time_program, 0, "", grant, "persist") { return false; }
+    let xattrs = beside(fixture, "xattrs-x86-64.elf");
+    defer delete_file(str(path, "/attrs.bin"));
+    defer delete_file(str(path, "/attrs-alias.bin"));
+    defer delete_file(str(path, "/attrs-link"));
+    if !check(knix, "run", xattrs, 0, "", symlink_grant, "") ||
+       !check(knix, "run", xattrs, 0, "", root, "root\0check") ||
+       !check(knix, "run", xattrs, 0, "", outside, "user\0outside\0check") ||
+       !check(knix, "run", xattrs, 0, "", grant, "persist") { return false; }
     let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
     var shared_bytes: u8[>..] = [];
     if !check(knix, "run", shared_program, 0, "", grant, "") ||

@@ -524,7 +524,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else {
             result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals,
                                                   session.processes.entries[session.active], session.workspace, process.cwd, process.mask,
-                                                  operation, arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8]);
+                                                  operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
+                                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]);
             if result >= 0 && (operation == knix_abi::SYS_CLOSE || operation == knix_abi::SYS_DUP2 ||
                                operation == knix_abi::SYS_DUP3) {
                 guest::reap_terminals(terminals, session, process, banks);

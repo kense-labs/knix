@@ -86,6 +86,9 @@ Guest programs can update workspace access and modification times with
 `utimensat`. On NTFS, explicit guest access times persist across launches and
 advance with guest data access under Linux's relatime rules. Ubuntu
 `touch -r` can copy both timestamps inside the guest.
+NTFS workspaces persist Linux `user.*` extended attributes. Guest root also
+has access to `trusted.*` attributes. Attribute updates are shared across hard
+links and persist across launches.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings

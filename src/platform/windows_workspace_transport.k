@@ -4,6 +4,9 @@ namespace knix_workspace_transport;
 
 let MAX_PATH: i64 = 4096;
 let IO_LIMIT: i64 = 65536;
+let XATTR_NAME_MAX: i64 = 255;
+let XATTR_VALUE_MAX: i64 = 65536;
+let XATTR_PACKET_MAX: i64 = MAX_PATH + XATTR_NAME_MAX + XATTR_VALUE_MAX;
 let HANDLE_LIMIT: i64 = 80;
 let SHARED_PAGE: u64 = 4096;
 let SHARED_HEADER: u64 = 4096;
@@ -71,8 +74,14 @@ let SET_OWNER: u64 = 21;
 let SYMLINK: u64 = 22;
 let READ_LINK: u64 = 23;
 let LINK: u64 = 24;
+let GET_XATTR: u64 = 25;
+let SET_XATTR: u64 = 26;
+let LIST_XATTR: u64 = 27;
+let REMOVE_XATTR: u64 = 28;
 let NOT_PERMITTED: i64 = -19;
 let TOO_MANY_LINKS: i64 = -20;
+let NO_ATTRIBUTE: i64 = -21;
+let BUFFER_SMALL: i64 = -22;
 let UNCHANGED_ID: u32 = 0xffffffff;
 let DEFAULT_OWNERS: u64 = 1000 | ((1000 as u64) << 32);
 let TIME_UNCHANGED: u64 = 0;
@@ -81,6 +90,8 @@ let LOOKUP_PATH: u64 = 1;
 let REQUIRE_DIRECTORY: u64 = 2;
 let LINK_DESTINATION_SLASH: u64 = 4;
 let OP_NOT_SUPPORTED: i64 = -18;
+
+fn xattr_operation(operation: u64) -> bool { return operation >= GET_XATTR && operation <= REMOVE_XATTR; }
 
 fn owners(uid: u32, gid: u32) -> u64 { return uid | ((gid as u64) << 32); }
 fn owner(value: u64) -> u32 { return (value & 0xffffffff) as u32; }
@@ -95,6 +106,24 @@ struct Request {
     count: u64 = 0,
     path_length: u64 = 0,
     extra: u64 = 0,
+}
+
+// The shared buffer carries path, name, and set value in that order.
+// The target field is the set value length or the get/list output capacity.
+fn xattr_input_size(request: Request) -> i64 {
+    if (request.flags & ~(LOOKUP_PATH | REQUIRE_DIRECTORY)) != 0 ||
+       request.path_length >= (MAX_PATH as u64) || request.extra > (XATTR_NAME_MAX as u64) ||
+       request.target > (XATTR_VALUE_MAX as u64) { return -1; }
+    if (request.flags & LOOKUP_PATH) == 0 && (request.flags != 0 || request.path_length != 0) { return -1; }
+    let set = request.operation == SET_XATTR;
+    let get = request.operation == GET_XATTR || request.operation == LIST_XATTR;
+    let listing = request.operation == LIST_XATTR;
+    if (listing != (request.extra == 0)) || (!set && request.offset != 0) ||
+       (set && request.offset > 3) || (!set && !get && request.target != 0) { return -1; }
+    let input = request.path_length + request.extra + (if set { request.target } else { 0 });
+    let output = if get { request.target } else { 0 };
+    if request.count != (if input > output { input } else { output }) { return -1; }
+    return input as i64;
 }
 
 struct Reply {
@@ -119,7 +148,7 @@ fn request(operation: u64, token: u64 = 0) -> Request {
 }
 
 let HEADER_BYTES: u64 = 112;
-let MAPPING_BYTES: u64 = HEADER_BYTES + (IO_LIMIT as u64);
+let MAPPING_BYTES: u64 = HEADER_BYTES + (XATTR_PACKET_MAX as u64);
 
 struct Events {
     request: u64 = 0,
@@ -145,7 +174,8 @@ fn send_reply(link: Link, reply: Reply) -> bool {
 }
 
 fn call(link: Link, request: Request, input: const u8[:], output: u8[:]) -> Reply {
-    if link.base == 0 || input.len > IO_LIMIT || output.len > IO_LIMIT {
+    let limit = if xattr_operation(request.operation) { XATTR_PACKET_MAX } else { IO_LIMIT };
+    if link.base == 0 || input.len > limit || output.len > limit {
         return Reply { result: FAILED };
     }
     let words: u64[8] = [request.operation, request.token, request.target, request.flags,

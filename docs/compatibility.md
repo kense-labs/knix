@@ -234,6 +234,15 @@ access timestamp independently. The native suite checks that Ubuntu
 [Linux relatime](https://man7.org/linux/man-pages/man8/mount.8.html)
 [Windows SetFileTime](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfiletime)
 
+NTFS workspaces support `getxattr`, `setxattr`, `listxattr`, and `removexattr`,
+including the `l*`, `f*`, and `*xattrat` variants. Guest `user.*` names are
+case-sensitive and support empty or binary values. Guest UID 0 can read,
+list, and change `trusted.*` attributes. The underlying NTFS per-file
+extended-attribute budget limits the combined names and values. Security
+labels, file capabilities, and POSIX ACL writes return `EOPNOTSUPP`.
+[Linux extended attributes](https://man7.org/linux/man-pages/man7/xattr.7.html)
+[Windows extended-attribute capacity](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fsa/be0bb27a-4954-4786-80a6-947df0e82a11)
+
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
 `writev`. Both endpoints support `F_GETPIPE_SZ`, and `F_SETFL` can toggle
