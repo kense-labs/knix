@@ -3,6 +3,7 @@ import application.windows_exec;
 import application.windows_pages;
 import domain.execution.address_space;
 import platform.windows_api;
+import platform.windows_page_reservation;
 import shim.x86_64.code_map;
 
 namespace knix_windows_space;
@@ -38,24 +39,34 @@ struct Snapshot {
 fn release(mappings: Mappings&) -> bool {
     var released = true;
     for reservation in mappings.reservations {
-        if knix_win::virtual_free(reservation.start, 0, MEM_RELEASE) == 0 { released = false; }
+        let freed = if knix_execution::inside_arena(reservation) {
+            knix_windows_page_reservation::release(reservation.start, reservation.limit)
+        } else { knix_win::virtual_free(reservation.start, 0, MEM_RELEASE) != 0 };
+        if !freed { released = false; }
     }
     mappings.reservations.clear();
     return released;
 }
 
 fn reserve(mappings: Mappings&, range: knix_execution::PageRange) -> bool {
-    let address = knix_win::virtual_alloc(range.start, range.limit - range.start, MEM_RESERVE, 1);
-    if address == 0 { return false; }
-    if address != range.start {
-        knix_win::virtual_free(address, 0, MEM_RELEASE);
-        return false;
+    if knix_execution::inside_arena(range) {
+        if !knix_windows_page_reservation::reserve(range.start, range.limit - range.start) { return false; }
+    } else {
+        let address = knix_win::virtual_alloc(range.start, range.limit - range.start, MEM_RESERVE, 1);
+        if address == 0 { return false; }
+        if address != range.start {
+            knix_win::virtual_free(address, 0, MEM_RELEASE);
+            return false;
+        }
     }
     mappings.reservations.push(range);
     return true;
 }
 
 fn commit(address: u64, size: u64) -> bool {
+    if knix_execution::inside_arena(knix_execution::PageRange { address, address + size }) {
+        return knix_windows_page_reservation::commit(address, size);
+    }
     return knix_win::virtual_alloc(address, size, knix_windows_pages::MEM_COMMIT, knix_windows_pages::PAGE_READWRITE) == address;
 }
 
@@ -143,17 +154,27 @@ fn capture(mappings: const Mappings&, snapshot: Snapshot&, budget: u64) -> bool,
     defer { if !copied { discard(snapshot); } }
     snapshot.mappings = mappings;
     for range in mappings.reservations {
+        let runtime = knix_execution::inside_arena(range);
+        let first_span = snapshot.spans.len;
         var address = range.start;
         while address < range.limit {
             var info = knix_win::MemoryInfo {};
             if knix_win::query_memory(address, info, MEMORY_INFO_BYTES) != MEMORY_INFO_BYTES ||
-               info.base != address || info.allocation != range.start || info.kind != MEM_PRIVATE ||
-               info.size == 0 || info.size > range.limit - address { return false, false; }
+               info.base != address || info.kind != MEM_PRIVATE || info.size == 0 ||
+               info.size > range.limit - address { return false, false; }
+            if info.allocation != (if runtime { address } else { range.start }) { return false, false; }
             if info.state == knix_windows_pages::MEM_COMMIT {
                 let access = guest_access(info.protection);
                 if access < 0 { return false, false; }
-                if snapshot.spans.len == SNAPSHOT_SPANS || info.size > budget - snapshot.size { return false, true; }
-                snapshot.spans.push(CommittedSpan { address, info.size, access as u32 });
+                if info.size > budget - snapshot.size { return false, true; }
+                let last = snapshot.spans.len - 1;
+                if last >= first_span && snapshot.spans[last].access == (access as u32) &&
+                   snapshot.spans[last].address + snapshot.spans[last].size == address {
+                    snapshot.spans[last].size += info.size;
+                } else {
+                    if snapshot.spans.len == SNAPSHOT_SPANS { return false, true; }
+                    snapshot.spans.push(CommittedSpan { address, info.size, access as u32 });
+                }
                 snapshot.size += info.size;
             } else if info.state != MEM_RESERVE { return false, false; }
             address += info.size;

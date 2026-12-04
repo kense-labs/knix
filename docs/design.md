@@ -297,6 +297,13 @@ A private data mapping of a workspace file uses positioned reads
 through the broker and independently owned pages in the worker. The worker
 prepares the bytes before replacing a guest address range.
 
+Windows reserves the runtime arena as address-space placeholders. Each
+committed page can be unmapped independently, returning its slot to the arena
+for fixed-address replacement. The worker still enforces each logical mapping's
+permissions and its holes past EOF. When it captures a parked address space,
+adjacent copies with matching permissions share a snapshot span.
+[Windows placeholder allocation](https://learn.microsoft.com/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc2)
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

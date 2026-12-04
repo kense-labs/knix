@@ -6,6 +6,7 @@ import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
 import platform.windows_api;
+import platform.windows_page_reservation;
 import shim.elf64;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
@@ -13,7 +14,6 @@ import shim.x86_64.code_map;
 namespace knix_windows_pages;
 
 let MEM_COMMIT: u32 = 0x1000;
-let MEM_DECOMMIT: u32 = 0x4000;
 let PAGE_READWRITE: u32 = 4;
 
 fn protect(range: knix_execution::PageRange, permissions: u32) -> bool {
@@ -24,8 +24,11 @@ fn protect(range: knix_execution::PageRange, permissions: u32) -> bool {
         if (permissions & knix_execution::CAN_READ) != 0 { 0x20 } else { 0x10 }
     } else if (permissions & knix_execution::CAN_WRITE) != 0 { PAGE_READWRITE }
       else if (permissions & knix_execution::CAN_READ) != 0 { 2 } else { 1 };
-    var previous: u32 = 0;
-    if knix_win::virtual_protect(range.start, length, protection, previous) == 0 { return false; }
+    let allocation = if knix_execution::inside_arena(range) { knix_execution::PAGE_SIZE } else { length };
+    for page in (length / allocation) as i64 {
+        var previous: u32 = 0;
+        if knix_win::virtual_protect(range.start + (page as u64) * allocation, allocation, protection, previous) == 0 { return false; }
+    }
     return !executable || knix_win::flush_instructions(knix_win::current_process(), range.start, length) != 0;
 }
 
@@ -81,11 +84,11 @@ fn with_holes(current: const knix_execution::PageArena&, change: knix_pages::Pag
 
 fn map_backed(change: knix_pages::PageChange, bytes: const u8[:], backed: u64, code: const knix_x64_code::CodeMap&) -> bool {
     let range = change.range;
-    if change.replace != 0 && knix_win::virtual_free(range.start, range.limit - range.start, MEM_DECOMMIT) == 0 {
+    if change.replace != 0 && !knix_windows_page_reservation::clear(range.start, range.limit) {
         return false;
     }
     if backed == 0 { return true; }
-    if knix_win::virtual_alloc(range.start, backed, MEM_COMMIT, PAGE_READWRITE) != range.start { return false; }
+    if !knix_windows_page_reservation::commit(range.start, backed) { return false; }
     if bytes.len != 0 { knix_win::copy_native_bytes(range.start, bytes[0], bytes.len as u64); }
     for region in code.regions {
         knix_win::copy_native_bytes(region.address, code.prepared[region.offset], region.size as u64);
@@ -138,7 +141,7 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
         if !map_backed(change, data, backed, addition) { return 0, false; }
     } else if change.action == knix_pages::UNMAP {
         if !with_holes(memory.file_holes, change, 0, proposed.file_holes) { return knix_abi::ERR_NOMEM, true; }
-        if knix_win::virtual_free(range.start, length, MEM_DECOMMIT) == 0 { return 0, false; }
+        if !knix_windows_page_reservation::clear(range.start, range.limit) { return 0, false; }
     } else if !protect_backed(memory.file_holes, change) {
         return 0, false;
     }
