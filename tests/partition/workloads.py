@@ -6,9 +6,11 @@ import mmap
 import os
 from pathlib import Path
 import select
+import shlex
 import socket
 import struct
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 
@@ -364,7 +366,10 @@ def main():
         check(program.name, command, status, b"", fault=(vector, error))
     if args.glibc_root:
         glibc = OUT / "dynamic-glibc"
-        run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", fixtures / "static_c.c", "-o", glibc)
+        environment = {**os.environ, "K": args.k, "KFLAGS": "--offline",
+                       "CC": shlex.join((args.zig, "cc", "-target", "x86_64-linux-gnu.2.34"))}
+        subprocess.run([sys.executable, fixtures / "build.py", fixtures / "tls.k", glibc, "dynamic"],
+                       cwd=ROOT, env=environment, check=True)
         loader = "/lib64/ld-linux-x86-64.so.2"
         libc = "/lib/x86_64-linux-gnu/libc.so.6"
         loader_grant = ["--ro", loader, args.glibc_root / loader.lstrip("/")]
@@ -372,7 +377,7 @@ def main():
         check("missing-loader", ["--", glibc], 126, b"", b"knix: guest interpreter requires a read-only file grant\n")
         check("missing-libc", [*loader_grant, "--", glibc], 127, b"")
         check("dynamic-glibc", [*loader_grant, *libc_grant, "--", glibc],
-              42, b"static C with TLS passed\n")
+              42, b"static ELF with TLS passed\n")
         pthread_glibc = OUT / "pthread-glibc"
         run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie", "-pthread",
             fixtures / "pthread_c.c", "-o", pthread_glibc)

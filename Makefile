@@ -33,12 +33,13 @@ check: build
 	$(K) build tests/portable_files.k $(KFLAGS) --debug -o build/portable-file-test
 	python3 tests/portable_files.py ./build/portable-file-test ./build/knix
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
-		CC="$(CC)" python3 tests/integration.py ;; \
+		CC="$(CC)" K="$(K)" KFLAGS="$(KFLAGS)" python3 tests/integration.py ;; \
 	esac
 
 benchmark: build
 	$(K) build tests/benchmark/runner.k $(KFLAGS) -o build/knix-benchmark
-	$(BENCH_CC) -O2 -Wall -Wextra -Werror -static -no-pie tests/benchmark/workload.c -o build/benchmark-workload
+	CC="$(BENCH_CC)" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/benchmark/workload.k build/benchmark-workload static
 
 windows-inspect: windows-x64
 	mkdir -p build/windows
@@ -66,10 +67,12 @@ windows-admission-test: windows-user-mode
 		tests/fixtures/file_pages.S -o build/windows-user-mode/file-bus-x86-64.elf
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/protected_page.S -o build/windows-user-mode/protected-page-x86-64.elf
-	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie \
-		tests/fixtures/static_c.c -o build/windows-user-mode/static-musl-x86-64.elf
-	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie \
-		tests/fixtures/clocks_c.c -o build/windows-user-mode/clocks-x86-64.elf
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/tls.k build/windows-user-mode/static-musl-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/clocks.k build/windows-user-mode/clocks-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/entropy.k build/windows-user-mode/entropy-x86-64.elf
 	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello_arm64.S -o build/windows-user-mode/hello-aarch64.elf
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -shared -Wl,-e,_start \

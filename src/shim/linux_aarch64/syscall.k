@@ -40,6 +40,7 @@ let CALLS = [
     Syscall { 220, knix_abi::SYS_CLONE },
     Syscall { 222, knix_abi::SYS_MMAP },
     Syscall { 226, knix_abi::SYS_MPROTECT },
+    Syscall { 278, knix_abi::SYS_GETRANDOM },
     Syscall { 435, knix_abi::SYS_CLONE3 },
 ];
 

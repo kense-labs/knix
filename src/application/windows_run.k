@@ -4,6 +4,7 @@ import application.clock_calls;
 import application.file_calls;
 import application.page_requests;
 import application.program_image;
+import application.random_calls;
 import application.windows_code;
 import application.windows_files;
 import application.windows_instructions;
@@ -205,6 +206,14 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 result = 1;
             } else if operation == knix_abi::SYS_CLOCK_GETTIME {
                 result = clock_gettime(memory, arg0, arg1);
+            } else if operation == knix_abi::SYS_GETRANDOM {
+                let write = fn[deadline: u64](address: u64, data: const u8[:]) -> i64 {
+                    if knix_win::tick_count() >= deadline { return knix_abi::ERR_TIMEDOUT; }
+                    knix_win::copy_native_bytes(address, data[0], data.len as u64);
+                    return data.len;
+                };
+                result = knix_random_calls::getrandom(memory, arg0, arg1, arg2, write);
+                if result == knix_abi::ERR_TIMEDOUT { return 124; }
             } else if knix_pages::is_page_call(operation) {
                 let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                      regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];

@@ -3,8 +3,10 @@
 import argparse
 import os
 from pathlib import Path
+import shlex
 import stat
 import subprocess
+import sys
 
 from initramfs import Initramfs
 
@@ -23,6 +25,12 @@ CAUGHT_EXCEPTIONS = ("INVALID_OPCODE", "DIVIDE", "PROTECTION", "UNMAPPED_PAGE", 
 
 def run(*args, stdout=None):
     subprocess.run(args, cwd=ROOT, check=True, stdout=stdout)
+
+
+def build_k_fixture(compiler, cc, source, executable, mode):
+    environment = {**os.environ, "K": str(compiler), "CC": shlex.join(cc), "KFLAGS": "--offline"}
+    subprocess.run([sys.executable, SOURCE / "build.py", SOURCE / source, executable, mode],
+                   cwd=ROOT, env=environment, check=True)
 
 
 def compile_runner(out, cc, native, compiler):
@@ -48,14 +56,14 @@ def compile_guest(out, arch, compiler, glibc_root):
     raw = ("-nostdlib", "-static", "-no-pie", "-Wl,-e,_start")
     run(*cc, *native, ROOT / "tests" / "vm" / "init.c", "-o", out / "init")
     abi = compile_runner(out, cc, native, compiler)
-    run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", out / "static-c")
+    build_k_fixture(compiler, cc, "tls.k", out / "static-c", "static")
     run(*cc, *native, "-no-pie", SOURCE / "directories_c.c", "-o", out / "directories")
     run(*cc, *native, "-no-pie", SOURCE / "clone3_c.c", "-o", out / "clone3")
     run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
     run(*cc, *native, "-no-pie", "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-musl")
     if glibc_root:
         gnu = ("zig", "cc", "-target", f"{arch}-linux-gnu.2.34", "-O2", "-no-pie")
-        run(*gnu, SOURCE / "static_c.c", "-o", out / "dynamic-glibc")
+        build_k_fixture(compiler, gnu, "tls.k", out / "dynamic-glibc", "dynamic")
         run(*gnu, SOURCE / "directories_c.c", "-o", out / "directories-glibc")
         run(*gnu, "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-glibc")
         run(*gnu, "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-glibc")
@@ -66,7 +74,7 @@ def compile_guest(out, arch, compiler, glibc_root):
         run(*cc, *raw, "-DNETWORK=1", SOURCE / "hello_arm64.S", "-o", out / "network-arm64")
         run("zig", "cc", "-target", "x86_64-linux-musl", *raw,
             SOURCE / "hello.S", "-o", out / "hello-x86")
-        run(*cc, *native, "-no-pie", SOURCE / "pages_c.c", "-o", out / "pages-c")
+        build_k_fixture(compiler, cc, "file_stat.k", out / "pages-c", "static")
         run(*cc, *native, "-no-pie", SOURCE / "signals_c.c", "-o", out / "signals-musl")
         run(*cc, *native, "-no-pie", "-pthread", SOURCE / "futex_signal_c.c", "-o", out / "futex-signals-c")
         if glibc_root:

@@ -2,11 +2,13 @@ import std;
 import os;
 import application.futex;
 import application.guest_io;
+import application.guest_memory;
 import application.linux_calls;
 import application.file_calls;
 import application.page_calls;
 import application.partition_threads;
 import application.program_image;
+import application.random_calls;
 import application.robust_futex;
 import application.signal_calls;
 import application.thread_calls;
@@ -35,7 +37,7 @@ let PARTITION_CALLS = [
     knix_abi::SYS_LSEEK, knix_abi::SYS_PREAD64, knix_abi::SYS_SCHED_YIELD, knix_abi::SYS_DUP,
     knix_abi::SYS_MMAP, knix_abi::SYS_MPROTECT, knix_abi::SYS_MUNMAP,
     knix_abi::SYS_GETPID, knix_abi::SYS_EXIT, knix_abi::SYS_ARCH_PRCTL, knix_abi::SYS_GETTID,
-    knix_abi::SYS_SET_TID_ADDRESS, knix_abi::SYS_CLOCK_GETTIME, knix_abi::SYS_EXIT_GROUP,
+    knix_abi::SYS_SET_TID_ADDRESS, knix_abi::SYS_CLOCK_GETTIME, knix_abi::SYS_EXIT_GROUP, knix_abi::SYS_GETRANDOM,
     knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT, knix_abi::SYS_GETDENTS64,
     knix_abi::SYS_RT_SIGACTION, knix_abi::SYS_RT_SIGPROCMASK, knix_abi::SYS_RT_SIGPENDING,
     knix_abi::SYS_RT_SIGRETURN, knix_abi::SYS_SIGALTSTACK, knix_abi::SYS_KILL, knix_abi::SYS_TKILL, knix_abi::SYS_TGKILL,
@@ -371,6 +373,12 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 parked = waits;
             } else if frame[0] == knix_abi::SYS_CLOCK_GETTIME {
                 result = knix_futex::clock_gettime(target, memory, frame[1], frame[2]);
+            } else if frame[0] == knix_abi::SYS_GETRANDOM {
+                let write = fn[target: i32, deadline: i64](address: u64, data: const u8[:]) -> i64 {
+                    if knix_platform::knix_monotonic_ms() >= deadline { return knix_abi::ERR_TIMEDOUT; }
+                    return knix_memory::write(target, address, data);
+                };
+                result = knix_random_calls::getrandom(memory, frame[1], frame[2], frame[3], write);
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
                 let response, status = knix_pages::apply(target, memory, table, files, frame[..], deadline,

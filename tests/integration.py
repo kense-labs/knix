@@ -14,18 +14,22 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
+from fixtures.build import build as build_k_fixture
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 FIXTURES = BUILD / "fixtures"
 CC = shlex.split(os.environ.get("CC", "cc"))
-C_FIXTURES = (
-    ("tls", "static_c.c", b"static C with TLS passed\n", ()),
-    ("clocks", "clocks_c.c", b"clock contracts passed\n", ()),
+K = os.environ.get("K", "k")
+KFLAGS = shlex.split(os.environ.get("KFLAGS", "--offline"))
+LIBC_FIXTURES = (
+    ("tls", "tls.k", b"static ELF with TLS passed\n", ()),
+    ("clocks", "clocks.k", b"clock contracts passed\n", ()),
     ("pthread", "pthread_c.c", b"guest pthread condition and join passed\n", ("-pthread",)),
     ("robust-futex", "robust_futex_c.c", b"guest robust futex recovery passed\n", ("-pthread",)),
 )
 if platform.machine() == "aarch64":
-    C_FIXTURES += (("signals", "signals_c.c", b"guest caught and returned from its signal\n", ()),)
+    LIBC_FIXTURES += (("signals", "signals_c.c", b"guest caught and returned from its signal\n", ()),)
 
 
 def build_fixture(name, source=None, flags=()):
@@ -40,6 +44,24 @@ def build_fixture(name, source=None, flags=()):
 
 def invoke(*args):
     return subprocess.run([BUILD / "knix", *args], capture_output=True, timeout=12)
+
+
+def check_entropy():
+    fixture = build_k_fixture(ROOT / "tests" / "fixtures" / "entropy.k", FIXTURES / "entropy", K, CC, KFLAGS)
+    native = subprocess.run([fixture], capture_output=True, timeout=5)
+    guest = invoke("run", "--", fixture)
+    assert native.returncode == guest.returncode == 42, (native, guest)
+    assert native.stdout == guest.stdout == b"entropy contracts passed\n", (native, guest)
+    assert native.stderr == guest.stderr == b"", (native, guest)
+
+
+def compile_libc_fixture(source, binary, compiler, options, mode):
+    source = ROOT / "tests" / "fixtures" / source
+    if source.suffix == ".k":
+        build_k_fixture(source, binary, K, (*compiler, *options), KFLAGS, libc=mode)
+        return
+    flags = ("-static",) if mode == "static" else ()
+    subprocess.run([*compiler, "-O2", *flags, "-no-pie", *options, source, "-o", binary], check=True)
 
 
 def check_bootstrap_location(expected_stdout, *args):
@@ -175,13 +197,9 @@ def check_static_musl():
         print("static musl check skipped because musl-gcc is unavailable")
         return
     clone3 = ("clone3", "clone3_c.c", b"guest clone3 threads and ABI passed\n", ())
-    for name, source, output, options in (*C_FIXTURES, clone3):
+    for name, source, output, options in (*LIBC_FIXTURES, clone3):
         binary = FIXTURES / f"musl-{name}"
-        subprocess.run(
-            [*shlex.split(compiler), "-O2", "-static", "-no-pie", *options,
-             ROOT / "tests" / "fixtures" / source, "-o", binary],
-            check=True,
-        )
+        compile_libc_fixture(source, binary, shlex.split(compiler), options, "static")
         native = subprocess.run([binary], capture_output=True, timeout=5)
         guest = invoke("run", "--", binary)
         assert guest.returncode == 42 and guest.stdout == output and not guest.stderr, guest
@@ -232,12 +250,9 @@ def check_dynamic_glibc():
     if not ldd:
         return
     loader = "ld-linux-aarch64.so.1" if platform.machine() == "aarch64" else "ld-linux-x86-64.so.2"
-    for name, source, output, options in C_FIXTURES:
+    for name, source, output, options in LIBC_FIXTURES:
         binary = FIXTURES / f"glibc-{name}"
-        subprocess.run(
-            [*CC, "-O2", "-no-pie", *options, ROOT / "tests" / "fixtures" / source, "-o", binary],
-            check=True,
-        )
+        compile_libc_fixture(source, binary, CC, options, "dynamic")
         libraries = {}
         result = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=5, check=True)
         for line in result.stdout.splitlines():
@@ -382,6 +397,7 @@ if __name__ == "__main__":
         check_aarch64()
     else:
         check_x86_64()
+    check_entropy()
     check_static_musl()
     check_dynamic_glibc()
     print("Linux ELF runner integration passed")

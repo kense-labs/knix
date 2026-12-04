@@ -38,9 +38,9 @@ def main():
           and not any(line.startswith(REPORT) for line in lines), "failed workload cannot request a report")
 
     if args.ovmf:
-        text = b"static C with TLS passed"
+        text = b"static ELF with TLS passed"
         check(workload.count(text) == 1, "original workload marker exists exactly once")
-        changed = workload.replace(text, b"static C with TLS PASSED")
+        changed = workload.replace(text, b"static ELF with TLS PASSED")
         altered = package(out, out / "altered-workload.cpio.gz", changed)
         reference = measure(args.tool, args.kernel, image, args.ovmf, args.cpu)
         check(reference == measure(args.tool, args.kernel, rebuilt, args.ovmf, args.cpu),

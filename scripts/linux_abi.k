@@ -46,6 +46,10 @@ fn emit_x86_64() {
     emit("knix_linux_syscall", ".byte", call[..]);
     write_stdout("#if defined(KNIX_BUILD_BOOTSTRAP)\n");
     emit("knix_worker_breakpoint", ".byte", trap[..]);
+    write_stdout("#elif defined(KNIX_BUILD_UNPRIVILEGED)\n");
+    begin("knix_linux_environment");
+    write_stdout("movq environ@GOTPCREL(%rip), %rax\nmovq (%rax), %rax\nret\n");
+    end("knix_linux_environment");
     write_stdout("#elif defined(KNIX_LINUX_NATIVE_BUILD)\n");
     begin("knix_linux_errno");
     write_stdout("subq $8, %rsp\ncall __errno_location@PLT\nmovl (%rax), %eax\naddq $8, %rsp\nret\n");
@@ -84,6 +88,10 @@ fn emit_aarch64() {
     emit("knix_linux_syscall", ".inst", call[..]);
     write_stdout("#if defined(KNIX_BUILD_BOOTSTRAP)\n");
     emit("knix_worker_breakpoint", ".inst", trap[..]);
+    write_stdout("#elif defined(KNIX_BUILD_UNPRIVILEGED)\n");
+    begin("knix_linux_environment");
+    write_stdout("adrp x0, :got:environ\nldr x0, [x0, :got_lo12:environ]\nldr x0, [x0]\nret\n");
+    end("knix_linux_environment");
     write_stdout("#elif defined(KNIX_LINUX_NATIVE_BUILD)\n");
     begin("knix_linux_errno");
     write_stdout("str x30, [sp, #-16]!\nbl __errno_location\nldr w0, [x0]\nldr x30, [sp], #16\nret\n");

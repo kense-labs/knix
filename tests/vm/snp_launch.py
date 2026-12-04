@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from initramfs import Initramfs
-from run import ROOT, SOURCE, compile_runner, run
+from run import ROOT, build_k_fixture, compile_runner, run
 
 FIXTURE = ROOT / "tests" / "vm"
 BUILD = ROOT / "build" / "snp-launch"
@@ -37,12 +37,12 @@ def build(out, compiler):
     out.mkdir(parents=True, exist_ok=True)
     cc = ("zig", "cc", "-target", "x86_64-linux-musl")
     native = ("-O2", "-s", "-static")
-    warnings = ("-Wall", "-Wextra", "-Werror")
     abi = compile_runner(out, cc, native, compiler)
     run(compiler, "-o", out / "init.c", "--standalone", "--offline", FIXTURE / "snp_init.k")
     run(*cc, *native, out / "init.c", abi, "-o", out / "init")
-    run(*cc, *native, *warnings, FIXTURE / "unprivileged.c", "-o", out / "unprivileged")
-    run(*cc, *native, *warnings, "-no-pie", SOURCE / "static_c.c", "-o", out / "workload")
+    run(compiler, "-o", out / "unprivileged.c", "--standalone", "--offline", FIXTURE / "unprivileged.k")
+    run(*cc, *native, "-DKNIX_BUILD_UNPRIVILEGED", out / "unprivileged.c", abi, "-o", out / "unprivileged")
+    build_k_fixture(compiler, cc, "tls.k", out / "workload", "static")
     return package(out, out / "initramfs.cpio.gz", (out / "workload").read_bytes())
 
 
