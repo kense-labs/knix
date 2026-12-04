@@ -89,6 +89,7 @@ fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 
         query.flags = c & 0xffffffff;
         query.output = e;
         query.extended = true;
+        query.extra = d & knix_stat::STATX_MNT_ID;
         if (query.flags & ~(knix_io::FSTATAT_FLAGS | knix_stat::AT_STATX_SYNC)) != 0 ||
            (query.flags & knix_stat::AT_STATX_SYNC) == knix_stat::AT_STATX_SYNC || (d & knix_stat::STATX_RESERVED) != 0 {
             return query, knix_abi::ERR_INVAL;
@@ -267,7 +268,10 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
     }
     var buffer: u8[knix_stat::STATX_BYTES] = [0; knix_stat::STATX_BYTES];
     var written = buffer.len;
-    if query.extended { knix_stat::encode_statx(buffer[..], file); }
+    if query.extended {
+        if query.extra == 0 { file.mount_id = 0; }
+        knix_stat::encode_statx(buffer[..], file);
+    }
     else { written = knix_stat::encode_metadata(buffer[..], knix_elf::X86_64, file); }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { query.output }, knix_execution::CAN_WRITE) < (written as u64) {
         return knix_abi::ERR_FAULT;
