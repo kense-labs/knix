@@ -148,6 +148,20 @@ bytes. The execution deadline bounds waits with no runnable peer.
 [Linux close(2)](https://man7.org/linux/man-pages/man2/close.2.html)
 [Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
 
+Opening `/dev/ptmx` creates a guest pseudoterminal. The guest can unlock and
+open the peer under `/dev/pts/N` or through `TIOCGPTPEER`. Sessions can
+attach a controlling terminal and reopen it through `/dev/tty`. Terminal
+descriptions support shared status flags, nonblocking I/O, `termios` and
+`termios2`, and window size queries and updates. The line discipline
+handles canonical editing, echo, newline translation, and noncanonical
+`VMIN`/`VTIME` reads. Background reads can stop a process group with
+`SIGTTIN`. Input control characters, window changes and master hangup
+deliver signals through the guest's process registry. Terminal data travels
+between guest descriptors. At launch, standard input remains the file
+snapshot supplied through `--stdin`.
+[Linux pty(7)](https://man7.org/linux/man-pages/man7/pty.7.html)
+[Linux termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html)
+
 Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, and
 `rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
 and `tgkill` target threads within the current launch. The dispatcher applies
@@ -160,8 +174,8 @@ The signal record carries the child PID, event code, and status. `SA_NOCLDSTOP`
 suppresses stop and continuation notices. `SA_NOCLDWAIT` or explicit `SIG_IGN`
 allows the worker to reap a child automatically. If the last connection
 to another group in the same session disappears on exit, a newly orphaned
-group with stopped jobs receives `SIGHUP` and `SIGCONT`. Controlling-terminal
-operations and alternate signal stacks remain outside this profile.
+group with stopped jobs receives `SIGHUP` and `SIGCONT`. Alternate signal
+stacks remain outside this profile.
 Synchronous CPU faults terminate the affected process.
 [Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
 
@@ -250,7 +264,13 @@ operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and
 mutex recovery, futex interruption and restart, and scheduling through a
 register-only loop. Pipe fixtures also check wakeups after descriptor reuse,
 EOF, completion of an 80 KiB vectored write, and partial writes when a reader
-closes. The process fixture covers private memory, inherited file offsets,
+closes. The pseudoterminal fixture covers canonical editing, a timed raw
+read, controlling-terminal acquisition, a background read stopped by
+`SIGTTIN`, a foreground-group transition, resize and interrupt signals,
+and hangup after the last master reference closes. It also checks that a
+child can release its own controlling terminal and that a blocked read
+respects a change to the foreground process group. The process fixture
+covers private memory, inherited file offsets,
 blocking pipes across processes, child image replacement, child status and
 reaping. The replacement fixtures check arguments, environment, descriptor
 inheritance, failed calls, successive replacements from a sibling thread,
@@ -312,6 +332,9 @@ exit codes, and streams a `printf` builtin through a pipe into a `read`
 builtin in a second guest process.
 With `set -m`, the shell also creates a background process group, observes
 its stop, continues the group, and collects the eventual exit code.
+The terminal fixture's `bash` mode launches the same ELF on a guest PTY.
+Bash accepts input from the master, stops a background job, and resumes it
+in the foreground with `fg`.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

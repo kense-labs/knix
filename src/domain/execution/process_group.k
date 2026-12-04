@@ -32,6 +32,7 @@ struct ProcessEntry {
     status: ProcessExit = ProcessExit {},
     address_space: i64 = -1,
     vfork_caller: i32 = 0,
+    controlling_terminal: i64 = -1,
 }
 
 struct ProcessRegistry {
@@ -73,7 +74,8 @@ fn add_child(group: ProcessRegistry&, parent: i64, child: i64, address_space: i6
     let pid = group.next_id;
     group.next_id += 1;
     group.entries[child] = ProcessEntry { pid: pid, parent: owner.pid, pgid: owner.pgid, sid: owner.sid,
-                                         address_space: address_space, vfork_caller: vfork_caller };
+                                         address_space: address_space, vfork_caller: vfork_caller,
+                                         controlling_terminal: owner.controlling_terminal };
     return pid;
 }
 
@@ -147,6 +149,7 @@ fn start_session(group: ProcessRegistry&, caller: i64) -> ProcessError {
     }
     group.entries[caller].pgid = pid;
     group.entries[caller].sid = pid;
+    group.entries[caller].controlling_terminal = -1;
     return .None;
 }
 

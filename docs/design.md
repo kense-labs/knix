@@ -178,11 +178,12 @@ traps to backward direct branches in existing executable regions and in code
 prepared after that point. A register-only loop can then return to the
 dispatcher when its quantum expires.
 
-The dispatcher parks a blocked pipe operation with a reference to its open
-file description. The virtual resource context supplies pipe data, free
-space, and live endpoint counts when the scheduler checks readiness. The
-dispatcher retains the original write vector and current byte position
-while an operation waits for space.
+The dispatcher parks a blocked pipe or terminal operation with a reference
+to its open file description. The virtual resource context supplies queued
+data, free space, and live endpoints when the scheduler checks readiness.
+The dispatcher retains the original write vector and current byte position
+while an operation waits for space. Timed noncanonical terminal reads
+participate in the scheduler's monotonic deadline.
 
 The shared signal domain stores dispositions and pending signals. The
 dispatcher writes Linux signal frames on guest stacks and validates the
@@ -195,7 +196,7 @@ Address spaces track committed pages, page protections and the instruction
 index. K saves and restores those at the original guest addresses when the
 native thread switches address spaces. `fork` copies the address space and
 transfers the calling thread into the child. Inherited descriptors refer to
-the same open descriptions, so file offsets and pipe endpoints are shared.
+the same open descriptions, so file offsets and pipe or terminal endpoints are shared.
 Child exit releases those references and records a status for the parent to
 collect with `wait4`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
 
@@ -213,6 +214,16 @@ process keeps its blocked calls and mappings and stays out of the runnable
 queue. Continuing a process restores its eligibility and records a child
 event. The parent can wait for a specific PID or process group and request
 stop and continuation events as well as exit status. [Linux wait(2)](https://man7.org/linux/man-pages/man2/waitpid.2.html)
+
+The virtual resource context owns both PTY queues, the line discipline and
+the terminal's owning session. A process inherits its controlling terminal
+reference from its parent and can release that reference independently. The
+Linux ABI shim encodes terminal attributes for ioctl. The dispatcher resolves terminal events against the
+launch's session and foreground process group and uses the existing signal
+queue. Closing, replacing, or releasing the last master description clears
+the terminal attachment and wakes users of the slave. The virtual device
+paths resolve inside the worker.
+[Linux pty(7)](https://man7.org/linux/man-pages/man7/pty.7.html)
 
 For `execve`, the dispatcher copies the pathname and vectors from readable
 guest ranges, resolves the executable in the snapshot table, and prepares

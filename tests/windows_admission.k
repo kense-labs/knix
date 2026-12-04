@@ -492,6 +492,8 @@ fn main() {
        !check(knix, "run", beside(argv[2], "thread-slice-x86-64.elf"), 42, "", "", "") ||
        !check_exec(knix, argv[2]) || !check_processes(knix, argv[2]) || !check_job_control(knix, argv[2]) ||
        !check_vfork(knix, argv[2]) ||
+       !check_output(knix, beside(argv[2], "terminal-x86-64.elf"),
+                     "guest pseudoterminal and job control passed\n", 42, "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

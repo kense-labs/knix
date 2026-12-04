@@ -4,9 +4,11 @@ let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite }
+enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
+
+fn is_terminal(kind: ResourceKind) -> bool { return kind == .TerminalMaster || kind == .TerminalSlave; }
 
 struct GuestFd {
     value: i64 = -1,

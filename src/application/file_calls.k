@@ -83,7 +83,14 @@ fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_res
     else if description.kind == .Input { mode = 0x1100; }
     else if knix_resources::is_pipe(description.kind) { mode = 0x1180; }
     let inode = knix_resources::inode(description.kind, description.resource);
-    return knix_stat::encode(buffer, machine, inode, mode, size);
+    let length = knix_stat::encode(buffer, machine, inode, mode, size);
+    if knix_resources::is_terminal(description.kind) {
+        let rdev: u64 = if description.kind == .TerminalMaster { 0x502 }
+                        else if description.resource < 0 { 0x500 }
+                        else { 0x8800 | (description.resource as u64) };
+        knix_stat::put_field(buffer, 32, rdev, 8);
+    }
+    return length;
 }
 
 fn read_directory<Write>(files: const knix_resources::VirtualFiles&, table: knix_resources::DescriptorTable&,

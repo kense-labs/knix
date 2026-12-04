@@ -264,6 +264,9 @@ fn check_contracts() {
     let packed_add = knix_x64_user::decode("\x66\x0f\xd4\xc2");
     assert(packed_add.length == 4 && !packed_add.intercept);
     assert(knix_x64_user::decode("\x66\x0f\xd4\x02").length == 0);
+    let unpack_high = knix_x64_user::decode("\x66\x0f\x6a\xc0");
+    assert(unpack_high.length == 4 && !unpack_high.intercept);
+    assert(knix_x64_user::decode("\x66\x0f\x6a\x00").length == 0);
     let packed_equal = knix_x64_user::decode("\x66\x0f\x76\xc0");
     assert(packed_equal.length == 4 && !packed_equal.intercept);
     assert(knix_x64_user::decode("\x66\x0f\x76\x00").length == 0);

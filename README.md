@@ -49,10 +49,14 @@ and checked branches to K. K validates reached instructions before publishing
 them and keeps the original ELF bytes available for guest reads. K schedules
 up to eight guest processes and up to 32 threads per guest process on the
 native thread. `fork` creates a separate address space and inherits references
-to open files and pipe endpoints. With `vfork`, the child shares the parent's
+to open files, pipes, and terminal endpoints. With `vfork`, the child shares the parent's
 address space until it exits or replaces its image. `wait4` reports child
 exits, stops and continuations. Other guest processes and threads can run
-while a pipe waits.
+while pipe or terminal I/O waits.
+Guest programs can open a pseudoterminal through `/dev/ptmx` and its peer
+under `/dev/pts`, attach a controlling terminal, and select its foreground
+process group. Terminal input, output, and window size changes can wake
+blocked calls or deliver signals to that group.
 Signals can target guest processes, process groups and threads. A guest can
 use `execve` to replace its image with a granted ELF. The worker tears down
 the guest session before sending its reply.

@@ -386,7 +386,7 @@ fn decode(input: const u8[:]) -> Instruction {
                              intercept: rm.location == .Memory };
     } else if !fs && word && opcode == 0x0f && rm.location == .Register &&
               ((second >= 0x60 && second <= 0x62) || second == 0x64 ||
-               second == 0x6c || second == 0x6d || second == 0x76 ||
+               (second >= 0x68 && second <= 0x6a) || second == 0x6c || second == 0x6d || second == 0x76 ||
                second == 0xd4 || second == 0xdf || second == 0xeb ||
                second == 0xef || second == 0xf8 || second == 0xfc) {
         // Both operands are XMM registers for these packed integer operations.
