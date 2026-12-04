@@ -57,14 +57,14 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(*cc, *native, ROOT / "tests" / "vm" / "init.c", "-o", out / "init")
     abi = compile_runner(out, cc, native, compiler)
     build_k_fixture(compiler, cc, "tls.k", out / "static-c", "static")
-    run(*cc, *native, "-no-pie", SOURCE / "directories_c.c", "-o", out / "directories")
-    run(*cc, *native, "-no-pie", SOURCE / "clone3_c.c", "-o", out / "clone3")
+    build_k_fixture(compiler, cc, "directories.k", out / "directories", "static")
+    build_k_fixture(compiler, cc, "clone3.k", out / "clone3", "static")
     run(*cc, *native, "-no-pie", "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-musl")
     run(*cc, *native, "-no-pie", "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-musl")
     if glibc_root:
         gnu = ("zig", "cc", "-target", f"{arch}-linux-gnu.2.34", "-O2", "-no-pie")
         build_k_fixture(compiler, gnu, "tls.k", out / "dynamic-glibc", "dynamic")
-        run(*gnu, SOURCE / "directories_c.c", "-o", out / "directories-glibc")
+        build_k_fixture(compiler, gnu, "directories.k", out / "directories-glibc", "dynamic")
         run(*gnu, "-pthread", SOURCE / "pthread_c.c", "-o", out / "pthread-glibc")
         run(*gnu, "-pthread", SOURCE / "robust_futex_c.c", "-o", out / "robust-glibc")
     if arch == "aarch64":
@@ -75,10 +75,10 @@ def compile_guest(out, arch, compiler, glibc_root):
         run("zig", "cc", "-target", "x86_64-linux-musl", *raw,
             SOURCE / "hello.S", "-o", out / "hello-x86")
         build_k_fixture(compiler, cc, "file_stat.k", out / "pages-c", "static")
-        run(*cc, *native, "-no-pie", SOURCE / "signals_c.c", "-o", out / "signals-musl")
+        build_k_fixture(compiler, cc, "signal_stack.k", out / "signals-musl", "static")
         run(*cc, *native, "-no-pie", "-pthread", SOURCE / "futex_signal_c.c", "-o", out / "futex-signals-c")
         if glibc_root:
-            run(*gnu, SOURCE / "signals_c.c", "-o", out / "signals-glibc")
+            build_k_fixture(compiler, gnu, "signal_stack.k", out / "signals-glibc", "dynamic")
         return ("static-c", "directories", "clone3", "hello-arm64", "fault-arm64", "loop-arm64", "network-arm64", "hello-x86", "pages-c",
                 "pthread-musl", "robust-musl", "signals-musl", "futex-signals-c")
 

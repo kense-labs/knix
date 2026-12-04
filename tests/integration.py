@@ -29,7 +29,7 @@ LIBC_FIXTURES = (
     ("robust-futex", "robust_futex_c.c", b"guest robust futex recovery passed\n", ("-pthread",)),
 )
 if platform.machine() == "aarch64":
-    LIBC_FIXTURES += (("signals", "signals_c.c", b"guest caught and returned from its signal\n", ()),)
+    LIBC_FIXTURES += (("signals", "signal_stack.k", b"guest caught and returned from its signal\n", ()),)
 
 
 def build_fixture(name, source=None, flags=()):
@@ -196,7 +196,7 @@ def check_static_musl():
     if not compiler:
         print("static musl check skipped because musl-gcc is unavailable")
         return
-    clone3 = ("clone3", "clone3_c.c", b"guest clone3 threads and ABI passed\n", ())
+    clone3 = ("clone3", "clone3.k", b"guest clone3 threads and ABI passed\n", ())
     for name, source, output, options in (*LIBC_FIXTURES, clone3):
         binary = FIXTURES / f"musl-{name}"
         compile_libc_fixture(source, binary, shlex.split(compiler), options, "static")
@@ -209,8 +209,7 @@ def check_static_musl():
             assert native.returncode == 42 and native.stdout == output and not native.stderr, native
 
     binary = FIXTURES / "musl-directories"
-    source = ROOT / "tests" / "fixtures" / "directories_c.c"
-    subprocess.run([*shlex.split(compiler), "-O2", "-static", "-no-pie", source, "-o", binary], check=True)
+    compile_libc_fixture("directories.k", binary, shlex.split(compiler), (), "static")
     with TemporaryDirectory(prefix="knix-directories-") as scratch:
         root = Path(scratch)
         (root / "sub").mkdir()

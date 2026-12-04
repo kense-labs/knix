@@ -36,8 +36,9 @@ def build(source, executable, compiler, cc, kflags=("--offline",), *, libc=None)
         target = subprocess.check_output([*cc, "-dumpmachine"], text=True).split("-", 1)[0]
     integer_only = ("-mno-sse", "-mno-sse2", "-mno-mmx") if target == "x86_64" else ("-mgeneral-regs-only",)
     obj = work / "fixture.o"
+    position = "-fPIC" if libc == "dynamic" else "-fno-pic"
     subprocess.run(
-        [*cc, "-O2", *integer_only, "-ffreestanding", "-ffunction-sections", "-fdata-sections", "-fno-pic",
+        [*cc, "-O2", *integer_only, "-ffreestanding", "-ffunction-sections", "-fdata-sections", position,
          "-fno-stack-protector", "-c", generated, "-o", obj],
         check=True,
     )

@@ -147,8 +147,8 @@ static int check_profile(void) {
     ok &= check("AArch64 fault", fault, 132, -1);
     ok &= check("AArch64 deadline", loop, 124, -1);
     ok &= check_cleanup(loop, 1);
-    ok &= check("AArch64 static C native", static_native, 42, -1);
-    ok &= check("AArch64 static C guest", static_guest, 42, -1);
+    ok &= check("AArch64 static TLS native", static_native, 42, -1);
+    ok &= check("AArch64 static TLS guest", static_guest, 42, -1);
     ok &= check("AArch64 stat and pages native", pages_native, 42, -1);
     ok &= check("AArch64 stat and pages guest", pages_guest, 42, -1);
     ok &= check("AArch64 page protection native", protected_native, 139, -1);
@@ -275,8 +275,8 @@ static int check_profile(void) {
     ok &= check("files native", files_native, 0, -1);
     ok &= check("files guest", files_guest, 0, -1);
     ok &= check("policy", policy, 0, -1);
-    ok &= check("static C native", static_native, 42, -1);
-    ok &= check("static C guest", static_guest, 42, -1);
+    ok &= check("static TLS native", static_native, 42, -1);
+    ok &= check("static TLS guest", static_guest, 42, -1);
     ok &= discard >= 0 && check("output quota", quota, 0, discard);
     if (discard >= 0) close(discard);
     if (pipe2(pipe_fd, O_CLOEXEC) == 0) {

@@ -295,6 +295,13 @@ def main():
     raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", OUT / "boot")
     fixtures = ROOT / "tests" / "fixtures"
+
+    def compile_fixture(source, executable, mode, target):
+        environment = {**os.environ, "K": args.k, "KFLAGS": "--offline",
+                       "CC": shlex.join((args.zig, "cc", "-target", target))}
+        subprocess.run([sys.executable, fixtures / "build.py", fixtures / source, executable, mode],
+                       cwd=ROOT, env=environment, check=True)
+
     linux = (*raw, "-target", "x86_64-linux-musl", "-Wl,-e,_start")
     for name in ("hello", "pages", "file_pages", "fault", "protected_page", "signals", "threads", "thread_exit", "futex", "futex_signal"):
         run(*linux, fixtures / f"{name}.S", "-o", OUT / name)
@@ -305,16 +312,14 @@ def main():
     check("file-pages", ["--ro", "/input", data, "--", OUT / "file_pages", "/input"],
           0, b"private file mapping passed\n")
     directories = OUT / "directories"
-    run(args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie",
-        fixtures / "directories_c.c", "-o", directories)
+    compile_fixture("directories.k", directories, "static", "x86_64-linux-musl")
     directory_grants = [word for name in ("top", "sub/one", "sub/two") for word in ("--ro", f"/tree/{name}", data)]
     directory_output = b"guest directory snapshots passed\n"
     check("directories", [*directory_grants, "--", directories, "/tree", "guest"], 42, directory_output)
     check("signals", ["--", OUT / "signals"], 42, b"guest signal delivery passed\n")
     check("threads", ["--", OUT / "threads"], 42, b"guest threads and TLS passed\n", preempt=True)
     clone3 = OUT / "clone3"
-    run(args.zig, "cc", "-target", "x86_64-linux-musl", "-O2", "-static", "-no-pie",
-        fixtures / "clone3_c.c", "-o", clone3)
+    compile_fixture("clone3.k", clone3, "static", "x86_64-linux-musl")
     check("clone3", ["--", clone3], 42, b"guest clone3 threads and ABI passed\n")
     check("thread-exit", ["--", OUT / "thread_exit"], 17, b"guest group outlived its leader\n")
     check("futex", ["--", OUT / "futex"], 42, b"guest futex wait and wake passed\n")
@@ -366,10 +371,7 @@ def main():
         check(program.name, command, status, b"", fault=(vector, error))
     if args.glibc_root:
         glibc = OUT / "dynamic-glibc"
-        environment = {**os.environ, "K": args.k, "KFLAGS": "--offline",
-                       "CC": shlex.join((args.zig, "cc", "-target", "x86_64-linux-gnu.2.34"))}
-        subprocess.run([sys.executable, fixtures / "build.py", fixtures / "tls.k", glibc, "dynamic"],
-                       cwd=ROOT, env=environment, check=True)
+        compile_fixture("tls.k", glibc, "dynamic", "x86_64-linux-gnu.2.34")
         loader = "/lib64/ld-linux-x86-64.so.2"
         libc = "/lib/x86_64-linux-gnu/libc.so.6"
         loader_grant = ["--ro", loader, args.glibc_root / loader.lstrip("/")]
@@ -383,8 +385,7 @@ def main():
             fixtures / "pthread_c.c", "-o", pthread_glibc)
         check("pthread-glibc", [*loader_grant, *libc_grant, "--", pthread_glibc], 42, pthread_output)
         dirs_glibc = OUT / "directories-glibc"
-        run(args.zig, "cc", "-target", "x86_64-linux-gnu.2.34", "-O2", "-no-pie",
-            fixtures / "directories_c.c", "-o", dirs_glibc)
+        compile_fixture("directories.k", dirs_glibc, "dynamic", "x86_64-linux-gnu.2.34")
         check("directories-glibc", [*loader_grant, *libc_grant, *directory_grants, "--", dirs_glibc, "/tree", "guest"],
               42, directory_output)
         robust_glibc = OUT / "robust-glibc"

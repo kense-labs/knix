@@ -21,7 +21,7 @@ fn main() {
         .globl START(KNIX_K_RUNTIME_VERSION), k_panic
         #if defined(__x86_64__)
         #if defined(KNIX_FIXTURE_LIBC)
-        .globl main, knix_fixture_errno
+        .globl main, knix_fixture_errno, knix_fixture_errno_address, knix_fixture_copy_memory
         main:
             pushq %rdi
             pushq %rsi
@@ -37,6 +37,10 @@ fn main() {
             movl (%rax), %eax
             addq $8, %rsp
             ret
+        knix_fixture_errno_address:
+            jmp __errno_location@PLT
+        knix_fixture_copy_memory:
+            jmp memcpy@PLT
         #else
         .globl _start, calloc, memset
         _start:
@@ -80,7 +84,7 @@ fn main() {
             ud2
         #elif defined(__aarch64__)
         #if defined(KNIX_FIXTURE_LIBC)
-        .globl main, knix_fixture_errno
+        .globl main, knix_fixture_errno, knix_fixture_errno_address, knix_fixture_copy_memory
         main:
             stp x29, x30, [sp, #-32]!
             stp x0, x1, [sp, #16]
@@ -94,6 +98,10 @@ fn main() {
             ldr w0, [x0]
             ldr x30, [sp], #16
             ret
+        knix_fixture_errno_address:
+            b __errno_location
+        knix_fixture_copy_memory:
+            b memcpy
         #else
         .globl _start, calloc, memset
         _start:
