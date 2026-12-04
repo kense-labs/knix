@@ -6,6 +6,7 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
 import domain.resources.descriptor_table;
+import domain.resources.event_counters;
 import domain.resources.pipes;
 import domain.resources.terminals;
 import platform.windows_api;
@@ -36,6 +37,7 @@ struct IoRequest {
     writable_minimum: i64 = 1,
     expires: i64 = -1,
     observed: i64 = 0,
+    event_value: u64 = knix_event_counters::INVALID_VALUE,
 }
 
 root struct IoRequests {
@@ -105,6 +107,29 @@ fn save_vectors(requests: IoRequests&, slot: i64, spans: const WriteSpan[:]) -> 
     if requests.vectors.len < end { requests.vectors.resize(end, WriteSpan { 0, 0 }); }
     for span, index in spans { requests.vectors[begin + index] = span; }
     return length;
+}
+
+fn copy_to_guest(memory: const knix_execution::GuestMemory&, spans: const WriteSpan[:],
+                 offset: u64, bytes: const u8[:]) -> bool {
+    var remaining = offset;
+    var copied: i64 = 0;
+    for span in spans {
+        if remaining >= span.size {
+            remaining -= span.size;
+            continue;
+        }
+        if span.address >= knix_execution::USER_END || remaining >= knix_execution::USER_END - span.address { return false; }
+        let target = span.address + remaining;
+        let length = min(span.size - remaining, (bytes.len - copied) as u64);
+        let available = knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_WRITE);
+        let amount = min(available, length);
+        if amount != 0 { knix_win::copy_native_bytes(target, bytes[copied], amount); }
+        if amount != length { return false; }
+        copied += amount as i64;
+        if copied == bytes.len { return true; }
+        remaining = 0;
+    }
+    return false;
 }
 
 fn hold(requests: IoRequests&, slot: i64, table: knix_resources::DescriptorTable&, entry: IoRequest) {

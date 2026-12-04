@@ -2,6 +2,7 @@ import std;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
 import domain.resources.event_polls;
+import domain.resources.event_counters;
 import domain.resources.pipes;
 import domain.resources.terminals;
 import shim.linux_x86_64.readiness;
@@ -54,6 +55,11 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
         return if pending_event_poll(table, polls, description, pending_signals) { knix_ready_abi::READABLE } else { 0 };
     }
     if file.kind == .SignalFd { return if (file.signal_mask & pending_signals) != 0 { knix_ready_abi::READABLE } else { 0 }; }
+    if file.kind == .EventCounter {
+        let readable = if file.event_counter.count != 0 { knix_ready_abi::POLLIN } else { 0 };
+        let writable = if knix_event_counters::has_room(file.event_counter, 1) { knix_ready_abi::POLLOUT } else { 0 };
+        return readable | writable;
+    }
     if file.kind == .PipeRead {
         let buffered = knix_pipes::available(pipes, file.resource) != 0;
         let writer = knix_pipes::has_end(table, file.resource, .PipeWrite);
@@ -95,6 +101,7 @@ fn generations(table: const knix_resources::DescriptorTable&, pipes: const knix_
                description: i64) -> u64, u64 {
     let file = table.descriptions[description];
     if file.kind == .EventPoll { return polls.notifications[description], 0; }
+    if file.kind == .EventCounter { return file.event_counter.writes, file.event_counter.reads; }
     if file.kind == .PipeRead { return pipes.buffers[file.resource].writes, 0; }
     if file.kind == .PipeWrite { return 0, pipes.buffers[file.resource].space_reopened; }
     if file.kind == .TerminalMaster {

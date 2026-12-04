@@ -89,11 +89,12 @@ fn permits_nesting(polls: const EventPolls&, owner: i64, target: i64) -> bool {
     return above + 1 + below <= MAX_LINKS;
 }
 
-fn refresh(polls: EventPolls&, index: i64, events: u32, readable: u32, writable: u32, reads: u64, writes: u64) {
+fn refresh(polls: EventPolls&, index: i64, events: u32, readable: u32, writable: u32, reads: u64, writes: u64, wake: u32 = 0) {
     let watch: Registration& = polls.registrations[index];
     if !watch.enabled { return; }
     let reported = events & watch.interest;
     let arrived = (reported & ~watch.current) != 0 ||
+                  (wake & watch.interest) != 0 ||
                   ((reported & readable) != 0 && reads != watch.seen_reads) ||
                   ((reported & writable) != 0 && writes != watch.seen_writes);
     watch.current = reported;

@@ -107,6 +107,8 @@ can consume selected pending signals with `sigwaitinfo` and `sigtimedwait`.
 With `signalfd` or `signalfd4`, guests can receive pending signals and their
 payloads through blocking or nonblocking reads and monitor signal descriptors
 with `poll`, `select`, and `epoll`.
+Guests can use `eventfd` or `eventfd2` to notify other threads and processes
+through a shared counter, which can also be monitored through the same wait calls.
 Guest threads can register an alternate stack for signal handlers with `sigaltstack`.
 Guest handlers can inspect and resume from supported x86-64 instruction and memory faults.
 Workspace files support private and shared data mappings. Shared

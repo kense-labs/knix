@@ -12,6 +12,7 @@ import application.windows_code;
 import application.windows_cpu_time;
 import application.windows_exec;
 import application.windows_devices;
+import application.windows_event_fds;
 import application.windows_event_polls;
 import application.windows_files;
 import application.windows_instructions;
@@ -260,6 +261,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         var result = knix_abi::ERR_NOSYS;
         let endpoint = knix_windows_io::endpoint(table, operation, arg0);
         let signal_fd = knix_windows_signal_fds::description(table, operation, arg0);
+        let event_fd = knix_windows_event_fds::description(table, operation, arg0);
         var restart_job = false;
         if operation == knix_abi::SYS_EXIT {
             let status = knix_abi::exit_status(arg0);
@@ -362,6 +364,16 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                                                     signal_fd, operation, arg1, arg2);
             if result == knix_windows_io::WAIT { result = guest::resume_signal_read(process, session, io_requests, memory, true); }
             if result == knix_windows_io::WAIT { trap.parked = true; result = 0; }
+        } else if operation == knix_abi::SYS_EVENTFD || operation == knix_abi::SYS_EVENTFD2 {
+            let flags = if operation == knix_abi::SYS_EVENTFD2 { arg1 & 0xffffffff } else { 0 };
+            result = knix_windows_event_fds::create(table, arg0, flags);
+        } else if event_fd >= 0 && operation == knix_abi::SYS_IOCTL {
+            let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
+            result = knix_windows_event_fds::ioctl(table, memory, code_map, fd, arg1 & 0xffffffff, arg2);
+        } else if event_fd >= 0 {
+            let response = knix_windows_event_fds::submit(io_requests, slot, table, memory, code_map, event_fd, operation, arg1, arg2);
+            trap.parked = response == knix_windows_io::WAIT;
+            result = if trap.parked { 0 } else { response };
         } else if knix_windows_readiness::accepts(operation) {
             let arguments: u64[6] = [arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
             result = guest::start_readiness(process, memory, code_map, session, pipes, terminals, operation, arguments[..]);

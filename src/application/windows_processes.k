@@ -3,6 +3,7 @@ import application.thread_calls;
 import application.windows_address_spaces;
 import application.windows_code;
 import application.windows_cpu_time;
+import application.windows_event_fds;
 import application.windows_event_polls;
 import application.windows_instructions;
 import application.windows_io;
@@ -334,16 +335,21 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
                                                      session.event_polls, pending, now, wake);
         } else if request.target.kind == .None {
             let io = entries[i];
-            if io.description >= 0 && session.table.descriptions[io.description].kind == .SignalFd {
+            if io.description < 0 { ready[i] = true; }
+            else {
                 let file = session.table.descriptions[io.description];
-                let pending = knix_execution::pending_mask(signals) | knix_execution::pending_mask(process.shared_signals);
-                ready[i] = (file.signal_mask & pending) != 0;
-            } else { ready[i] = knix_windows_io::ready(io, session.table, pipes, terminals, now, wake); }
-            if !ready[i] && io.description >= 0 {
-                let file = session.table.descriptions[io.description];
-                let number = terminal_job_number(session, terminals, pid, file, io.operation, 0);
-                let mask = if i == process.slot { process.signals.blocked } else { process.threads.saved[i].signals.blocked };
-                ready[i] = terminal_job_status(session.processes, pid, process.actions, mask, number) != 0;
+                if file.kind == .SignalFd {
+                    let pending = knix_execution::pending_mask(signals) | knix_execution::pending_mask(process.shared_signals);
+                    ready[i] = (file.signal_mask & pending) != 0;
+                } else if file.kind == .EventCounter {
+                    ready[i] = knix_windows_event_fds::ready(io, file);
+                } else {
+                    ready[i] = knix_windows_io::ready(io, session.table, pipes, terminals, now, wake);
+                    if !ready[i] {
+                        let number = terminal_job_number(session, terminals, pid, file, io.operation, 0);
+                        ready[i] = terminal_job_status(session.processes, pid, process.actions, signals.blocked, number) != 0;
+                    }
+                }
             }
         } else {
             let child, event, exists = find_waitable(session.processes, pid, request);
@@ -499,6 +505,9 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
         if file.kind == .SignalFd {
             response = resume_signal_read(process, session, requests, memory);
             blocked = response == knix_windows_io::WAIT;
+        } else if file.kind == .EventCounter {
+            response = knix_windows_event_fds::resume(requests, slot, session.table, memory, code);
+            blocked = response == knix_windows_io::WAIT;
         } else {
             let caller = session.processes.entries[session.active];
             let job = terminal_job_number(session, terminals, caller.pid, file, operation, 0);
@@ -530,13 +539,15 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
     if blocked {
         let number = knix_windows_signals::interrupting(process.signals, process.shared_signals, process.actions);
         if number == 0 { return false; }
+        var partial: i64 = 0;
         if child.target.kind != .None { process.waits[slot] = ChildWait {}; }
         else {
+            partial = requests.entries[slot].completed;
             knix_windows_io::finish(requests, slot, session.table);
             reap_terminals(terminals, session, process, banks);
         }
-        response = if io.completed > 0 { io.completed } else { knix_abi::ERR_INTR };
-        if io.completed == 0 && (process.actions.flags[number] & knix_execution::RESTART) != 0 {
+        response = if partial > 0 { partial } else { knix_abi::ERR_INTR };
+        if partial == 0 && (process.actions.flags[number] & knix_execution::RESTART) != 0 {
             regs[knix_windows_gate::RAX] = operation;
             regs[knix_windows_gate::RIP] -= 2;
             return true;

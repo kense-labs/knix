@@ -138,6 +138,13 @@ fn refresh_watch(polls: knix_event_polls::EventPolls&, table: const knix_resourc
         if knix_event_polls::pending(polls, watch.target) { knix_ready_abi::READABLE } else { 0 }
     } else { knix_windows_ready_sources::events(table, pipes, terminals, polls, watch.target) };
     let reads, writes = knix_windows_ready_sources::generations(table, pipes, terminals, polls, watch.target);
+    if table.descriptions[watch.target].kind == .EventCounter {
+        // eventfd wakeups carry the operation's poll key, then the waiter samples all ready bits.
+        let wake = (if reads != watch.seen_reads { knix_ready_abi::POLLIN } else { 0 }) |
+                   (if writes != watch.seen_writes { knix_ready_abi::POLLOUT } else { 0 });
+        knix_event_polls::refresh(polls, index, events, 0, 0, reads, writes, wake);
+        return;
+    }
     knix_event_polls::refresh(polls, index, events, knix_ready_abi::READABLE, knix_ready_abi::WRITABLE, reads, writes);
 }
 

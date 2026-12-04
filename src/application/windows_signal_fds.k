@@ -8,7 +8,6 @@ import domain.execution.page_arena;
 import domain.execution.signal_mask;
 import domain.execution.timers;
 import domain.resources.descriptor_table;
-import platform.windows_api;
 import shim.elf64;
 import shim.linux_x86_64.signal_fd;
 import shim.linux_x86_64.syscall;
@@ -69,29 +68,6 @@ fn start(requests: knix_windows_io::IoRequests&, slot: i64, table: knix_resource
     return knix_windows_io::WAIT;
 }
 
-fn copy_record(memory: const knix_execution::GuestMemory&, spans: const knix_windows_io::WriteSpan[:],
-               offset: u64, bytes: const u8[:]) -> bool {
-    var remaining = offset;
-    var copied: i64 = 0;
-    for span in spans {
-        if remaining >= span.size {
-            remaining -= span.size;
-            continue;
-        }
-        if span.address >= knix_execution::USER_END || remaining >= knix_execution::USER_END - span.address { return false; }
-        let target = span.address + remaining;
-        let length = min(span.size - remaining, (bytes.len - copied) as u64);
-        let available = knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_WRITE);
-        let amount = min(available, length);
-        if amount != 0 { knix_win::copy_native_bytes(target, bytes[copied], amount); }
-        if amount != length { return false; }
-        copied += amount as i64;
-        if copied == bytes.len { return true; }
-        remaining = 0;
-    }
-    return false;
-}
-
 fn read(requests: const knix_windows_io::IoRequests&, slot: i64, memory: const knix_execution::GuestMemory&,
         file: knix_resources::OpenFileDescription, signals: knix_execution::SignalState&, shared: knix_execution::SignalState&,
         actions: const knix_execution::SignalActions&, timers: knix_timers::Timers&, initial: bool) -> i64 {
@@ -111,7 +87,7 @@ fn read(requests: const knix_windows_io::IoRequests&, slot: i64, memory: const k
         }
         var record: u8[knix_x64_signal_fd::RECORD_SIZE] = [0; knix_x64_signal_fd::RECORD_SIZE];
         knix_x64_signal_fd::write_record(record[..], signal);
-        if !copy_record(memory, spans, (index * width) as u64, record[..]) {
+        if !knix_windows_io::copy_to_guest(memory, spans, (index * width) as u64, record[..]) {
             return if index == 0 { knix_abi::ERR_FAULT } else { index * width };
         }
     }

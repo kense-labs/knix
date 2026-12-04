@@ -201,6 +201,14 @@ terminals to deliver edge notifications. Nested event sets propagate
 readiness through a bounded acyclic graph.
 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)
 
+An event descriptor owns a 64-bit counter shared by all references to its open
+file description. A successful read takes the counter value or one unit in
+semaphore mode. A write waits when its value exceeds the remaining capacity.
+The scheduler retains the validated value while the write sleeps. Each
+successful write notifies read watchers and each successful read notifies
+write watchers. The readiness adapter samples the counter when reporting
+the event. [Linux eventfd(2)](https://man7.org/linux/man-pages/man2/eventfd.2.html)
+
 The shared signal domain stores dispositions and pending signals. The
 dispatcher writes Linux signal frames on guest stacks and validates the
 instruction target, stack pointer, and MXCSR before restoring the frame.

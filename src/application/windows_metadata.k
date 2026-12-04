@@ -199,7 +199,7 @@ fn virtual_filesystem(files: const knix_resources::VirtualFiles&, entry: knix_re
     if entry.kind == .File || entry.kind == .Directory { return knix_io::snapshot_filesystem(files); }
     if device == knix_windows_mounts::PTS_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::DEVPTS, flags: virtual_flags }; }
     if device == knix_windows_mounts::DEV_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::TMPFS, flags: virtual_flags }; }
-    let magic = if entry.kind == .EventPoll || entry.kind == .SignalFd { knix_statfs::ANON_INODE_FS } else { knix_statfs::PIPEFS };
+    let magic = if knix_resources::is_anonymous(entry.kind) { knix_statfs::ANON_INODE_FS } else { knix_statfs::PIPEFS };
     return knix_statfs::Statistics { magic: magic };
 }
 

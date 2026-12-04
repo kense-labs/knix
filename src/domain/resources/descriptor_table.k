@@ -1,14 +1,21 @@
+import domain.resources.event_counters;
+
 namespace knix_resources;
 
 let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave, EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd }
+enum ResourceKind {
+    File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave,
+    EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter
+}
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
 
 fn is_terminal(kind: ResourceKind) -> bool { return kind == .TerminalMaster || kind == .TerminalSlave; }
+
+fn is_anonymous(kind: ResourceKind) -> bool { return kind == .EventPoll || kind == .SignalFd || kind == .EventCounter; }
 
 struct GuestFd {
     value: i64 = -1,
@@ -22,6 +29,7 @@ struct OpenFileDescription {
     status_flags: u64 = 0,
     identity: u64 = 0,
     signal_mask: u64 = 0,
+    event_counter: knix_event_counters::Counter = knix_event_counters::Counter {},
 }
 
 struct DescriptorTable {
