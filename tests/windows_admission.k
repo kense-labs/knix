@@ -145,6 +145,9 @@ fn check_vector_memory(knix: const u8[:], template: const u8[:]) -> bool {
     code.append("\x48\x89\x44\x24\x10\x48\xc7\x44\x24\x18\x00\x00\x00\x00");
     code.append("\x66\x0f\x74\x44\x24\x10\x66\x0f\xd7\xc0\x3d\xff\xff\x00\x00\x75\x00");
     let compare_failed = code.len - 1;
+    // Restore the original vector, then select the smaller byte at each lane.
+    code.append("\x66\x0f\x6f\x44\x24\x10\xc6\x44\x24\x10\x41\x66\x0f\xda\x44\x24\x10");
+    code.append("\x66\x0f\xd6\x44\x24\x01");
     // Use writev with separate vectors for the stored bytes and the sentinel.
     code.append("\x48\x8d\x74\x24\x01\x48\x89\x74\x24\x20\x48\xc7\x44\x24\x28\x08\x00\x00\x00");
     code.append("\x48\x8d\x74\x24\x09\x48\x89\x74\x24\x30\x48\xc7\x44\x24\x38\x01\x00\x00\x00");
@@ -154,7 +157,7 @@ fn check_vector_memory(knix: const u8[:], template: const u8[:]) -> bool {
     let path = str(directory[..], "/knix-vector-", getpid(), "-", random_seed(), ".elf");
     defer delete_file(path);
     return replace_text(program[..], text, code[..]) && write_file(path, program[..]) &&
-           check_output(knix, path, "abcdefghz");
+           check_output(knix, path, "Abcdefghz");
 }
 
 fn check_atomic_memory(knix: const u8[:], template: const u8[:]) -> bool {
@@ -163,7 +166,7 @@ fn check_atomic_memory(knix: const u8[:], template: const u8[:]) -> bool {
     if !temp_dir(directory) || !read_file(template, program) { return false; }
     let text = entry_segment(program[..]);
     var code: u8[>..] = [];
-    var failures: i64[..5] = [];
+    var failures: i64[..9] = [];
     // Memory begins at 7, the proposed value is 9, and the first comparison expects 3.
     code.append("\x48\x83\xec\x10\xc7\x04\x24\x07\x00\x00\x00\xba\x09\x00\x00\x00\xb8\x03\x00\x00\x00");
     code.append("\xf0\x0f\xb1\x14\x24\x74\x00");
@@ -175,6 +178,15 @@ fn check_atomic_memory(knix: const u8[:], template: const u8[:]) -> bool {
     code.append("\x87\x04\x24\x83\xf8\x09\x75\x00");
     failures.push(code.len - 1);
     code.append("\x83\x3c\x24\x07\x75\x00");
+    failures.push(code.len - 1);
+    // XADD returns the old word and sets carry and zero when the sum wraps.
+    code.append("\xb8\xf9\xff\xff\xff\xf0\x0f\xc1\x04\x24\x75\x00");
+    failures.push(code.len - 1);
+    code.append("\x73\x00");
+    failures.push(code.len - 1);
+    code.append("\x83\xf8\x07\x75\x00");
+    failures.push(code.len - 1);
+    code.append("\x83\x3c\x24\x00\x75\x00");
     failures.push(code.len - 1);
     code.append("\xbf\x2a\x00\x00\x00\xeb\x05");
     let failed = code.len;
@@ -262,12 +274,14 @@ fn check_mapped_library(knix: const u8[:], program_template: const u8[:], librar
     let program_text = entry_segment(program[..]);
     let library_text = entry_segment(library[..]);
     if !replace_text(library[..], library_text, "\xb8\x2a\x00\x00\x00\xc3") || !add_standalone_interpreter(library) { return false; }
+    // A mapped shared object may have no process entry point.
+    knix_stat::put_field(library[..], 24, 0, 8);
     let prefix = str(directory[..], "/knix-library-", getpid(), "-", random_seed());
     let program_path = str(prefix, ".elf");
     let library_path = str(prefix, ".so");
     defer delete_file(program_path);
     defer delete_file(library_path);
-    if !write_file(library_path, library[..]) { return false; }
+    if !write_file(library_path, library[..]) || !check(knix, "inspect", library_path, 2) { return false; }
     let grant = str("--ro\0/library.so\0", library_path, "\0");
     var code: u8[>..] = [];
     mapped_call(code, library_text.file_offset, false);
@@ -334,6 +348,7 @@ fn main() {
        !check_output(knix, argv[5], "static ELF with TLS passed\n") ||
        !check_output(knix, beside(argv[2], "clocks-x86-64.elf"), "clock contracts passed\n", 42, "", "") ||
        !check_output(knix, beside(argv[2], "entropy-x86-64.elf"), "entropy contracts passed\n", 42, "", "") ||
+       !check_output(knix, beside(argv[2], "cwd-x86-64.elf"), "/", 42, "", "") ||
        !check_snapshot(knix, argv[7]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

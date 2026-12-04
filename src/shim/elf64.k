@@ -40,17 +40,18 @@ fn plan_load(image: const u8[:], plan: knix_execution::LoadPlan&) -> i64 {
     return plan_elf(image, plan, link, EXECUTABLE_BIAS);
 }
 
-fn plan_elf(image: const u8[:], plan: knix_execution::LoadPlan&, link: LinkInfo&, dynamic_bias: u64) -> i64 {
+fn plan_elf(image: const u8[:], plan: knix_execution::LoadPlan&, link: LinkInfo&, dynamic_bias: u64,
+            allow_entryless_object: bool = false) -> i64 {
     let read = fn[image: const u8[:]](offset: i64, out: u8[:]) -> bool {
         if offset < 0 || offset > image.len || out.len > image.len - offset { return false; }
         for i in out.len { out[i] = image[offset + i]; }
         return true;
     };
-    return plan_reader(image.len, read, plan, link, dynamic_bias);
+    return plan_reader(image.len, read, plan, link, dynamic_bias, allow_entryless_object);
 }
 
 fn plan_reader<Read>(image_size: i64, read: Read, plan: knix_execution::LoadPlan&,
-                     link: LinkInfo&, dynamic_bias: u64) -> i64 {
+                     link: LinkInfo&, dynamic_bias: u64, allow_entryless_object: bool = false) -> i64 {
     plan = knix_execution::LoadPlan {};
     link = LinkInfo {};
     var header: u8[ELF_HEADER_SIZE] = [0; ELF_HEADER_SIZE];
@@ -79,8 +80,9 @@ fn plan_reader<Read>(image_size: i64, read: Read, plan: knix_execution::LoadPlan
     var links = LinkInfo { machine: machine };
     if image_type == 3 { links.load_bias = dynamic_bias; }
     let entry = le64(header[..], 24);
+    let entryless_object = image_type == 3 && entry == 0 && allow_entryless_object;
     if entry >= knix_execution::USER_END - links.load_bias { return UNSUPPORTED_LAYOUT; }
-    candidate.entry = knix_execution::GuestAddress { entry + links.load_bias };
+    if !entryless_object { candidate.entry = knix_execution::GuestAddress { entry + links.load_bias }; }
     candidate.header_count = phnum as u64;
     var last_address: u64 = 0;
     var program: u8[PROGRAM_HEADER_SIZE] = [0; PROGRAM_HEADER_SIZE];
@@ -127,7 +129,9 @@ fn plan_reader<Read>(image_size: i64, read: Read, plan: knix_execution::LoadPlan
         }
     }
 
-    if !knix_execution::contains_entry(candidate) { return INVALID_ELF; }
+    if candidate.segments.len == 0 || (!entryless_object && !knix_execution::contains_entry(candidate)) {
+        return INVALID_ELF;
+    }
     plan = candidate;
     link = links;
     return 0;

@@ -232,6 +232,9 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             regs[knix_windows_gate::RIP] = ip + 2;
             regs[knix_windows_gate::RCX] = ip + 2;
             regs[knix_windows_gate::R11] = flags;
+        } else if knix_x64_code::restore_direct_branch(code_map, ip, insn) {
+            if !knix_windows_code::publish(code_map, ip, insn.length) { return -1; }
+            regs[knix_windows_gate::RIP] = ip;
         } else {
             let native_sp = regs[knix_windows_gate::RSP];
             regs[knix_windows_gate::RSP] = state.stack_pointer;

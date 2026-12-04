@@ -79,6 +79,17 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if operation == knix_abi::SYS_OPEN { return open_at(memory, code, files, table, knix_io::AT_FDCWD, arg0, arg1); }
     if operation == knix_abi::SYS_OPENAT { return open_at(memory, code, files, table, arg0, arg1, arg2); }
     if operation == knix_abi::SYS_NEWFSTATAT { return stat_at(memory, code, files, table, arg0, arg1, arg2, arg3); }
+    if operation == knix_abi::SYS_GETCWD {
+        // Relative paths in this profile always resolve from the snapshot root.
+        let root = "/\0";
+        let length = root.len as u64;
+        if arg1 < length { return knix_abi::ERR_RANGE; }
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { arg0 }, knix_execution::CAN_WRITE) < length {
+            return knix_abi::ERR_FAULT;
+        }
+        knix_win::copy_native_bytes(arg0, root[0], length);
+        return root.len;
+    }
 
     let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
     if operation == knix_abi::SYS_CLOSE {

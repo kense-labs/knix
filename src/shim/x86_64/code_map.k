@@ -134,6 +134,21 @@ fn verified_local_target(map: const CodeMap&, region: Region, next: i64, displac
     return mark == knix_x64_user::INSTRUCTION || mark == knix_x64_user::TRAP;
 }
 
+// Both destinations must stay valid for the lifetime of this code region.
+fn restore_direct_branch(map: CodeMap&, address: u64, insn: knix_x64_user::Instruction) -> bool {
+    if insn.flow != .Branch && insn.flow != .Jump { return false; }
+    let region = region_at(map, address);
+    if !region.deferred { return false; }
+    let start = region.offset + ((address - region.address) as i64);
+    let next = start + insn.length;
+    if !verified_local_target(map, region, next, insn.displacement) ||
+       (insn.flow == .Branch && !verified_local_target(map, region, next, 0)) { return false; }
+
+    for i in start..next { map.prepared[i] = map.original[i]; }
+    map.marks[start] = knix_x64_user::INSTRUCTION;
+    return true;
+}
+
 fn prepare_block(map: CodeMap&, address: u64) -> i64 {
     let region = region_at(map, address);
     if !region.deferred { return 0; }

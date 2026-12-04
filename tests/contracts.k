@@ -198,6 +198,14 @@ fn check_contracts() {
     check_page_arena();
     check_executable_region_replacement();
     check_deferred_code();
+    let packed_add = knix_x64_user::decode("\x66\x0f\xd4\xc2");
+    assert(packed_add.length == 4 && !packed_add.intercept);
+    assert(knix_x64_user::decode("\x66\x0f\xd4\x02").length == 0);
+    let packed_equal = knix_x64_user::decode("\x66\x0f\x76\xc0");
+    assert(packed_equal.length == 4 && !packed_equal.intercept);
+    assert(knix_x64_user::decode("\x66\x0f\x76\x00").length == 0);
+    let packed_min = knix_x64_user::decode("\x66\x0f\xda\x40\x50");
+    assert(packed_min.op == .VectorMinBytes && packed_min.intercept && packed_min.aligned && packed_min.src.width == 16);
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));
@@ -465,6 +473,7 @@ fn check_deferred_code() {
     assert(!knix_x64_code::permits_entry(code, base + 3));
     let branch = knix_x64_code::instruction_at(code, base + 5);
     assert(branch.intercept && branch.condition == 5 && branch.displacement == -4);
+    assert(!knix_x64_code::restore_direct_branch(code, base + 5, branch));
     assert(knix_x64_code::prepare_block(code, base + 7) == 0);
     let original, length = knix_x64_code::original_window(code, base + 5, 2);
     assert(original == "\x75\xfc" && length == 2 && code.prepared[5] == 0x0f);
@@ -480,6 +489,15 @@ fn check_deferred_code() {
     assert(knix_x64_code::prepare_block(loop_code, base) == 3);
     assert(knix_x64_code::mark_at(loop_code, base + 1) == knix_x64_user::INSTRUCTION && loop_code.prepared[1..3] == "\x75\xfd");
     assert(knix_x64_code::pending_at(loop_code, base + 3) && loop_code.prepared[3] == 0xcc);
+
+    var forward = knix_x64_code::CodeMap {};
+    assert(knix_x64_code::index(forward, base, "\x75\x01\xc3\xc3\x0f\xb9\xc0") && knix_x64_code::seal(forward));
+    assert(knix_x64_code::prepare_block(forward, base) == 3);
+    let deferred_branch = knix_x64_code::instruction_at(forward, base);
+    assert(deferred_branch.intercept && !knix_x64_code::restore_direct_branch(forward, base, deferred_branch));
+    assert(knix_x64_code::prepare_block(forward, base + 3) == 1);
+    assert(knix_x64_code::restore_direct_branch(forward, base, deferred_branch));
+    assert(forward.prepared[..2] == "\x75\x01" && !knix_x64_code::instruction_at(forward, base).intercept);
 
     // A real entry can follow an odd amount of zero padding after a return.
     var aligned = knix_x64_code::CodeMap {};

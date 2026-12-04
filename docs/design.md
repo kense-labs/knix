@@ -141,7 +141,9 @@ instructions. K parks the guest while publishing the block, restores execute
 permissions, and flushes the instruction cache before resuming. A direct branch
 with an already validated target in the same segment can run on the native
 thread. Other branches go through the dispatcher. An unprepared target enters
-the same validation path at its breakpoint.
+the same validation path at its breakpoint. When a trapped direct branch's
+successors have been validated in the same segment, the dispatcher can restore
+its native instruction bytes while the guest is parked.
 
 A Windows vectored exception handler transfers contexts to the K dispatcher
 within the worker. Register-only instructions and prevalidated direct branches
@@ -162,6 +164,7 @@ applying it. On Windows, private mappings copy from the granted snapshot into
 the reserved guest arena. The adapter leaves pages beyond EOF uncommitted and K
 models their fault behavior. For executable mappings, K verifies a complete ELF
 code segment and applies the same instruction validation as the launch path.
+This mapping also supports shared objects without a process entry point.
 The guest stays stopped while the adapter changes pages and updates the
 instruction index. A native failure during a page change terminates the worker
 before it can resume.

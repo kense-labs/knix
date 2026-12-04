@@ -122,13 +122,14 @@ segment reports its guest address and exits with status 132.
 
 Read-only file calls include `open`, `openat`, `read`, `pread64`, `lseek`, `dup`,
 `close`, `fstat`, and `newfstatat`. Files are served from launch snapshots.
+`getcwd` returns the guest's snapshot root `/`.
 The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
 memory access. A runtime executable mapping must cover the pages of a complete,
 verified executable segment from a granted position-independent ELF image. The
-runtime mapping uses only the selected segment. `PT_INTERP` is resolved during
-program launch. The worker checks
+runtime mapping also accepts shared objects with a zero entry point.
+`PT_INTERP` is resolved during program launch. The worker checks
 branch targets against the instruction index and updates the index when the
 segment is mapped or removed. Execute permission is established at mapping
 time. Removing it or unmapping code requires covering the complete segment.
@@ -153,7 +154,7 @@ instruction, reading its original ELF bytes, and rejecting transfers to an
 unsupported instruction or a known instruction interior. Native fixtures also
 exercise checked indirect transfers with the `NOTRACK` prefix, SSE2 memory
 operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and single-thread
-`CMPXCHG` and `XCHG` on writable guest memory. Negative cases also
+`CMPXCHG`, `XCHG` and `XADD` on writable guest memory. Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
 pages, and an execution deadline. A Windows Server 2025 run completed a Linux
 ELF linked against Ubuntu glibc 2.39 (`2.39-0ubuntu8.12`). The fixture exercised
@@ -176,6 +177,22 @@ Advapi32, Userenv, BCrypt and MSVCRT.
 
 Follow-up musl and glibc fixtures on Windows 11 checked realtime, monotonic
 ordering, invalid clock IDs and invalid result pointers.
+
+Ubuntu 24.04's x86-64 Bash 5.2.21 completed `echo`, `pwd`, and arithmetic
+expansion on Windows 11 with glibc 2.39 and libtinfo 6.4 supplied as file snapshots. From
+PowerShell, run the following with the unmodified Bash ELF saved as `bash.elf`
+and the three library files from the same distribution image in the current
+directory.
+
+```powershell
+.\knix.exe run `
+    --ro /lib64/ld-linux-x86-64.so.2 .\ld-linux-x86-64.so.2 `
+    --ro /lib/x86_64-linux-gnu/libc.so.6 .\libc.so.6 `
+    --ro /usr/lib/x86_64-linux-gnu/libc.so.6 .\libc.so.6 `
+    --ro /lib/x86_64-linux-gnu/libtinfo.so.6 .\libtinfo.so.6 `
+    --ro /usr/lib/x86_64-linux-gnu/libtinfo.so.6 .\libtinfo.so.6 `
+    -- bash.elf --noprofile --norc -c 'echo KNIX_BASH_PASS'
+```
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

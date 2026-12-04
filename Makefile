@@ -75,6 +75,8 @@ windows-admission-test: windows-user-mode
 		python3 tests/fixtures/build.py tests/fixtures/clocks.k build/windows-user-mode/clocks-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/entropy.k build/windows-user-mode/entropy-x86-64.elf
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/cwd.k build/windows-user-mode/cwd-x86-64.elf
 	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello_arm64.S -o build/windows-user-mode/hello-aarch64.elf
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -shared -Wl,-e,_start \

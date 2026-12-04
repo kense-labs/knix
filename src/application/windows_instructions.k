@@ -139,12 +139,16 @@ fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code
     let xmm = context + knix_windows_gate::CONTEXT_XMM_OFFSET + (reg as u64) * 16 + insn.lane;
     if store {
         knix_win::copy_native_range(address, xmm, mem.width);
-    } else if insn.op == .VectorCompareBytes {
+    } else if insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes {
         var source: u8[16] = [0; 16];
         var destination: u8[16] = [0; 16];
         knix_windows_code::read(code, address, source[..]);
         knix_win::read_native_bytes(destination[0], xmm, 16);
-        for i in 16 { destination[i] = if destination[i] == source[i] { 255 } else { 0 }; }
+        if insn.op == .VectorMinBytes {
+            for i in 16 { destination[i] = min(destination[i], source[i]); }
+        } else {
+            for i in 16 { destination[i] = if destination[i] == source[i] { 255 } else { 0 }; }
+        }
         knix_win::copy_native_bytes(xmm, destination[0], 16);
     } else {
         knix_windows_code::copy_to_native(code, address, xmm, mem.width);
@@ -224,7 +228,8 @@ fn exchange(memory: const knix_execution::GuestMemory&, state: State&, code: con
         if expected != old { return move_to(memory, state, accumulator, regs, next_ip, old); }
         return move_to(memory, state, insn.dst, regs, next_ip, value);
     }
-    return move_to(memory, state, insn.dst, regs, next_ip, value) &&
+    let result = if insn.op == .ExchangeAdd { knix_x64_user::evaluate(.Add, width, old, value, flags) } else { value };
+    return move_to(memory, state, insn.dst, regs, next_ip, result) &&
            move_to(memory, state, insn.src, regs, next_ip, old);
 }
 
@@ -259,7 +264,9 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     // Guest shadow stacks are disabled, so RDSSP leaves the guest registers and flags intact.
     if insn.op == .ReadShadowStack { return true; }
     if insn.op == .StringDirection { state.backward = insn.store; return true; }
-    if insn.op == .Exchange || insn.op == .CompareExchange { return exchange(memory, state, code, insn, regs, next_ip, flags); }
+    if insn.op == .Exchange || insn.op == .ExchangeAdd || insn.op == .CompareExchange {
+        return exchange(memory, state, code, insn, regs, next_ip, flags);
+    }
     if insn.op == .FxState { return fx_state(memory, state, code, insn, regs, next_ip, context); }
     if insn.op == .ReadClock {
         let cycle = knix_win::tick_count() * 1000000;
@@ -282,7 +289,9 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
         let value, ok = stack_pop(regs);
         return ok && move_to(memory, state, insn.dst, regs, next_ip, value);
     }
-    if insn.op == .VectorMove || insn.op == .VectorCompareBytes { return vector_memory(memory, state, code, insn, regs, next_ip, context); }
+    if insn.op == .VectorMove || insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes {
+        return vector_memory(memory, state, code, insn, regs, next_ip, context);
+    }
     if insn.op == .VectorScalar { return vector_scalar(memory, state, code, insn, regs, next_ip, context); }
     if insn.op == .Address {
         let address = knix_x64_user::effective_address(insn.src, regs, next_ip, 0);

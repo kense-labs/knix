@@ -44,7 +44,7 @@ fn prepare_executable(file: const u8[:], change: knix_pages::PageChange, code: k
     var elf = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
     // An executable file mapping validates a segment and never follows PT_INTERP.
-    if knix_elf::plan_elf(file, elf, link, knix_elf::INTERPRETER_BIAS) != 0 ||
+    if knix_elf::plan_elf(file, elf, link, knix_elf::INTERPRETER_BIAS, true) != 0 ||
        link.machine != knix_elf::X86_64 || link.load_bias == 0 {
         return false;
     }
