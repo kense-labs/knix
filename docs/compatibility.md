@@ -191,6 +191,14 @@ suites passed with VM monitor mode extensions and second-level address
 translation unavailable to the runner. Windows reported a host hypervisor
 and firmware virtualization enabled. [Runtime verification](https://github.com/kense-labs/knix/actions/runs/47203234696/job/144601305682)
 
+On a physical Windows 11 Pro x64 host (build 22631), the AppContainer suite
+passed and the same Ubuntu glibc fixture printed its TLS success message and
+returned 42. The host reported `HypervisorPresent=True` and
+`HypervisorPlatform.InstallState=1`. The tested executable's static PE imports
+were Kernel32 and the Universal CRT. Its K platform bindings name Kernel32,
+Advapi32, Userenv, BCrypt and MSVCRT.
+[Tested revision](https://github.com/kense-labs/knix/commit/bcafb6c4c8e1100c4f7a6f4281059e09c70bf16b)
+
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory
 containing the built artifacts.
@@ -201,6 +209,19 @@ containing the built artifacts.
 .\knix.exe run -- .\static-musl-x86-64.elf
 .\knix.exe run --ro /interpreter .\interpreter.so -- .\dynamic-x86-64.elf
 ```
+
+Record the host virtualization state alongside the suite output when checking
+the hardware-off profile.
+
+```powershell
+Get-CimInstance Win32_ComputerSystem | Select-Object HypervisorPresent
+Get-CimInstance Win32_Processor | Select-Object VirtualizationFirmwareEnabled, VMMonitorModeExtensions
+Get-CimInstance Win32_OptionalFeature -Filter "Name='HypervisorPlatform'" | Select-Object InstallState
+```
+
+The first query reports whether a hypervisor is present. For the optional
+feature, `InstallState=1` means enabled, `2` means disabled, and `3` means
+absent. [Hypervisor presence](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-computersystem#hypervisorpresent) · [Optional feature states](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-optionalfeature#properties)
 
 ## QEMU TCG partition validation
 

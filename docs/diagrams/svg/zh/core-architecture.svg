@@ -102,7 +102,7 @@
     <path d="M764 376V442" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
     <polyline points="760,435 764,442 768,435" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
     <text x="832" y="413" fill="#645F56" font-size="13" text-anchor="middle">本地 IPC</text>
-    <text x="816" y="601" fill="#141413" font-size="14" text-anchor="middle" font-weight="700">Windows 实机验收</text>
+    <text x="816" y="601" fill="#141413" font-size="14" text-anchor="middle" font-weight="700">Windows 11 实机测试通过</text>
     <text x="816" y="625" fill="#645F56" font-size="14" text-anchor="middle">待验证关闭硬件虚拟化</text>
     <rect x="36" y="684" width="928" height="38" rx="8" fill="#394DF2"/>
     <text x="500" y="708" fill="#FDFCF9" font-size="14" text-anchor="middle">Windows 在受限进程中执行通过验证的来宾代码，经 K 代理转发输出。</text>
