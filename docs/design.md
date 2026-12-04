@@ -214,6 +214,14 @@ bindings. If capturing its address space fails, the worker releases the new
 descriptor and leaves the caller's output untouched.
 [Linux clone(2)](https://man7.org/linux/man-pages/man2/clone.2.html)
 
+`pidfd_getfd` copies a binding from the target task's descriptor table. The
+new binding has close-on-exec set and retains the same open file description,
+including its offset and status flags. The guest process registry supplies the
+target and its dumpability under the fixed identity of the current launch.
+Threads and `vfork` peers share dumpability. `fork` copies it and `execve`
+starts a new state for the admitted image.
+[Linux pidfd_getfd(2)](https://man7.org/linux/man-pages/man2/pidfd_getfd.2.html)
+
 An event descriptor owns a 64-bit counter shared by all references to its open
 file description. A successful read takes the counter value or one unit in
 semaphore mode. A write waits when its value exceeds the remaining capacity.

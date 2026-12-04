@@ -259,16 +259,23 @@ fn check_vfork_ownership() {
     let space = registry.entries[0].address_space;
     let caller = registry.entries[0].pid;
     knix_execution::add_child(registry, 0, 1, space, caller);
+    knix_execution::set_dumpable(registry, 1, false);
+    assert(!registry.entries[0].dumpable && !registry.entries[1].dumpable);
     assert(knix_execution::address_space_users(registry, space) == 2);
     assert(knix_execution::awaiting_vfork(registry, caller));
     assert(!knix_execution::awaiting_vfork(registry, registry.entries[1].pid));
     let replacement = knix_execution::unused_address_space(registry);
-    assert(replacement != space && knix_execution::exec_process(registry.entries[1], replacement));
+    assert(replacement != space && knix_execution::exec_process(registry, 1, replacement));
+    assert(!registry.entries[0].dumpable && registry.entries[1].dumpable);
     assert(knix_execution::address_space_users(registry, space) == 1);
     assert(!knix_execution::awaiting_vfork(registry, caller));
     knix_execution::add_child(registry, 0, 2, space, caller);
     assert(knix_execution::awaiting_vfork(registry, caller));
     knix_execution::exit_child(registry, 2, knix_execution::ProcessExit {});
+    knix_execution::add_child(registry, 0, 3, 2);
+    assert(!registry.entries[3].dumpable);
+    knix_execution::set_dumpable(registry, 0, true);
+    assert(registry.entries[2].dumpable && !registry.entries[3].dumpable);
     assert(!knix_execution::awaiting_vfork(registry, caller));
     assert(knix_execution::address_space_users(registry, space) == 1);
 }

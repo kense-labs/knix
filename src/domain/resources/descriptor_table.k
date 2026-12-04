@@ -85,8 +85,16 @@ fn close_descriptors(table: DescriptorTable&) {
 }
 
 fn slot(table: const DescriptorTable&, fd: GuestFd) -> i64 {
+    return binding_slot(table.entries, fd);
+}
+
+fn slot(bindings: const DescriptorBindings&, fd: GuestFd) -> i64 {
+    return binding_slot(bindings.entries, fd);
+}
+
+fn binding_slot(entries: const i64[64]&, fd: GuestFd) -> i64 {
     if fd.value < 0 || fd.value >= FD_LIMIT { return INVALID_FD; }
-    return table.entries[fd.value];
+    return entries[fd.value];
 }
 
 fn next_fd(table: const DescriptorTable&, minimum: i64 = 0) -> i64 {
@@ -127,7 +135,12 @@ fn open_resource(table: DescriptorTable&, kind: ResourceKind, resource: i64,
 
 fn duplicate(table: DescriptorTable&, fd: GuestFd, minimum: i64 = 0, close_on_exec: bool = false) -> i64 {
     let index = slot(table, fd);
-    if index == INVALID_FD || minimum < 0 || minimum >= FD_LIMIT { return INVALID_FD; }
+    return duplicate_description(table, index, minimum, close_on_exec);
+}
+
+fn duplicate_description(table: DescriptorTable&, index: i64, minimum: i64 = 0, close_on_exec: bool = false) -> i64 {
+    if index < 0 || index >= FD_LIMIT || table.descriptions[index].references == 0 ||
+       minimum < 0 || minimum >= FD_LIMIT { return INVALID_FD; }
     let number = next_fd(table, minimum);
     if number < 0 { return TABLE_FULL; }
     table.entries[number] = index;

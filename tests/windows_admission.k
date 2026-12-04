@@ -742,6 +742,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "timerfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "clone-pidfd-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "pidfd-getfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

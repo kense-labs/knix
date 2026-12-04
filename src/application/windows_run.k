@@ -312,8 +312,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 guest::clear_timer_signals(process);
                 process.timers.entries = [knix_timers::Timer {}; knix_timers::LIMIT];
                 session.timer_wake = 0;
-                let entry: knix_execution::ProcessEntry& = session.processes.entries[session.active];
-                if knix_execution::exec_process(entry, next_space) { session.switch_at = 0; }
+                if knix_execution::exec_process(session.processes, session.active, next_space) { session.switch_at = 0; }
                 guest::reap_shared(session, process.threads.group, banks);
                 signals.stack = knix_execution::AlternateStack {};
                 if !knix_windows_gate::set_ranges(gate, next.ranges[..]) { return .Failure; }
@@ -367,6 +366,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
         } else if operation == knix_abi::SYS_PIDFD_OPEN {
             result = knix_windows_pidfds::open(session, process, banks, arg0 as! i32, arg1 & 0xffffffff);
+        } else if operation == knix_abi::SYS_PIDFD_GETFD {
+            result = knix_windows_pidfds::getfd(session, process, banks, arg0 as! i32, arg1 as! i32, arg2 & 0xffffffff);
         } else if operation == knix_abi::SYS_PIDFD_SEND_SIGNAL {
             result = knix_windows_pidfds::send(session, process, banks, memory, code_map,
                                                 arg0 as! i32, arg1 & 0xffffffff, arg2, regs[knix_windows_gate::R10] & 0xffffffff);
@@ -513,6 +514,16 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             let tgid = (arg0 & 0xffffffff) as! i32;
             let tid = (arg1 & 0xffffffff) as! i32;
             result = if tgid <= 0 { knix_abi::ERR_INVAL } else { guest::thread_kill(session, process, banks, tgid, tid, arg2 & 0xffffffff) };
+        } else if operation == knix_abi::SYS_PRCTL {
+            let option = arg0 & 0xffffffff;
+            if option == knix_process_abi::PR_GET_DUMPABLE { result = if caller.dumpable { 1 } else { 0 }; }
+            else if option == knix_process_abi::PR_SET_DUMPABLE {
+                if arg1 > 1 { result = knix_abi::ERR_INVAL; }
+                else {
+                    knix_execution::set_dumpable(session.processes, session.active, arg1 == 1);
+                    result = 0;
+                }
+            }
         } else if operation == knix_abi::SYS_ARCH_PRCTL {
             result = knix_windows_instructions::arch_prctl(memory, state, arg0 & 0xffffffff, arg1);
         } else if operation == knix_abi::SYS_GETPID {

@@ -142,6 +142,13 @@ limit with named grants. An empty snapshot supplies immediate EOF.
 `F_SETFD`, and `F_GETFL` support input redirection and restoration of an earlier
 descriptor binding. Duplicates share the underlying read cursor.
 
+`pidfd_getfd` can duplicate an open descriptor from a guest task in the same
+launch. The duplicate shares the underlying file status flags and read cursor
+and has close-on-exec set. The target process can restrict access by other guest
+processes through `prctl(PR_SET_DUMPABLE)`. `prctl(PR_GET_DUMPABLE)` reports
+the current setting.
+[Linux pidfd_getfd(2)](https://man7.org/linux/man-pages/man2/pidfd_getfd.2.html)
+
 `--rw HOST_DIRECTORY` exposes one existing Windows directory at `/work`.
 The broker resolves paths relative to directory handles and applies file and
 directory changes on the host. `statx` reports inode, device, link count, size,

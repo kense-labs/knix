@@ -39,11 +39,14 @@ struct ProcessEntry {
     cpu: CpuTime = CpuTime {},
     waited_cpu: CpuTime = CpuTime {},
     parent_thread: i32 = 0,
+    exec_state_id: u64 = 0,
+    dumpable: bool = true,
 }
 
 struct ProcessRegistry {
     entries: ProcessEntry[PROCESS_LIMIT] = [ProcessEntry {}; PROCESS_LIMIT],
     next_id: i32 = INIT_PID + 1,
+    next_exec_state_id: u64 = 1,
 }
 
 enum ProcessError { None, Invalid, Missing, Permission, ChildExecuted }
@@ -56,7 +59,9 @@ struct ProcessSelector {
 }
 
 fn start_group(group: ProcessRegistry&, limits: knix_limits::Limits = knix_limits::Limits {}) {
-    group.entries[0] = ProcessEntry { pid: INIT_PID, pgid: INIT_PID, sid: INIT_PID, address_space: 0, limits: limits };
+    let exec_state = new_exec_state_id(group);
+    group.entries[0] = ProcessEntry { pid: INIT_PID, pgid: INIT_PID, sid: INIT_PID, address_space: 0,
+                                      limits: limits, exec_state_id: exec_state };
 }
 
 fn process_slot(group: const ProcessRegistry&, pid: i32) -> i64 {
@@ -80,11 +85,27 @@ fn add_child(group: ProcessRegistry&, parent: i64, child: i64, address_space: i6
     let owner = group.entries[parent];
     let pid = group.next_id;
     group.next_id += 1;
+    let shares_image = address_space >= 0 && address_space == owner.address_space;
+    let exec_state = if shares_image { owner.exec_state_id } else { new_exec_state_id(group) };
     group.entries[child] = ProcessEntry { pid: pid, parent: owner.pid, pgid: owner.pgid, sid: owner.sid,
                                          address_space: address_space, vfork_caller: vfork_caller,
                                          controlling_terminal: owner.controlling_terminal, limits: owner.limits,
-                                         parent_thread: if parent_thread == 0 { owner.pid } else { parent_thread } };
+                                         parent_thread: if parent_thread == 0 { owner.pid } else { parent_thread },
+                                         exec_state_id: exec_state, dumpable: owner.dumpable };
     return pid;
+}
+
+fn new_exec_state_id(group: ProcessRegistry&) -> u64 {
+    let identifier = group.next_exec_state_id;
+    group.next_exec_state_id += 1;
+    return identifier;
+}
+
+fn set_dumpable(group: ProcessRegistry&, slot: i64, dumpable: bool) {
+    let shared_state = group.entries[slot].exec_state_id;
+    for index in PROCESS_LIMIT {
+        if group.entries[index].exec_state_id == shared_state { group.entries[index].dumpable = dumpable; }
+    }
 }
 
 fn address_space_users(group: const ProcessRegistry&, space: i64) -> i64 {
@@ -118,11 +139,15 @@ fn has_other_process(group: const ProcessRegistry&, active: i64) -> bool {
     return false;
 }
 
-fn exec_process(entry: ProcessEntry&, space: i64) -> bool {
+fn exec_process(group: ProcessRegistry&, slot: i64, space: i64) -> bool {
+    let exec_state = new_exec_state_id(group);
+    let entry: ProcessEntry& = group.entries[slot];
     let releases_caller = entry.vfork_caller != 0;
     entry.address_space = space;
     entry.vfork_caller = 0;
     entry.execed = true;
+    entry.exec_state_id = exec_state;
+    entry.dumpable = true;
     return releases_caller;
 }
 

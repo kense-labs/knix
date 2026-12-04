@@ -27,6 +27,25 @@ fn open(session: guest::Session&, process: const guest::Process&, banks: const g
     return guest::open_pidfd(session.table, pid, flags, state);
 }
 
+fn getfd(session: guest::Session&, process: const guest::Process&, banks: const guest::ParkedProcess[:],
+         pidfd: i32, target_fd: i32, flags: u64) -> i64 {
+    if flags != 0 { return knix_abi::ERR_INVAL; }
+    let file, found = knix_resources::describe(session.table, knix_resources::GuestFd { pidfd });
+    if !found || file.kind != .PidFd { return knix_abi::ERR_BADF; }
+    let task = file.resource as i32;
+    let live_owner = guest::thread_owner(session, process, banks, task);
+    let owner = if live_owner >= 0 { live_owner } else { knix_execution::process_slot(session.processes, task) };
+    if owner < 0 { return knix_abi::ERR_SRCH; }
+    // Every task in this launch shares one guest identity and has no tracing capabilities.
+    if owner != session.active && !session.processes.entries[owner].dumpable { return knix_abi::ERR_PERM; }
+    if live_owner < 0 { return knix_abi::ERR_SRCH; }
+
+    let source = knix_resources::GuestFd { target_fd };
+    let index = if owner == session.active { knix_resources::slot(session.table, source) }
+                else { knix_resources::slot(banks[owner].descriptors, source) };
+    return knix_io::fd_result(knix_resources::duplicate_description(session.table, index, close_on_exec: true));
+}
+
 fn send(session: guest::Session&, process: guest::Process&, banks: guest::ParkedProcess[:],
         memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
         fd: i32, number: u64, address: u64, flags: u64) -> i64 {

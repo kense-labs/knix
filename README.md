@@ -53,8 +53,10 @@ to open files, pipes, and terminal endpoints. With `vfork`, the child shares
 the parent's address space until it exits or replaces its image. `wait4` reports child
 exits, stops and continuations. Guests can open process and thread descriptors
 with `pidfd_open` or request them at creation with `CLONE_PIDFD`. These
-descriptors support exit notification and signaling. `waitid` can observe a
-child's status without reaping it. Anonymous shared mappings survive `fork`.
+descriptors support exit notification and signaling. `pidfd_getfd` can share an
+open file description with another permitted process in the same launch.
+`waitid` can observe a child's status without reaping it. Anonymous shared
+mappings survive `fork`.
 Futex waits and wakes can use different virtual addresses for the same
 word in shared memory. Other guest processes and threads can run while
 pipe or terminal I/O waits.
