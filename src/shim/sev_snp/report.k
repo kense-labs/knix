@@ -1,9 +1,7 @@
 namespace knix_snp_report;
 
 let CHALLENGE_SIZE: i64 = 64;
-let RESPONSE_SIZE: i64 = 4000;
 let REPORT_SIZE: i64 = 0x4a0;
-let HEADER_SIZE: i64 = 0x20;
 let REPORT_DATA: i64 = 0x50;
 let MEASUREMENT: i64 = 0x90;
 let MEASUREMENT_SIZE: i64 = 48;
@@ -35,12 +33,4 @@ fn matched_report(report: const u8[:], challenge: const u8[:], vmpl: u32) -> boo
     let second = SIGNATURE + COMPONENT_SIZE;
     return nonzero_component(report[SIGNATURE..second]) &&
            nonzero_component(report[second..second + COMPONENT_SIZE]);
-}
-
-fn from_response(response: const u8[:], challenge: const u8[:]) -> const u8[:] {
-    if response.len < HEADER_SIZE + REPORT_SIZE || word(response, 0) != 0 ||
-       word(response, 4) != REPORT_SIZE { return ""; }
-    let report = response[HEADER_SIZE..HEADER_SIZE + REPORT_SIZE];
-    if !matched_report(report, challenge, 0) { return ""; }
-    return report;
 }

@@ -56,7 +56,7 @@ fn controller_numbers(values: const i64[:]) {
     let names = ["SYS_ptrace", "SYS_wait4", "SYS_kill", "SYS_tgkill", "SYS_process_vm_readv", "SYS_process_vm_writev",
                  "SYS_readlinkat", "SYS_setpgid", "SYS_fcntl", "SYS_dup3", "SYS_close", "SYS_rt_sigaction",
                  "SYS_rt_sigprocmask", "SYS_execve", "SYS_pipe2", "SYS_ppoll", "SYS_sendto", "SYS_splice",
-                 "SYS_nanosleep", "SYS_rt_sigtimedwait", "SYS_clock_gettime", "SYS_openat", "SYS_ioctl", "SYS_memfd_create",
+                 "SYS_nanosleep", "SYS_rt_sigtimedwait", "SYS_clock_gettime", "SYS_openat", "SYS_memfd_create",
                  "SYS_write", "SYS_pread64", "SYS_fstat"];
     assert(names.len == values.len);
     for i in names.len { expect(names[i], values[i]); }
@@ -148,7 +148,7 @@ fn controller() {
 
     write_stdout("#if defined(__aarch64__)\n#include <asm/ptrace.h>\n");
     controller_numbers([117, 260, 129, 131, 270, 271, 78, 154, 25, 24, 57, 134, 135, 221, 59, 73, 206, 76,
-                        101, 137, 113, 56, 29, 279, 64, 67, 80]);
+                        101, 137, 113, 56, 279, 64, 67, 80]);
     size("struct user_pt_regs", 272);
     offset("struct user_pt_regs", "regs", 0);
     offset("struct user_pt_regs", "sp", 31 * 8);
@@ -157,7 +157,7 @@ fn controller() {
     offset("struct stat", "st_mode", 16);
     write_stdout("#elif defined(__x86_64__)\n#include <sys/user.h>\n");
     controller_numbers([101, 61, 62, 234, 310, 311, 267, 109, 72, 292, 3, 13, 14, 59, 293, 271, 44, 275,
-                        35, 128, 228, 257, 16, 319, 1, 17, 5]);
+                        35, 128, 228, 257, 319, 1, 17, 5]);
     size("struct user_regs_struct", 216);
     let registers = ["r15", "rdi", "rsi", "rdx", "r10", "r8", "r9", "rax", "orig_rax", "rip", "eflags", "rsp", "fs_base", "gs_base"];
     let words = [0, 14, 13, 12, 7, 9, 8, 10, 15, 16, 18, 19, 21, 22];

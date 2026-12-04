@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="736" viewBox="0 0 1000 736" role="img" aria-labelledby="title description">
   <title id="title">Knix core architecture</title>
-  <desc id="description">Knix runs Linux ELF workloads through a K controller. On Windows x64, an AppContainer worker verifies supported ELF code and its granted interpreter, dispatches syscalls in K, and relays output through a local broker. Linux uses a traced worker. Optional profiles cover OP-TEE and offline attestation.</desc>
+  <desc id="description">Knix runs Linux ELF workloads through a K controller. On Windows x64, an AppContainer worker verifies supported ELF code and its granted interpreter, dispatches syscalls in K, and relays output through a local broker. Linux uses a traced worker. Optional profiles cover OP-TEE on physical boards and offline attestation.</desc>
   <rect width="1000" height="736" rx="14" fill="#F8F6F0"/>
   <g font-family="Menlo, SFMono-Regular, Consolas, monospace">
     <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413"/>
@@ -79,7 +79,7 @@
     <g>
       <rect x="352" y="548" width="296" height="116" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="500" y="584" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Optional trusted profiles</text>
-      <text x="500" y="609" fill="#645F56" font-size="14" text-anchor="middle">OP-TEE secure execution</text>
+      <text x="500" y="609" fill="#645F56" font-size="14" text-anchor="middle">OP-TEE on physical boards</text>
       <text x="500" y="633" fill="#645F56" font-size="14" text-anchor="middle">Offline SEV-SNP verification</text>
     </g>
     <g>
@@ -105,6 +105,6 @@
     <text x="816" y="601" fill="#141413" font-size="14" text-anchor="middle" font-weight="700">Windows 11 suite passed</text>
     <text x="816" y="625" fill="#645F56" font-size="14" text-anchor="middle">Hardware-off test pending</text>
     <rect x="36" y="684" width="928" height="38" rx="8" fill="#394DF2"/>
-    <text x="500" y="708" fill="#FDFCF9" font-size="14" text-anchor="middle">Windows runs admitted code in a restricted process and relays output through a K broker.</text>
+    <text x="500" y="708" fill="#FDFCF9" font-size="14" text-anchor="middle">Linux and Windows execute guest code on the host CPU.</text>
   </g>
 </svg>

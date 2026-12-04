@@ -13,7 +13,6 @@ import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;
 import knix_core.platform.linux_signal;
 import knix_core.platform.linux_trace;
-import knix_core.platform.snp;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import knix_core.shim.optee;
@@ -341,42 +340,23 @@ fn check_signal_queue() {
 }
 
 fn check_snp_report() {
-    var response: u8[1216] = [0; 1216];
-    let challenge: u8[64] = [87; 64];
-    var requests: knix_snp_platform::ReportRequest[1] = [knix_snp_platform::ReportRequest { vmpl: 3 }];
-    assert(!knix_snp_platform::prepare_request(challenge[..63], requests[0]));
-    assert(knix_snp_platform::prepare_request(challenge[..], requests[0]));
-    let request = bytes_of(requests);
-    assert(request.len == 96 && request[..64] == challenge[..]);
-    for byte in request[64..] { assert(byte == 0); }
-
-    let ioctl_request = knix_snp_platform::report_ioctl(0x8877665544332211, 0x161514131211100f);
-    assert(ioctl_request[..8] == "\x01\x00\x00\x00\x00\x00\x00\x00");
-    assert(ioctl_request[8..16] == "\x11\x22\x33\x44\x55\x66\x77\x88");
-    assert(ioctl_request[16..24] == "\x0f\x10\x11\x12\x13\x14\x15\x16");
-    assert(ioctl_request[24..] == "\x00\x00\x00\x00\x00\x00\x00\x00");
-
-    put_at(response[..], 4, 0x4a0, 4);
-    put_at(response[..], 0x20, 3, 4);
-    put_at(response[..], 0x20 + 0x34, 1, 4);
-    for i in challenge.len { response[0x20 + 0x50 + i] = challenge[i]; }
-    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
-    response[0x20 + 0x2a0] = 1;
-    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
-    response[0x20 + 0x2a0 + 0x48] = 1;
-    assert(knix_snp_report::from_response(response[..], challenge[..]) == response[0x20..]);
-    response[0x20 + 0x2a0 + 48] = 1;
-    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
-    response[0x20 + 0x2a0 + 48] = 0;
-    assert(knix_snp_report::from_response(response[..1215], challenge[..]).len == 0);
-    put_at(response[..], 0, 0x16, 4);
-    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
-    put_at(response[..], 0, 0, 4);
-    put_at(response[..], 0x20 + 0x30, 0xffffffff, 4);
-    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
-    put_at(response[..], 0x20 + 0x30, 0, 4);
-    response[0x20 + 0x50] = 0;
-    assert(knix_snp_report::from_response(response[..], challenge[..]).len == 0);
+    var report: u8[knix_snp_report::REPORT_SIZE] = [0; knix_snp_report::REPORT_SIZE];
+    let challenge: u8[knix_snp_report::CHALLENGE_SIZE] = [87; knix_snp_report::CHALLENGE_SIZE];
+    put_at(report[..], 0, 3, 4);
+    put_at(report[..], 0x34, 1, 4);
+    for i in challenge.len { report[knix_snp_report::REPORT_DATA + i] = challenge[i]; }
+    assert(!knix_snp_report::matched_report(report[..], challenge[..], 0));
+    report[0x2a0] = 1;
+    assert(!knix_snp_report::matched_report(report[..], challenge[..], 0));
+    report[0x2a0 + 0x48] = 1;
+    assert(knix_snp_report::matched_report(report[..], challenge[..], 0));
+    assert(!knix_snp_report::matched_report(report[..report.len - 1], challenge[..], 0));
+    assert(!knix_snp_report::matched_report(report[..], challenge[..], 1));
+    report[0x2a0 + 48] = 1;
+    assert(!knix_snp_report::matched_report(report[..], challenge[..], 0));
+    report[0x2a0 + 48] = 0;
+    report[knix_snp_report::REPORT_DATA] = 0;
+    assert(!knix_snp_report::matched_report(report[..], challenge[..], 0));
 }
 
 fn check_threads() {

@@ -4,24 +4,9 @@ import platform.portable_file;
 
 namespace knix_platform;
 
-extern fn knix_native_machine() -> i32;
-extern fn knix_native_partition() -> i32;
-extern fn knix_partition_monotonic_ms() -> i64;
-extern fn knix_partition_start(ram: const u8[:], ram_size: i64, registers: const u64[:], deadline: i64) -> i64;
-extern fn knix_partition_memory(pid: i32, change_pages: i32) -> i64;
-extern fn knix_partition_transfer(pid: i32, offset: i64, out: u8[:], input: const u8[:], writing: i32) -> i32;
-extern fn knix_partition_get_context(pid: i32, regs: u64[:], float_state: u8[:]) -> i32;
-extern fn knix_partition_enter_context(pid: i32, regs: const u64[:], float_state: const u8[:]) -> i32;
-extern fn knix_native_next(group: i32, pid: i32, deadline: i64, frame: u64[:],
-                           delivery: i32, quantum_ms: i32) -> i32;
-extern fn knix_native_reply(pid: i32, value: i64) -> i32;
-extern fn knix_native_set_fs(pid: i32, address: u64) -> i32;
-extern fn knix_native_stop(pid: i32);
-extern fn knix_native_stream(fd: i32, data: const u8[:], deadline: i64) -> i64;
-
 fn knix_monotonic_ms() -> i64 {
     let call = knix_linux_kernel::number(228, 113);
-    if call == 0 { return knix_partition_monotonic_ms(); }
+    if call == 0 { return knix_linux_kernel::ERR_NOSYS; }
     var timespec: i64[2] = [0; 2];
     let address = knix_linux_kernel::buffer_address(bytes_of(timespec));
     let status = knix_linux_kernel::invoke(call, 1, address); // CLOCK_MONOTONIC

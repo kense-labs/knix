@@ -7,7 +7,8 @@ ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 user-mode build
 runs supported x86-64 Linux ELF programs in AppContainer processes using Win32
 user-mode APIs. On Windows 11 and Windows Server 2025, a dynamically linked
 fixture ran with an explicitly granted glibc interpreter and exercised
-thread-local storage.
+thread-local storage. Knix builds, runs, and tests directly on the host without
+WHP, hardware virtualization, or QEMU.
 
 ## Core architecture
 
@@ -24,10 +25,9 @@ inspector, and OP-TEE execution logic are written in K. Linux uses libc to
 create worker processes and a K-generated syscall entry for the controller and
 bootstrap. The macOS inspector uses K-generated adapters to call libSystem.
 The offline SEV-SNP verifier uses the same K file readers on native Linux and
-macOS builds. K also implements the POSIX file reader, optional partition test
-transport, and OP-TEE boot probe. K generates the native entry stubs and OP-TEE
-SDK declarations. The builds compile generated C and check ABI layouts against
-the host and firmware SDK headers.
+macOS builds. K implements the POSIX file reader and generates the native entry
+stubs and OP-TEE SDK declarations. The builds compile generated C and check
+ABI layouts against the host and firmware SDK headers.
 
 On Linux, the controller checks the host page size and reads ELF images and file
 grants through the Linux kernel. K writes and seals the startup snapshot,
@@ -54,18 +54,15 @@ registers. The worker tears down the guest thread before sending its reply.
 The broker validates and relays guest output over local IPC. The
 same virtual file table supplies the interpreter, guest file opens and private
 file mappings.
-The Windows x64 runner uses Win32 APIs and requires no hypervisor or
-hardware virtualization. The worker runs guest instructions on the host CPU.
 Executable mappings require a verified ELF code segment from a granted file.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
-Optional profiles have independent entry points. The OP-TEE admission app and
-its runtime entry points are built from K. In the execution profile, K loads the
+Optional TrustZone integration builds the OP-TEE admission app and runtime
+entry points from K. In the execution profile, K loads the
 ELF from a bounded secure snapshot, manages the guest context, verifies private
-page mappings, checks buffer ranges and dispatches guest syscalls. The SEV-SNP
-collector builds Linux report requests in K and uses the same K-generated
-syscall entry as the native Linux runner. The K offline verifier uses OpenSSL
-to authenticate reports and applies admission policy for launch measurements
+page mappings, checks buffer ranges and dispatches guest syscalls on compatible
+board firmware. Separately, the K offline verifier uses OpenSSL to authenticate
+provided SEV-SNP reports and applies admission policy for launch measurements
 and the trusted computing base (TCB).
 [Domain model](docs/design.md)
 
@@ -84,10 +81,8 @@ from the build. Both Linux profiles cover a read-only virtual filesystem,
 static musl and explicit glibc interpreter handoff, guest signals, and pthread
 synchronization.
 
-The standard Linux integration suite runs directly under the host kernel.
-Optional system tests use QEMU TCG to boot a test Linux kernel, an x86-64
-partition image or OP-TEE firmware. The native runners and `make check` work
-without QEMU.
+Run the integration suite directly on a matching Linux host. Run the Windows
+admission suite as an ordinary Windows process on x64.
 [Test environments](docs/compatibility.md#run-verification)
 
 Build the Windows user-mode executable with

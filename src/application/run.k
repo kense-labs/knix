@@ -6,7 +6,6 @@ import application.guest_memory;
 import application.linux_calls;
 import application.file_calls;
 import application.page_calls;
-import application.partition_threads;
 import application.program_image;
 import application.random_calls;
 import application.robust_futex;
@@ -28,22 +27,8 @@ import shim.elf64;
 import shim.initial_stack;
 import shim.linux_aarch64.syscall;
 import shim.linux_x86_64.syscall;
-import shim.x86_64.partition;
 
 namespace knix_run;
-
-let PARTITION_CALLS = [
-    knix_abi::SYS_READ, knix_abi::SYS_WRITE, knix_abi::SYS_OPEN, knix_abi::SYS_CLOSE, knix_abi::SYS_FSTAT,
-    knix_abi::SYS_LSEEK, knix_abi::SYS_PREAD64, knix_abi::SYS_SCHED_YIELD, knix_abi::SYS_DUP,
-    knix_abi::SYS_MMAP, knix_abi::SYS_MPROTECT, knix_abi::SYS_MUNMAP,
-    knix_abi::SYS_GETPID, knix_abi::SYS_EXIT, knix_abi::SYS_ARCH_PRCTL, knix_abi::SYS_GETTID,
-    knix_abi::SYS_SET_TID_ADDRESS, knix_abi::SYS_CLOCK_GETTIME, knix_abi::SYS_EXIT_GROUP, knix_abi::SYS_GETRANDOM,
-    knix_abi::SYS_OPENAT, knix_abi::SYS_NEWFSTATAT, knix_abi::SYS_GETDENTS64,
-    knix_abi::SYS_RT_SIGACTION, knix_abi::SYS_RT_SIGPROCMASK, knix_abi::SYS_RT_SIGPENDING,
-    knix_abi::SYS_RT_SIGRETURN, knix_abi::SYS_SIGALTSTACK, knix_abi::SYS_KILL, knix_abi::SYS_TKILL, knix_abi::SYS_TGKILL,
-    knix_abi::SYS_CLONE, knix_abi::SYS_CLONE3, knix_abi::SYS_FUTEX,
-    knix_abi::SYS_SET_ROBUST_LIST, knix_abi::SYS_GET_ROBUST_LIST,
-];
 
 fn report(message: const u8[:]) {
     write_stderr("knix: ");
@@ -80,7 +65,6 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], machi
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
                       machine: u16, read: Read, fork: Fork) -> i64 {
-    let partition = knix_platform::knix_native_partition() != 0;
     var image: u8[>..] = [];
     if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
@@ -111,33 +95,14 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         return 125;
     }
     let deadline = started + grants.timeout_ms;
-    var child: i64 = 0;
-    if partition {
-        var layout = knix_partition::PartitionImage {};
-        if !knix_partition::build(layout, plan, image, stack) {
-            report("unsupported partition image layout");
-            return 126;
-        }
-        let registers: u64[12] = [knix_partition::PHYSICAL_BASE, knix_partition::SYSCALL_ENTRY,
-                                 knix_partition::GDT_ADDRESS, knix_partition::TSS_ADDRESS,
-                                 knix_partition::GDT_LIMIT, program.transfer.value, stack_pointer,
-                                 knix_partition::FLUSH_ENTRY, layout.reply_offset, knix_partition::SAVE_ENTRY,
-                                 knix_partition::RESTORE_ENTRY, layout.context_offset];
-        child = knix_platform::knix_partition_start(layout.ram, layout.ram.len + knix_partition::ARENA_BYTES,
-                                                    registers[..], deadline);
-    } else {
-        child = start_traced(program, image, stack, stack_pointer, files, deadline, machine, fork);
-    }
+    let child = start_traced(program, image, stack, stack_pointer, files, deadline, machine, fork);
     if child < 0 {
         report_backend("cannot prepare guest process", child);
         return 125;
     }
     let pid = child as i32;
-    defer {
-        if partition { knix_platform::knix_native_stop(pid); }
-        else { knix_linux_trace::stop(pid); }
-    }
-    return execute(pid, deadline, plan, grants, files, machine, partition);
+    defer knix_linux_trace::stop(pid);
+    return execute(pid, deadline, plan, grants, files, machine);
 }
 
 fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
@@ -176,16 +141,8 @@ fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u
                                      knix_resources::snapshot_bytes(files), deadline, fork);
 }
 
-fn partition_supports(call: u64) -> bool {
-    for allowed in PARTITION_CALLS {
-        if call == allowed { return true; }
-    }
-    return false;
-}
-
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
-           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&, machine: u16,
-           partition: bool) -> i64 {
+           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&, machine: u16) -> i64 {
     var process = knix_execution::GuestProcess {};
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
@@ -195,7 +152,6 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
     var actions = knix_execution::SignalActions {};
-    var contexts = knix_partition_threads::PartitionThreads {};
     knix_execution::add_thread(threads, 0, pid, 0);
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
@@ -211,15 +167,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             break;
         }
         knix_execution::expire_futex(threads, now, knix_abi::ERR_TIMEDOUT);
-        if partition {
-            knix_partition_threads::wake_interrupted_waiters(contexts, threads, actions);
-        } else {
-            let interrupted = knix_signals::wake_interrupted_waiters(threads, actions);
-            if interrupted < 0 {
-                report_backend("cannot inspect guest pending signals", interrupted);
-                knix_execution::finish_process(process, 125);
-                break;
-            }
+        let interrupted = knix_signals::wake_interrupted_waiters(threads, actions);
+        if interrupted < 0 {
+            report_backend("cannot inspect guest pending signals", interrupted);
+            knix_execution::finish_process(process, 125);
+            break;
         }
         let slot = knix_execution::next_thread(threads);
         if slot < 0 {
@@ -232,18 +184,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         }
         let thread = threads.entries[slot];
         let target = thread.kernel_id;
-        if partition {
-            let status, transport = knix_partition_threads::resume(target, contexts, threads, slot, actions, memory);
-            if transport < 0 {
-                report_backend("cannot restore partition thread", transport);
-                knix_execution::finish_process(process, 125);
-                break;
-            }
-            if status != 0 {
-                knix_execution::finish_process(process, status);
-                break;
-            }
-        } else if thread.reply_pending {
+        if thread.reply_pending {
             let reply = knix_linux_calls::reply(target, machine, thread.reply);
             if reply < 0 {
                 report_backend("cannot wake guest thread", reply);
@@ -255,31 +196,13 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         var quantum: i32 = 0;
         if threads.active > 1 { quantum = 10; }
         if thread.delivery != 0 { knix_execution::deliver_signal(actions, thread.delivery); }
-        let event = if partition {
-            knix_platform::knix_native_next(pid, target, deadline, frame[..], thread.delivery, quantum)
-        } else {
-            knix_linux_trace::next(pid, target, deadline, frame[..], thread.delivery, quantum, machine == knix_elf::AARCH64)
-        };
+        let event = knix_linux_trace::next(pid, target, deadline, frame[..], thread.delivery, quantum,
+                                           machine == knix_elf::AARCH64);
         threads.entries[slot].delivery = 0;
         if event == 1 && machine == knix_elf::AARCH64 {
             knix_arm64::decode(frame[..]);
         }
-        if event == 1 && partition && !partition_supports(frame[0]) {
-            frame[0] = 0xffffffffffffffff;
-        }
-        if event == 5 {
-            if partition {
-                let captured = knix_partition_threads::capture(target, contexts.entries[slot]);
-                if captured == knix_abi::ERR_TIMEDOUT {
-                    report("guest timed out");
-                    knix_execution::finish_process(process, 124);
-                } else if captured < 0 {
-                    report_backend("cannot save preempted partition thread", captured);
-                    knix_execution::finish_process(process, 125);
-                }
-            }
-            continue;
-        }
+        if event == 5 { continue; }
         if event == knix_abi::ERR_TIMEDOUT {
             report("guest timed out");
             knix_execution::finish_process(process, 124);
@@ -293,20 +216,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 knix_execution::remove_thread(threads, slot, frame[0] as i64);
             }
         } else if event == 3 {
-            if partition {
-                let status, transport = knix_partition_threads::fault(target, contexts.entries[slot], actions, memory, frame[..]);
-                if transport == knix_abi::ERR_TIMEDOUT {
-                    report("guest timed out");
-                    knix_execution::finish_process(process, 124);
-                } else if transport < 0 {
-                    report_backend("cannot deliver partition fault", transport);
-                    knix_execution::finish_process(process, 125);
-                } else if status != 0 {
-                    knix_execution::finish_process(process, status);
-                }
-            } else {
-                knix_execution::finish_process(process, frame[0] as i64);
-            }
+            knix_execution::finish_process(process, frame[0] as i64);
         } else if event == 4 {
             threads.entries[slot].delivery = frame[0] as i32;
         } else if frame[0] == knix_abi::SYS_EXIT_GROUP {
@@ -315,7 +225,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             let code = knix_abi::exit_status(frame[1]);
             if threads.active > 1 { knix_robust::cleanup(threads, thread, memory); }
             knix_threads::clear_on_exit(threads, thread, memory);
-            if threads.active > 1 && !partition {
+            if threads.active > 1 {
                 let status = knix_linux_calls::exit_thread(target, machine, code as i32, deadline);
                 if status < 0 {
                     report_backend("cannot finish guest thread", status);
@@ -329,31 +239,23 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             var backend_status: i32 = 0;
             var parked = false;
             if frame[0] == knix_abi::SYS_RT_SIGRETURN {
-                if !partition { backend_status = knix_signals::sigreturn(target, deadline, machine); }
+                backend_status = knix_signals::sigreturn(target, deadline, machine);
             } else if knix_signals::is_signal_call(frame[0]) {
-                if partition {
-                    result = knix_partition_threads::signal_call(target, contexts, threads, slot, actions, memory, frame[..]);
-                } else {
-                    let response, status = knix_signals::dispatch(pid, target, threads, actions, memory,
-                                                                 frame[..], deadline, machine);
-                    result = response;
-                    backend_status = status;
-                }
+                let response, status = knix_signals::dispatch(pid, target, threads, actions, memory,
+                                                              frame[..], deadline, machine);
+                result = response;
+                backend_status = status;
             } else if frame[0] == knix_abi::SYS_CLONE || frame[0] == knix_abi::SYS_CLONE3 {
                 let request, validation = knix_threads::decode_clone(target, memory, frame[..]);
                 if validation < 0 {
                     result = validation;
-                } else if partition {
-                    let response, status = knix_partition_threads::clone(target, contexts, threads, slot, request);
-                    result = response;
-                    backend_status = status;
                 } else {
                     let response, status = knix_threads::clone(threads, slot, request, deadline, machine);
                     result = response;
                     backend_status = status;
                 }
             } else if frame[0] == knix_abi::SYS_ARCH_PRCTL {
-                result = arch_prctl(target, memory, frame[1], frame[2], partition);
+                result = arch_prctl(target, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_GETPID {
                 result = 1;
             } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
@@ -381,13 +283,12 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_random_calls::getrandom(memory, frame[1], frame[2], frame[3], write);
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
-                let response, status = knix_pages::apply(target, memory, table, files, frame[..], deadline,
-                                                         machine, partition);
+                let response, status = knix_pages::apply(target, memory, table, frame[..], deadline, machine);
                 result = response;
                 backend_status = status;
             } else {
                 result = knix_io::dispatch(target, memory, files, table, frame[..], buffer[..],
-                                           output_left, deadline, machine, partition);
+                                           output_left, deadline, machine);
             }
             if (result == knix_abi::ERR_TIMEDOUT && frame[0] != knix_abi::SYS_FUTEX) ||
                backend_status == knix_abi::ERR_TIMEDOUT {
@@ -396,16 +297,6 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             } else if backend_status < 0 {
                 report_backend("guest operation lost synchronization", backend_status);
                 knix_execution::finish_process(process, 125);
-            } else if partition {
-                let status, reply = knix_partition_threads::syscall_result(target, contexts, slot, memory, result,
-                                                                           frame[0] == knix_abi::SYS_RT_SIGRETURN,
-                                                                           threads.active > 1 || parked);
-                if reply < 0 {
-                    report_backend("cannot save partition thread", reply);
-                    knix_execution::finish_process(process, 125);
-                } else if status != 0 {
-                    knix_execution::finish_process(process, status);
-                }
             } else if !parked && frame[0] != knix_abi::SYS_RT_SIGRETURN {
                 let reply = knix_linux_calls::reply(target, machine, result);
                 if reply < 0 {
@@ -418,13 +309,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     return process.status;
 }
 
-fn arch_prctl(pid: i32, memory: const knix_execution::GuestMemory&, operation: u64, address: u64,
-              partition: bool) -> i64 {
+fn arch_prctl(pid: i32, memory: const knix_execution::GuestMemory&, operation: u64, address: u64) -> i64 {
     if operation != knix_abi::ARCH_SET_FS { return knix_abi::ERR_INVAL; }
     if address != 0 &&
        knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) == 0 {
         return knix_abi::ERR_FAULT;
     }
-    return if partition { knix_platform::knix_native_set_fs(pid, address) }
-           else { knix_linux_syscall::set_fs(pid, address) };
+    return knix_linux_syscall::set_fs(pid, address);
 }

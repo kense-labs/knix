@@ -95,13 +95,9 @@ fn expiration(pid: i32, memory: const knix_execution::GuestMemory&, address: u64
 }
 
 fn clock_gettime(pid: i32, memory: const knix_execution::GuestMemory&, clock: u64, address: u64) -> i64 {
-    let monotonic = fn() -> i64 {
-        return if knix_platform::knix_native_partition() != 0 { knix_platform::knix_monotonic_ms() * 1000000 }
-               else { clock_ns() };
-    };
     let size = knix_clock_calls::TIMESPEC_SIZE;
     var data: u8[knix_clock_calls::TIMESPEC_SIZE] = [0; knix_clock_calls::TIMESPEC_SIZE];
-    let status = knix_clock_calls::sample(clock, monotonic, data);
+    let status = knix_clock_calls::sample(clock, fn() -> i64 { return clock_ns(); }, data);
     if status != 0 { return status; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                   knix_execution::CAN_WRITE) < (size as u64) { return knix_abi::ERR_FAULT; }

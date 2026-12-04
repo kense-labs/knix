@@ -24,7 +24,7 @@ fn fields() -> Field[30] {
             Field { "MOBJ_REFC", "offsetof(struct mobj, refc)" },
             Field { "MOBJ_OPS", "offsetof(struct mobj, ops)" },
             Field { "MOBJ_FREE", "offsetof(struct mobj_ops, free)" },
-            Field { "TIMER_NUMBER", "IT_SEC_PHY_TIMER" },
+            Field { "TIMER_NUMBER", "KNIX_OPTEE_SECURE_TIMER_IRQ" },
             Field { "TIMER_FLAGS", "ITRF_TRIGGER_LEVEL" },
             Field { "TIMER_HANDLED", "ITRR_HANDLED" },
             Field { "TIMER_IT", "offsetof(struct itr_handler, it)" },
@@ -67,12 +67,15 @@ fn core_sdk() {
         #include <stddef.h>
         #include <stdlib.h>
 
-        #if !defined(ARM64) || !defined(PLATFORM_FLAVOR_qemu_armv8a) || !defined(CFG_ARM_GICV3) || \
-            defined(CFG_CALLOUT) || defined(CFG_WITH_PAGER) || defined(CFG_NS_VIRTUALIZATION) || \
+        #if !defined(ARM64) || !defined(CFG_ARM_GICV3) || \
+            !defined(KNIX_OPTEE_SECURE_TIMER_IRQ) || \
+            defined(CFG_CALLOUT) || defined(CFG_CORE_ASYNC_NOTIF) || defined(CFG_WITH_PAGER) || defined(CFG_NS_VIRTUALIZATION) || \
             defined(CFG_TA_PAUTH) || defined(CFG_TA_GPROF_SUPPORT)
         #error Unsupported Knix OP-TEE execution profile
         #endif
 
+        _Static_assert(KNIX_OPTEE_SECURE_TIMER_IRQ >= 16 && KNIX_OPTEE_SECURE_TIMER_IRQ < 32,
+                       "Knix requires a secure timer PPI");
         _Static_assert(SMALL_PAGE_SIZE == 4096, "Knix requires 4 KiB guest pages");
         _Static_assert(MEM_AREA_NSEC_SHM == 14, "Knix shared memory area type");
         _Static_assert(TEE_MATTR_PR == (1U << 4) && TEE_MATTR_PW == (1U << 5) &&

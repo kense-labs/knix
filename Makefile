@@ -3,7 +3,7 @@ KFLAGS ?= --offline
 ZIG ?= zig
 BENCH_CC ?= musl-gcc
 
-.PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test optee-ta-source optee-runner-source snp-report snp-verify
+.PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test optee-ta-source optee-runner-source snp-verify
 
 build:
 	mkdir -p build
@@ -110,21 +110,7 @@ optee-runner-source: optee-ta-source
 	$(K) run scripts/optee_sdk.k $(KFLAGS) -- offsets > build/optee/runner/sdk_offsets.h
 	$(K) run scripts/optee_native.k $(KFLAGS) > build/optee/runner/native.S
 	cp src/platform/optee/runner/sub.mk build/optee/runner/
-
-snp-report:
-	mkdir -p build
-	@target=$$($(CC) $(CPPFLAGS) $(CFLAGS) -dumpmachine 2>/dev/null) || target=; \
-	case "$$target" in \
-		x86_64-*linux*|aarch64-*linux*) \
-			$(K) run scripts/linux_abi.k $(KFLAGS) > build/snp-report-linux-abi.S && \
-			$(K) -o build/snp_report.c --standalone $(KFLAGS) snp_report_linux.k && \
-			$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_report.c build/snp-report-linux-abi.S \
-				$(LDFLAGS) -lm -o build/knix-snp-report ;; \
-		*) $(K) run scripts/portable_abi.k $(KFLAGS) > build/snp-report-portable-abi.S && \
-			$(K) -o build/snp_report.c --standalone $(KFLAGS) snp_report.k && \
-			$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread -DKNIX_PORTABLE_NO_KERNEL \
-				build/snp_report.c build/snp-report-portable-abi.S $(LDFLAGS) -lm -o build/knix-snp-report ;; \
-	esac
+	python3 tests/optee/build_fixtures.py --zig "$(ZIG)" build/optee/runner
 
 snp-verify:
 	mkdir -p build

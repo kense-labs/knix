@@ -75,38 +75,12 @@ modes also apply.
 
 Run `make check K="$(sh scripts/toolchain.sh)"` on macOS or Linux for the
 portable K and architecture contracts. On supported Linux hosts it also
-runs the local guest suite, including the static C fixtures when `musl-gcc`
-is installed. These checks and the native Windows and Linux runners use host
-APIs directly and require no QEMU installation.
+runs the local guest suite, including the static musl fixtures when
+`musl-gcc` is installed. Use an x86-64 Linux host for x86-64 and an AArch64
+Linux host with 4 KiB pages for AArch64. The Linux suite discovers the host
+glibc interpreter and C library for dynamic fixtures.
 The pinned native AArch64 K bundle requires glibc 2.38 and a C++ runtime that
 provides `GLIBCXX_3.4.31`.
-
-Optional system suites use QEMU TCG to boot a controlled test machine without
-hardware virtualization, including on hosts with a different CPU architecture.
-On macOS arm64 or Linux, Zig and QEMU can exercise the x86-64 kernel interfaces
-with a disposable VM. Supply a Linux x86-64 bzImage with initramfs and procfs
-support. This harness requires neither a disk image nor networking.
-
-```sh
-python3 tests/vm/run.py /path/to/linux-x86-64-bzImage
-```
-
-Use `--glibc-root /path/to/x86-64-root` to include the dynamic glibc fixtures.
-The root must contain `lib64/ld-linux-x86-64.so.2` and
-`lib/x86_64-linux-gnu/libc.so.6`. Only those two files enter the VM.
-
-The VM log lands in `build/vm/console.log`.
-
-For AArch64, supply a 4 KiB-page Linux `Image` with initramfs and procfs
-support. The log lands in `build/vm-aarch64/console.log`. The harness defaults
-to QEMU TCG software execution.
-
-```sh
-python3 tests/vm/run.py /path/to/linux-arm64-Image --arch aarch64
-```
-
-For AArch64 dynamic glibc verification, supply `--glibc-root` with
-`lib/ld-linux-aarch64.so.1` and `lib/aarch64-linux-gnu/libc.so.6`.
 
 ## Linux performance measurements
 
@@ -129,9 +103,8 @@ The workloads are a minimal startup, 4,194,304 dependent integer iterations,
 and 256 positioned 4 KiB reads from the same 256 KiB input. The report contains
 all nanosecond samples, the median and the nearest-rank 95th percentile.
 Use `taskset -c` with an available CPU to hold CPU affinity constant when
-comparing builds. Label a virtualized Linux run `virtual-machine`. Release
-performance qualification requires measurements on bare-metal Linux for the
-architecture being qualified.
+comparing builds. Release performance qualification uses bare-metal Linux
+for the architecture being qualified.
 
 ## Windows user-mode target
 
@@ -228,85 +201,22 @@ The first query reports whether a hypervisor is present. For the optional
 feature, `InstallState=1` means enabled, `2` means disabled, and `3` means
 absent. [Hypervisor presence](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-computersystem#hypervisorpresent) · [Optional feature states](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-optionalfeature#properties)
 
-## QEMU TCG partition validation
-
-The QEMU TCG test transport exercises the K x86-64 partition controller with
-software CPU emulation. Test workloads cover guest exit status, read-only
-files, snapshot directories and standard streams. A
-`PT_INTERP` loader supplied through an explicit read-only grant can transfer
-control to the application.
-The runtime address arena supports anonymous and private snapshot-backed
-pages, fixed replacement, permission changes and unmapping. K denies
-simultaneous write and execute permissions and supports sealing writable ELF
-pages as read-only. Guests can send signals to their process or to a guest
-thread. The profile includes signal actions, masks, pending signals,
-alternate stacks and `rt_sigreturn`. Guest sends are delivered at syscall
-boundaries. Registered handlers can also catch divide errors, invalid
-opcodes, general protection faults and architectural page faults. Debug and
-floating-point trap handlers, job control and `SS_AUTODISARM` remain pending.
-
-The controller supports up to 32 threads in a shared address space. The
-thread profile includes `clone` and `clone3`, TLS, `futex` wait and wake, signal
-interruption, exit-time clearing of the child TID, and non-PI robust mutex
-recovery within the guest. The test transport multiplexes the threads on one
-virtual CPU. `rseq` and priority inheritance futexes remain unsupported.
-
-QEMU TCG verifies the K-generated partition image, including user arguments, BSS, the syscall
-entry, and interpreter handoff to the application's first system call. It
-also verifies rejection of user port I/O, supervisor reads, text writes and
-stack execution. A runtime permission test warms a writable translation,
-revokes write access and verifies a user-mode fault after the supervisor
-reloads CR3. Its control case skips the reload and records whether the
-emulator retained the writable translation.
-
-The end-to-end QEMU workload test boots the K-generated partition and runs
-the K CLI and syscall dispatcher. It exercises
-anonymous and private file pages. It captures CPU exception vectors and error
-codes for divide-by-zero, debug traps, invalid instructions, denied access
-and file pages beyond EOF, then checks the exit statuses returned by K. With
-`--glibc-root` it also exercises a real glibc shared library, verifies TLS,
-output and exit status, and checks the loader and libc grant requirements.
-Signal fixtures verify pending signal coalescing, nested alternate-stack
-delivery, restoration of GPR and legacy x87/SSE context, default termination,
-and rejection of signal frames with an invalid instruction pointer or MXCSR.
-Synchronous signal fixtures compare `siginfo` and `ucontext` against Linux
-x86-64. They also retry a faulting load after the handler grants access with
-`mprotect`, recover on an alternate stack when the original stack is
-unmapped, and verify termination when the fault signal is blocked or ignored.
-Thread fixtures verify preemption of CPU-only loops, TLS and x87/SSE state
-isolation, futex interruption and restart, leader exit, and permission
-revocation across a thread switch. The musl and dynamically linked glibc
-pthread fixtures exercise mutexes, condition variables, joins and robust
-mutex recovery.
-
-```sh
-python3 tests/partition/run.py "$(sh scripts/toolchain.sh)"
-python3 tests/partition/workloads.py "$(sh scripts/toolchain.sh)" --glibc-root /path/to/x86-64-linux-root
-```
-
 ## OP-TEE secure-world admission and execution
 
 The K trusted application validates OP-TEE command parameters and snapshots
 an AArch64 ELF image of up to 1 MiB into TA-owned memory. The shared K ELF
 validator reads bounded ranges from the snapshot. K returns the entry address
 and releases the snapshot. The build generates the TA initialization,
-finalization, and fault entry points from K. The OP-TEE 4.6 and TF-A 2.12
-QEMU test exercises truncated and wrong-architecture images, invalid parameter
-types, unsupported commands, and repeated admission at the size limit in one
-session.
+finalization, and fault entry points from K.
 
-Generate the TA materials and compile the K normal-world probe with K and Zig.
-Assemble the firmware on Linux with the AArch64 GNU toolchain, `dtc`, OpenSSL development
-headers, and Python 3 with `cryptography` and `pyelftools`.
+Generate the TA materials and use the AArch64 TA SDK exported by the board's
+OP-TEE build. The board's firmware and client provide deployment and
+invocation.
 
 ```sh
 make optee-ta-source K="$(sh scripts/toolchain.sh)"
-python3 tests/optee/boot.py --admission
-sh tests/optee/firmware.sh /path/to/optee_os-4.6.0 /path/to/trusted-firmware-a-2.12 build/optee
-python3 tests/optee/boot.py --admission build/optee/tfa/qemu/release
+make -C build/optee/ta TA_DEV_KIT_DIR=/path/to/export-ta_arm64 CROSS_COMPILE=aarch64-linux-gnu-
 ```
-
-QEMU writes normal and secure console logs under `build/optee`.
 
 The execution profile adds an opt-in service to OP-TEE core. It runs
 single-threaded AArch64 ELFs without an interpreter in private S-EL0 contexts.
@@ -326,28 +236,22 @@ calls return `ENOSYS`,
 including the number assigned to the TA return call in OP-TEE's ABI.
 K checks that each embedded image selected by a fixture command lies entirely
 inside the firmware's fixture payload.
-The probe checks normal exit, guard faults for unmapped memory,
-normal-world shared memory, writes to code and execution from the stack. It
-runs the positive fixture after each fault and repeats the independent ELF
-admission request after closing the execution session.
 
-The execution firmware reserves the secure physical timer for guest deadlines
-and disables OP-TEE's asynchronous notification callout service in that build.
-K converts the 50 ms guest budget to secure counter ticks during guest
-preparation, manages timer ownership and restores the caller's interrupt
-state. The timer entry generated from K uses a per-CPU slot to redirect a guest
-after the deadline. K checks the deadline at syscall entry and classifies the
-result on exit. The completion call disarms the timer, clears saved user VFP
-state and releases the guest context. The probe checks that both a CPU-only
-loop and a syscall loop terminate with `TEE_ERROR_CANCEL` within a 40 ms to 2 s
-observation window and that a fresh guest can run after cancellation.
+Generate the OP-TEE core integration and embedded fixtures with K and Zig.
 
 ```sh
 make optee-runner-source K="$(sh scripts/toolchain.sh)"
-python3 tests/optee/boot.py --execution
-sh tests/optee/firmware.sh /path/to/optee_os-4.6.0 /path/to/trusted-firmware-a-2.12 build/optee --execution
-python3 tests/optee/boot.py --execution build/optee/tfa/qemu/release
 ```
+
+Integrate `build/optee/runner` as a core subdirectory in the physical board's
+OP-TEE build. The board profile requires AArch64 with 4 KiB pages, GICv3,
+and a secure physical timer reserved for Knix. Define
+`KNIX_OPTEE_SECURE_TIMER_IRQ` in the board's platform configuration
+with the secure timer's per-CPU interrupt number. Disable pager, callout,
+asynchronous notification, normal-world virtualization, TA pointer
+authentication and TA profiling for this profile. The SDK checks the required
+structures and constants at compile time. Validate mapping isolation, guest
+faults and timer recovery on the board before qualifying the firmware.
 
 Normal-world clients can invoke command `0x100` on pseudo TA
 `61ad73a8-a0e7-44be-8481-ab3ec2295265`, with an input memory reference in
@@ -355,9 +259,6 @@ parameter 0 and an output value in parameter 1. Knix copies up to 64 KiB into
 secure memory before checking the ELF. K limits the mapped image to 1 MiB.
 On success, parameter 1 field `a` contains the guest exit status. Guest faults
 return `TEE_ERROR_TARGET_DEAD` and timeouts return `TEE_ERROR_CANCEL`.
-The probe checks malformed images, truncated program headers, the input size
-boundary, successful execution, and recovery after a caller-supplied CPU-only
-loop times out.
 
 Command `0x101` on the same pseudo TA adds explicit I/O grants.
 K validates the command, caller, parameter types and grants. It owns the
@@ -381,34 +282,14 @@ requested permissions. The service publishes the captured bytes and their
 length after a normal guest exit. Guest faults and timeouts leave the caller's
 output bytes untouched.
 
-The QEMU probe checks grants, file and cursor behavior, invalid guest
-addresses including ranges that wrap, quota handling, and output isolation
-across runs and failures. It also retries rejected I/O requests at the image
-size limit before a valid run.
-Broader Linux ABI coverage and hardware qualification remain pending.
-
-## SEV-SNP report collection
-
-`make snp-report K="$(sh scripts/toolchain.sh)"` builds `knix-snp-report`. On
-Linux x86-64 inside an SNP guest, it takes a 64-byte challenge file and a
-report destination. It passes the challenge to `/dev/sev-guest`, requests
-VMPL 0, validates the report framing and challenge, and writes the raw
-firmware report. K builds the Linux ioctl record and owns the request and
-response buffers. The native Linux collector uses the K file reader and the
-K-generated syscall entry used by the host runner. The direct-boot fixture
-shares the report collection logic and syscall entry.
-
-Portable contracts exercise response parsing and rejection. The x86-64
-QEMU suite checks that an ordinary VM returns an error and leaves the report
-path absent. Hardware collection from a Knix SNP guest remains pending.
-
-### SEV-SNP report verification
+## Offline SEV-SNP report verification
 
 Build `knix-snp-verify` with `make snp-verify` and OpenSSL 3 development
 headers and libraries. `CPPFLAGS` and `LDFLAGS` can select the OpenSSL
 installation. On x86-64 and AArch64 Linux and macOS, this target uses the
 same K file reader as the native ELF inspector, with limits for each evidence
-file. The verifier runs offline and links with `libcrypto`.
+file. The verifier links with `libcrypto` and consumes evidence from files
+obtained independently of Knix.
 
 ```sh
 build/knix-snp-verify PRODUCT REPORT CHALLENGE MEASUREMENT CHAIN_PEM VCEK_DER CRL_DER VMPL MIN_BL MIN_TEE MIN_SNP MIN_UCODE
@@ -434,49 +315,3 @@ the `zig-sev-guest` fixture at commit `e45ae879e12836e1729242d1ca76acfa134fe0af`
 `tests/snp/revocation.py` generates a local fixture hierarchy to exercise
 fresh, expired and revoking signed CRLs.
 [Public GCP evidence](https://untrustsecurity.com/evidence/)
-
-### Direct-boot workload qualification
-
-Build an x86-64 initramfs containing Knix and the original static TLS
-workload. The kernel needs initramfs, procfs, devtmpfs and serial console
-support. Smoke testing uses QEMU TCG and verifies that Knix runs the workload
-and the missing SNP device yields no report.
-
-```sh
-python3 tests/vm/snp_launch.py build --k "$(sh scripts/toolchain.sh)"
-python3 tests/vm/snp_launch.py smoke --kernel "$kernel"
-```
-
-For hardware qualification, use a guest kernel with built-in
-`CONFIG_AMD_MEM_ENCRYPT` and `CONFIG_SEV_GUEST`, OVMF built with the AmdSevX64
-profile and `SNP_KERNEL_HASHES` metadata, and a QEMU/KVM host with SNP enabled.
-Use the same kernel, OVMF, initramfs and CPU model for the independent
-calculation and the launch. The example uses Milan. `EPYC-Genoa-v1` selects
-Genoa. Set `--cbitpos` and `--reduced-phys-bits` from the host's AMD CPU
-parameters when they differ from 51 and 1. The fixture uses one vCPU, 512 MiB
-of memory and no network or disk.
-[AMD direct-boot procedure](https://github.com/amd/sev-utils/blob/main/docs/snp.md)
-
-```sh
-python3 tests/vm/snp_launch.py measure --kernel "$kernel" --ovmf "$ovmf" \
-    --cpu EPYC-Milan-v1 --out measurement.bin
-
-# Create the challenge on the verifier and make it available to the launch host.
-openssl rand -out challenge.bin 64
-python3 tests/vm/snp_launch.py launch --kernel "$kernel" --ovmf "$ovmf" \
-    --cpu EPYC-Milan-v1 --challenge challenge.bin --report report.bin
-```
-
-The `measure` command uses `sev-snp-measure` with the QEMU VMSA profile.
-The offline checks were exercised with `sev-snp-measure` 0.0.12 and Ubuntu
-`ovmf-amdsev` 2025.11-3ubuntu7.3.
-The resulting binary digest goes to the verifier as `MEASUREMENT`. Use the
-verifier's original `CHALLENGE` file and the report's matching AMD collateral.
-Console output and collected report bytes are untrusted until verification.
-Run `python3 tests/vm/snp_checks.py --kernel "$kernel" --ovmf "$ovmf"` to
-exercise malformed challenges and failed guest workloads in QEMU. With OVMF
-supplied, the check also compares rebuilt images and verifies that changing
-the measured workload changes the reference digest.
-Comparing the reference digest with a live report and exercising SNP-specific
-I/O still require an SNP-capable host.
-[Reference measurement tool](https://github.com/virtee/sev-snp-measure)
