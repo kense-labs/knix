@@ -257,6 +257,15 @@ the thread and process queues before completing the wait and considers its
 monotonic deadline when choosing how long to park the native thread.
 [Linux timer notifications](https://man7.org/linux/man-pages/man2/timer_create.2.html)
 
+A timer descriptor shares its deadline and unread expiration count across
+`dup` and `fork`. The execution domain advances the schedule. The dispatcher
+publishes readiness on the shared open file description. A periodic timer
+advances to its next deadline and accounts for missed periods when a guest
+reads or queries it. For absolute realtime timers with cancellation enabled,
+the dispatcher samples changes to the host's boot-time reference and the time
+spent suspended during scheduler checks.
+[Linux timerfd(2)](https://man7.org/linux/man-pages/man2/timerfd_create.2.html)
+
 A signal descriptor stores its selection mask in the open file description.
 Copies made with `dup` or inherited across `fork` share that mask. A read
 consumes records from the caller's private signal queue and then from its

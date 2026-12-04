@@ -107,6 +107,8 @@ windows-admission-test: windows-user-mode
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_eventfd.k build/windows-user-mode/eventfd-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/windows_timerfd.k build/windows-user-mode/timerfd-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_faults.k build/windows-user-mode/guest-faults-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_workspace.k build/windows-user-mode/workspace-x86-64.elf static

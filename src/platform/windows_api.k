@@ -194,6 +194,10 @@ extern "api-ms-win-core-realtime-l1-1-0.dll" {
     fn unbiased_interrupt_time(time: u64&) = "QueryUnbiasedInterruptTimePrecise";
 }
 
+extern "ntdll.dll" {
+    fn query_system_information(kind: u32, buffer: u64&, capacity: u32, length: u32&) -> i32 = "NtQuerySystemInformation";
+}
+
 extern "advapi32.dll" {
     fn open_process_token(process: u64, access: u32, token: u64&) -> i32 = "OpenProcessToken";
     fn token_value(token: u64, class: i32, value: i32&, size: u32, needed: u32&) -> i32 = "GetTokenInformation";

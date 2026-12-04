@@ -87,7 +87,7 @@ fn read(requests: const knix_windows_io::IoRequests&, slot: i64, memory: const k
         }
         var record: u8[knix_x64_signal_fd::RECORD_SIZE] = [0; knix_x64_signal_fd::RECORD_SIZE];
         knix_x64_signal_fd::write_record(record[..], signal);
-        if !knix_windows_io::copy_to_guest(memory, spans, (index * width) as u64, record[..]) {
+        if knix_windows_io::copy_to_guest(memory, spans, (index * width) as u64, record[..]) != width {
             return if index == 0 { knix_abi::ERR_FAULT } else { index * width };
         }
     }

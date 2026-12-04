@@ -739,6 +739,7 @@ fn main() {
        !check_timers(knix, argv[2]) || !check_signal_stack(knix, argv[2]) || !check_synchronous_faults(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "signalfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "eventfd-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "timerfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

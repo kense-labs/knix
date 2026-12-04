@@ -21,6 +21,9 @@ let SIGPIPE: i32 = 13;
 let MAX_IOV: i64 = 1024;
 let IOV_SIZE: i64 = 16;
 let MAX_RW_COUNT: u64 = 0x7ffff000;
+let FIONBIO: u64 = 0x5421;
+let FIONCLEX: u64 = 0x5450;
+let FIOCLEX: u64 = 0x5451;
 
 struct WriteSpan {
     address: u64,
@@ -78,8 +81,12 @@ fn endpoint(table: const knix_resources::DescriptorTable&, operation: u64, fd: u
     return if actual == kind || knix_resources::is_terminal(actual) { index } else { -1 };
 }
 
+fn user_range(address: u64, length: u64) -> bool {
+    return address < knix_execution::USER_END && length <= knix_execution::USER_END - address;
+}
+
 fn load_vectors(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
-                address: u64, count: u64, spans: WriteSpan[>..]&) -> i64 {
+                address: u64, count: u64, spans: WriteSpan[>..]&, validate_ranges: bool = false) -> i64 {
     if count > (MAX_IOV as u64) { return knix_abi::ERR_INVAL; }
     if count == 0 { return 0; }
     let bytes = (count as i64) * IOV_SIZE;
@@ -94,6 +101,11 @@ fn load_vectors(memory: const knix_execution::GuestMemory&, code: const knix_x64
         let size = knix_elf::le64(vectors[..], start + 8);
         if size > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
         spans.push(WriteSpan { knix_elf::le64(vectors[..], start), size });
+    }
+    if validate_ranges {
+        for span in spans {
+            if !user_range(span.address, span.size) { return knix_abi::ERR_FAULT; }
+        }
     }
     return 0;
 }
@@ -110,7 +122,7 @@ fn save_vectors(requests: IoRequests&, slot: i64, spans: const WriteSpan[:]) -> 
 }
 
 fn copy_to_guest(memory: const knix_execution::GuestMemory&, spans: const WriteSpan[:],
-                 offset: u64, bytes: const u8[:]) -> bool {
+                 offset: u64, bytes: const u8[:]) -> i64 {
     var remaining = offset;
     var copied: i64 = 0;
     for span in spans {
@@ -118,18 +130,35 @@ fn copy_to_guest(memory: const knix_execution::GuestMemory&, spans: const WriteS
             remaining -= span.size;
             continue;
         }
-        if span.address >= knix_execution::USER_END || remaining >= knix_execution::USER_END - span.address { return false; }
+        if span.address >= knix_execution::USER_END || remaining >= knix_execution::USER_END - span.address { break; }
         let target = span.address + remaining;
         let length = min(span.size - remaining, (bytes.len - copied) as u64);
         let available = knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_WRITE);
         let amount = min(available, length);
         if amount != 0 { knix_win::copy_native_bytes(target, bytes[copied], amount); }
-        if amount != length { return false; }
         copied += amount as i64;
-        if copied == bytes.len { return true; }
+        if amount != length || copied == bytes.len { break; }
         remaining = 0;
     }
-    return false;
+    return copied;
+}
+
+fn flags_ioctl(table: knix_resources::DescriptorTable&, memory: const knix_execution::GuestMemory&,
+               code: const knix_x64_code::CodeMap&, fd: knix_resources::GuestFd, request: u64, address: u64) -> i64 {
+    if request == FIOCLEX || request == FIONCLEX {
+        knix_resources::set_close_on_exec(table, fd, request == FIOCLEX);
+        return 0;
+    }
+    if request != FIONBIO { return knix_abi::ERR_NOTTY; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < 4 {
+        return knix_abi::ERR_FAULT;
+    }
+    var bytes: u8[4] = [0; 4];
+    knix_windows_code::read(code, address, bytes[..]);
+    let file: knix_resources::OpenFileDescription& = table.descriptions[knix_resources::slot(table, fd)];
+    file.status_flags &= ~knix_io::O_NONBLOCK;
+    if knix_elf::le32(bytes[..], 0) != 0 { file.status_flags |= knix_io::O_NONBLOCK; }
+    return 0;
 }
 
 fn hold(requests: IoRequests&, slot: i64, table: knix_resources::DescriptorTable&, entry: IoRequest) {

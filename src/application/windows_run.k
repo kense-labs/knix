@@ -29,6 +29,7 @@ import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
 import application.windows_time;
+import application.windows_timer_fds;
 import application.windows_timers;
 import application.windows_workspace_files;
 import application.windows_shared_memory;
@@ -262,6 +263,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         let endpoint = knix_windows_io::endpoint(table, operation, arg0);
         let signal_fd = knix_windows_signal_fds::description(table, operation, arg0);
         let event_fd = knix_windows_event_fds::description(table, operation, arg0);
+        let timer_fd = knix_windows_timer_fds::description(table, operation, arg0);
         var restart_job = false;
         if operation == knix_abi::SYS_EXIT {
             let status = knix_abi::exit_status(arg0);
@@ -369,9 +371,22 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = knix_windows_event_fds::create(table, arg0, flags);
         } else if event_fd >= 0 && operation == knix_abi::SYS_IOCTL {
             let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
-            result = knix_windows_event_fds::ioctl(table, memory, code_map, fd, arg1 & 0xffffffff, arg2);
+            result = knix_windows_io::flags_ioctl(table, memory, code_map, fd, arg1 & 0xffffffff, arg2);
         } else if event_fd >= 0 {
             let response = knix_windows_event_fds::submit(io_requests, slot, table, memory, code_map, event_fd, operation, arg1, arg2);
+            trap.parked = response == knix_windows_io::WAIT;
+            result = if trap.parked { 0 } else { response };
+        } else if operation == knix_abi::SYS_TIMERFD_CREATE {
+            result = knix_windows_timer_fds::create(table, session.timer_descriptors, arg0 & 0xffffffff, arg1 & 0xffffffff);
+        } else if operation == knix_abi::SYS_TIMERFD_SETTIME || operation == knix_abi::SYS_TIMERFD_GETTIME {
+            result = knix_windows_timer_fds::control(table, session.timer_descriptors, memory, code_map, operation, arg0, arg1, arg2,
+                                                     regs[knix_windows_gate::R10], session.timer_wake);
+        } else if timer_fd >= 0 && operation == knix_abi::SYS_IOCTL {
+            let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
+            result = knix_windows_timer_fds::ioctl(table, session.timer_descriptors, memory, code_map, fd, arg1 & 0xffffffff, arg2);
+        } else if timer_fd >= 0 {
+            let response = knix_windows_timer_fds::submit(io_requests, slot, table, session.timer_descriptors, memory, code_map,
+                                                          timer_fd, operation, arg1, arg2, session.timer_wake);
             trap.parked = response == knix_windows_io::WAIT;
             result = if trap.parked { 0 } else { response };
         } else if knix_windows_readiness::accepts(operation) {
@@ -416,7 +431,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                                                         operation, arg1, arg2, 0, caller.limits.file_size.soft);
             } else if found && description.kind == .Character {
                 result = knix_windows_devices::transfer(memory, code_map, description, operation, arg1, arg2);
-            } else if found && (description.kind == .EventPoll || description.kind == .SignalFd) {
+            } else if found && knix_resources::is_anonymous(description.kind) {
                 result = knix_abi::ERR_INVAL;
             } else if !found || description.kind != .Stream {
                 result = knix_abi::ERR_BADF;

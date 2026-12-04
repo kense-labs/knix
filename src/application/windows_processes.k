@@ -16,6 +16,7 @@ import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
 import application.windows_time;
+import application.windows_timer_fds;
 import application.windows_timers;
 import application.windows_workspace_files;
 import domain.execution.address_space;
@@ -53,6 +54,7 @@ struct Session {
     terminal: knix_windows_terminal_bridge::Terminal = knix_windows_terminal_bridge::Terminal {},
     cpu_meter: knix_windows_cpu::Meter = knix_windows_cpu::Meter {},
     timer_wake: i64 = knix_timers::MAX_INTERVAL,
+    timer_descriptors: knix_windows_timer_fds::Timers = knix_windows_timer_fds::Timers {},
 }
 
 struct ChildWait {
@@ -343,6 +345,8 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
                     ready[i] = (file.signal_mask & pending) != 0;
                 } else if file.kind == .EventCounter {
                     ready[i] = knix_windows_event_fds::ready(io, file);
+                } else if file.kind == .TimerFd {
+                    ready[i] = file.timer_ready;
                 } else {
                     ready[i] = knix_windows_io::ready(io, session.table, pipes, terminals, now, wake);
                     if !ready[i] {
@@ -507,6 +511,10 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
             blocked = response == knix_windows_io::WAIT;
         } else if file.kind == .EventCounter {
             response = knix_windows_event_fds::resume(requests, slot, session.table, memory, code);
+            blocked = response == knix_windows_io::WAIT;
+        } else if file.kind == .TimerFd {
+            response = knix_windows_timer_fds::resume(requests, slot, session.table, session.timer_descriptors,
+                                                       memory, session.timer_wake);
             blocked = response == knix_windows_io::WAIT;
         } else {
             let caller = session.processes.entries[session.active];
@@ -808,6 +816,7 @@ fn service_timers(session: Session&, process: Process&, banks: ParkedProcess[:],
             send_signal(session, process, banks, target, event.tid, event.signal);
         }
     }
+    if knix_windows_timer_fds::service(session.table, session.timer_descriptors, now, wake) { serviced = true; }
     session.timer_wake = wake;
     return serviced;
 }

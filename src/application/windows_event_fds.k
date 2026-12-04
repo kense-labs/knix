@@ -13,9 +13,6 @@ import shim.x86_64.code_map;
 namespace knix_windows_event_fds;
 
 let SEMAPHORE: u64 = 1;
-let FIONBIO: u64 = 0x5421;
-let FIONCLEX: u64 = 0x5450;
-let FIOCLEX: u64 = 0x5451;
 let VALUE_BYTES: i64 = 8;
 
 fn create(table: knix_resources::DescriptorTable&, initial: u64, flags: u64) -> i64 {
@@ -46,39 +43,16 @@ fn submit(requests: knix_windows_io::IoRequests&, slot: i64, table: knix_resourc
     var request = knix_windows_io::IoRequest { index, operation, address, count };
     if operation == knix_abi::SYS_READV || operation == knix_abi::SYS_WRITEV {
         var spans: knix_windows_io::WriteSpan[>..] = [];
-        let status = knix_windows_io::load_vectors(memory, code, address, count, spans);
+        let status = knix_windows_io::load_vectors(memory, code, address, count, spans, true);
         if status < 0 { return status; }
-        for span in spans {
-            if span.address >= knix_execution::USER_END || span.size > knix_execution::USER_END - span.address {
-                return knix_abi::ERR_FAULT;
-            }
-        }
         request.length = knix_windows_io::save_vectors(requests, slot, spans[..]);
         if request.length == 0 { return 0; }
         request.vector_count = spans.len;
-    } else if address >= knix_execution::USER_END || count > knix_execution::USER_END - address {
+    } else if !knix_windows_io::user_range(address, count) {
         return knix_abi::ERR_FAULT;
     }
     knix_windows_io::hold(requests, slot, table, request);
     return resume(requests, slot, table, memory, code, true);
-}
-
-fn ioctl(table: knix_resources::DescriptorTable&, memory: const knix_execution::GuestMemory&,
-         code: const knix_x64_code::CodeMap&, fd: knix_resources::GuestFd, request: u64, address: u64) -> i64 {
-    if request == FIOCLEX || request == FIONCLEX {
-        knix_resources::set_close_on_exec(table, fd, request == FIOCLEX);
-        return 0;
-    }
-    if request != FIONBIO { return knix_abi::ERR_NOTTY; }
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < 4 {
-        return knix_abi::ERR_FAULT;
-    }
-    var bytes: u8[4] = [0; 4];
-    knix_windows_code::read(code, address, bytes[..]);
-    let file: knix_resources::OpenFileDescription& = table.descriptions[knix_resources::slot(table, fd)];
-    file.status_flags &= ~knix_io::O_NONBLOCK;
-    if knix_elf::le32(bytes[..], 0) != 0 { file.status_flags |= knix_io::O_NONBLOCK; }
-    return 0;
 }
 
 fn ready(request: knix_windows_io::IoRequest, file: const knix_resources::OpenFileDescription&) -> bool {
@@ -110,7 +84,7 @@ fn read(memory: const knix_execution::GuestMemory&, counter: knix_event_counters
     if value == 0 { return if nonblocking { knix_abi::ERR_AGAIN } else { knix_windows_io::WAIT }; }
     var bytes: u8[VALUE_BYTES] = [0; VALUE_BYTES];
     knix_stat::put_field(bytes[..], 0, value, VALUE_BYTES);
-    return if knix_windows_io::copy_to_guest(memory, spans, 0, bytes[..]) { VALUE_BYTES } else { knix_abi::ERR_FAULT };
+    return if knix_windows_io::copy_to_guest(memory, spans, 0, bytes[..]) == VALUE_BYTES { VALUE_BYTES } else { knix_abi::ERR_FAULT };
 }
 
 fn write(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,

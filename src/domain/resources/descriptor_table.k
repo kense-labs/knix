@@ -8,14 +8,16 @@ let TABLE_FULL: i64 = -2;
 
 enum ResourceKind {
     File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave,
-    EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter
+    EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter, TimerFd
 }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
 
 fn is_terminal(kind: ResourceKind) -> bool { return kind == .TerminalMaster || kind == .TerminalSlave; }
 
-fn is_anonymous(kind: ResourceKind) -> bool { return kind == .EventPoll || kind == .SignalFd || kind == .EventCounter; }
+fn is_anonymous(kind: ResourceKind) -> bool {
+    return kind == .EventPoll || kind == .SignalFd || kind == .EventCounter || kind == .TimerFd;
+}
 
 struct GuestFd {
     value: i64 = -1,
@@ -30,6 +32,8 @@ struct OpenFileDescription {
     identity: u64 = 0,
     signal_mask: u64 = 0,
     event_counter: knix_event_counters::Counter = knix_event_counters::Counter {},
+    timer_ready: bool = false,
+    timer_notifications: u64 = 0,
 }
 
 struct DescriptorTable {

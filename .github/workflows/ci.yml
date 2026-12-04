@@ -18,10 +18,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build and verify contracts
         run: make check K="$(sh scripts/toolchain.sh)"
-      - name: Verify signal and event descriptors on Linux x86-64
+      - name: Verify signal, event, and timer descriptors on Linux x86-64
         if: matrix.runner == 'ubuntu-24.04'
         run: |
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_signalfd.k build/linux-signalfd-x86-64.elf static
           timeout 10s ./build/linux-signalfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_eventfd.k build/linux-eventfd-x86-64.elf static
           timeout 10s ./build/linux-eventfd-x86-64.elf
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_timerfd.k build/linux-timerfd-x86-64.elf static
+          timeout 10s ./build/linux-timerfd-x86-64.elf

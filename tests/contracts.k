@@ -11,6 +11,7 @@ import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
+import knix_core.domain.execution.timer_descriptors;
 import knix_core.domain.resources.virtual_files;
 import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;
@@ -265,6 +266,7 @@ fn check_contracts() {
     check_process_groups();
     check_vfork_ownership();
     check_signal_queue();
+    check_timer_descriptors();
     check_linux_signal_projection();
     check_syscall_record();
     check_host_file();
@@ -358,6 +360,30 @@ fn check_contracts() {
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
     print("domain and ELF contracts passed");
+}
+
+fn check_timer_descriptors() {
+    var timer = knix_timer_descriptors::Timer {};
+    let initial = knix_timer_descriptors::ClockStamp { 500, 0 };
+    assert(!knix_timer_descriptors::configure(timer, .Monotonic, 100, 10, 20, false, false, initial));
+    assert(!knix_timer_descriptors::expire(timer, 109));
+    assert(knix_timer_descriptors::expire(timer, 110) && timer.ticks == 1 && timer.notifications == 1);
+    assert(!knix_timer_descriptors::expire(timer, 185) && timer.schedule.deadline == 110);
+    assert(knix_timer_descriptors::rearm(timer, 185) && timer.ticks == 4 && timer.schedule.deadline == 190);
+    knix_timer_descriptors::restore_ticks(timer, 19);
+    assert(knix_timer_descriptors::expire(timer, 190) && timer.ticks == 20 && timer.notifications == 3);
+
+    assert(!knix_timer_descriptors::configure(timer, .Realtime, 1000, 2000, 100, true, true, initial));
+    assert(!knix_timer_descriptors::check_clock(timer, initial));
+    let adjusted = knix_timer_descriptors::ClockStamp { 530, 0 };
+    assert(knix_timer_descriptors::check_clock(timer, adjusted) && timer.ticks != 0 && timer.canceled);
+    assert(knix_timer_descriptors::configure(timer, .Realtime, 1030, 2500, 0, true, true, adjusted));
+    assert(timer.schedule.deadline == 2500 && timer.ticks == 0 && !timer.canceled);
+    let resumed = knix_timer_descriptors::ClockStamp { 530, 20 };
+    assert(knix_timer_descriptors::check_clock(timer, resumed));
+    assert(knix_timer_descriptors::consume_cancellation(timer) && !knix_timer_descriptors::consume_cancellation(timer));
+    assert(!knix_timer_descriptors::configure(timer, .Monotonic, 2000, 0, 0, false, false, resumed));
+    assert(!knix_timer_descriptors::check_clock(timer, initial) && timer.ticks == 0 && timer.schedule.deadline == -1);
 }
 
 fn check_syscall_record() {
