@@ -1,4 +1,5 @@
 import application.optee_deadline;
+import application.optee_fixtures;
 import application.optee_guest;
 import application.optee_io;
 import platform.optee_memory;
@@ -31,18 +32,19 @@ fn snapshot(source: knix_tee_abi::MemoryReference) -> knix_tee_abi::MemoryRefere
     return target;
 }
 
-fn prepare(command: u32, types: u32, fixtures: u32, secure_caller: bool,
+fn prepare(command: u32, types: u32, secure_caller: bool,
            params: const knix_tee_abi::Parameters&, call: Invocation&) -> u32 {
     call = Invocation {};
-    let shape = knix_tee_guest::command_shape(command, types, fixtures, secure_caller, call.result_index);
+    let supplied = knix_tee_guest::uses_supplied_image(command);
+    let fixtures = if supplied { knix_tee_fixtures::FixtureTable {} } else { knix_tee_fixtures::linked_table() };
+    let shape = knix_tee_guest::command_shape(command, types, fixtures.count, secure_caller, call.result_index);
     if shape != 0 { return shape; }
 
-    let supplied = call.result_index != 0;
     let image = params.slots[0];
     if supplied {
         if image.address == 0 || image.size == 0 { return knix_tee_abi::BAD_PARAMETERS; }
     } else {
-        let status = knix_tee_platform::knix_tee_get_fixture(command, call.image.address, call.image.size, call.argument);
+        let status = knix_tee_fixtures::select(fixtures, command, call.image, call.argument);
         if status != 0 { return status; }
     }
 

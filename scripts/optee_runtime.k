@@ -23,6 +23,22 @@ fn emit_core_memory_bindings() {
     write_stdout("#endif\n");
     write_stdout("""
         .p2align 2
+        .global knix_tee_fixture_bounds
+        .type knix_tee_fixture_bounds, %function
+        knix_tee_fixture_bounds:
+            adrp x3, knix_tee_fixture_payload
+            add x3, x3, :lo12:knix_tee_fixture_payload
+            str x3, [x0]
+            adrp x3, knix_tee_fixture_records
+            add x3, x3, :lo12:knix_tee_fixture_records
+            str x3, [x1]
+            adrp x3, knix_tee_fixture_records_end
+            add x3, x3, :lo12:knix_tee_fixture_records_end
+            str x3, [x2]
+            ret
+        .size knix_tee_fixture_bounds, .-knix_tee_fixture_bounds
+
+        .p2align 2
         .global knix_tee_clear_user_vfp
         .type knix_tee_clear_user_vfp, %function
         knix_tee_clear_user_vfp:

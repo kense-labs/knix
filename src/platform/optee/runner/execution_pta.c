@@ -16,9 +16,8 @@
 
 #define RUNNER_UUID { 0x61ad73a8, 0xa0e7, 0x44be, { 0x84, 0x81, 0xab, 0x3e, 0xc2, 0x29, 0x52, 0x65 } }
 
-enum { NORMAL_SHARED_READ = 4 };
-
 _Static_assert(SMALL_PAGE_SIZE == 4096, "Knix requires 4 KiB guest pages");
+_Static_assert(MEM_AREA_NSEC_SHM == 14, "K OP-TEE shared memory area type");
 _Static_assert(TEE_MATTR_PR == (1U << 4) && TEE_MATTR_PW == (1U << 5) &&
                TEE_MATTR_UR == (1U << 7) && TEE_MATTR_UW == (1U << 8) &&
                TEE_MATTR_UX == (1U << 9) && TEE_MATTR_MEM_TYPE_TAGGED == 3, "K OP-TEE mapping attribute bits");
@@ -41,25 +40,6 @@ struct execution {
 };
 
 extern const struct ts_ops user_ta_ops;
-extern const uint8_t guest_run_start[], guest_run_end[];
-extern const uint8_t guest_unmapped_start[], guest_unmapped_end[];
-extern const uint8_t guest_code_write_start[], guest_code_write_end[];
-extern const uint8_t guest_stack_exec_start[], guest_stack_exec_end[];
-extern const uint8_t guest_shared_read_start[], guest_shared_read_end[];
-extern const uint8_t guest_cpu_loop_start[], guest_cpu_loop_end[];
-extern const uint8_t guest_syscall_loop_start[], guest_syscall_loop_end[];
-
-static const struct fixture {
-    const uint8_t *start, *end;
-} fixtures[] = {
-    { guest_run_start, guest_run_end },
-    { guest_unmapped_start, guest_unmapped_end },
-    { guest_code_write_start, guest_code_write_end },
-    { guest_stack_exec_start, guest_stack_exec_end },
-    [NORMAL_SHARED_READ] = { guest_shared_read_start, guest_shared_read_end },
-    { guest_cpu_loop_start, guest_cpu_loop_end },
-    { guest_syscall_loop_start, guest_syscall_loop_end },
-};
 
 void knix_tee_put_pages(uint64_t pages);
 void knix_tee_put_mapping(uint64_t mapping);
@@ -68,8 +48,6 @@ uint64_t knix_tee_new_execution(void);
 #if defined(ENABLE_MDBG)
 uint64_t knix_tee_allocate(uint64_t size);
 #endif
-TEE_Result knix_tee_get_fixture(uint32_t command, r_u64 address, r_u64 size, r_u64 argument);
-
 uint64_t knix_tee_new_execution(void) {
     return (uintptr_t)calloc(1, sizeof(struct execution));
 }
@@ -77,22 +55,6 @@ uint64_t knix_tee_new_execution(void) {
 #if defined(ENABLE_MDBG)
 uint64_t knix_tee_allocate(uint64_t size) { return (uintptr_t)malloc(size); }
 #endif
-
-TEE_Result knix_tee_get_fixture(uint32_t command, r_u64 address, r_u64 size, r_u64 argument) {
-    if (command >= ARRAY_SIZE(fixtures))
-        return TEE_ERROR_NOT_SUPPORTED;
-    if (command == NORMAL_SHARED_READ) {
-        vaddr_t start = 0, end = 0;
-
-        core_mmu_get_mem_by_type(MEM_AREA_NSEC_SHM, &start, &end);
-        if (!start || end <= start)
-            return TEE_ERROR_NOT_SUPPORTED;
-        *argument = start;
-    }
-    *address = (uintptr_t)fixtures[command].start;
-    *size = (uintptr_t)fixtures[command].end - *address;
-    return TEE_SUCCESS;
-}
 
 static sl_u8 memory_slice(const knix_tee_abi_MemoryReference_g12 *memory) {
     return (sl_u8){ (uint8_t *)(uintptr_t)memory->address_g, memory->size_g };
@@ -140,7 +102,7 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
     /* The pseudo TA uses OP-TEE's serialized invocation mode. */
     memcpy(&arguments, params, sizeof(arguments));
     k_init(0, NULL);
-    res = knix_tee_prepare(command, types, ARRAY_SIZE(fixtures), ts_get_calling_session() != NULL,
+    res = knix_tee_prepare(command, types, ts_get_calling_session() != NULL,
                            &arguments, &call, &entry, THREAD_EXCP_NATIVE_INTR, THREAD_EXCP_FOREIGN_INTR);
     /* Enter S-EL0 between K exports so the guest SVC handler can call back into K. */
     if (!res) {

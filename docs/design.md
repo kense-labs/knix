@@ -242,10 +242,12 @@ The OP-TEE admission service treats normal-world memory references as input.
 It bounds the input size, copies the image into trusted-application memory,
 and applies the same K ELF invariants there. Only the resulting entry address
 leaves the service. The separate execution service snapshots caller-supplied
-ELFs into private secure memory and also runs firmware test fixtures. K builds
-the segment plan and initial stack from the bounded image. It uses OP-TEE's VM
-interfaces to create a fresh context, populate private pages and set their final
-permissions. The platform binding enters S-EL0 and passes the syscall registers
+ELFs into private secure memory and also runs firmware test fixtures. K selects
+embedded images using offsets in a link-time table and checks their bounds
+against the firmware's fixture payload. K builds the segment plan and initial
+stack from the bounded image and uses OP-TEE's VM interfaces to create a fresh
+context, populate private pages and set their final permissions. The platform
+binding enters S-EL0 and passes the syscall registers
 used by the K dispatcher. The I/O entry snapshots a separately granted input
 and captures output in per-run secure memory. K owns descriptors, shared
 open-file cursors and the write quota. It allocates the I/O path buffer in

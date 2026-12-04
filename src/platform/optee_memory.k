@@ -1,6 +1,7 @@
 namespace knix_tee_platform;
 
 let TAGGED_MEMORY: u32 = 3;
+let NONSECURE_SHARED_MEMORY: u32 = 14;
 let TEE_ERROR_BAD_PARAMETERS: u32 = 0xffff0006;
 let TEE_ERROR_BAD_STATE: u32 = 0xffff0007;
 
@@ -28,7 +29,8 @@ extern fn knix_tee_allocate(size: u64) -> u64;
 extern fn knix_tee_release(address: u64);
 extern fn knix_tee_copy_memory(target: u64, source: u64, size: u64);
 extern fn knix_tee_read_snapshot(target: u8&, source: u64, size: u64);
-extern fn knix_tee_get_fixture(command: u32, address: u64&, size: u64&, argument: u64&) -> u32;
+extern fn knix_tee_fixture_bounds(payload: u64&, records: u64&, end: u64&);
+extern fn get_memory_range(kind: u32, start: u64&, end: u64&) = "core_mmu_get_mem_by_type";
 
 fn knix_tee_new_mapping(count: u64) -> u64 {
     let pages = knix_tee_allocate_pages(count as u32);

@@ -298,10 +298,12 @@ passes the syscall number and argument registers to K. K writes the result to
 `x0` and translates `getpid`, `gettid`, `exit` and `exit_group`. Unsupported
 calls return `ENOSYS`,
 including the number assigned to the TA return call in OP-TEE's ABI.
-The test checks normal exit, guard faults for unmapped memory,
-normal-world shared memory, writes to code and execution from the stack.
-It runs the positive fixture after each fault and repeats the independent
-ELF admission request after closing the execution session.
+K checks that each embedded image selected by a fixture command lies entirely
+inside the firmware's fixture payload.
+The probe checks normal exit, guard faults for unmapped memory,
+normal-world shared memory, writes to code and execution from the stack. It
+runs the positive fixture after each fault and repeats the independent ELF
+admission request after closing the execution session.
 
 The execution firmware reserves the secure physical timer for guest deadlines
 and disables OP-TEE's asynchronous notification callout service in that build.

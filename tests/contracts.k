@@ -1,4 +1,5 @@
 import knix_core.application.optee_deadline;
+import knix_core.application.optee_fixtures;
 import knix_core.application.optee_guest;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.guest_process;
@@ -191,6 +192,7 @@ fn check_contracts() {
     check_snp_report();
     check_tee_deadline();
     check_tee_caller();
+    check_tee_fixture_ranges();
     check_tee_page_attributes();
     check_descriptors();
     check_directories();
@@ -266,9 +268,24 @@ fn check_tee_deadline() {
 
 fn check_tee_caller() {
     var result_index: u32 = 0;
-    assert(knix_tee_guest::command_shape(0x100, 0x25, 7, true, result_index) == knix_tee_abi::ACCESS_DENIED);
-    assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, true, result_index) == knix_tee_abi::ACCESS_DENIED);
-    assert(knix_tee_guest::command_shape(0x101, 0x2655, 7, false, result_index) == 0 && result_index == 3);
+    assert(knix_tee_guest::command_shape(0x100, 0x25, 0, true, result_index) == knix_tee_abi::ACCESS_DENIED);
+    assert(knix_tee_guest::command_shape(0x101, 0x2655, 0, true, result_index) == knix_tee_abi::ACCESS_DENIED);
+    assert(knix_tee_guest::command_shape(0x101, 0x2655, 0, false, result_index) == 0 && result_index == 3);
+}
+
+fn check_tee_fixture_ranges() {
+    let table = knix_tee_fixtures::describe_table(0x1000, 0x4000, 0x4048);
+    assert(table.count == 3);
+    assert(knix_tee_fixtures::describe_table(0x1000, 0x4000, 0x4047).count == 0);
+    assert(knix_tee_fixtures::describe_table(0x4000, 0x1000, 0x1048).count == 0);
+    assert(knix_tee_fixtures::describe_table(0x1000, 0x4000, 0x3fff).count == 0);
+
+    let image = knix_tee_fixtures::image_range(table, 0, 0x3000);
+    assert(image.address == 0x1000 && image.size == 0x3000);
+    assert(knix_tee_fixtures::image_range(table, 0, 0x3001).address == 0);
+    assert(knix_tee_fixtures::image_range(table, 0xfffffffffffffff0, 0xffffffffffffffff).address == 0);
+    assert(knix_tee_fixtures::image_range(table, 0x2000, 0x1fff).address == 0);
+    assert(knix_tee_fixtures::image_range(table, 0x2000, 0x2000).address == 0);
 }
 
 fn check_tee_page_attributes() {

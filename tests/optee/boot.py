@@ -15,7 +15,9 @@ RESOURCE_FIXTURES = ("resource_io", "resource_denied", "resource_empty", "resour
 def build_execution(zig):
     directory = OUT / "runner"
     directory.mkdir(exist_ok=True)
-    embedded = ['.section .rodata,"a"']
+    embedded = ['.section .rodata,"a"', ".balign 8", ".global knix_tee_fixture_payload",
+                "knix_tee_fixture_payload:"]
+    records = []
     for name in (*EXECUTION_FIXTURES, *RESOURCE_FIXTURES):
         image = directory / f"{name}.elf"
         source = "execution_guest.S" if name in EXECUTION_FIXTURES else "resource_guest.S"
@@ -23,9 +25,13 @@ def build_execution(zig):
                         "-Wl,--no-dynamic-linker", "-Wl,--build-id=none", "-Wl,-e,_start",
                         f"-DTEST_{name.upper()}", HERE / source, "-o", image], check=True)
         if name in EXECUTION_FIXTURES:
-            symbol = f"guest_{name}"
-            embedded.extend([".balign 8", f".global {symbol}_start, {symbol}_end", f"{symbol}_start:",
+            symbol = f".Lguest_{name}"
+            embedded.extend([".balign 8", f"{symbol}_start:",
                              f'.incbin "{image.name}"', f"{symbol}_end:"])
+            records.append(f".xword {symbol}_start - knix_tee_fixture_payload, "
+                           f"{symbol}_end - knix_tee_fixture_payload, {int(name == 'shared_read')}")
+    embedded.extend([".balign 8", ".global knix_tee_fixture_records, knix_tee_fixture_records_end",
+                     "knix_tee_fixture_records:", *records, "knix_tee_fixture_records_end:"])
     embedded.extend(['.section .note.GNU-stack,"",%progbits', ""])
     (directory / "embedded.S").write_text("\n".join(embedded))
 

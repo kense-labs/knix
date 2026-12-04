@@ -8,10 +8,10 @@ import knix_core.shim.linux_aarch64.syscall;
 import knix_core.shim.linux_x86_64.syscall;
 import knix_core.shim.optee;
 
-export fn knix_tee_prepare(command: u32, types: u32, fixtures: u32, secure_caller: bool,
+export fn knix_tee_prepare(command: u32, types: u32, secure_caller: bool,
                           params: const knix_tee_abi::Parameters&, call: knix_tee_invocation::Invocation&,
                           entry: knix_tee_guest::GuestEntry&, native_interrupt: u32, foreign_interrupt: u32) -> u32 {
-    var result = knix_tee_invocation::prepare(command, types, fixtures, secure_caller, params, call);
+    var result = knix_tee_invocation::prepare(command, types, secure_caller, params, call);
     if result != 0 { return result; }
     result = knix_tee_guest::stage(call.execution, call.image, call.context, entry);
     if result != 0 { return result; }

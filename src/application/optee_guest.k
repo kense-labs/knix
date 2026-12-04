@@ -19,8 +19,12 @@ struct GuestEntry {
     deadline_pc: u64 = 0,
 }
 
+fn uses_supplied_image(command: u32) -> bool {
+    return command == EXECUTE_IMAGE || command == EXECUTE_WITH_IO;
+}
+
 fn command_shape(command: u32, types: u32, fixtures: u32, secure_caller: bool, result_index: u32&) -> u32 {
-    let supplied = command == EXECUTE_IMAGE || command == EXECUTE_WITH_IO;
+    let supplied = uses_supplied_image(command);
     if !supplied && command >= fixtures { return knix_tee_abi::NOT_SUPPORTED; }
     if supplied && secure_caller { return knix_tee_abi::ACCESS_DENIED; }
 
