@@ -286,14 +286,15 @@ The execution profile adds an opt-in service to OP-TEE core. It runs
 single-threaded AArch64 ELFs without an interpreter in private S-EL0 contexts.
 One K entry point validates the invocation and reads the ELF from a bounded
 secure snapshot. It installs the loadable segments and their final permissions,
-then builds the Linux entry stack and deadline continuation. K verifies the
-addresses returned by the OP-TEE mapper and releases temporary page references.
+then builds the Linux entry stack and deadline continuation. K requests native
+page objects, verifies the addresses returned by the OP-TEE mapper and releases
+temporary page references.
 It rejects guest buffer ranges that wrap before calling OP-TEE's private-memory
 copy routines. K initializes the native VM context, pushes the guest session
 after initialization succeeds, and pops the session before finalizing that
 context. The platform binding supplies native handles and enters S-EL0 after the
-preparation entry point returns. On SVC, the binding passes the AArch64
-register record to K and copies back the result register. K translates
+preparation entry point returns. On SVC, the binding passes the syscall number
+and argument registers to K. K writes the result to `x0` and translates
 `getpid`, `gettid`, `exit` and `exit_group`. Unsupported calls return `ENOSYS`,
 including the number assigned to the TA return call in OP-TEE's ABI.
 The test checks normal exit, guard faults for unmapped memory,
@@ -303,10 +304,11 @@ ELF admission request after closing the execution session.
 
 The execution firmware reserves the secure physical timer for guest deadlines
 and disables OP-TEE's asynchronous notification callout service in that build.
-K converts the 50 ms guest budget to secure counter ticks, checks the deadline
-at syscall entry and classifies the result on exit. The probe checks that both
-a CPU-only loop and a syscall loop terminate with `TEE_ERROR_CANCEL`, within
-a 40 ms to 2 s observation window, and that a fresh guest can run after cancellation.
+K converts the 50 ms guest budget to secure counter ticks during guest
+preparation, checks the deadline at syscall entry and classifies the result on
+exit. The probe checks that both a CPU-only loop and a syscall loop terminate
+with `TEE_ERROR_CANCEL` within a 40 ms to 2 s observation window and that a fresh
+guest can run after cancellation.
 
 ```sh
 make optee-runner-source K="$(sh scripts/toolchain.sh)"

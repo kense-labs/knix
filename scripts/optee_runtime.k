@@ -16,6 +16,11 @@ fn emit_core_memory_bindings() {
     emit_native_branch("knix_tee_clear_guest", "clear_user");
     emit_native_branch("knix_tee_get_entropy", "crypto_rng_read");
     emit_native_branch("knix_tee_copy_to_private", "copy_to_user_private");
+    write_stdout("#if defined(CFG_PAGED_USER_TA)\n");
+    emit_native_branch("knix_tee_allocate_pages", "fobj_rw_paged_alloc");
+    write_stdout("#else\n");
+    emit_native_branch("knix_tee_allocate_pages", "fobj_sec_mem_alloc");
+    write_stdout("#endif\n");
     write_stdout("""
         .p2align 2
         .global knix_tee_copy_from_private
@@ -27,6 +32,14 @@ fn emit_core_memory_bindings() {
             mov x2, x3
             b copy_from_user_private
         .size knix_tee_copy_from_private, .-knix_tee_copy_from_private
+
+        .p2align 2
+        .global knix_tee_timer_frequency
+        .type knix_tee_timer_frequency, %function
+        knix_tee_timer_frequency:
+            mrs x0, cntfrq_el0
+            ret
+        .size knix_tee_timer_frequency, .-knix_tee_timer_frequency
         #endif
 
         """);

@@ -7,7 +7,6 @@
 #include <platform_config.h>
 
 #include "deadline.h"
-#include "runner_k.h"
 
 #if !defined(ARM64) || !defined(PLATFORM_FLAVOR_qemu_armv8a) || \
     !defined(CFG_ARM_GICV3) || defined(CFG_CALLOUT) || defined(CFG_WITH_PAGER) || defined(CFG_NS_VIRTUALIZATION)
@@ -64,8 +63,8 @@ static void restore_exceptions(const struct guest_deadline *deadline) {
     thread_set_exceptions(deadline->exception_mask);
 }
 
-TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continuation) {
-    const uint64_t ticks = knix_tee_timer_ticks(read_cntfrq(), &deadline->retry_ticks);
+TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continuation,
+                                uint64_t ticks, uint32_t retry_ticks) {
     size_t cpu = 0;
 
     if (!timer_ready || !ticks)
@@ -83,6 +82,7 @@ TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continu
         return TEE_ERROR_BUSY;
     }
     deadline->continuation = continuation;
+    deadline->retry_ticks = retry_ticks;
     deadline->end = barrier_read_counter_timer() + ticks;
     active[cpu] = deadline;
     write_cntps_cval(deadline->end);

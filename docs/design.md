@@ -243,17 +243,19 @@ It bounds the input size, copies the image into trusted-application memory,
 and applies the same K ELF invariants there. Only the resulting entry address
 leaves the service. The separate execution service snapshots caller-supplied
 ELFs into private secure memory and also runs firmware test fixtures. K builds
-the segment plan and initial stack from the bounded image. The OP-TEE adapter
-allocates a fresh secure user context, copies the contents to private pages and
-seals their permissions before entry at S-EL0. The session installs a Knix SVC
-handler. The I/O entry snapshots a separately granted input and captures output
-in per-run secure memory. K owns descriptors, shared open-file cursors and the
-write quota. OP-TEE validates each guest copy against its private mappings.
+the segment plan and initial stack from the bounded image. It uses OP-TEE's VM
+interfaces to create a fresh context, populate private pages and set their final
+permissions. The platform binding enters S-EL0 and passes the syscall registers
+used by the K dispatcher. The I/O entry snapshots a separately granted input
+and captures output in per-run secure memory. K owns descriptors, shared
+open-file cursors and the write quota. OP-TEE validates each guest copy against
+its private mappings.
 The service commits captured output to the caller after normal guest exit.
-On the QEMU execution profile, the adapter arms one secure physical timer on
-the executing CPU. An interrupt from S-EL0 redirects execution to a fixed
-read-execute page in that guest's mapping. Its SVC returns through the Knix
-handler, which checks the hardware counter and unwinds the expired guest.
+K converts the deadline budget to counter ticks during guest preparation. On
+the QEMU execution profile, the adapter uses that budget to arm one secure
+physical timer on the executing CPU. An interrupt from S-EL0 redirects execution
+to a fixed read-execute page in that guest's mapping. Its SVC returns through
+the Knix handler, which checks the hardware counter and unwinds the expired guest.
 Interrupts during S-EL1 leave the kernel stack intact. Teardown disarms the
 timer before foreign interrupts and the caller's mappings are restored.
 

@@ -33,13 +33,6 @@ _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_
                sizeof(knix_tee_abi_Parameters_g12) == 4 * sizeof(TEE_Param) &&
                __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "K execution parameter layout");
 
-#define SCALL_OFFSET(reg) (offsetof(struct thread_scall_regs, reg) - offsetof(struct thread_scall_regs, x0))
-_Static_assert(offsetof(knix_tee_abi_ScallRegisters_g12, arguments_g) == 0 &&
-               SCALL_OFFSET(x1) == 8 && SCALL_OFFSET(x2) == 16 && SCALL_OFFSET(x3) == 24 &&
-               offsetof(knix_tee_abi_ScallRegisters_g12, number_g) == SCALL_OFFSET(x8) &&
-               sizeof(knix_tee_abi_ScallRegisters_g12) == SCALL_OFFSET(x9), "K AArch64 syscall register layout");
-#undef SCALL_OFFSET
-
 struct execution {
     struct user_ta_ctx user;
     struct tee_ta_session session;
@@ -69,7 +62,6 @@ static const struct fixture {
     { guest_syscall_loop_start, guest_syscall_loop_end },
 };
 
-uint64_t knix_tee_allocate_pages(uint64_t count);
 void knix_tee_put_pages(uint64_t pages);
 void knix_tee_put_mapping(uint64_t mapping);
 void knix_tee_bind_context(uint64_t execution, r_u64 memory, r_u64 service, r_u64 session);
@@ -109,18 +101,14 @@ static sl_u8 memory_slice(const knix_tee_abi_MemoryReference_g12 *memory) {
 
 static bool guest_syscall(struct thread_scall_regs *regs) {
     struct execution *run = ts_get_current_session()->user_ctx;
-    knix_tee_abi_ScallRegisters_g12 frame;
-    memcpy(&frame, (const uint8_t *)regs + offsetof(struct thread_scall_regs, x0), sizeof(frame));
-    bool resume = knix_tee_syscall(&frame, memory_slice(&run->call->input_g), memory_slice(&run->call->output_g),
+    bool resume = knix_tee_syscall(regs->x8, &regs->x0, regs->x1, regs->x2, regs->x3,
+                                  memory_slice(&run->call->input_g), memory_slice(&run->call->output_g),
                                   (sl_u8){ run->path, sizeof(run->path) }, guest_deadline_counter(), run->deadline.end);
 
-    memcpy(&regs->x0, &frame, sizeof(regs->x0));
     if (!resume)
         scall_set_sys_return_regs(regs, false, 0);
     return resume;
 }
-
-uint64_t knix_tee_allocate_pages(uint64_t count) { return (uintptr_t)fobj_ta_mem_alloc(count); }
 
 void knix_tee_put_pages(uint64_t pages) { fobj_put((void *)(uintptr_t)pages); }
 
@@ -147,7 +135,8 @@ static TEE_Result enter_guest(const knix_tee_invocation_Invocation_g19 *call,
     struct execution *run = (void *)(uintptr_t)call->execution_g;
     uint32_t fault = 0, panic_code = 0;
     uint64_t counter = 0;
-    TEE_Result res = guest_deadline_start(&run->deadline, entry->deadline_pc_g);
+    TEE_Result res = guest_deadline_start(&run->deadline, entry->deadline_pc_g,
+                                         entry->budget_ticks_g, entry->retry_ticks_g);
 
     if (res)
         return res;

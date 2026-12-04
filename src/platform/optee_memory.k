@@ -4,7 +4,7 @@ let TAGGED_MEMORY: u32 = 3;
 let TEE_ERROR_BAD_PARAMETERS: u32 = 0xffff0006;
 let TEE_ERROR_BAD_STATE: u32 = 0xffff0007;
 
-extern fn knix_tee_allocate_pages(count: u64) -> u64;
+extern fn knix_tee_allocate_pages(count: u32) -> u64;
 extern fn knix_tee_put_pages(pages: u64);
 extern fn create_memory_object(pages: u64, file: u64, memory_type: u32) -> u64 = "mobj_with_fobj_alloc";
 extern fn knix_tee_put_mapping(mapping: u64);
@@ -30,7 +30,7 @@ extern fn knix_tee_read_snapshot(target: u8&, source: u64, size: u64);
 extern fn knix_tee_get_fixture(command: u32, address: u64&, size: u64&, argument: u64&) -> u32;
 
 fn knix_tee_new_mapping(count: u64) -> u64 {
-    let pages = knix_tee_allocate_pages(count);
+    let pages = knix_tee_allocate_pages(count as u32);
     if pages == 0 { return 0; }
     defer knix_tee_put_pages(pages);
     return create_memory_object(pages, 0, TAGGED_MEMORY);
