@@ -295,8 +295,8 @@ QEMU test exercises truncated and wrong-architecture images, invalid parameter
 types, unsupported commands, and repeated admission at the size limit in one
 session.
 
-Generate the TA materials and the normal-world probe with K and Zig. Assemble
-the firmware on Linux with the AArch64 GNU toolchain, `dtc`, OpenSSL development
+Generate the TA materials and compile the K normal-world probe with K and Zig.
+Assemble the firmware on Linux with the AArch64 GNU toolchain, `dtc`, OpenSSL development
 headers, and Python 3 with `cryptography` and `pyelftools`.
 
 ```sh
@@ -335,7 +335,7 @@ The execution firmware reserves the secure physical timer for guest deadlines
 and disables OP-TEE's asynchronous notification callout service in that build.
 K converts the 50 ms guest budget to secure counter ticks during guest
 preparation, manages timer ownership and restores the caller's interrupt
-state. The native interrupt handler uses a per-CPU slot to redirect a guest
+state. The timer entry generated from K uses a per-CPU slot to redirect a guest
 after the deadline. K checks the deadline at syscall entry and classifies the
 result on exit. The completion call disarms the timer, clears saved user VFP
 state and releases the guest context. The probe checks that both a CPU-only

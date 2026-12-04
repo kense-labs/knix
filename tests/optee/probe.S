@@ -21,9 +21,21 @@ _start:
     cmp w0, #2
     b.ne failed
 #if defined(KNIX_ADMISSION)
-    adr x9, _start
-    add x9, x9, #16, lsl #12
+    adr x0, __probe_bss_start
+    adr x2, __probe_bss_end
+    sub x2, x2, x0
+    mov w1, #0
+    bl memset
+    adr x9, __probe_stack
     mov sp, x9
+    mov w0, #0
+    mov x1, #0
+    bl k_init
+#if defined(KNIX_EXECUTION)
+    mov w0, #1
+#else
+    mov w0, #0
+#endif
     bl verify_admission
     cbnz w0, admission_failed
     adr x10, admission_passed_message
@@ -32,6 +44,7 @@ _start:
 #endif
     b log
 #if defined(KNIX_ADMISSION)
+.global admission_failed
 admission_failed:
     mov x9, #0x09000000
     adr x10, hex_digits
@@ -128,4 +141,5 @@ resource_image resource_empty, KNIX_RESOURCE_EMPTY
 resource_image resource_timeout, KNIX_RESOURCE_TIMEOUT
 resource_image resource_fault, KNIX_RESOURCE_FAULT
 #endif
+
 #endif

@@ -92,8 +92,9 @@ optee-ta-source:
 	$(ZIG) cc -target aarch64-linux-musl -O2 -ffreestanding -fPIC -ffunction-sections -fdata-sections \
 		-c build/optee/ta/admission.c -o build/optee/ta/admission.o
 	$(ZIG) ar rcs build/optee/ta/libadmission.a build/optee/ta/admission.o
-	cp src/platform/optee/Makefile src/platform/optee/sub.mk src/platform/optee/admission_abi.c \
-		src/platform/optee/user_ta_header_defines.h build/optee/ta/
+	$(K) run scripts/optee_sdk.k $(KFLAGS) -- admission > build/optee/ta/admission_abi.c
+	$(K) run scripts/optee_sdk.k $(KFLAGS) -- ta-header > build/optee/ta/user_ta_header_defines.h
+	cp src/platform/optee/Makefile src/platform/optee/sub.mk build/optee/ta/
 
 optee-runner-source: optee-ta-source
 	mkdir -p build/optee/runner
@@ -105,8 +106,10 @@ optee-runner-source: optee-ta-source
 		-fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
 		-c build/optee/runner/runner_k.c -o build/optee/runner/runner_k.o
 	$(ZIG) ar rcs build/optee/runner/libknix_runner.a build/optee/runner/runner_k.o
-	cp src/platform/optee/runner/*.c src/platform/optee/runner/*.h \
-		src/platform/optee/runner/sub.mk build/optee/runner/
+	$(K) run scripts/optee_sdk.k $(KFLAGS) -- core > build/optee/runner/sdk.c
+	$(K) run scripts/optee_sdk.k $(KFLAGS) -- offsets > build/optee/runner/sdk_offsets.h
+	$(K) run scripts/optee_native.k $(KFLAGS) > build/optee/runner/native.S
+	cp src/platform/optee/runner/sub.mk build/optee/runner/
 
 snp-report:
 	mkdir -p build

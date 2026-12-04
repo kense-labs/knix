@@ -1,6 +1,7 @@
 """Build a non-secure probe and check the OP-TEE ABI over the QEMU secure monitor."""
 
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -40,6 +41,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("firmware", type=Path, nargs="?", help="TF-A output with bl1.bin and fip.bin")
     cli.add_argument("--zig", default="zig", help="Zig compiler for the BL33 probe")
+    cli.add_argument("--k", default=os.environ.get("KNIX_K"), help="K compiler for the BL33 probe")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--admission", action="store_true", help="include or verify the trusted ELF admission test")
     mode.add_argument("--execution", action="store_true", help="include or verify admission and secure guest execution")
@@ -52,7 +54,23 @@ def main():
             fixture = OUT / "hello-arm64"
             subprocess.run([args.zig, "cc", "-target", "aarch64-linux-musl", "-nostdlib", "-static", "-no-pie",
                             "-Wl,-e,_start", HERE.parent / "fixtures" / "hello_arm64.S", "-o", fixture], check=True)
-            sources.extend([f'-DKNIX_FIXTURE="{fixture}"', "-DKNIX_ADMISSION", HERE / "admission_probe.c"])
+            compiler = args.k or subprocess.check_output(["sh", HERE.parents[1] / "scripts" / "toolchain.sh"],
+                                                         text=True).strip()
+            generated = OUT / "admission_probe.c"
+            assembly = OUT / "admission_probe.S"
+            obj = OUT / "admission_probe.o"
+            subprocess.run([compiler, "-o", generated, "--header", OUT / "admission_probe.h", "--offline",
+                            HERE / "admission_probe.k"], check=True)
+            version = re.search(r"^#define K_RUNTIME_VERSION (\w+)$", generated.read_text(), re.MULTILINE)
+            if version is None:
+                cli.error("The generated admission probe has no K runtime version")
+            with assembly.open("wb") as native:
+                subprocess.run([compiler, "run", HERE / "probe_abi.k", "--offline"], stdout=native, check=True)
+            subprocess.run([args.zig, "cc", "-target", "aarch64-linux-musl", "-O2", "-ffreestanding", "-fno-pic",
+                            "-fno-stack-protector", "-ffunction-sections", "-fdata-sections", "-mstrict-align",
+                            "-mcpu=generic-neon-fp_armv8", "-c", generated, "-o", obj], check=True)
+            sources.extend([f'-DKNIX_FIXTURE="{fixture}"', "-DKNIX_ADMISSION", f"-DKNIX_PROBE_K_VERSION={version[1]}",
+                            obj, assembly])
         if args.execution:
             build_execution(args.zig)
             sources.extend(["-DKNIX_EXECUTION",
@@ -64,7 +82,7 @@ def main():
         elf = OUT / f"{probe}.elf"
         binary = OUT / f"{probe}.bin"
         subprocess.run([args.zig, "cc", "-target", "aarch64-freestanding-none", "-nostdlib", "-static", "-O2",
-                        "-ffreestanding", "-mcpu=generic-neon-fp_armv8", "-mstrict-align", "-Wl,--build-id=none",
+                        "-ffreestanding", "-mcpu=generic-neon-fp_armv8", "-mstrict-align", "-Wl,--build-id=none,--gc-sections",
                         f"-Wl,-T,{HERE / 'probe.ld'}",
                         *sources, "-o", elf], check=True)
         subprocess.run([args.zig, "objcopy", "-O", "binary", "-j", ".text", elf, binary], check=True)

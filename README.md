@@ -19,15 +19,15 @@ owns threads, signals, futexes, and memory mappings. Virtual resources owns file
 descriptors, snapshot directories, and shared cursors. Isolation policy owns
 launch grants and limits.
 
-The Windows x64 runner, native Linux controller and bootstrap, and macOS ELF
-inspector are written in K. Linux uses libc to create worker processes and a
-K-generated syscall entry for the controller and bootstrap. The macOS inspector
-uses K-generated adapters to call libSystem. The offline SEV-SNP verifier
-uses the same K file readers on native Linux and macOS builds. K also implements
-the POSIX file reader and the optional partition test transport. The builds use
-C SDK headers to check host ABI layouts. The remaining handwritten C belongs to
-the OP-TEE firmware integration and its normal-world probe. The K compiler
-emits C as a build artifact.
+The Windows x64 runner, native Linux controller and bootstrap, macOS ELF
+inspector, and OP-TEE execution logic are written in K. Linux uses libc to
+create worker processes and a K-generated syscall entry for the controller and
+bootstrap. The macOS inspector uses K-generated adapters to call libSystem.
+The offline SEV-SNP verifier uses the same K file readers on native Linux and
+macOS builds. K also implements the POSIX file reader, optional partition test
+transport, and OP-TEE boot probe. K generates the native entry stubs and OP-TEE
+SDK declarations. The builds compile generated C and check ABI layouts against
+the host and firmware SDK headers.
 
 On Linux, the controller checks the host page size and reads ELF images and file
 grants through the Linux kernel. K writes and seals the startup snapshot,
