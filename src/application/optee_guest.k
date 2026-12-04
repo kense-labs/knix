@@ -70,7 +70,12 @@ fn map_zeroed(address: u64, size: u64) -> u32 {
     return knix_tee_platform::knix_tee_clear_guest(address, size);
 }
 
-fn stage(execution: u64, image: const u8[:], context_open: bool&, entry: GuestEntry&) -> u32 {
+fn snapshot_region(image: knix_tee_abi::MemoryReference, offset: u64, size: u64) -> u64 {
+    if offset > image.size || size > image.size - offset { return 0; }
+    return image.address + offset;
+}
+
+fn stage(execution: u64, image: knix_tee_abi::MemoryReference, context_open: bool&, entry: GuestEntry&) -> u32 {
     var entropy: u8[16] = [0; 16];
     var status = knix_tee_platform::knix_tee_get_entropy(entropy[..]);
     if status != 0 { return status; }
@@ -79,7 +84,8 @@ fn stage(execution: u64, image: const u8[:], context_open: bool&, entry: GuestEn
     knix_tee_platform::knix_tee_get_user_range(user_base, user_size);
 
     let page = knix_execution::PAGE_SIZE;
-    if image.len > MAX_IMAGE_BYTES || user_base >= knix_execution::USER_END ||
+    if image.address == 0 || image.size > (MAX_IMAGE_BYTES as u64) ||
+       image.address > 0xffffffffffffffff - image.size || user_base >= knix_execution::USER_END ||
        user_size > knix_execution::USER_END - user_base || (user_base | user_size) % page != 0 ||
        user_size <= IMAGE_BIAS + (STACK_PAGES + 3) * page { return knix_tee_abi::BAD_FORMAT; }
 
@@ -88,7 +94,13 @@ fn stage(execution: u64, image: const u8[:], context_open: bool&, entry: GuestEn
     let stack_base = stack_top - STACK_PAGES * page;
     var plan = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
-    let decoded = knix_elf::plan_elf(image, plan, link, user_base + IMAGE_BIAS);
+    let read = fn[image: knix_tee_abi::MemoryReference](offset: i64, bytes: u8[:]) -> bool {
+        let source = snapshot_region(image, offset as! u64, bytes.len as u64);
+        if source == 0 { return false; }
+        if bytes.len != 0 { knix_tee_platform::knix_tee_read_snapshot(bytes[0], source, bytes.len as u64); }
+        return true;
+    };
+    let decoded = knix_elf::plan_reader(image.size as i64, read, plan, link, user_base + IMAGE_BIAS);
     if decoded != 0 || link.machine != knix_elf::AARCH64 || link.interpreter_length != 0 ||
        plan.mapped_bytes > MAX_MAPPED_BYTES { return knix_tee_abi::BAD_FORMAT; }
     for segment in plan.segments {
@@ -112,9 +124,9 @@ fn stage(execution: u64, image: const u8[:], context_open: bool&, entry: GuestEn
         status = map_zeroed(range.start, size);
         if status != 0 { return status; }
         if segment.file_size != 0 {
-            let start = segment.file_offset as i64;
-            let end = (segment.file_offset + segment.file_size) as i64;
-            status = knix_tee_platform::knix_tee_copy_to_guest(segment.address.value, image[start..end]);
+            let source = snapshot_region(image, segment.file_offset, segment.file_size);
+            if source == 0 { return knix_tee_abi::BAD_FORMAT; }
+            status = knix_tee_platform::copy_snapshot_to_guest(segment.address.value, source, segment.file_size);
             if status != 0 { return status; }
         }
         let attributes = knix_tee_abi::page_attributes(segment.permissions);

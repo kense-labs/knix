@@ -12,6 +12,7 @@ fn emit_core_memory_bindings() {
     write_stdout("#endif\n");
     emit_native_branch("knix_tee_release", "free");
     emit_native_branch("knix_tee_copy_memory", "memcpy");
+    emit_native_branch("knix_tee_read_snapshot", "memcpy");
     emit_native_branch("knix_tee_clear_guest", "clear_user");
     emit_native_branch("knix_tee_get_entropy", "crypto_rng_read");
     emit_native_branch("knix_tee_copy_to_private", "copy_to_user_private");

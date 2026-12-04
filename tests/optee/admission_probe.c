@@ -137,6 +137,7 @@ static int verify_supplied_image(volatile struct request *request, uint32_t sess
     if (admit(request, session, run_command, TMEM_INPUT, address, 0) != error_bad_parameters) return 25;
     if (admit(request, session, run_command, TMEM_INPUT, address, too_large) != error_bad_parameters) return 26;
     if (admit(request, session, run_command, TMEM_INPUT, address, 4) != error_bad_format) return 27;
+    if (admit(request, session, run_command, TMEM_INPUT, address, 64) != error_bad_format) return 34;
     input[18] = 62;
     if (admit(request, session, run_command, TMEM_INPUT, address, run_size) != error_bad_format) return 28;
     input[18] = run_image_start[18];

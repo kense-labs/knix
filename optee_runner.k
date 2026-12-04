@@ -7,18 +7,16 @@ import knix_core.shim.linux_x86_64.syscall;
 import knix_core.shim.optee;
 
 export fn knix_tee_prepare(command: u32, types: u32, fixtures: u32, secure_caller: bool,
-                          params: const knix_tee_abi::Parameters&, call: knix_tee_invocation::Invocation&) -> u32 {
-    return knix_tee_invocation::prepare(command, types, fixtures, secure_caller, params, call);
+                          params: const knix_tee_abi::Parameters&, call: knix_tee_invocation::Invocation&,
+                          entry: knix_tee_guest::GuestEntry&) -> u32 {
+    let result = knix_tee_invocation::prepare(command, types, fixtures, secure_caller, params, call);
+    if result != 0 { return result; }
+    return knix_tee_guest::stage(call.execution, call.image, call.context_open, entry);
 }
 
 export fn knix_tee_complete(call: const knix_tee_invocation::Invocation&, params: knix_tee_abi::Parameters&,
                            result: u32, status: u32) -> u32 {
     return knix_tee_invocation::complete(call, params, result, status);
-}
-
-export fn knix_tee_stage(call: knix_tee_invocation::Invocation&, image: const u8[:],
-                        entry: knix_tee_guest::GuestEntry&) -> u32 {
-    return knix_tee_guest::stage(call.execution, image, call.context_open, entry);
 }
 
 export fn knix_tee_timer_ticks(frequency: u32, retry: u32&) -> u64 {

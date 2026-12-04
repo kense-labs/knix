@@ -25,7 +25,9 @@ _Static_assert(TEE_MATTR_PR == (1U << 4) && TEE_MATTR_PW == (1U << 5) &&
                TEE_MATTR_UX == (1U << 9) && TEE_MATTR_MEM_TYPE_TAGGED == 3, "K OP-TEE mapping attribute bits");
 _Static_assert(sizeof(sl_u8) == 16 && offsetof(sl_u8, data) == 0 && offsetof(sl_u8, len) == 8,
                "K byte slices use two AArch64 argument registers");
-_Static_assert(TEE_ERROR_BAD_PARAMETERS == 0xffff0006, "K OP-TEE guest copy error");
+_Static_assert(TEE_ERROR_BAD_PARAMETERS == 0xffff0006 && TEE_ERROR_BAD_STATE == 0xffff0007,
+               "K OP-TEE memory errors");
+_Static_assert(sizeof(vaddr_t) == 8 && sizeof(size_t) == 8, "K OP-TEE virtual memory ABI");
 _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_t) == 8 &&
                offsetof(TEE_Param, memref.buffer) == 0 && offsetof(TEE_Param, memref.size) == 8 &&
                offsetof(TEE_Param, value.a) == 0 && offsetof(TEE_Param, value.b) == 4 &&
@@ -71,8 +73,7 @@ static const struct fixture {
 uint64_t knix_tee_allocate_pages(uint64_t count);
 void knix_tee_put_pages(uint64_t pages);
 void knix_tee_put_mapping(uint64_t mapping);
-TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size, uint32_t attributes, uint64_t mapping);
-TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t attributes);
+uint64_t knix_tee_user_context(void);
 void knix_tee_get_user_range(r_u64 base, r_u64 size);
 TEE_Result knix_tee_open_context(uint64_t execution);
 void knix_tee_close_context(uint64_t execution);
@@ -123,10 +124,10 @@ static bool guest_syscall(struct thread_scall_regs *regs) {
     return resume;
 }
 
-TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t attributes) {
+uint64_t knix_tee_user_context(void) {
     struct execution *run = ts_get_current_session()->user_ctx;
 
-    return vm_set_prot(&run->user.uctx, address, size, attributes);
+    return (uintptr_t)&run->user.uctx;
 }
 
 uint64_t knix_tee_allocate_pages(uint64_t count) { return (uintptr_t)fobj_ta_mem_alloc(count); }
@@ -134,14 +135,6 @@ uint64_t knix_tee_allocate_pages(uint64_t count) { return (uintptr_t)fobj_ta_mem
 void knix_tee_put_pages(uint64_t pages) { fobj_put((void *)(uintptr_t)pages); }
 
 void knix_tee_put_mapping(uint64_t mapping) { mobj_put((void *)(uintptr_t)mapping); }
-
-TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size, uint32_t attributes, uint64_t mapping) {
-    struct execution *run = ts_get_current_session()->user_ctx;
-    vaddr_t base = address;
-    TEE_Result res = vm_map(&run->user.uctx, &base, size, attributes, 0, (void *)(uintptr_t)mapping, 0);
-
-    return !res && base != address ? TEE_ERROR_BAD_STATE : res;
-}
 
 void knix_tee_get_user_range(r_u64 base, r_u64 size) {
     vaddr_t start = 0;
@@ -206,9 +199,7 @@ static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t type
     memcpy(&arguments, params, sizeof(arguments));
     k_init(0, NULL);
     res = knix_tee_prepare(command, types, ARRAY_SIZE(fixtures), ts_get_calling_session() != NULL,
-                           &arguments, &call);
-    if (!res)
-        res = knix_tee_stage(&call, memory_slice(&call.image_g), &entry);
+                           &arguments, &call, &entry);
     /* Enter S-EL0 between K exports so the guest SVC handler can call back into K. */
     if (!res)
         res = enter_guest(&call, &entry, &status);

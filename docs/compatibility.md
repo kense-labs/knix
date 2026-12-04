@@ -281,13 +281,14 @@ QEMU writes normal and secure console logs under `build/optee`.
 
 The execution profile adds an opt-in service to OP-TEE core. It runs
 single-threaded AArch64 ELFs without an interpreter in private S-EL0 contexts.
-K validates the ELF against the private address range, manages the guest context
-lifetime, installs its segments and final page permissions, and builds the Linux
-entry stack and deadline continuation. K creates mapped objects and releases the
-temporary page references. It rejects guest buffer ranges that wrap before
-calling OP-TEE's private-memory copy routines. The platform bindings expose
-OP-TEE context and mapping primitives and enter S-EL0. On SVC, the binding passes
-the AArch64 register record to K and copies back the result register. K translates
+One K entry point validates the invocation and reads the ELF from a bounded
+secure snapshot. It installs the loadable segments and their final permissions,
+then builds the Linux entry stack and deadline continuation. K verifies the
+addresses returned by the OP-TEE mapper and releases temporary page references.
+It rejects guest buffer ranges that wrap before calling OP-TEE's private-memory
+copy routines. The platform bindings manage the native context and enter S-EL0
+after the preparation entry point returns. On SVC, the binding passes the AArch64
+register record to K and copies back the result register. K translates
 `getpid`, `gettid`, `exit` and `exit_group`. Unsupported calls return `ENOSYS`,
 including the number assigned to the TA return call in OP-TEE's ABI.
 The test checks normal exit, guard faults for unmapped memory,
@@ -315,8 +316,9 @@ parameter 0 and an output value in parameter 1. Knix copies up to 64 KiB into
 secure memory before checking the ELF. K limits the mapped image to 1 MiB.
 On success, parameter 1 field `a` contains the guest exit status. Guest faults
 return `TEE_ERROR_TARGET_DEAD` and timeouts return `TEE_ERROR_CANCEL`.
-The probe checks malformed images, the input size boundary, successful
-execution, and recovery after a caller-supplied CPU-only loop times out.
+The probe checks malformed images, truncated program headers, the input size
+boundary, successful execution, and recovery after a caller-supplied CPU-only
+loop times out.
 
 Command `0x101` on the same pseudo TA adds explicit I/O grants.
 K validates the command, caller, parameter types and grants. It owns the
