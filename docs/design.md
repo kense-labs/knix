@@ -189,6 +189,16 @@ dispatcher writes Linux signal frames on guest stacks and validates the
 instruction target, stack pointer, and MXCSR before restoring the frame.
 Windows exception delivery uses the native stack throughout.
 
+The Windows worker schedules guest processes and their threads on the same
+native thread. A parked process keeps a copy of its committed pages, page
+protections, instruction index and thread contexts. K restores those at the
+original guest addresses while the native thread is stopped. Fork transfers
+only the calling thread into the child. Each process owns its descriptor
+bindings. Inherited descriptors refer to the same open descriptions, so file
+offsets and pipe endpoints survive independently of each process's bindings.
+Child exit releases those references and records a status for the parent to
+collect with `wait4`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
+
 For `execve`, the dispatcher copies the pathname and vectors from readable
 guest ranges, resolves the executable in the snapshot table, and prepares
 the candidate load plan, instruction index, and initial stack while the

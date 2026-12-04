@@ -93,9 +93,8 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
     let kernel = knix_win::module_handle(kernel32[0]);
     if kernel == 0 { return false; }
-    let set_event = procedure(kernel, "SetEvent\x00");
-    let wait_event = procedure(kernel, "WaitForSingleObject\x00");
-    if set_event == 0 || wait_event == 0 { return false; }
+    let signal_and_wait = procedure(kernel, "SignalObjectAndWait\x00");
+    if signal_and_wait == 0 { return false; }
 
     var bytes: u8[>..] = [];
     // Keep native RSP for exception delivery. The K dispatcher owns Linux RSP.
@@ -134,11 +133,9 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     movabs(bytes, 2, gate.mailbox);
     bytes.append("\x48\x89\x0a\x48\x83\xec\x28"); // Publish RCX and reserve Win64 shadow space.
     movabs(bytes, 1, gate.ready);
-    movabs(bytes, 0, set_event);
-    bytes.append("\xff\xd0"); // SetEvent(ready).
-    movabs(bytes, 1, gate.resume);
-    bytes.append("\xba\xff\xff\xff\xff"); // Infinite wait, bounded by the broker's job lifetime.
-    movabs(bytes, 0, wait_event);
+    movabs(bytes, 2, gate.resume);
+    bytes.append("\x41\xb8\xff\xff\xff\xff\x45\x31\xc9"); // Infinite wait without APC delivery.
+    movabs(bytes, 0, signal_and_wait);
     bytes.append("\xff\xd0");
     // Return -1 (CONTINUE_EXECUTION) on a signaled result or zero (CONTINUE_SEARCH).
     bytes.append("\x85\xc0\x0f\x94\xc0\x0f\xb6\xc0\xf7\xd8\x48\x83\xc4\x28\xc3");

@@ -132,6 +132,7 @@ extern "kernel32.dll" {
     fn thread_exit_code(thread: u64, result: u32&) -> i32 = "GetExitCodeThread";
     fn create_event(security: u64, manual_reset: i32, signaled: i32, name: u64) -> u64 = "CreateEventW";
     fn signal_event(event: u64) -> i32 = "SetEvent";
+    fn signal_and_wait(signal: u64, waiting: u64, timeout: u32, alertable: i32) -> u32 = "SignalObjectAndWait";
     fn wait_for_handles(count: u32, first: const u64&, all: i32, timeout: u32) -> u32 = "WaitForMultipleObjects";
     fn add_exception_handler(first: u32, address: u64) -> u64 = "AddVectoredExceptionHandler";
     fn remove_exception_handler(handler: u64) -> u32 = "RemoveVectoredExceptionHandler";

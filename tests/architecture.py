@@ -28,7 +28,7 @@ def check():
         if layer == "domain":
             assert not NATIVE.search(source), f"{path}: native declaration in domain"
         for name in IMPORT.findall(source):
-            if name in {"std", "os"}:
+            if name in {"std", "os", "slice_pool"}:
                 assert layer != "domain", f"{path}: domain imports {name}"
                 continue
             parts = name.split(".")

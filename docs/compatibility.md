@@ -154,8 +154,9 @@ through `kill`, `tkill`, or `tgkill`. The dispatcher applies the mask and
 disposition at syscall boundaries. Caught signals use a Linux x86-64
 `siginfo_t` and `ucontext_t` on the guest stack, with legacy floating-point
 and SSE state. The handler can modify the saved context before returning.
-Job-control stops, alternate signal stacks, and delivery from other processes
-are outside this profile. Synchronous CPU faults still terminate the guest.
+Child exit can notify the parent with `SIGCHLD`. Job-control stops, alternate
+signal stacks and `kill` targeting a different guest process are outside this
+profile. Synchronous CPU faults terminate the affected process.
 
 `clone` and `clone3` create up to 32 threads in one guest process. Threads
 share the address space, file descriptors, and signal dispositions. Each
@@ -167,11 +168,18 @@ register-only loops can yield the CPU. Thread exit clears the address from
 [Linux clone(2)](https://man7.org/linux/man-pages/man2/clone.2.html)
 [Linux set_tid_address(2)](https://man7.org/linux/man-pages/man2/set_tid_address.2.html)
 
+`fork` and the process form of `clone` with `SIGCHLD` create a child with its own
+memory, PID and descriptor bindings. File offsets, status flags and pipe buffers
+are shared through inherited open descriptions. Each launch has eight process
+slots. `wait4` supports a specific child or any child, with optional `WNOHANG`,
+and reports normal exit or termination by signal. Process-group selection and
+resource usage accounting are outside this profile. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
+
 Futexes support `FUTEX_WAIT`, `FUTEX_WAKE`, their bitset forms, and private
 keys. The dispatcher handles deadlines, signals that interrupt a wait, and
 `SA_RESTART` for untimed waits. Robust-list registration, queries, and cleanup
-are available. Priority-inheritance futexes and separate guest processes
-remain outside this profile. [Linux FUTEX_WAIT(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT.2const.html)
+are available. Priority-inheritance and interprocess futexes remain outside
+this profile. [Linux FUTEX_WAIT(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT.2const.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack
@@ -200,7 +208,7 @@ segment is mapped or removed. Execute permission is established at mapping
 time. Removing it or unmapping code requires covering the complete segment.
 
 Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`,
-`gettid`, `sched_yield`, `exit`, `exit_group`, and `arch_prctl` for
+`getppid`, `gettid`, `sched_yield`, `exit`, `exit_group`, and `arch_prctl` for
 `ARCH_SET_FS` and `ARCH_GET_FS`. `clock_gettime` exposes the
 host realtime and monotonic clocks through the Linux x86-64 `timespec` layout.
 Unimplemented syscalls return `ENOSYS`.
@@ -224,15 +232,15 @@ operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and
 mutex recovery, futex interruption and restart, and scheduling through a
 register-only loop. Pipe fixtures also check wakeups after descriptor reuse,
 EOF, completion of an 80 KiB vectored write, and partial writes when a reader
-closes. The replacement fixtures check arguments, environment, descriptor
+closes. The process fixture covers private memory, inherited file offsets,
+blocking pipes across processes, child image replacement, child status and
+reaping. The replacement fixtures check arguments, environment, descriptor
 inheritance, failed calls, successive replacements from a sibling thread,
 and an execution deadline shared across replacements. Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
 pages, and an execution deadline. A Windows Server 2025 run completed a Linux
 ELF linked against Ubuntu glibc 2.39 (`2.39-0ubuntu8.12`). The fixture exercised
-initialized and zero-filled TLS, `getpid`, `write`, and exit status 42. Broader
-glibc workloads, multiple guest processes, and native Windows qualification with hardware
-virtualization disabled remain milestones.
+initialized and zero-filled TLS, `getpid`, `write`, and exit status 42.
 
 On the hosted Windows Server 2025 runner, the AppContainer and glibc fixture
 suites passed with VM monitor mode extensions and second-level address
@@ -281,6 +289,9 @@ It also handles a self-directed signal with
 `-c 'trap ''echo KNIX_TRAP_PASS'' USR1; kill -USR1 $$'` in PowerShell.
 With a granted executable at `/target`, Bash's `-c 'exec /target bash'`
 replaces the shell with that executable.
+On native Windows, the same Bash build launches subshells, collects their
+exit codes, and streams a `printf` builtin through a pipe into a `read`
+builtin in a second guest process.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

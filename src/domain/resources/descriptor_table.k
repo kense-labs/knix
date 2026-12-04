@@ -26,6 +26,31 @@ struct DescriptorTable {
     close_on_exec: bool[64] = [false; 64],
 }
 
+struct DescriptorBindings {
+    entries: i64[64] = [-1; 64],
+    close_on_exec: bool[64] = [false; 64],
+}
+
+fn bindings(table: const DescriptorTable&) -> DescriptorBindings {
+    return DescriptorBindings { table.entries, table.close_on_exec };
+}
+
+fn activate_bindings(table: DescriptorTable&, active: const DescriptorBindings&) {
+    table.entries = active.entries;
+    table.close_on_exec = active.close_on_exec;
+}
+
+fn inherit_bindings(table: DescriptorTable&) -> DescriptorBindings {
+    for index in table.entries {
+        if index != INVALID_FD { retain_description(table, index); }
+    }
+    return bindings(table);
+}
+
+fn close_descriptors(table: DescriptorTable&) {
+    for index in FD_LIMIT { close_descriptor(table, GuestFd { index }); }
+}
+
 fn slot(table: const DescriptorTable&, fd: GuestFd) -> i64 {
     if fd.value < 0 || fd.value >= FD_LIMIT { return INVALID_FD; }
     return table.entries[fd.value];

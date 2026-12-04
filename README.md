@@ -47,12 +47,12 @@ The worker runs verified code from read-execute pages on a native thread.
 Windows exceptions transfer unprepared code, syscalls, guest memory accesses
 and checked branches to K. K validates reached instructions before publishing
 them and keeps the original ELF bytes available for guest reads. K schedules
-up to 32 guest threads on the native thread and maintains each thread's Linux
-stack, TLS, registers, and signal mask. The dispatcher can handle a bounded
-batch of traps while the native thread is paused. A blocked pipe operation
-yields to other guest threads. A guest can use `execve` to replace its image
-with a granted ELF. The worker tears down the guest thread group before
-sending its reply.
+up to eight guest processes and up to 32 threads per guest process on the
+native thread. `fork` creates a separate address space and inherits references
+to open files and pipe endpoints. `wait4` collects child exit status. Other
+guest processes and threads can run while a pipe operation waits. A guest can
+use `execve` to replace its image with a granted ELF. The worker tears down
+the guest session before sending its reply.
 The broker validates and relays guest output over local IPC. The
 same virtual file table supplies the interpreter, guest file opens and private
 file mappings.

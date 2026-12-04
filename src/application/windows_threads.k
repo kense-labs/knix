@@ -106,13 +106,13 @@ fn interrupt_futex(threads: Threads&, target: i64, number: i64, actions: const k
 }
 
 fn signal(threads: Threads&, slot: i64, current: knix_execution::SignalState&, shared: knix_execution::SignalState&,
-          actions: const knix_execution::SignalActions&, frame: const u64[:]) -> i64 {
+          actions: const knix_execution::SignalActions&, frame: const u64[:], pid: u64) -> i64 {
     let operation = frame[0];
     let process = frame[1] & 0xffffffff;
     let second = frame[2] & 0xffffffff;
     let number = if operation == knix_abi::SYS_TGKILL { frame[3] & 0xffffffff } else { second };
     if operation == knix_abi::SYS_KILL {
-        if process != 1 { return knix_abi::ERR_SRCH; }
+        if process != pid { return knix_abi::ERR_SRCH; }
         if number == 0 || number > knix_execution::SIGNAL_COUNT || number == knix_execution::SIG_STOP {
             return knix_windows_signals::queue(shared, actions, number, false);
         }
@@ -130,7 +130,7 @@ fn signal(threads: Threads&, slot: i64, current: knix_execution::SignalState&, s
         return knix_windows_signals::queue(shared, actions, number, false);
     }
 
-    if operation == knix_abi::SYS_TGKILL && process != 1 { return knix_abi::ERR_SRCH; }
+    if operation == knix_abi::SYS_TGKILL && process != pid { return knix_abi::ERR_SRCH; }
     let tid = if operation == knix_abi::SYS_TGKILL { second } else { process };
     let target = knix_execution::thread_slot(threads.group, tid);
     if target < 0 { return knix_abi::ERR_SRCH; }
@@ -153,25 +153,4 @@ fn reply(group: knix_execution::ThreadGroup&, slot: i64, regs: u64[:]) {
     } else {
         regs[knix_windows_gate::RAX] = result as! u64;
     }
-}
-
-// The native thread is stopped in the exception handler, including while all
-// live guest tasks are waiting for futex or pipe readiness.
-fn select(group: knix_execution::ThreadGroup&, carrier: u64, deadline: i64, eligible: const bool[:]) -> i64, i64 {
-    let ready = fn[eligible: const bool[:]](slot: i64) -> bool { return eligible.len == 0 || eligible[slot]; };
-    while true {
-        let now = monotonic_ms();
-        if now >= deadline { return -1, 124; }
-        knix_execution::expire_futex(group, now, knix_abi::ERR_TIMEDOUT);
-        let next = knix_execution::next_ready_thread(group, ready);
-        if next >= 0 { return next, 0; }
-        var wake = deadline;
-        for thread in group.entries {
-            if thread.wait.key.address != 0 && thread.wait.expires >= 0 && thread.wait.expires < wake {
-                wake = thread.wait.expires;
-            }
-        }
-        if knix_win::wait(carrier, (wake - now) as u32) != 258 { return -1, -1; }
-    }
-    return -1, -1;
 }

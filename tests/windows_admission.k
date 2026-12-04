@@ -98,6 +98,17 @@ fn check_exec(knix: const u8[:], fixture: const u8[:]) -> bool {
            check(knix, "run", request, 124, "", grants, "loop");
 }
 
+fn check_processes(knix: const u8[:], fixture: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    if !temp_dir(directory) { return false; }
+    let path = str(directory[..], "/knix-processes-", getpid(), "-", random_seed(), ".input");
+    if !write_file(path, "abcdef") { return false; }
+    defer delete_file(path);
+    let grants = str("--ro\0/input\0", path, "\0--ro\0/target\0", fixture, "\0");
+    return check_output(knix, beside(fixture, "processes-x86-64.elf"),
+                        "hello from knix\na guest process and pipe contracts passed\n", 42, grants, "");
+}
+
 fn check_address_space_replacement(fixture: const u8[:]) -> bool {
     let start: u64 = 0x510000000000;
     let page = knix_execution::PAGE_SIZE;
@@ -467,7 +478,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "") ||
        !check(knix, "run", beside(argv[2], "futex-interrupt-x86-64.elf"), 42, "", "", "restart") ||
        !check(knix, "run", beside(argv[2], "thread-slice-x86-64.elf"), 42, "", "", "") ||
-       !check_exec(knix, argv[2]) ||
+       !check_exec(knix, argv[2]) || !check_processes(knix, argv[2]) ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
