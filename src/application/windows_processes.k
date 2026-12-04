@@ -155,6 +155,7 @@ fn load_process(bank: ParkedProcess&, process: Process&, session: Session&, requ
     process = bank.process;
     process.threads.saved[process.slot].signals = process.signals;
     knix_resources::activate_bindings(session.table, bank.descriptors);
+    session.table.allocation_limit = session.processes.entries[session.active].limits.open_files.soft as i64;
     requests.entries = bank.io_entries;
     requests.active = bank.io_count;
     requests.vectors.clear();

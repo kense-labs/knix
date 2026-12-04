@@ -21,6 +21,8 @@ import shim.x86_64.code_map;
 namespace knix_workspace_files;
 namespace protocol = knix_workspace_transport;
 
+let FILE_LIMIT_HIT: i64 = -4098;
+
 struct DirectoryHold {
     token: u64 = 0,
     references: i64 = 0,
@@ -48,6 +50,7 @@ fn linux_result(result: i64) -> i64 {
     if result == protocol::TOO_MANY_LINKS { return knix_abi::ERR_MLINK; }
     if result == protocol::NO_ATTRIBUTE { return knix_abi::ERR_NODATA; }
     if result == protocol::BUFFER_SMALL { return knix_abi::ERR_RANGE; }
+    if result == protocol::FILE_LIMIT { return FILE_LIMIT_HIT; }
     if result == protocol::ALREADY_EXISTS { return knix_abi::ERR_EXIST; }
     if result == protocol::DIFFERENT_DEVICE { return knix_abi::ERR_XDEV; }
     if result == protocol::WRITE_PROTECTED { return knix_abi::ERR_ROFS; }
@@ -308,7 +311,7 @@ fn path_change(mount: const Mount&, operation: u64, token: u64, path: const u8[:
 
 fn transfer(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, mount: const Mount&,
             table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd, file: knix_resources::OpenFileDescription,
-            operation: u64, address: u64, count: u64, position: u64) -> i64 {
+            operation: u64, address: u64, count: u64, position: u64, file_limit: u64) -> i64 {
     if file.kind == .WorkspaceDirectory { return knix_abi::ERR_ISDIR; }
     let writing = operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_PWRITE64 || operation == knix_abi::SYS_WRITEV;
     let positioned = operation == knix_abi::SYS_PREAD64 || operation == knix_abi::SYS_PWRITE64;
@@ -319,6 +322,7 @@ fn transfer(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
                                           file.resource as u64);
     request.offset = if positioned { position } else { file.offset };
     request.flags = if writing && (file.status_flags & knix_workspace_abi::O_APPEND) != 0 { 1 } else { 0 };
+    request.extra = if writing { file_limit } else { 0 };
     if request.offset > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
     var buffer: u8[protocol::IO_LIMIT] = [0; protocol::IO_LIMIT];
     var amount = min(count, protocol::IO_LIMIT as u64) as i64;
@@ -417,7 +421,8 @@ fn read_directory(mount: const Mount&, memory: const knix_execution::GuestMemory
 }
 
 fn control(mount: const Mount&, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
-           fd: knix_resources::GuestFd, file: knix_resources::OpenFileDescription, operation: u64, arg1: u64, arg2: u64) -> i64 {
+           fd: knix_resources::GuestFd, file: knix_resources::OpenFileDescription, operation: u64, arg1: u64, arg2: u64,
+           file_limit: u64) -> i64 {
     let token = file.resource as u64;
     if operation == knix_abi::SYS_GETDENTS64 {
         return read_directory(mount, memory, table, fd, file, arg1, arg2 & 0xffffffff);
@@ -439,6 +444,7 @@ fn control(mount: const Mount&, memory: const knix_execution::GuestMemory&, tabl
     if operation == knix_abi::SYS_FTRUNCATE {
         var request = protocol::request(protocol::RESIZE, token);
         request.offset = arg1;
+        request.extra = file_limit;
         return command(mount.link, request).result;
     }
     return knix_abi::ERR_NOSYS;

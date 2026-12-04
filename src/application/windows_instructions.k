@@ -94,7 +94,7 @@ fn move_to(memory: const knix_execution::GuestMemory&, state: State&, operand: k
 
 fn stack_push(memory: const knix_execution::GuestMemory&, state: State&, regs: u64[:], value: u64) -> bool {
     let pointer = regs[knix_windows_gate::RSP];
-    let main_stack = pointer >= knix_execution::STACK_BASE + 8 && pointer <= knix_execution::STACK_TOP;
+    let main_stack = pointer >= memory.stack_base + 8 && pointer <= knix_execution::STACK_TOP;
     if pointer < 8 || (!main_stack && !check_access(memory, state, pointer - 8, 8, knix_execution::CAN_WRITE)) { return false; }
     knix_win::copy_native_words(pointer - 8, value, 8);
     regs[knix_windows_gate::RSP] = pointer - 8;
@@ -105,7 +105,7 @@ fn stack_pop(memory: const knix_execution::GuestMemory&, state: State&, code: co
              regs: u64[:]) -> u64, bool {
     let pointer = regs[knix_windows_gate::RSP];
     var value: u64 = 0;
-    if pointer >= knix_execution::STACK_BASE && pointer <= knix_execution::STACK_TOP - 8 {
+    if pointer >= memory.stack_base && pointer <= knix_execution::STACK_TOP - 8 {
         knix_win::read_native_words(value, pointer, 8);
     } else {
         if !check_access(memory, state, pointer, 8, knix_execution::CAN_READ) { return 0, false; }

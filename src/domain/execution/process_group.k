@@ -1,4 +1,5 @@
 import domain.execution.thread_group;
+import domain.execution.resource_limits;
 
 namespace knix_execution;
 
@@ -33,6 +34,7 @@ struct ProcessEntry {
     address_space: i64 = -1,
     vfork_caller: i32 = 0,
     controlling_terminal: i64 = -1,
+    limits: knix_limits::Limits = knix_limits::Limits {},
 }
 
 struct ProcessRegistry {
@@ -49,8 +51,8 @@ struct ProcessSelector {
     id: i64 = 0,
 }
 
-fn start_group(group: ProcessRegistry&) {
-    group.entries[0] = ProcessEntry { pid: INIT_PID, pgid: INIT_PID, sid: INIT_PID, address_space: 0 };
+fn start_group(group: ProcessRegistry&, limits: knix_limits::Limits = knix_limits::Limits {}) {
+    group.entries[0] = ProcessEntry { pid: INIT_PID, pgid: INIT_PID, sid: INIT_PID, address_space: 0, limits: limits };
 }
 
 fn process_slot(group: const ProcessRegistry&, pid: i32) -> i64 {
@@ -75,7 +77,7 @@ fn add_child(group: ProcessRegistry&, parent: i64, child: i64, address_space: i6
     group.next_id += 1;
     group.entries[child] = ProcessEntry { pid: pid, parent: owner.pid, pgid: owner.pgid, sid: owner.sid,
                                          address_space: address_space, vfork_caller: vfork_caller,
-                                         controlling_terminal: owner.controlling_terminal };
+                                         controlling_terminal: owner.controlling_terminal, limits: owner.limits };
     return pid;
 }
 

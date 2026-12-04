@@ -26,6 +26,7 @@ root struct Executable {
     ranges: u64[..66] = [],
     stack: u8[>..] = [],
     stack_pointer: u64 = 0,
+    stack_base: u64 = knix_execution::STACK_BASE,
 }
 
 fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
@@ -41,7 +42,7 @@ fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
 
 fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
            packed_args: u8[:], packed_env: u8[:], identity: knix_policy::Identity = knix_policy::Identity {},
-           path: const u8[:] = "") -> u64 {
+           path: const u8[:] = "", stack_limit: u64 = knix_execution::STACK_SIZE) -> u64 {
     let problem = knix_program::plan_program(executable.image, files, knix_elf::X86_64, executable.program);
     if problem != 0 { return problem as u64; }
     let plan = executable.program.plan;
@@ -73,7 +74,10 @@ fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const 
     var env: const u8[:][>..] = [];
     if !unpack_strings(packed_args, argv) || !unpack_strings(packed_env, env) { return INVALID_ARGUMENTS; }
     let size = knix_stack::stack_size(argv[..], env[..], path);
-    if size == 0 || (size as u64) > knix_execution::STACK_SIZE { return INVALID_ARGUMENTS; }
+    let stack_size = min(stack_limit, knix_execution::STACK_SIZE);
+    if size == 0 || (size as u64) > stack_size { return INVALID_ARGUMENTS; }
+    let pages = (stack_size + knix_execution::PAGE_SIZE - 1) & ~(knix_execution::PAGE_SIZE - 1);
+    executable.stack_base = knix_execution::STACK_TOP - pages;
     var entropy: u8[16] = [0; 16];
     if !random_bytes(entropy[..]) { return STACK_ENTROPY_FAILED; }
     executable.stack.resize(size, 0);
@@ -120,7 +124,7 @@ fn errno(problem: u64) -> i64 {
 fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
            table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry, pathname: u64, argv: u64, env: u64,
-           executable: Executable&, prepared_code: knix_x64_code::CodeMap&) -> i64 {
+           executable: Executable&, prepared_code: knix_x64_code::CodeMap&, stack_limit: u64) -> i64 {
     var original: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     let length = knix_windows_paths::read_path(memory, code, pathname, original[..]);
     if length < 0 { return length; }
@@ -151,5 +155,5 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     executable.image.clear();
     executable.image.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
                                                        0, knix_execution::MAX_IMAGE_BYTES));
-    return errno(prepare(executable, prepared_code, files, args[..], environment[..], mount.identity, original[..length]));
+    return errno(prepare(executable, prepared_code, files, args[..], environment[..], mount.identity, original[..length], stack_limit));
 }

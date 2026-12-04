@@ -107,7 +107,7 @@ fn load(mappings: Mappings&, executable: const knix_windows_exec::Executable&, c
        (split < plan.segments.len && !map_image(mappings, image, plan.segments[split..], code)) { return .Image; }
     if !reserve(mappings, knix_execution::PageRange { knix_execution::ARENA_START, knix_execution::ARENA_END }) { return .Arena; }
     if !reserve(mappings, knix_execution::PageRange { knix_execution::STACK_BASE, knix_execution::STACK_TOP }) ||
-       !commit(knix_execution::STACK_BASE, knix_execution::STACK_SIZE) { return .Stack; }
+       !commit(executable.stack_base, knix_execution::STACK_TOP - executable.stack_base) { return .Stack; }
     knix_win::copy_native_bytes(executable.stack_pointer, executable.stack[0], executable.stack.len as u64);
     return .None;
 }

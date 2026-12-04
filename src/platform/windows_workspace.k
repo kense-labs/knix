@@ -48,6 +48,8 @@ let TOKEN_LIMIT: i64 = protocol::HANDLE_LIMIT;
 let EA_OFFSET: u64 = 2 * (protocol::MAX_PATH as u64) + 32;
 let HARD_LINK_LIMIT: u64 = 1024;
 let ACCESS_TIME_DAY: u64 = 86400 * (posix::FILETIME_TICKS_PER_SECOND as u64);
+let EXCLUSIVE_LOCK_NOWAIT: u32 = 3;
+let MAX_FILE_SIZE: u64 = 0x7fffffffffffffff;
 
 extern "ntdll.dll" {
     fn create(handle: u64&, access: u32, attributes: const u64&, status: u64&, allocation: u64,
@@ -740,8 +742,24 @@ fn cache_resize(cache: shared::Cache&, file: i64, size: u64) {
     shared::publish_size(cache, file, size);
 }
 
-fn resize_file(workspace: Workspace&, handle: u64, identity: protocol::Reply, size: u64) -> i64 {
-    if size > 0x7fffffffffffffff { return protocol::INVALID_REQUEST; }
+fn resize_file(workspace: Workspace&, handle: u64, identity: protocol::Reply, size: u64,
+               maximum: u64 = protocol::UNLIMITED_SIZE) -> i64 {
+    if size > MAX_FILE_SIZE { return protocol::INVALID_REQUEST; }
+    let mutex = lock_metadata(identity);
+    if mutex == 0 { return protocol::FAILED; }
+    defer { knix_win::release_mutex(mutex); knix_win::close_handle(mutex); }
+    let needs_check = size > maximum;
+    let protect_tail = needs_check && size < MAX_FILE_SIZE;
+    // Cache writeback uses a separate handle and only touches bytes we retain.
+    var overlap: u64[4] = [0, 0, size, 0];
+    let lock_size = MAX_FILE_SIZE - size;
+    if protect_tail && !lock_file_tail(handle, lock_size, overlap[0]) { return native_error(knix_win::last_error()); }
+    defer { if protect_tail { unlock_file_tail(handle, lock_size, overlap[0]); } }
+    if needs_check {
+        var current: i64 = 0;
+        if knix_win::file_size(handle, current) == 0 { return native_error(knix_win::last_error()); }
+        if current < 0 || size > (current as u64) { return protocol::FILE_LIMIT; }
+    }
     let file = shared::find_file(workspace.cache, identity.device, identity.inode);
     if file >= 0 {
         let status = sync_cached_file(workspace.cache, file, 0, 0xffffffffffffffff, size, false);
@@ -972,29 +990,53 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
     return error(set_rename(handle, status[0], workspace.scratch, (20 + length) as u32, FILE_RENAME_INFORMATION_EX));
 }
 
+fn lock_file_tail(handle: u64, length: u64, overlap: u64&) -> bool {
+    return knix_win::lock_file(handle, EXCLUSIVE_LOCK_NOWAIT, 0, (length & 0xffffffff) as u32,
+                               (length >> 32) as u32, overlap) != 0;
+}
+
+fn unlock_file_tail(handle: u64, length: u64, overlap: u64&) {
+    knix_win::unlock_file(handle, 0, (length & 0xffffffff) as u32, (length >> 32) as u32, overlap);
+}
+
 fn data_transfer(cache: shared::Cache&, entry: Entry, request: protocol::Request, data: u8[:]) -> protocol::Reply {
     let writing = request.operation == protocol::WRITE;
     let required = if writing { protocol::ACCESS_WRITE } else { protocol::ACCESS_READ };
     if (entry.attributes & protocol::DIRECTORY) != 0 { return protocol::Reply { result: protocol::IS_DIRECTORY }; }
     if (entry.flags & required) == 0 { return protocol::Reply { result: protocol::INVALID_HANDLE }; }
-    if request.offset > 0x7fffffffffffffff || request.flags > 1 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
+    if request.offset > MAX_FILE_SIZE || request.flags > 1 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
     let append = writing && request.flags == 1;
-    let offset = if append { -1 } else { request.offset as i64 };
     if data.len == 0 { return protocol::Reply {}; }
+    let limited = writing && request.extra != protocol::UNLIMITED_SIZE;
+    let locked_append = limited && append;
+    let mutex = if locked_append { lock_metadata(protocol::Reply { device: entry.device, inode: entry.inode }) } else { 0 };
+    if locked_append && mutex == 0 { return protocol::Reply { result: protocol::FAILED }; }
+    defer { if mutex != 0 { knix_win::release_mutex(mutex); knix_win::close_handle(mutex); } }
+    var overlap: u64[4] = [0; 4];
+    if locked_append && !lock_file_tail(entry.handle, MAX_FILE_SIZE, overlap[0]) {
+        return protocol::Reply { result: native_error(knix_win::last_error()) };
+    }
+    defer { if locked_append { unlock_file_tail(entry.handle, MAX_FILE_SIZE, overlap[0]); } }
+    var offset = if append && !limited { -1 } else { request.offset as i64 };
+    if locked_append && knix_win::file_size(entry.handle, offset) == 0 {
+        return protocol::Reply { result: native_error(knix_win::last_error()) };
+    }
+    if limited && (offset < 0 || (offset as u64) >= request.extra) { return protocol::Reply { result: protocol::FILE_LIMIT }; }
+    let count = if limited { min(data.len as u64, request.extra - (offset as u64)) } else { data.len as u64 };
     let file = shared::find_file(cache, entry.device, entry.inode);
     if file >= 0 {
         let observed = observe_cache_size(cache, file);
         if observed < 0 { return protocol::Reply { result: observed }; }
     }
     var status: u64[2] = [0; 2];
-    let raw = if writing { write_at(entry.handle, 0, 0, 0, status[0], data[0], data.len as u32, offset, 0) }
-              else { read_at(entry.handle, 0, 0, 0, status[0], data[0], data.len as u32, offset, 0) };
+    let raw = if writing { write_at(entry.handle, 0, 0, 0, status[0], data[0], count as u32, offset, 0) }
+              else { read_at(entry.handle, 0, 0, 0, status[0], data[0], count as u32, offset, 0) };
     let result = error(raw);
     if result < 0 { return protocol::Reply { result: result }; }
-    if status[1] > (data.len as u64) { return protocol::Reply { result: protocol::FAILED }; }
+    if status[1] > count { return protocol::Reply { result: protocol::FAILED }; }
     let transferred = status[1];
-    var end = request.offset + transferred;
-    if append {
+    var end = (if locked_append { offset as u64 } else { request.offset }) + transferred;
+    if append && !limited {
         let problem = error(query_info(entry.handle, status[0], end, 8, FILE_POSITION_INFORMATION));
         if problem != 0 { return protocol::Reply { result: problem }; }
     }
@@ -1442,6 +1484,24 @@ fn xattr_request(workspace: const Workspace&, request: protocol::Request, buffer
     return file_xattr(workspace, handle, 0, request, buffer);
 }
 
+fn truncate_path(workspace: Workspace&, root: u64, request: protocol::Request, path: const u8[:]) -> i64 {
+    if (request.flags & ~protocol::REQUIRE_DIRECTORY) != protocol::LOOKUP_PATH || request.offset > MAX_FILE_SIZE {
+        return protocol::INVALID_REQUEST;
+    }
+    let options = if (request.flags & protocol::REQUIRE_DIRECTORY) != 0 { DIRECTORY } else { NON_DIRECTORY };
+    let handle, failure, _ = open_relative(workspace, root, path, WRITE_DATA, FILE_OPEN, options);
+    if failure < 0 { return failure; }
+    defer knix_win::close_handle(handle);
+    let file = metadata(workspace, handle);
+    if file.result < 0 { return file.result; }
+    if (file.attributes & protocol::DIRECTORY) != 0 { return protocol::IS_DIRECTORY; }
+    let mode, problem = posix::permissions(handle, file.attributes);
+    if problem < 0 { return problem; }
+    if mode.link_length != 0 { return protocol::REDIRECTED; }
+    if !permitted(workspace.identity, mode, file.attributes, 2) { return protocol::DENIED; }
+    return resize_file(workspace, handle, file, request.offset, request.extra);
+}
+
 fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data: u8[:]) -> protocol::Reply {
     if protocol::xattr_operation(request.operation) {
         return protocol::Reply { result: xattr_request(workspace, request, data) };
@@ -1459,7 +1519,7 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
     let querying = file_query(request.operation);
     if request.operation == protocol::OPEN || request.operation == protocol::ANCHOR_DIRECTORY ||
        request.operation == protocol::MKDIR || request.operation == protocol::UNLINK || request.operation == protocol::RENAME ||
-       request.operation == protocol::SYMLINK ||
+       request.operation == protocol::SYMLINK || request.operation == protocol::TRUNCATE_PATH ||
        (querying && (request.flags & protocol::LOOKUP_PATH) != 0) {
         let root, close_root, problem = base_handle(workspace, request.token);
         if problem < 0 { return protocol::Reply { result: problem }; }
@@ -1470,6 +1530,9 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
         }
         let length = request.path_length as i64;
         let path = data[..length];
+        if request.operation == protocol::TRUNCATE_PATH {
+            return protocol::Reply { result: truncate_path(workspace, root, request, path) };
+        }
         if request.operation == protocol::OPEN || request.operation == protocol::ANCHOR_DIRECTORY {
             return open_entry(workspace, root, path, request.flags, request.offset, request.operation == protocol::ANCHOR_DIRECTORY);
         }
@@ -1563,7 +1626,7 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
             return protocol::Reply { result: protocol::INVALID_REQUEST };
         }
         let identity = protocol::Reply { device: entry.device, inode: entry.inode };
-        return protocol::Reply { result: resize_file(workspace, entry.handle, identity, request.offset) };
+        return protocol::Reply { result: resize_file(workspace, entry.handle, identity, request.offset, request.extra) };
     }
     return protocol::Reply { result: protocol::UNSUPPORTED };
 }

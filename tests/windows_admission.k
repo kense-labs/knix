@@ -174,6 +174,14 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     defer delete_file(str(path, "/fs-volume-link"));
     if !check(knix, "run", statfs, 0, "", snapshot_grant, "") ||
        !check(knix, "run", statfs, 0, "", str(grant, snapshot_grant), "workspace") { return false; }
+    let limits = beside(fixture, "limits-x86-64.elf");
+    let limits_grant = str("--ro\0/tools/limits\0", limits, "\0");
+    defer delete_file(str(path, "/limits.bin"));
+    defer delete_file(str(path, "/limit-signal.bin"));
+    if !check(knix, "run", limits, 0, "", "", "") ||
+       !check(knix, "run", limits, 0, "", grant, "file") ||
+       !check(knix, "run", limits, 0, "", limits_grant, "stack\0exec") ||
+       !check(knix, "run", limits, 153, "", grant, "file\0size\0default\0signal") { return false; }
     let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
     var shared_bytes: u8[>..] = [];
     if !check(knix, "run", shared_program, 0, "", grant, "") ||

@@ -164,6 +164,19 @@ removal. Duplicates and inherited descriptors share offsets. Open handles keep
 their file identity through rename and unlink. A rename between the workspace
 and the snapshot namespace returns `EXDEV`.
 
+The Windows guest supports `getrlimit`, `setrlimit`, and `prlimit64` for
+`RLIMIT_NOFILE`, `RLIMIT_STACK`, `RLIMIT_FSIZE`, and `RLIMIT_CORE`. The
+defaults are 64 descriptors, a 1 MiB stack, unlimited file size, and zero
+core size. A process may lower its hard limits and set soft limits up to the
+current hard limits. Existing descriptors remain usable after lowering the
+descriptor ceiling. A lower stack limit applies on the next `execve` to
+startup argument storage and the page-rounded initial stack. File writes
+can complete partially at the limit. Writes starting at or beyond the
+limit and truncate requests that grow the file above it queue `SIGXFSZ`
+and return `EFBIG` if the process handles or ignores the signal. Shrinking
+a workspace file remains possible above the current file-size limit.
+[Linux getrlimit(2)](https://man7.org/linux/man-pages/man2/getrlimit.2.html)
+
 `symlink` and `symlinkat` persist a guest link under `/work`. `readlink` and
 `readlinkat` return the stored target bytes. `lstat`, `statx` with
 `AT_SYMLINK_NOFOLLOW` and directory enumeration report the symbolic-link type.

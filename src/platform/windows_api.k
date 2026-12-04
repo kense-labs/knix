@@ -119,6 +119,8 @@ extern "kernel32.dll" {
                            creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
     fn file_type(file: u64) -> u32 = "GetFileType";
     fn file_size(file: u64, size: i64&) -> i32 = "GetFileSizeEx";
+    fn lock_file(file: u64, flags: u32, reserved: u32, low: u32, high: u32, overlap: u64&) -> i32 = "LockFileEx";
+    fn unlock_file(file: u64, reserved: u32, low: u32, high: u32, overlap: u64&) -> i32 = "UnlockFileEx";
     fn read_bytes(file: u64, buffer: u8&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
     fn read_words(file: u64, buffer: u64&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
     fn write_bytes(file: u64, buffer: const u8&, size: u32, written: u32&, overlapped: u64) -> i32 = "WriteFile";

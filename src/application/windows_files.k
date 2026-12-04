@@ -245,7 +245,7 @@ fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resource
     }
     if command == F_DUPFD || command == F_DUPFD_CLOEXEC {
         let minimum = (argument & 0xffffffff) as i64;
-        if minimum >= knix_resources::FD_LIMIT { return knix_abi::ERR_INVAL; }
+        if minimum >= table.allocation_limit { return knix_abi::ERR_INVAL; }
         return knix_io::fd_result(knix_resources::duplicate(table, fd, minimum, command == F_DUPFD_CLOEXEC));
     }
     return knix_abi::ERR_INVAL;
@@ -400,6 +400,23 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         mask = (arg0 & 0x1ff) as u32;
         return previous;
     }
+    if operation == knix_abi::SYS_TRUNCATE {
+        if arg1 > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+        var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+        let length = paths::read_path(memory, code, arg0, path[..]);
+        if length < 0 { return length; }
+        let location, problem = paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, path[..], length);
+        if problem < 0 { return problem; }
+        defer workspace::close_directory(mount, location.owned);
+        let entry = location.entry;
+        if entry.kind == .WorkspaceDirectory {
+            return workspace::query(mount, knix_workspace_transport::TRUNCATE_PATH, entry.resource as u64,
+                                    path[location.start..location.end], true, location.require_directory,
+                                    arg1, caller.limits.file_size.soft).result;
+        }
+        if entry.kind == .File { return if entry.resource < 0 { knix_abi::ERR_NOENT } else { knix_abi::ERR_ROFS }; }
+        return if paths::is_directory(entry.kind) { knix_abi::ERR_ISDIR } else { knix_abi::ERR_INVAL };
+    }
     if operation == knix_abi::SYS_SYMLINK || operation == knix_abi::SYS_SYMLINKAT {
         let at = operation == knix_abi::SYS_SYMLINKAT;
         return symlink_at(memory, code, files, mount, table, cwd, arg0, if at { arg1 } else { knix_io::AT_FDCWD },
@@ -488,9 +505,10 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
     if knix_workspace_files::mounted(description.kind) {
         if data_io {
-            return knix_workspace_files::transfer(memory, code, mount, table, fd, description, operation, arg1, arg2, arg3);
+            return knix_workspace_files::transfer(memory, code, mount, table, fd, description, operation, arg1, arg2, arg3,
+                                                 caller.limits.file_size.soft);
         }
-        return knix_workspace_files::control(mount, memory, table, fd, description, operation, arg1, arg2);
+        return knix_workspace_files::control(mount, memory, table, fd, description, operation, arg1, arg2, caller.limits.file_size.soft);
     }
     if description.kind == .Character {
         if data_io { return knix_windows_devices::transfer(memory, code, description, operation, arg1, arg2, arg3); }

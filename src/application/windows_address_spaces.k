@@ -141,7 +141,7 @@ fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Map
         save_code(old, code, pool);
     }
     spaces.active = target;
-    spaces.entries[target].memory = knix_execution::GuestMemory { image: executable.program.plan };
+    spaces.entries[target].memory = knix_execution::GuestMemory { image: executable.program.plan, stack_base: executable.stack_base };
     knix_x64_code::replace(code, knix_execution::PageRange { 0, knix_execution::USER_END }, prepared);
     code.time_slicing = prepared.time_slicing;
     return .Replaced;

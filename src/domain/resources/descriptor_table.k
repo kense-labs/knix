@@ -28,6 +28,7 @@ struct DescriptorTable {
     descriptions: OpenFileDescription[64] = [OpenFileDescription {}; 64],
     close_on_exec: bool[64] = [false; 64],
     next_identity: u64 = 1,
+    allocation_limit: i64 = FD_LIMIT,
 }
 
 struct DescriptorBindings {
@@ -61,7 +62,8 @@ fn slot(table: const DescriptorTable&, fd: GuestFd) -> i64 {
 }
 
 fn next_fd(table: const DescriptorTable&, minimum: i64 = 0) -> i64 {
-    for i in minimum..FD_LIMIT {
+    if minimum < 0 || minimum >= table.allocation_limit { return TABLE_FULL; }
+    for i in minimum..table.allocation_limit {
         if table.entries[i] == INVALID_FD { return i; }
     }
     return TABLE_FULL;
@@ -80,7 +82,7 @@ fn allocate_description(table: DescriptorTable&, kind: ResourceKind, resource: i
 
 fn install_at(table: DescriptorTable&, fd: GuestFd, kind: ResourceKind, resource: i64,
               close_on_exec: bool = false, status_flags: u64 = 0) -> bool {
-    if fd.value < 0 || fd.value >= FD_LIMIT || slot(table, fd) != INVALID_FD { return false; }
+    if fd.value < 0 || fd.value >= table.allocation_limit || slot(table, fd) != INVALID_FD { return false; }
     let index = allocate_description(table, kind, resource, status_flags);
     if index < 0 { return false; }
     table.entries[fd.value] = index;
@@ -110,6 +112,7 @@ fn duplicate_to(table: DescriptorTable&, source: GuestFd, target: GuestFd, close
     let index = slot(table, source);
     if index == INVALID_FD || target.value < 0 || target.value >= FD_LIMIT { return INVALID_FD; }
     if source.value == target.value { return target.value; }
+    if target.value >= table.allocation_limit { return INVALID_FD; }
     close_descriptor(table, target);
     table.entries[target.value] = index;
     table.close_on_exec[target.value] = close_on_exec;

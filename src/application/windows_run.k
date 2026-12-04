@@ -15,6 +15,7 @@ import application.windows_devices;
 import application.windows_event_polls;
 import application.windows_files;
 import application.windows_instructions;
+import application.windows_limits;
 import application.windows_mounts;
 import application.windows_pages;
 import application.windows_io;
@@ -30,6 +31,7 @@ import application.windows_shared_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
+import domain.execution.resource_limits;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.policy.grants;
@@ -44,6 +46,7 @@ import platform.windows_gate;
 import platform.windows_terminal_transport;
 import platform.windows_workspace_transport;
 import shim.linux_x86_64.syscall;
+import shim.linux_resource_limits;
 import shim.linux_x86_64.workspace;
 import shim.x86_64.code_map;
 import shim.x86_64.user_mode;
@@ -255,7 +258,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             trap.departed = true;
             result = 0;
         } else if operation == knix_abi::SYS_EXECVE {
-            result = knix_windows_exec::replace(memory, code_map, files, session.workspace, table, process.cwd, arg0, arg1, arg2, next, next_code);
+            result = knix_windows_exec::replace(memory, code_map, files, session.workspace, table, process.cwd, arg0, arg1, arg2,
+                                                 next, next_code, caller.limits.stack.soft);
             let old_space = session.spaces.active;
             var next_space = old_space;
             if result == 0 {
@@ -361,7 +365,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 result = knix_abi::ERR_BADF;
             } else if found && knix_workspace_files::mounted(description.kind) {
                 result = knix_workspace_files::transfer(memory, code_map, session.workspace, table, fd, description,
-                                                        operation, arg1, arg2, 0);
+                                                        operation, arg1, arg2, 0, caller.limits.file_size.soft);
             } else if found && description.kind == .Character {
                 result = knix_windows_devices::transfer(memory, code_map, description, operation, arg1, arg2);
             } else if found && description.kind == .EventPoll {
@@ -373,6 +377,12 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             } else {
                 result = write_guest_stream(memory, code_map, output, used, description.resource as u64, arg1, arg2);
             }
+        } else if knix_windows_limits::accepts(operation) {
+            let target = if operation == knix_abi::SYS_PRLIMIT64 {
+                guest::process_slot(session, process, banks, (arg0 & 0xffffffff) as! i32)
+            } else { session.active };
+            result = knix_windows_limits::dispatch(session.processes, table, session.active, target, memory, code_map,
+                                                   operation, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
         } else if operation == knix_abi::SYS_RT_SIGACTION {
             let number = arg0 & 0xffffffff;
             result = knix_windows_signals::action(memory, code_map, signals, actions, number,
@@ -532,6 +542,10 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 guest::reap_terminals(terminals, session, process, banks);
             }
         }
+        if result == knix_workspace_files::FILE_LIMIT_HIT {
+            knix_windows_signals::queue(signals, actions, knix_limit_abi::SIGXFSZ, false, pid);
+            result = knix_abi::ERR_FBIG;
+        }
         if !knix_windows_pages::refresh_shared(memory, session.backings) { return .Failure; }
         knix_workspace_files::reap(session.workspace, table);
         knix_windows_event_polls::refresh(session.event_polls, table, pipes, terminals);
@@ -554,20 +568,22 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
 }
 
 fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::Mappings&,
-             plan: const knix_execution::LoadPlan&, sp: u64, code_map: knix_x64_code::CodeMap&,
+             plan: const knix_execution::LoadPlan&, sp: u64, stack_base: u64, code_map: knix_x64_code::CodeMap&,
              files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64, session: guest::Session&,
              pipes: knix_pipes::Pipes&, terminals: knix_terminals::Terminals&, next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&) -> i64 {
     let handles: u64[2] = [gate.ready, gate.thread];
     let deadline = session.deadline;
     session.switch_at = deadline;
     var process = guest::Process { state: knix_windows_instructions::initial_state(sp), quantum_end: deadline };
-    session.spaces.entries[0].memory = knix_execution::GuestMemory { image: plan };
+    session.spaces.entries[0].memory = knix_execution::GuestMemory { image: plan, stack_base: stack_base };
     var banks: guest::ParkedProcess[knix_execution::PROCESS_LIMIT] = [guest::ParkedProcess {}; knix_execution::PROCESS_LIMIT];
     var codes = slice_pool<u8> {};
     var vectors = slice_pool<knix_windows_io::WriteSpan> {};
     var requests = knix_windows_io::IoRequests {};
     defer knix_windows_address_spaces::discard(session.spaces);
-    knix_execution::start_group(session.processes);
+    knix_execution::start_group(session.processes, knix_limits::Limits {
+        open_files: knix_limits::Limit { knix_resources::FD_LIMIT as u64, knix_resources::FD_LIMIT as u64 },
+    });
     if session.terminal.master >= 0 {
         let init: knix_execution::ProcessEntry& = session.processes.entries[0];
         init.controlling_terminal = session.terminal.index;
@@ -718,7 +734,7 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
     session.deadline = if session.terminal.master >= 0 { 0x7fffffffffffffff }
                        else { knix_windows_threads::monotonic_ms() + 4000 };
     reply[3] = FAILED_GUEST_DISPATCH;
-    return dispatch(gate, mappings, executable.program.plan, executable.stack_pointer, code_map,
+    return dispatch(gate, mappings, executable.program.plan, executable.stack_pointer, executable.stack_base, code_map,
                     files, input, output, session, pipes, terminals, next, next_code);
 }
 

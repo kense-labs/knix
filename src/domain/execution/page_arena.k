@@ -53,6 +53,7 @@ struct GuestMemory {
     file_holes: PageArena = PageArena {},
     shared_ranges: SharedRanges = SharedRanges {},
     workspace_epoch: u64 = 0,
+    stack_base: u64 = STACK_BASE,
 }
 
 fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {
@@ -67,7 +68,7 @@ fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u3
         }
         return available;
     }
-    var length = contiguous_access(memory.image, address, permissions);
+    var length = contiguous_access(memory.image, address, permissions, memory.stack_base);
     if (permissions & CAN_WRITE) != 0 {
         for range in memory.readonly_image {
             if address.value >= range.limit { continue; }

@@ -87,7 +87,7 @@ fn permits(plan: const LoadPlan&, address: GuestAddress, size: u64, permission: 
     return size <= contiguous_access(plan, address, permission);
 }
 
-fn contiguous_access(plan: const LoadPlan&, address: GuestAddress, permission: u32) -> u64 {
+fn contiguous_access(plan: const LoadPlan&, address: GuestAddress, permission: u32, stack_base: u64 = STACK_BASE) -> u64 {
     var limit = address.value;
     while limit < USER_END {
         var next = limit;
@@ -99,7 +99,7 @@ fn contiguous_access(plan: const LoadPlan&, address: GuestAddress, permission: u
                 break;
             }
         }
-        if (permission & CAN_EXEC) == 0 && limit >= STACK_BASE && limit < STACK_TOP {
+        if (permission & CAN_EXEC) == 0 && limit >= stack_base && limit < STACK_TOP {
             next = STACK_TOP;
         }
         if limit == next { break; }

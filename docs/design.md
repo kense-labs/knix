@@ -216,6 +216,12 @@ the same open descriptions, so file offsets and pipe or terminal endpoints are s
 Child exit releases those references and records a status for the parent to
 collect with `wait4`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
 
+The process registry owns the resource limits shared by a process's threads.
+Each child receives a copy of its parent's limits and keeps it across
+`execve`. The dispatcher applies the selected process's descriptor ceiling
+when it restores descriptor bindings. Image preparation uses that process's
+stack limit when placing startup data and committing the initial stack.
+
 `vfork` gives the child another reference to the parent's address space and
 parks the calling thread. Other threads remain eligible to run. The child
 can make changes to the shared pages and mappings until it exits or succeeds
@@ -309,6 +315,10 @@ A bounded request area and two inherited events carry one request at a time.
 The broker copies request bytes into its own memory, checks the operation and
 paths, and opens each component against a checked directory handle before
 performing host I/O. Executable images and executable file mappings come from launch snapshots.
+Workspace write and truncate requests carry the caller's file-size limit.
+The broker resolves append offsets against the file's current size, holds a
+native file lock across capped append writes, and reports a limit violation to
+the dispatcher for guest signal delivery.
 
 The broker stores a guest symbolic link's target bytes in the same NTFS
 extended attribute as its mode and ownership. Native creation installs the

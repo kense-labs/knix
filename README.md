@@ -91,6 +91,11 @@ advance with guest data access under Linux's relatime rules. Ubuntu
 NTFS workspaces persist Linux `user.*` extended attributes. Guest root also
 has access to `trusted.*` attributes. Attribute updates are shared across hard
 links and persist across launches.
+Ubuntu Bash can use `ulimit` to query or lower the guest process's open-file,
+stack, and file-size limits. Children inherit their process's limits. The
+open-file limit controls descriptor allocation, the stack limit bounds the
+next executable's initial stack, and the file-size limit governs writes and
+truncation in the writable workspace. The core-dump limit is fixed at zero.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings
