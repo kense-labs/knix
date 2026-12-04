@@ -167,9 +167,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         return read_directory(memory, files, table, fd, description, arg1, arg2 & 0xffffffff);
     }
     if knix_resources::is_pipe(description.kind) {
-        if operation != knix_abi::SYS_READ { return knix_abi::ERR_SPIPE; }
-        if description.kind != .PipeRead { return knix_abi::ERR_BADF; }
-        return knix_windows_pipes::read(memory, table, pipes, description, arg1, arg2);
+        return if operation == knix_abi::SYS_READ { knix_abi::ERR_BADF } else { knix_abi::ERR_SPIPE };
     }
     if description.kind == .Stream {
         return if operation == knix_abi::SYS_READ { knix_abi::ERR_BADF } else { knix_abi::ERR_SPIPE };

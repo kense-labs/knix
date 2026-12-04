@@ -378,6 +378,12 @@ fn main() {
        !check(knix, "run", beside(argv[2], "pipes-x86-64.elf"), 124, "", "", "block") ||
        !check(knix, "run", beside(argv[2], "pipes-x86-64.elf"), 124, "", "", "block\0full\0writer") ||
        !check(knix, "run", beside(argv[2], "pipes-x86-64.elf"), 141, "", "", "default\0SIGPIPE") ||
+       !check(knix, "run", beside(argv[2], "pipe-threads-x86-64.elf"), 42, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "pipe-threads-x86-64.elf"), 42, "", "", "eof") ||
+       !check(knix, "run", beside(argv[2], "pipe-threads-x86-64.elf"), 42, "", "", "vector") ||
+       !check(knix, "run", beside(argv[2], "pipe-threads-x86-64.elf"), 42, "", "", "interrupt") ||
+       !check(knix, "run", beside(argv[2], "pipe-threads-x86-64.elf"), 42, "", "", "restart") ||
+       !check(knix, "run", beside(argv[2], "pipe-threads-x86-64.elf"), 42, "", "", "broken") ||
        !check(knix, "run", beside(argv[2], "signals-x86-64.elf"), 42, "", "", "") ||
        !check(knix, "run", beside(argv[2], "signals-x86-64.elf"), 139, "", "", "invalid-context") ||
        !check_output(knix, beside(argv[2], "clone3-x86-64.elf"), "guest clone3 threads and ABI passed\n", 42, "", "") ||

@@ -52,9 +52,13 @@ fn add_thread(group: ThreadGroup&, slot: i64, kernel_id: i32, clear_tid: u64) ->
 }
 
 fn next_thread(group: ThreadGroup&) -> i64 {
+    return next_ready_thread(group, fn(slot: i64) -> bool { return true; });
+}
+
+fn next_ready_thread<Ready>(group: ThreadGroup&, ready: Ready) -> i64 {
     for offset in THREAD_LIMIT {
         let slot = (group.cursor + offset) % THREAD_LIMIT;
-        if group.entries[slot].id != 0 && group.entries[slot].wait.key.address == 0 {
+        if group.entries[slot].id != 0 && group.entries[slot].wait.key.address == 0 && ready(slot) {
             group.cursor = (slot + 1) % THREAD_LIMIT;
             return slot;
         }

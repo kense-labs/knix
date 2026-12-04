@@ -156,13 +156,14 @@ fn reply(group: knix_execution::ThreadGroup&, slot: i64, regs: u64[:]) {
 }
 
 // The native thread is stopped in the exception handler, including while all
-// live guest tasks are waiting for futexes.
-fn select(group: knix_execution::ThreadGroup&, carrier: u64, deadline: i64) -> i64, i64 {
+// live guest tasks are waiting for futex or pipe readiness.
+fn select(group: knix_execution::ThreadGroup&, carrier: u64, deadline: i64, eligible: const bool[:]) -> i64, i64 {
+    let ready = fn[eligible: const bool[:]](slot: i64) -> bool { return eligible.len == 0 || eligible[slot]; };
     while true {
         let now = monotonic_ms();
         if now >= deadline { return -1, 124; }
         knix_execution::expire_futex(group, now, knix_abi::ERR_TIMEDOUT);
-        let next = knix_execution::next_thread(group);
+        let next = knix_execution::next_ready_thread(group, ready);
         if next >= 0 { return next, 0; }
         var wake = deadline;
         for thread in group.entries {

@@ -178,6 +178,12 @@ traps to backward direct branches in existing executable regions and in code
 prepared after that point. A register-only loop can then return to the
 dispatcher when its quantum expires.
 
+The dispatcher parks a blocked pipe operation with a reference to its open
+file description. The virtual resource context supplies pipe data, free
+space, and live endpoint counts when the scheduler checks readiness. The
+dispatcher retains the original write vector and current byte position
+while an operation waits for space.
+
 The shared signal domain stores dispositions and pending signals. The
 dispatcher writes Linux signal frames on guest stacks and validates the
 instruction target, stack pointer, and MXCSR before restoring the frame.

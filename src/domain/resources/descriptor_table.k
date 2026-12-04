@@ -66,7 +66,7 @@ fn duplicate(table: DescriptorTable&, fd: GuestFd, minimum: i64 = 0, close_on_ex
     if number < 0 { return TABLE_FULL; }
     table.entries[number] = index;
     table.close_on_exec[number] = close_on_exec;
-    table.descriptions[index].references += 1;
+    retain_description(table, index);
     return number;
 }
 
@@ -77,7 +77,7 @@ fn duplicate_to(table: DescriptorTable&, source: GuestFd, target: GuestFd, close
     close_descriptor(table, target);
     table.entries[target.value] = index;
     table.close_on_exec[target.value] = close_on_exec;
-    table.descriptions[index].references += 1;
+    retain_description(table, index);
     return target.value;
 }
 
@@ -112,9 +112,17 @@ fn close_descriptor(table: DescriptorTable&, fd: GuestFd) -> bool {
     if index == INVALID_FD { return false; }
     table.entries[fd.value] = INVALID_FD;
     table.close_on_exec[fd.value] = false;
+    release_description(table, index);
+    return true;
+}
+
+fn retain_description(table: DescriptorTable&, index: i64) {
+    table.descriptions[index].references += 1;
+}
+
+fn release_description(table: DescriptorTable&, index: i64) {
     table.descriptions[index].references -= 1;
     if table.descriptions[index].references == 0 {
         table.descriptions[index] = OpenFileDescription {};
     }
-    return true;
 }

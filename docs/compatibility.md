@@ -136,10 +136,17 @@ descriptor binding. Duplicates share the underlying read cursor.
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
 `writev`. Both endpoints support `F_GETPIPE_SZ`, and `F_SETFL` can toggle
 nonblocking mode. Duplicating an endpoint keeps it open until the last alias
-closes. Reads drain queued bytes before reaching EOF. A write with no reader
-returns `EPIPE` and generates a guest `SIGPIPE`. A blocking pipe operation
-that cannot advance waits for the execution deadline. Pipe readiness wakeups
-between guest threads are pending.
+and any in-flight operation release it. Reads drain queued bytes before
+reaching EOF. Closing the last reader wakes a waiting writer and generates
+`SIGPIPE`. If the write returns, it reports `EPIPE` or the bytes already written.
+Blocking pipe I/O parks the calling thread and resumes when data, space,
+or endpoint closure makes progress possible. A parked `writev` retains its
+original vector metadata and counts bytes across successive writes.
+`SA_RESTART` restarts a signal-interrupted pipe operation that transferred no
+bytes. The execution deadline bounds waits with no runnable peer.
+[Linux pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html)
+[Linux close(2)](https://man7.org/linux/man-pages/man2/close.2.html)
+[Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
 
 Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, and
 `rt_sigreturn`. The guest can signal its own virtual process or thread
@@ -200,7 +207,9 @@ operations, `FXSAVE` and `FXRSTOR` in the 32-bit pointer format, and
 `CMPXCHG`, `XCHG` and `XADD` on writable guest memory. Thread fixtures check
 `clone3` argument sizes and TLS, musl condition variables and joins, robust
 mutex recovery, futex interruption and restart, and scheduling through a
-register-only loop. Negative cases also
+register-only loop. Pipe fixtures also check wakeups after descriptor reuse,
+EOF, completion of an 80 KiB vectored write, and partial writes when a reader
+closes. Negative cases also
 cover an absent or invalid interpreter, access beyond EOF, writes to protected
 pages, and an execution deadline. A Windows Server 2025 run completed a Linux
 ELF linked against Ubuntu glibc 2.39 (`2.39-0ubuntu8.12`). The fixture exercised

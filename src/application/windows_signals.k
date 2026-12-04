@@ -92,6 +92,19 @@ fn next_signal(signals: knix_execution::SignalState&, shared: knix_execution::Si
     return knix_execution::take_pending(shared, actions, signals.blocked);
 }
 
+fn interrupting(signals: const knix_execution::SignalState&, shared: const knix_execution::SignalState&,
+                actions: const knix_execution::SignalActions&) -> i64 {
+    if signals.pending.len == 0 && shared.pending.len == 0 { return 0; }
+    var mask = ~signals.blocked;
+    for number in 20..23 {
+        // The guest process group has no job-control parent.
+        if actions.handlers[number] == 0 { mask &= ~knix_execution::signal_bit(number as i32); }
+    }
+    let directed = knix_execution::interrupting_signal(actions, knix_execution::pending_mask(signals) & mask);
+    if directed != 0 { return directed; }
+    return knix_execution::interrupting_signal(actions, knix_execution::pending_mask(shared) & mask);
+}
+
 fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
            shared: knix_execution::SignalState&,
