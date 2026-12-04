@@ -493,6 +493,15 @@ fn check_signal_queue() {
     assert(!knix_execution::enqueue_signal(state, actions, realtime));
     assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { 13, 0 }));
     assert(knix_execution::take_signal(state, actions).number == 13);
+    let timer_signal = knix_execution::SIG_ALARM as i32;
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { timer_signal, knix_execution::SI_TIMER, 9 }));
+    assert(knix_execution::enqueue_signal(state, actions, knix_execution::PendingSignal { timer_signal, knix_execution::SI_TIMER, 10 }));
+    assert(!knix_execution::enqueue_signal(state, actions, realtime));
+    assert(knix_execution::extend_timer_pending(state, 9, 3));
+    let first_timer = knix_execution::take_signal(state, actions);
+    assert(first_timer.sender == 9 && first_timer.status == 3);
+    knix_execution::clear_timer_pending(state, 10);
+    assert(knix_execution::take_signal(state, actions).number == knix_execution::REALTIME_FIRST);
 }
 
 fn check_snp_report() {

@@ -14,6 +14,7 @@ import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
 import application.windows_time;
+import application.windows_timers;
 import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.cpu_time;
@@ -21,6 +22,7 @@ import domain.execution.page_arena;
 import domain.execution.process_group;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
+import domain.execution.timers;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.event_polls;
@@ -48,6 +50,7 @@ struct Session {
     event_polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
     terminal: knix_windows_terminal_bridge::Terminal = knix_windows_terminal_bridge::Terminal {},
     cpu_meter: knix_windows_cpu::Meter = knix_windows_cpu::Meter {},
+    timer_wake: i64 = knix_timers::MAX_INTERVAL,
 }
 
 struct ChildWait {
@@ -70,6 +73,7 @@ struct Process {
     waits: ChildWait[knix_execution::THREAD_LIMIT] = [ChildWait {}; knix_execution::THREAD_LIMIT],
     readiness: knix_windows_readiness::Request[knix_execution::THREAD_LIMIT] =
         [knix_windows_readiness::Request {}; knix_execution::THREAD_LIMIT],
+    timers: knix_timers::Timers = knix_timers::Timers {},
 }
 
 struct ParkedProcess {
@@ -303,6 +307,11 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
     for i in knix_execution::THREAD_LIMIT {
         let entry = group.entries[i];
         if entry.id == 0 || knix_execution::awaiting_vfork(session.processes, entry.id) { continue; }
+        let signals: const knix_execution::SignalState& = if i == process.slot { process.signals } else { process.threads.saved[i].signals };
+        if signals.suspended {
+            ready[i] = knix_windows_signals::interrupting(signals, process.shared_signals, process.actions) != 0;
+            continue;
+        }
         if entry.wait.key.address != 0 {
             if entry.wait.expires >= 0 && entry.wait.expires < wake { wake = entry.wait.expires; }
             continue;
@@ -328,7 +337,6 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
             ready[i] = child >= 0 || !exists;
         }
         if !ready[i] {
-            let signals = if i == process.slot { process.signals } else { process.threads.saved[i].signals };
             ready[i] = knix_windows_signals::interrupting(signals, process.shared_signals, process.actions) != 0;
         }
     }
@@ -362,8 +370,9 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
     while true {
         let now = knix_windows_threads::monotonic_ms();
         if now >= session.deadline { return -1, -1, 124; }
+        service_timers(session, process, banks, now);
         if !service_terminal(session, process, banks, pipes, terminals, now) { return -1, -1, -1; }
-        var wake = session.deadline;
+        var wake = min(session.deadline, session.timer_wake);
         for offset in knix_execution::PROCESS_LIMIT {
             let candidate = (first + offset) % knix_execution::PROCESS_LIMIT;
             let entry = session.processes.entries[candidate];
@@ -397,6 +406,13 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
     let slot = process.slot;
     let regs = trap.registers[..];
     knix_windows_threads::reply(process.threads.group, slot, regs);
+    if process.signals.suspended {
+        if knix_windows_signals::interrupting(process.signals, process.shared_signals, process.actions) == 0 { return false; }
+        process.signals.suspended = false;
+        process.signals.restore_saved_mask = true;
+        regs[knix_windows_gate::RAX] = knix_abi::ERR_INTR as! u64;
+        return true;
+    }
     let child = process.waits[slot];
     let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
     let io = requests.entries[slot];
@@ -681,6 +697,47 @@ fn clear_signal(process: Process&, number: i32) {
             knix_execution::clear_pending(process.threads.saved[i].signals, number);
         }
     }
+}
+
+fn clear_timer_signals(process: Process&, timer: i32 = -1) {
+    knix_execution::clear_timer_pending(process.signals, timer);
+    knix_execution::clear_timer_pending(process.shared_signals, timer);
+    for i in knix_execution::THREAD_LIMIT {
+        if i != process.slot && process.threads.group.entries[i].id != 0 {
+            knix_execution::clear_timer_pending(process.threads.saved[i].signals, timer);
+        }
+    }
+}
+
+fn extend_timer_signal(process: Process&, timer: i32, periods: i64) -> bool {
+    if knix_execution::extend_timer_pending(process.signals, timer, periods) ||
+       knix_execution::extend_timer_pending(process.shared_signals, timer, periods) { return true; }
+    for i in knix_execution::THREAD_LIMIT {
+        if i != process.slot && process.threads.group.entries[i].id != 0 &&
+           knix_execution::extend_timer_pending(process.threads.saved[i].signals, timer, periods) { return true; }
+    }
+    return false;
+}
+
+fn service_timers(session: Session&, process: Process&, banks: ParkedProcess[:], now: i64) -> bool {
+    if now < session.timer_wake { return false; }
+    var wake = knix_timers::MAX_INTERVAL;
+    var serviced = false;
+    for target in knix_execution::PROCESS_LIMIT {
+        let entry = session.processes.entries[target];
+        if entry.pid == 0 || entry.exited { continue; }
+        let destination: Process& = if target == session.active { process } else { banks[target].process };
+        var events: knix_windows_timers::Expiration[..knix_timers::LIMIT + 1] = [];
+        knix_windows_timers::expire(destination.timers, now, wake, events);
+        for event in events {
+            serviced = true;
+            if event.signal.code == knix_execution::SI_TIMER &&
+               extend_timer_signal(destination, event.signal.sender, event.periods) { continue; }
+            send_signal(session, process, banks, target, event.tid, event.signal);
+        }
+    }
+    session.timer_wake = wake;
+    return serviced;
 }
 
 // Apply job-control effects before selecting the thread that will receive a caught signal.

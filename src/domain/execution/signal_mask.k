@@ -1,8 +1,11 @@
+import domain.execution.timers;
+
 namespace knix_execution;
 
 let SIGNAL_COUNT: u64 = 64;
 let SIG_HUP: u64 = 1;
 let SIG_KILL: u64 = 9;
+let SIG_ALARM: u64 = 14;
 let SIG_CHILD: u64 = 17;
 let SIG_CONT: u64 = 18;
 let SIG_STOP: u64 = 19;
@@ -17,6 +20,7 @@ let SET_MASK: u64 = 2;
 let RESTART: u64 = 0x10000000;
 let RESET_HANDLER: u64 = 0x80000000;
 let REALTIME_FIRST: i32 = 32;
+let SI_TIMER: u32 = 0xfffffffe;
 let PENDING_LIMIT: i64 = 128;
 
 struct SignalActions {
@@ -36,6 +40,7 @@ struct PendingSignal {
     code: u32 = 0,
     sender: i32 = 0,
     status: u32 = 0,
+    value: u64 = 0,
 }
 
 fn terminal_stop(number: u64) -> bool { return number >= SIG_TSTP && number <= SIG_TTOU; }
@@ -44,8 +49,9 @@ struct SignalState {
     blocked: u64 = 0,
     saved_mask: u64 = 0,
     restore_saved_mask: bool = false,
+    suspended: bool = false,
     stack: AlternateStack = AlternateStack {},
-    pending: PendingSignal[..PENDING_LIMIT] = [],
+    pending: PendingSignal[..PENDING_LIMIT + knix_timers::LIMIT] = [],
 }
 
 fn on_signal_stack(stack: AlternateStack, address: u64) -> bool {
@@ -69,10 +75,20 @@ fn enqueue_signal(state: SignalState&, actions: const SignalActions&, item: Pend
                   blocked_by_all: bool = false) -> bool {
     let bit = signal_bit(item.number);
     if !blocked_by_all && (state.blocked & bit) == 0 && discard_signal(actions, item.number) { return true; }
-    if item.number < REALTIME_FIRST && (pending_mask(state) & bit) != 0 { return true; }
-    let standard_slots = (REALTIME_FIRST as i64) - 1;
-    // A queued realtime signal must leave room for every coalesced standard signal.
-    if item.number >= REALTIME_FIRST && state.pending.len >= PENDING_LIMIT - standard_slots { return false; }
+    if item.code == SI_TIMER {
+        if state.pending.len == PENDING_LIMIT + knix_timers::LIMIT { return false; }
+    } else if item.number < REALTIME_FIRST {
+        if (pending_mask(state) & bit) != 0 { return true; }
+    } else {
+        let realtime_limit = PENDING_LIMIT - REALTIME_FIRST + 1;
+        if state.pending.len >= realtime_limit {
+            var ordinary: i64 = 0;
+            for pending in state.pending {
+                if pending.code != SI_TIMER { ordinary += 1; }
+            }
+            if ordinary >= realtime_limit { return false; }
+        }
+    }
     state.pending.push(item);
     return true;
 }
@@ -88,6 +104,25 @@ fn clear_pending(state: SignalState&, number: i32) {
         index -= 1;
         if state.pending[index].number == number { remove_pending(state, index); }
     }
+}
+
+fn clear_timer_pending(state: SignalState&, timer: i32 = -1) {
+    var index = state.pending.len;
+    while index > 0 {
+        index -= 1;
+        let item = state.pending[index];
+        if item.code == SI_TIMER && (timer < 0 || item.sender == timer) { remove_pending(state, index); }
+    }
+}
+
+fn extend_timer_pending(state: SignalState&, timer: i32, expirations: i64) -> bool {
+    for entry, index in state.pending {
+        if entry.code == SI_TIMER && entry.sender == timer {
+            state.pending[index].status = knix_timers::add_overruns(entry.status, expirations);
+            return true;
+        }
+    }
+    return false;
 }
 
 fn take_signal(state: SignalState&, actions: const SignalActions&) -> PendingSignal {

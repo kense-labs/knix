@@ -334,7 +334,7 @@ per launch and up to five event sets along a nested path. The worker rejects
 [Linux select(2)](https://man7.org/linux/man-pages/man2/select.2.html) ·
 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)
 
-Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, and
+Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`, and
 `rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
 and `tgkill` target threads within the current launch. The dispatcher applies
 signal masks and dispositions at syscall boundaries and when it switches tasks.
@@ -458,6 +458,16 @@ A caught signal interrupts either wait with `EINTR`, including under
 `SA_RESTART`. Relative waits can return the remaining interval. Absolute
 waits ignore the remainder pointer.
 [Linux nanosleep(2)](https://man7.org/linux/man-pages/man2/nanosleep.2.html) · [Linux clock_nanosleep(2)](https://man7.org/linux/man-pages/man2/clock_nanosleep.2.html)
+
+Each process can create up to 32 POSIX timers using realtime, monotonic, or
+boottime. Timers support absolute and relative deadlines, periodic expiration,
+and notification to the process or to a named thread in the same process.
+Periodic notifications carry the number of additional expirations since
+the signal was queued. `alarm`, `getitimer`, and `setitimer` share the
+`ITIMER_REAL` timer. `fork` creates a child with an empty timer table, and
+`execve` clears POSIX timers while keeping `ITIMER_REAL`. GNU `timeout`
+uses POSIX timers and waits with a temporary signal mask.
+[Linux timer_create(2)](https://man7.org/linux/man-pages/man2/timer_create.2.html) · [Linux timer_settime(2)](https://man7.org/linux/man-pages/man2/timer_settime.2.html)
 
 Unimplemented syscalls return `ENOSYS`.
 Output is buffered and capped at 4 MiB including record headers. The execution

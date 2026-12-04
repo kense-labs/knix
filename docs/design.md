@@ -237,6 +237,14 @@ deadline expires or a signal interrupts it. Guest monotonic timestamps and
 absolute futex deadlines use the same host clock.
 [Windows interrupt time](https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time)
 
+The process owns its POSIX timers and real interval timer. The scheduler
+checks the nearest expiration at native dispatch stops and while all guest
+tasks are parked. Each POSIX timer can have one pending notification. Further
+expirations update its overrun count, and the signal frame carries the timer
+ID, overrun count, and notification value. A signal wait applies its temporary
+mask while parked and restores the previous mask through the signal frame.
+[Linux timer notifications](https://man7.org/linux/man-pages/man2/timer_create.2.html)
+
 `vfork` gives the child another reference to the parent's address space and
 parks the calling thread. Other threads remain eligible to run. The child
 can make changes to the shared pages and mappings until it exits or succeeds

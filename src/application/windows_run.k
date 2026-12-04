@@ -27,6 +27,7 @@ import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
 import application.windows_time;
+import application.windows_timers;
 import application.windows_workspace_files;
 import application.windows_shared_memory;
 import domain.execution.address_space;
@@ -35,6 +36,7 @@ import domain.execution.process_group;
 import domain.execution.resource_limits;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
+import domain.execution.timers;
 import domain.policy.grants;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
@@ -281,6 +283,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 guest::reap_terminals(terminals, session, process, banks);
                 knix_windows_event_polls::refresh(session.event_polls, table, pipes, terminals);
                 knix_execution::reset_for_exec(actions);
+                guest::clear_timer_signals(process);
+                process.timers.entries = [knix_timers::Timer {}; knix_timers::LIMIT];
+                session.timer_wake = 0;
                 let entry: knix_execution::ProcessEntry& = session.processes.entries[session.active];
                 if knix_execution::exec_process(entry, next_space) { session.switch_at = 0; }
                 guest::reap_shared(session, process.threads.group, banks);
@@ -288,7 +293,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 if !knix_windows_gate::set_ranges(gate, next.ranges[..]) { return .Failure; }
                 state = knix_windows_instructions::initial_state(next.stack_pointer);
                 knix_windows_instructions::reset_fx(state, context);
-                if (session.terminal.master >= 0 || knix_execution::has_other_process(session.processes, session.active)) &&
+                if (session.terminal.master >= 0 || process.timers.real.deadline >= 0 ||
+                    knix_execution::has_other_process(session.processes, session.active)) &&
                    !knix_windows_code::enable_time_slicing(code_map) { return .Failure; }
                 charge_cpu(gate, session, threads.group, slot);
                 let executing_cpu = threads.group.entries[slot].cpu;
@@ -398,6 +404,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = knix_windows_signals::mask(memory, code_map, signals, arg0 & 0xffffffff, arg1, arg2, regs[knix_windows_gate::R10]);
         } else if operation == knix_abi::SYS_RT_SIGPENDING {
             result = knix_windows_signals::pending(memory, signals, shared_signals, arg0, arg1);
+        } else if operation == knix_abi::SYS_RT_SIGSUSPEND {
+            result = knix_windows_signals::suspend(memory, code_map, signals, arg0, arg1);
+            trap.parked = result == 0;
         } else if operation == knix_abi::SYS_KILL {
             result = guest::kill(session, process, banks, (arg0 & 0xffffffff) as! i32, arg1 & 0xffffffff);
         } else if operation == knix_abi::SYS_TKILL {
@@ -530,6 +539,15 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 trap.parked = true;
                 result = 0;
             }
+        } else if knix_windows_timers::accepts(operation) {
+            let status, cleared = knix_windows_timers::dispatch(process.timers, threads.group, memory, code_map,
+                                                               operation, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
+            if cleared >= 0 { guest::clear_timer_signals(process, cleared); }
+            if knix_windows_timers::asynchronous(process.timers) && !knix_windows_code::enable_time_slicing(code_map) {
+                return .Failure;
+            }
+            session.timer_wake = 0;
+            result = status;
         } else if operation == knix_abi::SYS_GETRANDOM {
             let write = fn[deadline: i64](address: u64, data: const u8[:]) -> i64 {
                 if knix_windows_threads::monotonic_ms() >= deadline { return knix_abi::ERR_TIMEDOUT; }
@@ -625,10 +643,18 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         if now >= deadline { return 124; }
         var trap = guest::Trap {};
         if !read_trap(gate, trap) { return -1; }
-        let handled = handle_trap(gate, mappings, trap, process, session, code_map, files, input, output,
+        var timers_fired = guest::service_timers(session, process, banks[..], now);
+        let current = session.processes.entries[session.active];
+        var handled = DispatchResult.Continue;
+        if current.kill_pending { handled = terminate(trap, knix_execution::SIG_KILL as u32, true); }
+        else if current.stopped { trap.registers[knix_windows_gate::RIP] = trap.address; }
+        else {
+            handled = handle_trap(gate, mappings, trap, process, session, code_map, files, input, output,
                                   pipes, terminals, requests, banks[..], codes, next, next_code);
+        }
         if handled == .Failure { return -1; }
         if handled == .Timeout { return 124; }
+        if session.timer_wake == 0 && guest::service_timers(session, process, banks[..], now) { timers_fired = true; }
         let serviced = session.terminal.master >= 0 && (trap.syscall || now >= session.terminal.next_transfer);
         if serviced && !guest::service_terminal(session, process, banks[..], pipes, terminals, now) { return -1; }
         let entry = session.processes.entries[session.active];
@@ -692,14 +718,15 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                         guest::load_process(banks[target], process, session, requests, vectors);
                         if exited { guest::reap_shared(session, process.threads.group, banks[..]); }
                     }
-                    if session.processes.entries[session.active].kill_pending {
-                        terminate(trap, knix_execution::SIG_KILL as u32, true);
-                        exited = true;
-                        continue;
-                    }
                     process.slot = slot;
-                    if !knix_windows_threads::restore(process.threads.saved[slot], regs, trap.flags,
+                    if !session.processes.entries[session.active].kill_pending &&
+                       !knix_windows_threads::restore(process.threads.saved[slot], regs, trap.flags,
                                                       trap.context, process.state, process.signals) { return -1; }
+                }
+                if session.processes.entries[session.active].kill_pending {
+                    terminate(trap, knix_execution::SIG_KILL as u32, true);
+                    exited = true;
+                    continue;
                 }
                 if rotate || target != previous { session.switch_at = knix_windows_threads::monotonic_ms() + guest::PROCESS_QUANTUM_MS; }
                 trap.departed = false;
@@ -715,12 +742,15 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                 }
                 process.quantum_end = knix_windows_threads::monotonic_ms() + knix_windows_threads::QUANTUM_MS;
             }
-            if (trap.syscall || schedule || serviced) &&
+            if (trap.syscall || schedule || serviced || timers_fired) &&
                (process.signals.pending.len != 0 || process.shared_signals.pending.len != 0 || process.signals.restore_saved_mask) {
                 let orphaned = knix_execution::orphaned(session.processes, session.active);
                 let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
+                let alarm_pending = process.timers.real_waiting;
                 let status = knix_windows_signals::deliver(memory, code_map, process.state, process.signals,
-                                                          process.shared_signals, process.actions, regs, trap.context, trap.flags, orphaned);
+                                                          process.shared_signals, process.actions, regs, trap.context, trap.flags,
+                                                          orphaned, process.timers);
+                if alarm_pending && !process.timers.real_waiting { session.timer_wake = 0; }
                 if status != 0 {
                     let number = status - 128;
                     if knix_execution::terminal_stop(number) {

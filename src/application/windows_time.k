@@ -90,11 +90,14 @@ fn start_wait(memory: const knix_execution::GuestMemory&, code: const knix_x64_c
 fn ready(wait: knix_execution::ClockWait, now_ms: i64, wake: i64&) -> bool {
     let current = now(wait.clock);
     if current < 0 || current >= wait.deadline_ns { return true; }
-    let delay = abi::ceil_milliseconds(wait.deadline_ns - current);
-    let sample_ms = if wait.clock == .Monotonic { delay } else { min(delay, ADJUSTABLE_CLOCK_RECHECK_MS) };
-    let next = now_ms + sample_ms;
-    if next < wake { wake = next; }
+    wake_at(wait.clock, wait.deadline_ns - current, now_ms, wake);
     return false;
+}
+
+fn wake_at(clock: knix_execution::GuestClock, remaining: i64, now_ms: i64, wake: i64&) {
+    let delay = abi::ceil_milliseconds(remaining);
+    let next = now_ms + (if clock == .Monotonic { delay } else { min(delay, ADJUSTABLE_CLOCK_RECHECK_MS) });
+    if next < wake { wake = next; }
 }
 
 fn finish_wait(wait: knix_execution::ClockWait&, memory: const knix_execution::GuestMemory&, interrupted: bool) -> i64 {
