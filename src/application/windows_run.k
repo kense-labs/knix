@@ -23,6 +23,7 @@ import application.windows_terminal_bridge;
 import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
+import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
@@ -37,6 +38,7 @@ import platform.windows_admission;
 import platform.windows_api;
 import platform.windows_gate;
 import platform.windows_terminal_transport;
+import platform.windows_workspace_transport;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 import shim.x86_64.user_mode;
@@ -254,6 +256,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                     guest::abandon_readiness(process.readiness[i], table);
                 }
                 knix_resources::close_exec_descriptors(table);
+                knix_workspace_files::reap(session.workspace, table);
                 guest::reap_terminals(terminals, session, process, banks);
                 knix_windows_event_polls::refresh(session.event_polls, table, pipes, terminals);
                 knix_execution::reset_for_exec(actions);
@@ -329,7 +332,10 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_WRITEV {
             let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
             let description, found = knix_resources::describe(table, fd);
-            if found && description.kind == .EventPoll {
+            if found && knix_workspace_files::mounted(description.kind) {
+                result = knix_workspace_files::transfer(memory, code_map, session.workspace, table, fd, description,
+                                                        operation, arg1, arg2, 0);
+            } else if found && description.kind == .EventPoll {
                 result = knix_abi::ERR_INVAL;
             } else if !found || description.kind != .Stream {
                 result = knix_abi::ERR_BADF;
@@ -459,12 +465,14 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = response;
         } else {
             result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals,
-                                                  session.processes.entries[session.active], operation, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
+                                                  session.processes.entries[session.active], session.workspace,
+                                                  operation, arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8]);
             if result >= 0 && (operation == knix_abi::SYS_CLOSE || operation == knix_abi::SYS_DUP2 ||
                                operation == knix_abi::SYS_DUP3) {
                 guest::reap_terminals(terminals, session, process, banks);
             }
         }
+        knix_workspace_files::reap(session.workspace, table);
         knix_windows_event_polls::refresh(session.event_polls, table, pipes, terminals);
         regs[knix_windows_gate::RAX] = if restart_job { operation } else { result as! u64 };
         regs[knix_windows_gate::RIP] = if restart_job { ip } else { ip + 2 };
@@ -642,7 +650,8 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
 }
 
 fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
-           input: const u8[:], input_granted: bool, terminal: knix_terminal_transport::Handles, reply: u64[:]) {
+           input: const u8[:], input_granted: bool, terminal: knix_terminal_transport::Handles,
+           workspace: knix_workspace_transport::Events, reply: u64[:]) {
     let live = terminal.mutex != 0;
     var first_code = knix_x64_code::CodeMap {};
     var environment: u8[>..] = [];
@@ -655,11 +664,17 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: con
     }
     reply[1] = 125;
     reply[3] = FAILED_STREAM_MAPPING;
-    let output = knix_windows_admission::worker_output(live);
+    let writable = workspace.request != 0;
+    let output = knix_windows_admission::worker_output(live, writable);
     if output == 0 { return; }
     defer knix_win::unmap_view(output);
 
     var session = guest::Session {};
+    if writable {
+        session.workspace.link = knix_workspace_transport::Link {
+            output + knix_windows_admission::output_mapping_size(live, false), workspace
+        };
+    }
     var pipes = knix_pipes::Pipes {};
     var terminals = knix_terminals::Terminals {};
     if live {

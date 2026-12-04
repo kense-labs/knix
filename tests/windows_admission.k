@@ -83,6 +83,29 @@ fn beside(path: const u8[:], name: const u8[:]) -> u8[>..] {
     return str(path[..split], name);
 }
 
+fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    if !temp_dir(directory) { return false; }
+    let path = str(directory[..], "/knix-workspace-", getpid(), "-", random_seed());
+    var native: u16[32768] = [0; 32768];
+    let security = knix_win::SecurityAttributes {};
+    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, native[0], (native.len - 1) as i32) == 0 ||
+       knix_win::create_directory(native[0], security) == 0 { return false; }
+    defer knix_win::remove_directory(native[0]);
+    let result = str(path, "/result.txt");
+    defer delete_file(result);
+    let program = beside(fixture, "workspace-x86-64.elf");
+    let grant = str("--rw\0", path, "\0");
+    var contents: u8[>..] = [];
+    if !check(knix, "run", program, 51, "", "", "") ||
+       !check(knix, "run", program, 0, "", grant, "") ||
+       !read_file(result, contents) || contents[..] != "workspace passed\n" {
+        write_stderr("Windows workspace did not persist the expected bytes\n");
+        return false;
+    }
+    return true;
+}
+
 fn check_exec(knix: const u8[:], fixture: const u8[:]) -> bool {
     var directory: u8[>..] = [];
     if !temp_dir(directory) { return false; }
@@ -504,7 +527,7 @@ fn main() {
                      "guest pseudoterminal and job control passed\n", 42, "", "") ||
        !check_output(knix, beside(argv[2], "readiness-x86-64.elf"),
                      "guest descriptor readiness, epoll and signal masks passed\n", 42, "", "") ||
-       !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) ||
+       !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
        !check_atomic_memory(knix, argv[2]) || !check_fx_state(knix, argv[2]) ||

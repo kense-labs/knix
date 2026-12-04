@@ -4,7 +4,7 @@ let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave, EventPoll }
+enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave, EventPoll, WorkspaceFile, WorkspaceDirectory }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
 

@@ -1,0 +1,118 @@
+import platform.windows_api;
+
+namespace knix_workspace_transport;
+
+let MAX_PATH: i64 = 4096;
+let IO_LIMIT: i64 = 65536;
+let HANDLE_LIMIT: i64 = 64;
+
+let ACCESS_READ: u64 = 1;
+let ACCESS_WRITE: u64 = 2;
+let CREATE_FILE: u64 = 4;
+let EXCLUSIVE: u64 = 8;
+let TRUNCATE: u64 = 16;
+let OPEN_DIRECTORY: u64 = 32;
+let OPEN_FLAGS = ACCESS_READ | ACCESS_WRITE | CREATE_FILE | EXCLUSIVE | TRUNCATE | OPEN_DIRECTORY;
+
+let DIRECTORY: u64 = 1;
+let READ_ONLY: u64 = 2;
+let RENAME_NOREPLACE: u64 = 1;
+let RENAME_DIRECTORY: u64 = 2;
+
+let FAILED: i64 = -1;
+let NOT_FOUND: i64 = -2;
+let DENIED: i64 = -3;
+let ALREADY_EXISTS: i64 = -4;
+let DIFFERENT_DEVICE: i64 = -5;
+let WRITE_PROTECTED: i64 = -6;
+let INVALID_REQUEST: i64 = -7;
+let DISK_FULL: i64 = -8;
+let NOT_EMPTY: i64 = -9;
+let NAME_TOO_LONG: i64 = -10;
+let NOT_DIRECTORY: i64 = -11;
+let IS_DIRECTORY: i64 = -12;
+let REDIRECTED: i64 = -13;
+let INVALID_HANDLE: i64 = -14;
+let TOO_MANY_HANDLES: i64 = -15;
+let UNSUPPORTED: i64 = -16;
+
+let OPEN: u64 = 1;
+let CLOSE: u64 = 2;
+let STAT: u64 = 3;
+let READ: u64 = 4;
+let WRITE: u64 = 5;
+let SYNC: u64 = 6;
+let RESIZE: u64 = 7;
+let MKDIR: u64 = 8;
+let UNLINK: u64 = 9;
+let RENAME: u64 = 10;
+let DIRECTORY_ENTRY: u64 = 11;
+
+struct Request {
+    operation: u64 = 0,
+    token: u64 = 0,
+    target: u64 = 0,
+    flags: u64 = 0,
+    offset: u64 = 0,
+    count: u64 = 0,
+    path_length: u64 = 0,
+}
+
+struct Reply {
+    result: i64 = 0,
+    size: u64 = 0,
+    inode: u64 = 0,
+    attributes: u64 = 0,
+    device: u64 = 0,
+    links: u64 = 0,
+}
+
+fn request(operation: u64, token: u64 = 0) -> Request {
+    return Request { operation: operation, token: token };
+}
+
+let HEADER_BYTES: u64 = 64;
+let MAPPING_BYTES: u64 = HEADER_BYTES + (IO_LIMIT as u64);
+
+struct Events {
+    request: u64 = 0,
+    reply: u64 = 0,
+}
+
+struct Link {
+    base: u64 = 0,
+    events: Events = Events {},
+}
+
+fn read_request(link: Link) -> Request {
+    var words: u64[7] = [0; 7];
+    knix_win::read_native_words(words[0], link.base, 56);
+    return Request { words[0], words[1], words[2], words[3], words[4], words[5], words[6] };
+}
+
+fn send_reply(link: Link, reply: Reply) -> bool {
+    let words: u64[6] = [reply.result as! u64, reply.size, reply.inode, reply.attributes, reply.device, reply.links];
+    knix_win::copy_native_words(link.base, words[0], 48);
+    return knix_win::signal_event(link.events.reply) != 0;
+}
+
+fn call(link: Link, request: Request, input: const u8[:], output: u8[:]) -> Reply {
+    if link.base == 0 || input.len > IO_LIMIT || output.len > IO_LIMIT {
+        return Reply { result: FAILED };
+    }
+    let words: u64[7] = [request.operation, request.token, request.target, request.flags,
+                         request.offset, request.count, request.path_length];
+    if input.len > 0 { knix_win::copy_native_bytes(link.base + HEADER_BYTES, input[0], input.len as u64); }
+    knix_win::copy_native_words(link.base, words[0], 56);
+    if knix_win::signal_event(link.events.request) == 0 || knix_win::wait(link.events.reply, 0xffffffff) != 0 {
+        return Reply { result: FAILED };
+    }
+    var reply: u64[6] = [0; 6];
+    knix_win::read_native_words(reply[0], link.base, 48);
+    let result = reply[0] as! i64;
+    if result > 0 && output.len > 0 {
+        if result > output.len { return Reply { result: FAILED }; }
+        knix_win::read_native_bytes(output[0], link.base + HEADER_BYTES, result as u64);
+    }
+    return Reply { result, reply[1], reply[2], reply[3], reply[4], reply[5] };
+}

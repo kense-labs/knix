@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="736" viewBox="0 0 1000 736" role="img" aria-labelledby="title description">
   <title id="title">Knix core architecture</title>
-  <desc id="description">Knix runs Linux ELF workloads through a K controller. On Windows x64, an AppContainer worker verifies supported ELF code and its granted interpreter, dispatches syscalls and manages guest pseudoterminals in K, and relays output through a local broker. Linux uses a traced worker. Optional profiles cover OP-TEE on physical boards and offline attestation.</desc>
+  <desc id="description">Knix runs Linux ELF workloads through a K controller. On Windows x64, an AppContainer worker verifies supported ELF code and its granted interpreter, dispatches syscalls and manages guest pseudoterminals in K, and uses a local broker for its writable workspace and live terminal. Linux uses a traced worker. Optional profiles cover OP-TEE on physical boards and offline attestation.</desc>
   <rect width="1000" height="736" rx="14" fill="#F8F6F0"/>
   <g font-family="Menlo, SFMono-Regular, Consolas, monospace">
     <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413"/>
@@ -92,8 +92,8 @@
     <g>
       <rect x="686" y="442" width="260" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="816" y="476" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">Host resource broker</text>
-      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">snapshots · live terminal</text>
-      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">validated IPC · teardown</text>
+      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">snapshots · writable workspace</text>
+      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">live terminal · validated IPC</text>
     </g>
     <path d="M686 310H648" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
     <polyline points="655,306 648,310 655,314" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>

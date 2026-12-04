@@ -11,6 +11,7 @@ import application.windows_terminal_bridge;
 import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
+import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
@@ -28,6 +29,7 @@ import shim.x86_64.code_map;
 namespace knix_windows_processes;
 
 struct Session {
+    workspace: knix_workspace_files::Mount = knix_workspace_files::Mount {},
     table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {},
     deadline: i64 = 0,
     used: u64 = 0,
@@ -521,6 +523,7 @@ fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], r
         abandon_readiness(process.readiness[i], session.table);
     }
     knix_resources::close_descriptors(session.table);
+    knix_workspace_files::reap(session.workspace, session.table);
     let exiting = session.processes.entries[session.active].pid;
     var adopted_zombies: i64[..knix_execution::PROCESS_LIMIT] = [];
     var connected_groups: i32[..knix_execution::PROCESS_LIMIT] = [];

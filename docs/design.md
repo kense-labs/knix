@@ -283,6 +283,18 @@ Windows run with hardware virtualization disabled. The negative cases cover
 rejected images, writes to executable pages, ungranted host files and network
 access, and worker cleanup after a broker crash.
 
+With `--rw HOST_DIRECTORY`, the launch grant adds `/work` to the guest root.
+The resource context owns guest descriptor numbers, offsets and reference counts.
+The platform broker owns the directory handle and the file handles it opens
+below that directory. The worker sees opaque tokens in place of those handles.
+Open descriptions keep tokens alive across descriptor duplication and process
+inheritance. The worker closes a broker token when the last reference disappears.
+A bounded request area and two inherited events carry one request at a time.
+The broker copies request bytes into its own memory, checks the operation and
+paths, and opens each component against a checked directory handle before
+performing host I/O. The launch snapshot remains the source for executable
+images and file-backed mappings.
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

@@ -65,9 +65,11 @@ Signals can target guest processes, process groups and threads. A guest can
 use `execve` to replace its image with a granted ELF. The worker tears down
 the guest session before sending its reply.
 The broker validates and relays guest output over local IPC. The
-same virtual file table supplies the interpreter, guest file opens and private
-file mappings.
-Executable mappings require a verified ELF code segment from a granted file.
+snapshot table supplies the interpreter, read-only guest files, and private
+file mappings. Use `--rw HOST_DIRECTORY` to mount a writable workspace at
+`/work`. The broker holds the host handles and applies file and directory
+changes within that grant. Executable mappings require a verified ELF code
+segment from a granted snapshot.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional TrustZone integration builds the OP-TEE admission app and runtime
@@ -102,7 +104,8 @@ Build the Windows user-mode executable with
 `make windows-x64 K="$(sh scripts/toolchain.sh)"`. On Windows,
 `knix.exe admit ELF` validates a static layout and `knix.exe run -- ELF [ARG ...]`
 runs admitted code. Use `--ro GUEST_PATH HOST_FILE` before `--` to supply a file
-snapshot, including the image named by `PT_INTERP`. The loader, ABI dispatcher,
-broker, and Win32 bindings are written in K. The build compiles C emitted by the
-K toolchain.
+snapshot, including the image named by `PT_INTERP`. Add
+`--rw HOST_DIRECTORY` before `--` to let guest programs persist files under
+`/work`. The loader, ABI dispatcher, broker, and Windows bindings are written in
+K. The build compiles C emitted by the K toolchain.
 [Compatibility and verification](docs/compatibility.md#windows-user-mode-target)

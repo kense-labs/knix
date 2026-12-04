@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="736" viewBox="0 0 1000 736" role="img" aria-labelledby="title description">
   <title id="title">Knix 核心架构</title>
-  <desc id="description">Knix 使用 K 控制器运行 Linux ELF。Windows x64 由 AppContainer 工作进程校验并执行受支持的 ELF 及其授权解释器，在进程内用 K 分派系统调用、管理来宾伪终端，再由本地代理转发输出。Linux 由受跟踪的工作进程执行。实体开发板上的 OP-TEE 与离线证明验证属于可选模式。</desc>
+  <desc id="description">Knix 使用 K 控制器运行 Linux ELF。Windows x64 由 AppContainer 工作进程校验并执行受支持的 ELF 及其授权解释器，在进程内用 K 分派系统调用、管理来宾伪终端，本地代理提供可写工作区并连接宿主终端。Linux 由受跟踪的工作进程执行。实体开发板上的 OP-TEE 与离线证明验证属于可选模式。</desc>
   <rect width="1000" height="736" rx="14" fill="#F8F6F0"/>
   <g font-family="&quot;PingFang SC&quot;, &quot;Noto Sans SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Menlo, monospace">
     <rect x="36" y="24" width="928" height="42" rx="8" fill="#141413"/>
@@ -92,8 +92,8 @@
     <g>
       <rect x="686" y="442" width="260" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
       <text x="816" y="476" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">宿主资源代理</text>
-      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">文件快照 · 实时终端</text>
-      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">校验输出 · 回收工作进程</text>
+      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">文件快照 · 可写工作区</text>
+      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">实时终端 · 受检 IPC</text>
     </g>
     <path d="M686 310H648" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
     <polyline points="655,306 648,310 655,314" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>

@@ -112,7 +112,7 @@ for the architecture being qualified.
 executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
 the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
-worker. `knix run [--tty | --stdin HOST_FILE] [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG ...]`
+worker. `knix run [--tty | --stdin HOST_FILE] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] -- ELF [ARG ...]`
 admits the main image and any interpreter named by `PT_INTERP` in the launch grants. It
 maps their segments, initializes the Linux argument stack, and starts the main
 image or interpreter on a native worker thread. Reached instructions must use
@@ -131,6 +131,17 @@ limit with named grants. An empty snapshot supplies immediate EOF.
 `dup2`, `dup3`, and `fcntl` commands `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD`,
 `F_SETFD`, and `F_GETFL` support input redirection and restoration of an earlier
 descriptor binding. Duplicates share the underlying read cursor.
+
+`--rw HOST_DIRECTORY` exposes one existing Windows directory at `/work`.
+The broker resolves paths relative to directory handles and applies file and
+directory changes on the host. It rejects reparse points, multiply linked files,
+and parent-directory components. Files support
+sequential, positioned and vectored I/O, append, seek, truncate, and sync.
+Directories support enumeration, descriptor-relative lookup, creation, rename and
+removal. Duplicates and inherited descriptors share offsets. Open handles keep
+their file identity through rename and unlink. A rename between the workspace
+and the snapshot namespace returns `EXDEV`. Guest mode and ownership changes,
+link creation, and file mappings of the writable workspace are pending.
 
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including

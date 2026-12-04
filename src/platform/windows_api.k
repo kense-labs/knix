@@ -103,6 +103,9 @@ extern "kernel32.dll" {
     fn wide_length(text: u64) -> i32 = "lstrlenW";
     fn utf8_to_wide(page: u32, flags: u32, input: const u8&, length: i32,
                      output: u16&, capacity: i32) -> i32 = "MultiByteToWideChar";
+    fn wide_to_utf8(page: u32, flags: u32, source: const u16&, length: i32,
+                    destination: u8&, capacity: i32, fallback: u64, used_fallback: u64) -> i32 = "WideCharToMultiByte";
+    fn file_information(handle: u64, info: u32&) -> i32 = "GetFileInformationByHandle";
     fn open_file(path: const u16&, access: u32, share: u32, security: u64,
                  creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW";
     fn open_inherited_file(path: const u16&, access: u32, share: u32, security: const SecurityAttributes&,
@@ -203,5 +206,6 @@ extern "msvcrt.dll" {
     fn copy_native_words(destination: u64, source: const u64&, size: u64) -> u64 = "memcpy";
     fn read_native_bytes(destination: u8&, source: u64, size: u64) -> u64 = "memcpy";
     fn read_native_words(destination: u64&, source: u64, size: u64) -> u64 = "memcpy";
+    fn copy_native_wide(destination: u64, source: const u16&, size: u64) -> u64 = "memcpy";
     fn read_native_wide(destination: u16&, source: u64, size: u64) -> u64 = "memcpy";
 }
