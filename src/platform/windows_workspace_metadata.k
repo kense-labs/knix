@@ -18,6 +18,8 @@ let MUTEX_PREFIX = "Global\\Knix.Metadata.";
 let MUTEX_NAME_UNITS = MUTEX_PREFIX.len + 8 + 1 + 16 + 1;
 let VALUE_AT = 8 + MODE_NAME.len + 1;
 let MODE_PACKET_BYTES: i64 = VALUE_AT + 12;
+let MAX_LINK_TARGET: i64 = protocol::MAX_PATH - 1;
+let MAX_MODE_PACKET: i64 = MODE_PACKET_BYTES + MAX_LINK_TARGET;
 let MODE_MASK: u64 = 0xfff;
 let NO_MODE: u64 = 0xffffffffffffffff;
 let STAT_TIMES: u64 = 1;
@@ -46,17 +48,22 @@ fn permission_mutex(device: u64, inode: u64) -> u64 {
 struct Permissions {
     mode: u64 = NO_MODE,
     owners: u64 = protocol::DEFAULT_OWNERS,
+    link_length: i64 = 0,
 }
 
-fn mode_packet(permissions: Permissions, buffer: u8[:]) {
+fn mode_packet(permissions: Permissions, buffer: u8[:], target: const u8[:] = "") -> i64 {
     for i in MODE_PACKET_BYTES { buffer[i] = 0; }
     buffer[5] = MODE_NAME.len as u8;
-    buffer[6] = 12;
+    let size = 12 + target.len;
+    buffer[6] = (size & 255) as u8;
+    buffer[7] = (size >> 8) as u8;
     for byte, index in MODE_NAME { buffer[8 + index] = byte; }
-    buffer[VALUE_AT] = 2;
+    buffer[VALUE_AT] = if target.len != 0 { 3 } else { 2 };
     buffer[VALUE_AT + 2] = (permissions.mode & 255) as u8;
     buffer[VALUE_AT + 3] = (permissions.mode >> 8) as u8;
     for i in 8 { buffer[VALUE_AT + 4 + i] = ((permissions.owners >> (8 * i)) & 255) as u8; }
+    for byte, index in target { buffer[MODE_PACKET_BYTES + index] = byte; }
+    return VALUE_AT + size;
 }
 
 fn default_mode(attributes: u64) -> u64 {
@@ -64,11 +71,11 @@ fn default_mode(attributes: u64) -> u64 {
     return if (attributes & protocol::READ_ONLY) != 0 { 0x124 } else { 0x1a4 };
 }
 
-fn permissions(handle: u64, attributes: u64) -> Permissions, i64 {
+fn read_permissions(handle: u64, attributes: u64, target: u8[:]) -> Permissions, i64 {
     var selected: u8[5 + MODE_NAME.len + 1] = [0; 5 + MODE_NAME.len + 1];
     selected[4] = MODE_NAME.len as u8;
     for byte, index in MODE_NAME { selected[5 + index] = byte; }
-    var record: u8[MODE_PACKET_BYTES] = [0; MODE_PACKET_BYTES];
+    var record: u8[MAX_MODE_PACKET] = [0; MAX_MODE_PACKET];
     var status: u64[2] = [0; 2];
     let raw = query_ea(handle, status[0], record[0], record.len as u32, 1, selected[0], selected.len as u32, 0, 1);
     let code = raw as! u32;
@@ -83,14 +90,17 @@ fn permissions(handle: u64, attributes: u64) -> Permissions, i64 {
     if status[1] == (VALUE_AT as u64) && record[6] == 0 && record[7] == 0 {
         return defaults, 0;
     }
-    if record[7] != 0 || record[VALUE_AT + 1] != 0 || record[VALUE_AT + 3] > (MODE_MASK >> 8) {
+    let value_size = record[6] | ((record[7] as i64) << 8);
+    if value_size < 4 || value_size > 12 + MAX_LINK_TARGET || status[1] != ((VALUE_AT + value_size) as u64) ||
+       record[VALUE_AT + 1] != 0 || record[VALUE_AT + 3] > (MODE_MASK >> 8) {
         return Permissions {}, protocol::FAILED;
     }
     let mode = record[VALUE_AT + 2] | ((record[VALUE_AT + 3] as u64) << 8);
-    if status[1] == (VALUE_AT as u64) + 4 && record[6] == 4 && record[VALUE_AT] == 1 {
+    if value_size == 4 && record[VALUE_AT] == 1 {
         return Permissions { mode: mode }, 0;
     }
-    if status[1] != (MODE_PACKET_BYTES as u64) || record[6] != 12 || record[VALUE_AT] != 2 {
+    let is_link = record[VALUE_AT] == 3 && value_size > 12 && (attributes & protocol::DIRECTORY) == 0;
+    if !is_link && (value_size != 12 || record[VALUE_AT] != 2) {
         return Permissions {}, protocol::FAILED;
     }
     var owners: u64 = 0;
@@ -98,14 +108,25 @@ fn permissions(handle: u64, attributes: u64) -> Permissions, i64 {
     if protocol::owner(owners) == protocol::UNCHANGED_ID || protocol::group(owners) == protocol::UNCHANGED_ID {
         return Permissions {}, protocol::FAILED;
     }
-    return Permissions { mode, owners }, 0;
+    let length = if is_link { value_size - 12 } else { 0 };
+    for index in length {
+        let byte = record[MODE_PACKET_BYTES + index];
+        if byte == 0 { return Permissions {}, protocol::FAILED; }
+        if index < target.len { target[index] = byte; }
+    }
+    return Permissions { mode, owners, length }, 0;
 }
 
-fn set_permissions(handle: u64, permissions: Permissions) -> i32 {
-    var record: u8[MODE_PACKET_BYTES] = [0; MODE_PACKET_BYTES];
-    mode_packet(permissions, record[..]);
+fn permissions(handle: u64, attributes: u64) -> Permissions, i64 {
+    var target: u8[0] = [];
+    return read_permissions(handle, attributes, target[..]);
+}
+
+fn set_permissions(handle: u64, permissions: Permissions, target: const u8[:]) -> i32 {
+    var record: u8[MAX_MODE_PACKET] = [0; MAX_MODE_PACKET];
+    let size = mode_packet(permissions, record[..], target);
     var status: u64[2] = [0; 2];
-    return set_ea(handle, status[0], record[0], record.len as u32);
+    return set_ea(handle, status[0], record[0], size as u32);
 }
 
 fn unix_to_filetime(seconds: i64, nanoseconds: u64) -> u64 {
@@ -124,6 +145,10 @@ fn complete_stat(handle: u64, result: protocol::Reply&) {
     }
     result.permissions = permissions.mode;
     result.owners = permissions.owners;
+    if permissions.link_length != 0 {
+        result.attributes |= protocol::SYMBOLIC_LINK;
+        result.size = permissions.link_length as u64;
+    }
     var basic: u64[5] = [0; 5];
     if knix_win::file_information_ex(handle, 0, basic[0], 40) != 0 {
         result.valid |= STAT_TIMES;
@@ -133,7 +158,9 @@ fn complete_stat(handle: u64, result: protocol::Reply&) {
         result.changed = basic[3];
     }
     var standard: u64[3] = [0; 3];
-    if knix_win::file_information_ex(handle, 1, standard[0], 24) != 0 {
+    if permissions.link_length != 0 {
+        result.valid |= STAT_ALLOCATION;
+    } else if knix_win::file_information_ex(handle, 1, standard[0], 24) != 0 {
         result.valid |= STAT_ALLOCATION;
         result.allocation = standard[0];
     }

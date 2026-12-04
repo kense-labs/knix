@@ -17,6 +17,8 @@ import shim.x86_64.code_map;
 namespace knix_windows_paths;
 namespace workspace = knix_workspace_files;
 
+enum FinalComponent { Follow, FollowIfDirectory, Preserve }
+
 struct Location {
     entry: knix_resources::PathEntry = knix_resources::PathEntry {},
     owned: u64 = 0,
@@ -107,8 +109,9 @@ fn workspace_parent(mount: const workspace::Mount&, token: u64) -> knix_resource
 }
 
 fn locate(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&, table: const knix_resources::DescriptorTable&,
-          cwd: knix_resources::PathEntry, dirfd: u64, path: const u8[:]) -> Location, i64 {
-    if path.len == 0 { return Location {}, knix_abi::ERR_NOENT; }
+          cwd: knix_resources::PathEntry, dirfd: u64, path: u8[:], length: i64,
+          policy: FinalComponent = .Follow) -> Location, i64 {
+    if length == 0 { return Location {}, knix_abi::ERR_NOENT; }
     var entry = root();
     if path[0] != 47 {
         if (dirfd & 0xffffffff) == knix_io::AT_FDCWD { entry = cwd; }
@@ -121,13 +124,18 @@ fn locate(files: const knix_resources::VirtualFiles&, mount: const workspace::Mo
     var owned: u64 = 0;
     var transferred = false;
     defer { if !transferred { workspace::close_directory(mount, owned); } }
+    var target: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    var remaining = knix_workspace::SYMLINK_LIMIT;
+    var size = length;
     var start: i64 = 0;
-    for end in path.len + 1 {
-        if end < path.len && path[end] != 47 { continue; }
-        let name = path[start..end];
+    while start < size {
+        while start < size && path[start] == 47 { start += 1; }
+        if start == size { break; }
         let at = start;
-        start = end + 1;
-        if name.len == 0 { continue; }
+        var end = start;
+        while end < size && path[end] != 47 { end += 1; }
+        start = end;
+        let name = path[at..end];
         if name == "." {
             if entry.kind == .WorkspaceDirectory {
                 let result = workspace::query(mount, knix_workspace_transport::ACCESS, entry.resource as u64, "", true, true, 1);
@@ -146,26 +154,51 @@ fn locate(files: const knix_resources::VirtualFiles&, mount: const workspace::Mo
             } else { next = virtual_parent(files, entry); }
         } else if entry.kind == .WorkspaceDirectory {
             var tail = end;
-            while tail < path.len && path[tail] == 47 { tail += 1; }
-            if tail == path.len {
-                transferred = true;
-                return Location { entry, owned, at, end, end != path.len }, 0;
+            while tail < size && path[tail] == 47 { tail += 1; }
+            let final = tail == size;
+            let require_directory = end != size;
+            let token = if final { 0 } else { workspace::open_directory(mount, entry.resource as u64, name) };
+            let follow = if final { policy == .Follow || (policy == .FollowIfDirectory && require_directory) }
+                         else { token == knix_abi::ERR_NOTDIR };
+            if follow {
+                let found = workspace::read_link(mount, entry.resource as u64, name, target[..]);
+                if found > 0 {
+                    if remaining == 0 { return Location {}, knix_abi::ERR_LOOP; }
+                    if found + size - end >= path.len { return Location {}, knix_abi::ERR_NAMETOOLONG; }
+                    remaining -= 1;
+                    if target[0] == 47 {
+                        workspace::close_directory(mount, owned);
+                        owned = 0;
+                        entry = root();
+                    }
+                    for i in size - end { target[found + i] = path[end + i]; }
+                    size = found + size - end;
+                    for i in size { path[i] = target[i]; }
+                    start = 0;
+                    continue;
+                }
+                if found != knix_abi::ERR_INVAL && found != knix_abi::ERR_NOENT {
+                    return Location {}, found;
+                }
             }
-            let token = workspace::open_directory(mount, entry.resource as u64, name);
+            if final {
+                transferred = true;
+                return Location { entry, owned, at, end, require_directory }, 0;
+            }
             if token < 0 { return Location {}, token; }
             next = knix_resources::PathEntry { .WorkspaceDirectory, token };
             temporary = token as u64;
         } else {
             next = child(files, entry, name, workspace::installed(mount));
-            if next.kind == .File && next.resource < 0 && end != path.len { return Location {}, knix_abi::ERR_NOENT; }
-            if end != path.len && !is_directory(next.kind) { return Location {}, knix_abi::ERR_NOTDIR; }
+            if next.kind == .File && next.resource < 0 && end != size { return Location {}, knix_abi::ERR_NOENT; }
+            if end != size && !is_directory(next.kind) { return Location {}, knix_abi::ERR_NOTDIR; }
         }
         workspace::close_directory(mount, owned);
         owned = temporary;
         entry = next;
     }
     transferred = true;
-    return Location { entry, owned, path.len, path.len }, 0;
+    return Location { entry, owned, size, size }, 0;
 }
 
 fn change_directory(mount: workspace::Mount&, cwd: knix_resources::PathEntry&, entry: knix_resources::PathEntry,

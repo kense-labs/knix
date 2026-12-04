@@ -43,6 +43,7 @@ import platform.windows_gate;
 import platform.windows_terminal_transport;
 import platform.windows_workspace_transport;
 import shim.linux_x86_64.syscall;
+import shim.linux_x86_64.workspace;
 import shim.x86_64.code_map;
 import shim.x86_64.user_mode;
 
@@ -335,6 +336,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             let description, _ = knix_resources::describe(table, fd);
             let job = guest::terminal_job_number(session, terminals, pid, description, operation, arg1 & 0xffffffff);
             result = guest::terminal_job(session, process, banks, job);
+            if operation == knix_abi::SYS_IOCTL && (description.status_flags & knix_workspace_abi::O_PATH) != 0 {
+                result = knix_abi::ERR_BADF;
+            }
             if result == knix_abi::ERR_INTR { restart_job = guest::restart_job(actions, job); }
             if result == 0 && operation == knix_abi::SYS_IOCTL {
                 let status, notice = knix_windows_terminals::ioctl(terminals, table, session.processes, session.active, memory,
@@ -352,7 +356,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_WRITEV {
             let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
             let description, found = knix_resources::describe(table, fd);
-            if found && knix_workspace_files::mounted(description.kind) {
+            if found && (description.status_flags & knix_workspace_abi::O_PATH) != 0 {
+                result = knix_abi::ERR_BADF;
+            } else if found && knix_workspace_files::mounted(description.kind) {
                 result = knix_workspace_files::transfer(memory, code_map, session.workspace, table, fd, description,
                                                         operation, arg1, arg2, 0);
             } else if found && description.kind == .Character {

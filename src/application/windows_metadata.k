@@ -16,6 +16,7 @@ import platform.windows_workspace_metadata;
 import shim.elf64;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;
+import shim.linux_x86_64.workspace;
 import shim.x86_64.code_map;
 
 namespace knix_windows_file_status;
@@ -58,6 +59,7 @@ fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 
     if operation == knix_abi::SYS_STAT || operation == knix_abi::SYS_LSTAT {
         query.address = a;
         query.output = b;
+        if operation == knix_abi::SYS_LSTAT { query.flags = knix_stat::AT_SYMLINK_NOFOLLOW; }
     } else if operation == knix_abi::SYS_FSTAT || operation == knix_abi::SYS_FCHMOD {
         query.directory = a;
         query.descriptor = true;
@@ -98,7 +100,8 @@ fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 
         query.descriptor = operation == knix_abi::SYS_FCHOWN;
         query.directory = if at || query.descriptor { a } else { knix_io::AT_FDCWD };
         query.address = if at { b } else { a };
-        query.flags = if at { e & 0xffffffff } else { 0 };
+        query.flags = if at { e & 0xffffffff }
+                      else if operation == knix_abi::SYS_LCHOWN { knix_stat::AT_SYMLINK_NOFOLLOW } else { 0 };
         if (query.flags & ~OWNER_AT_FLAGS) != 0 { return query, knix_abi::ERR_INVAL; }
         let uid = (if at { c } else { b }) & 0xffffffff;
         let gid = (if at { d } else { c }) & 0xffffffff;
@@ -234,12 +237,15 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if query.descriptor || (length == 0 && empty && directory != knix_io::AT_FDCWD) {
         let description, found = knix_resources::describe(table, knix_resources::GuestFd { directory as i64 });
         if !found { return knix_abi::ERR_BADF; }
+        if query.descriptor && query.operation != protocol::STAT &&
+           (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
         let entry = knix_resources::PathEntry { description.kind, description.resource };
         return operate(memory, files, terminals, mount, query, paths::Location { entry: entry }, "", false);
     }
     var location = paths::Location { entry: cwd };
     if length != 0 || !empty {
-        let resolved, problem = paths::locate(files, mount, table, cwd, directory, path[..length]);
+        let policy: paths::FinalComponent = if (query.flags & knix_stat::AT_SYMLINK_NOFOLLOW) != 0 { .FollowIfDirectory } else { .Follow };
+        let resolved, problem = paths::locate(files, mount, table, cwd, directory, path[..], length, policy);
         if problem < 0 { return problem; }
         location = resolved;
     }

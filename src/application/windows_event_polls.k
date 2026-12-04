@@ -14,6 +14,7 @@ import shim.elf64;
 import shim.linux_stat;
 import shim.linux_x86_64.readiness;
 import shim.linux_x86_64.syscall;
+import shim.linux_x86_64.workspace;
 import shim.x86_64.code_map;
 
 namespace knix_windows_event_polls;
@@ -34,6 +35,7 @@ fn control(polls: knix_event_polls::EventPolls&, table: const knix_resources::De
     let descriptor = (fd & 0xffffffff) as i64;
     let target = knix_resources::slot(table, knix_resources::GuestFd { descriptor });
     if owner < 0 || target < 0 { return knix_abi::ERR_BADF; }
+    if (table.descriptions[target].status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
     if owner == target || table.descriptions[owner].kind != .EventPoll { return knix_abi::ERR_INVAL; }
     let kind = table.descriptions[target].kind;
     if kind == .File || kind == .Directory || kind == .DeviceDirectory ||

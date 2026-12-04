@@ -72,7 +72,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
             writable = true;
         }
         if !anonymous {
-            if !found { return PageChange {}, knix_abi::ERR_BADF; }
+            if !found || (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return PageChange {}, knix_abi::ERR_BADF; }
             if !shared && description.kind == .File {
                 file = description.resource as i32;
             } else if zero || (workspace_files && description.kind == .WorkspaceFile) {

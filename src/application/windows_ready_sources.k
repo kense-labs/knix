@@ -5,12 +5,17 @@ import domain.resources.event_polls;
 import domain.resources.pipes;
 import domain.resources.terminals;
 import shim.linux_x86_64.readiness;
+import shim.linux_x86_64.workspace;
 
 namespace knix_windows_ready_sources;
 
 fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
-          terminals: const knix_terminals::Terminals&, polls: const knix_event_polls::EventPolls&, description: i64) -> u32 {
+          terminals: const knix_terminals::Terminals&, polls: const knix_event_polls::EventPolls&,
+          description: i64, selecting: bool = false) -> u32 {
     let file = table.descriptions[description];
+    if (file.status_flags & knix_workspace_abi::O_PATH) != 0 {
+        return if selecting { knix_ready_abi::READABLE | knix_ready_abi::WRITABLE } else { knix_ready_abi::POLLNVAL };
+    }
     if file.kind == .EventPoll {
         return if knix_event_polls::pending(polls, description) { knix_ready_abi::READABLE } else { 0 };
     }

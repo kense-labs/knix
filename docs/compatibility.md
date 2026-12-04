@@ -163,6 +163,19 @@ removal. Duplicates and inherited descriptors share offsets. Open handles keep
 their file identity through rename and unlink. A rename between the workspace
 and the snapshot namespace returns `EXDEV`.
 
+`symlink` and `symlinkat` persist a guest link under `/work`. `readlink` and
+`readlinkat` return the stored target bytes. `lstat`, `statx` with
+`AT_SYMLINK_NOFOLLOW` and directory enumeration report the symbolic-link type.
+The guest resolves relative targets from the link's parent and absolute
+targets from the guest root. Path lookup follows up to 40 links. `O_NOFOLLOW`
+and exclusive creation apply to the final component. `O_PATH | O_NOFOLLOW`
+retains the link inode for `fstat` and empty-path `readlinkat`, including
+after the link is renamed or unlinked. On native Windows 11, Ubuntu
+`ln -s` and `ln -sf` create and replace links, and `stat` and `stat -L` report
+the link and its target respectively. The native junction probe checks that
+following a guest link cannot reach a junction's target outside the grant.
+[Linux path resolution](https://man7.org/linux/man-pages/man7/path_resolution.7.html)
+
 `chmod`, `fchmod`, `fchmodat` and `fchmodat2` update permission bits on NTFS
 workspace objects. `chown`, `fchown`, `lchown` and `fchownat` update the
 guest owner and group, including through a retained descriptor after unlink.
@@ -179,7 +192,7 @@ New entries use the creating guest identity and the process umask, initially
 `0022`. Children inherit the mask and may change it independently. In a setgid
 directory, new entries inherit the directory's group and new subdirectories
 also inherit the setgid bit. Runtime credential changes, supplementary groups,
-and Linux links remain pending.
+Linux hard links and guest extended-attribute syscalls remain pending.
 
 The native Windows 11 suite runs the ownership fixture as guest root, file
 owner, group member and unrelated user. Ubuntu Coreutils `chown -h` and

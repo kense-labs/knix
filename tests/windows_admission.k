@@ -142,6 +142,14 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     let outside = str(grant, "--uid\0", "4243\0--gid\0", "702\0");
     if !check(knix, "run", ownership, 0, "", root, "") || !check(knix, "run", ownership, 0, "", owner, "") ||
        !check(knix, "run", ownership, 0, "", group, "") || !check(knix, "run", ownership, 0, "", outside, "") { return false; }
+    let symlinks = beside(fixture, "symlinks-x86-64.elf");
+    let snapshot = str(path, "/link-snapshot.txt");
+    if !write_file(snapshot, "guest snapshot") { return false; }
+    defer delete_file(snapshot);
+    let symlink_grant = str(grant, "--ro\0/granted.txt\0", snapshot, "\0");
+    if !check(knix, "run", symlinks, 0, "", symlink_grant, "") ||
+       !check(knix, "run", symlinks, 0, "", symlink_grant, "paths") ||
+       !check(knix, "run", symlinks, 0, "", symlink_grant, "paths\0persist") { return false; }
     let time_program = beside(fixture, "filetimes-x86-64.elf");
     let saved_time = str(path, "/timestamps-saved.bin");
     defer delete_file(saved_time);

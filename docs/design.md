@@ -310,6 +310,15 @@ The broker copies request bytes into its own memory, checks the operation and
 paths, and opens each component against a checked directory handle before
 performing host I/O. Executable images and executable file mappings come from launch snapshots.
 
+The broker stores a guest symbolic link's target bytes in the same NTFS
+extended attribute as its mode and ownership. Native creation installs the
+record with the entry. A broker lookup reads the target through a checked
+handle. The worker expands the target inside the guest namespace and uses
+the same component resolver for subsequent lookups. It restarts at the guest
+root for absolute targets, keeps the parent reference for relative targets,
+and limits expansion to 40 links per lookup. The broker's native reparse
+checks apply at every host lookup.
+
 The resource context carries file identity, mode, ownership and timestamps in
 a common metadata record. The ABI shim encodes that record for `stat` and
 `statx`. The launcher gives the workspace broker and worker the same guest

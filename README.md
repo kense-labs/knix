@@ -74,6 +74,8 @@ grant. Each process has a working directory. Relative paths work across
 snapshot directories, `/dev`, and `/work`. Children inherit the working directory,
 and `execve` preserves it. The guest provides `/dev/null`, `/dev/zero`, `/dev/full`,
 `/dev/random`, and `/dev/urandom`.
+NTFS workspaces support persistent Linux symbolic links. The guest resolves
+relative and absolute link targets inside its own namespace.
 Linux programs can query file metadata with `statx` and check permissions with
 `faccessat2`. On NTFS, `chmod` and `chown` persist guest permissions and
 ownership with each workspace file and directory. New entries use the process

@@ -1,6 +1,7 @@
 namespace knix_workspace;
 
 let MOUNT = "work";
+let SYMLINK_LIMIT: i64 = 40;
 
 fn mount_member(path: const u8[:]) -> i64 {
     var begin: i64 = 0;

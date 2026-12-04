@@ -121,16 +121,16 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
            files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
            table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry, pathname: u64, argv: u64, env: u64,
            executable: Executable&, prepared_code: knix_x64_code::CodeMap&) -> i64 {
-    var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let length = knix_windows_paths::read_path(memory, code, pathname, path[..]);
+    var original: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    let length = knix_windows_paths::read_path(memory, code, pathname, original[..]);
     if length < 0 { return length; }
-    let view = path[..length];
-    let location, problem = knix_windows_paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, view);
+    var path = original;
+    let location, problem = knix_windows_paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, path[..], length);
     if problem < 0 { return problem; }
     defer knix_workspace_files::close_directory(mount, location.owned);
     let entry = location.entry;
     if entry.kind == .WorkspaceDirectory {
-        let status = knix_workspace_files::stat(mount, entry.resource as u64, view[location.start..location.end], true, location.require_directory);
+        let status = knix_workspace_files::stat(mount, entry.resource as u64, path[location.start..location.end], true, location.require_directory);
         return if status.result < 0 { status.result } else { knix_abi::ERR_ACCES };
     }
     if entry.kind != .File { return knix_abi::ERR_ACCES; }
@@ -151,5 +151,5 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     executable.image.clear();
     executable.image.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
                                                        0, knix_execution::MAX_IMAGE_BYTES));
-    return errno(prepare(executable, prepared_code, files, args[..], environment[..], mount.identity, view));
+    return errno(prepare(executable, prepared_code, files, args[..], environment[..], mount.identity, original[..length]));
 }

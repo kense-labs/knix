@@ -78,7 +78,7 @@ fn sample(request: const Request&, entries: const i64[:], table: const knix_reso
         }
         let description = if fd < entries.len { entries[fd] } else { -1 };
         let events = if description < 0 { knix_ready_abi::POLLNVAL }
-                     else { knix_windows_ready_sources::events(table, pipes, terminals, polls, description) };
+                     else { knix_windows_ready_sources::events(table, pipes, terminals, polls, description, select) };
         if !select {
             let matching = events & (requested | knix_ready_abi::REPORT_ALWAYS);
             report.events[index] = matching as u16;
