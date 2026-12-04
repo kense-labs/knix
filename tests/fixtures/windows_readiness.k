@@ -1,6 +1,7 @@
 import knix_core from "../../src";
 import knix_core.platform.linux_kernel;
 import knix_core.shim.elf64;
+import knix_core.shim.linux_clock;
 import knix_core.shim.linux_stat;
 import knix_core.shim.linux_x86_64.readiness;
 import knix_core.shim.linux_x86_64.syscall;
@@ -18,6 +19,7 @@ struct PollFd {
 extern fn knix_fixture_readiness_handler() -> u64;
 extern fn knix_fixture_readiness_restorer() -> u64;
 extern fn knix_fixture_readiness_signal(output: u64[2]&);
+extern fn knix_fixture_sleep_thread(stack: u64, clear: u64, delay: u64, result: u64) -> i64;
 
 fn address(bytes: const u8[:]) -> u64 { return knix_linux_kernel::buffer_address(bytes); }
 
@@ -127,6 +129,114 @@ fn noticed(count: u64, expected_mask: u64) -> bool {
     return signal[0] == count && signal[1] == expected_mask;
 }
 
+fn clock_ns(id: u64) -> i64 {
+    var value: u64[2] = [0, 0];
+    if call(knix_abi::SYS_CLOCK_GETTIME, id, address(bytes_of(value))) != 0 { return -1; }
+    return (value[0] as i64) * knix_linux_clock::NANOS_PER_SECOND + (value[1] as i64);
+}
+
+fn timespec(ns: i64) -> u64[2] {
+    let scale = knix_linux_clock::NANOS_PER_SECOND;
+    return [(ns / scale) as u64, (ns % scale) as u64];
+}
+
+fn nanosleep(ns: i64) -> i64 {
+    let delay = timespec(ns);
+    return call(knix_abi::SYS_NANOSLEEP, address(bytes_of(delay)));
+}
+
+fn absolute_sleep(clock: u64) -> bool {
+    let start = clock_ns(clock);
+    if start < 0 { return false; }
+    let deadline = start + 20_000_000;
+    let end = timespec(deadline);
+    return call(knix_abi::SYS_CLOCK_NANOSLEEP, clock, 3, address(bytes_of(end)), 1) == 0 &&
+           clock_ns(clock) >= deadline;
+}
+
+fn check_sleep() -> i32 {
+    let zero: u64[2] = [0, 0];
+    let invalid_fraction: u64[2] = [0, 1_000_000_000];
+    let invalid_seconds: u64[2] = [0xffffffffffffffff, 0];
+    if call(knix_abi::SYS_NANOSLEEP, address(bytes_of(zero)), 1) != 0 ||
+       call(knix_abi::SYS_CLOCK_NANOSLEEP, knix_linux_clock::REALTIME, 2, address(bytes_of(zero)), 1) != 0 ||
+       call(knix_abi::SYS_NANOSLEEP, 0) != knix_abi::ERR_FAULT ||
+       call(knix_abi::SYS_NANOSLEEP, address(bytes_of(invalid_seconds))) != knix_abi::ERR_INVAL ||
+       call(knix_abi::SYS_NANOSLEEP, address(bytes_of(invalid_fraction))) != knix_abi::ERR_INVAL ||
+       call(knix_abi::SYS_CLOCK_NANOSLEEP, 4, 0, address(bytes_of(zero))) != knix_abi::ERR_OPNOTSUPP ||
+       call(knix_abi::SYS_CLOCK_NANOSLEEP, 55, 0, 0) != knix_abi::ERR_INVAL { return 101; }
+    let begin = clock_ns(knix_linux_clock::MONOTONIC);
+    if begin < 0 || nanosleep(35_000_000) != 0 || clock_ns(knix_linux_clock::MONOTONIC) < begin + 35_000_000 ||
+       !absolute_sleep(knix_linux_clock::MONOTONIC) || !absolute_sleep(knix_linux_clock::REALTIME) ||
+       !absolute_sleep(knix_linux_clock::BOOTTIME) { return 102; }
+
+    let word: u32[1] = [0];
+    let now = clock_ns(knix_linux_clock::MONOTONIC);
+    let timeout = timespec(now + 20_000_000);
+    // An absolute futex deadline must use the same epoch as the guest monotonic clock.
+    if now < 0 || call(knix_abi::SYS_FUTEX, address(bytes_of(word)), 137, 0,
+                       address(bytes_of(timeout)), 0, 0xffffffff) != knix_abi::ERR_TIMEDOUT ||
+       clock_ns(knix_linux_clock::MONOTONIC) < now + 20_000_000 { return 103; }
+    return 0;
+}
+
+fn check_interrupted_sleep(absolute: bool, bad_remainder: bool = false) -> i32 {
+    let action: u64[4] = [knix_fixture_readiness_handler(), 0x14000004, knix_fixture_readiness_restorer(), 0];
+    let parent = call(knix_abi::SYS_GETPID) as u64;
+    if call(knix_abi::SYS_RT_SIGACTION, SIGUSR1, address(bytes_of(action)), 0, 8) != 0 { return 104; }
+    let child = call(knix_abi::SYS_FORK);
+    if child < 0 { return 105; }
+    if child == 0 { return if nanosleep(90_000_000) == 0 && call(knix_abi::SYS_KILL, parent, SIGUSR1) == 0 { 9 } else { 106 }; }
+
+    var remainder: u64[2] = [17, 99];
+    let output = if bad_remainder { 1 } else { address(bytes_of(remainder)) };
+    var result: i64 = 0;
+    if absolute {
+        let current = clock_ns(knix_linux_clock::REALTIME);
+        if current < 0 { return 107; }
+        let deadline = timespec(current + 750_000_000);
+        result = call(knix_abi::SYS_CLOCK_NANOSLEEP, knix_linux_clock::REALTIME, 1, address(bytes_of(deadline)), output);
+    } else {
+        let delay = timespec(750_000_000);
+        result = call(knix_abi::SYS_NANOSLEEP, address(bytes_of(delay)), output);
+    }
+    let expected = if bad_remainder { knix_abi::ERR_FAULT } else { knix_abi::ERR_INTR };
+    if result != expected || !noticed(1, 0) || !mask_is(0) || !wait_for(child, 9) { return 108; }
+    if absolute && (remainder[0] != 17 || remainder[1] != 99) { return 109; }
+    if !absolute && !bad_remainder && (remainder[0] != 0 || remainder[1] == 0 || remainder[1] >= 750_000_000) {
+        return 110;
+    }
+    return 0;
+}
+
+fn check_stopped_sleep() -> i32 {
+    let child = call(knix_abi::SYS_FORK);
+    if child == 0 { return if nanosleep(450_000_000) == 0 { 11 } else { 111 }; }
+    var status: u32[1] = [0];
+    if child < 0 || nanosleep(45_000_000) != 0 || call(knix_abi::SYS_KILL, child as u64, 19) != 0 ||
+       call(knix_abi::SYS_WAIT4, child as u64, address(bytes_of(status)), 2) != child || status[0] != 0x137f {
+        return 112;
+    }
+    if nanosleep(450_000_000) != 0 || call(knix_abi::SYS_KILL, child as u64, 18) != 0 || !wait_for(child, 11) {
+        return 113;
+    }
+    return 0;
+}
+
+fn check_thread_sleeps() -> i32 {
+    let stack = call(knix_abi::SYS_MMAP, 0, 4096, 3, 0x22, 0xffffffffffffffff);
+    if stack < 0 { return 114; }
+    var clear: u32[1] = [1];
+    var result: i64[1] = [-1];
+    let child_delay = timespec(35_000_000);
+    if knix_fixture_sleep_thread((stack as u64) + 4096, address(bytes_of(clear)),
+                                address(bytes_of(child_delay)), address(bytes_of(result))) <= 0 { return 115; }
+    let begin = clock_ns(knix_linux_clock::MONOTONIC);
+    if begin < 0 || nanosleep(250_000_000) != 0 || clock_ns(knix_linux_clock::MONOTONIC) < begin + 250_000_000 ||
+       clear[0] != 0 || result[0] != 0 { return 116; }
+    return 0;
+}
+
 fn check_masks() -> i32 {
     let action: u64[4] = [knix_fixture_readiness_handler(), 0x14000004, knix_fixture_readiness_restorer(), 0];
     let blocked: u64[1] = [USR1_MASK];
@@ -229,7 +339,13 @@ fn check_epoll() -> i32 {
     return 0;
 }
 
-export fn knix_fixture_main() -> i32 {
+export fn knix_fixture_main(argc: i32) -> i32 {
+    if argc == 2 { return check_sleep(); }
+    if argc == 3 { return check_interrupted_sleep(false); }
+    if argc == 4 { return check_interrupted_sleep(true); }
+    if argc == 5 { return check_interrupted_sleep(false, true); }
+    if argc == 6 { return check_stopped_sleep(); }
+    if argc == 7 { return check_thread_sleeps(); }
     let polled = check_poll();
     if polled != 0 { return polled; }
     let terminal = check_terminal();

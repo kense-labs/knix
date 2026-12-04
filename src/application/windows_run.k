@@ -1,7 +1,6 @@
 import std;
 import os;
 import slice_pool;
-import application.clock_calls;
 import application.file_calls;
 import application.futex;
 import application.page_requests;
@@ -27,6 +26,7 @@ import application.windows_terminal_bridge;
 import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
+import application.windows_time;
 import application.windows_workspace_files;
 import application.windows_shared_memory;
 import domain.execution.address_space;
@@ -46,6 +46,7 @@ import platform.windows_api;
 import platform.windows_gate;
 import platform.windows_terminal_transport;
 import platform.windows_workspace_transport;
+import shim.linux_clock;
 import shim.linux_x86_64.syscall;
 import shim.linux_cpu_time;
 import shim.linux_resource_limits;
@@ -123,36 +124,6 @@ fn write_guest_vectors(memory: const knix_execution::GuestMemory&, code: const k
         if (result as u64) != span.size { break; }
     }
     return total;
-}
-
-fn clock_gettime(memory: const knix_execution::GuestMemory&, clock: u64, address: u64) -> i64 {
-    let monotonic = fn() -> i64 { return clock_ns(); };
-    var record: u8[knix_clock_calls::TIMESPEC_SIZE] = [0; knix_clock_calls::TIMESPEC_SIZE];
-    let status = knix_clock_calls::sample(clock, monotonic, record);
-    if status != 0 { return status; }
-    let size = record.len as u64;
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < size {
-        return knix_abi::ERR_FAULT;
-    }
-    knix_win::copy_native_bytes(address, record[0], size);
-    return 0;
-}
-
-fn gettimeofday(memory: const knix_execution::GuestMemory&, timeval: u64, timezone: u64) -> i64 {
-    if timeval != 0 {
-        if !knix_threads::writable(memory, timeval, 16) { return knix_abi::ERR_FAULT; }
-        let time = time_ns();
-        if time < 0 { return knix_abi::ERR_IO; }
-        let second = knix_clock_calls::NANOS_PER_SECOND;
-        let words: u64[2] = [(time / second) as u64, (time % second / 1000) as u64];
-        knix_win::copy_native_words(timeval, words[0], 16);
-    }
-    if timezone != 0 {
-        if !knix_threads::writable(memory, timezone, 8) { return knix_abi::ERR_FAULT; }
-        let utc: u64 = 0;
-        knix_win::copy_native_words(timezone, utc, 8);
-    }
-    return 0;
 }
 
 fn report_instruction(output: u64, used: u64&, ip: u64) {
@@ -535,7 +506,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if operation == knix_abi::SYS_TIMES {
             result = knix_abi::ERR_IO;
             if arg0 == 0 || charge_cpu(gate, session, threads.group, slot) {
-                result = knix_windows_cpu::times(memory, arg0, clock_ns(), session.processes.entries[session.active]);
+                result = knix_windows_cpu::times(memory, arg0, knix_windows_time::now(.Monotonic),
+                                                 session.processes.entries[session.active]);
             }
         } else if operation == knix_abi::SYS_GETRUSAGE {
             let who = (arg0 & 0xffffffff) as! i32;
@@ -545,9 +517,19 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 result = knix_windows_cpu::rusage(memory, who, arg1, session.processes.entries[session.active], threads.group.entries[slot]);
             }
         } else if operation == knix_abi::SYS_GETTIMEOFDAY {
-            result = gettimeofday(memory, arg0, arg1);
+            result = knix_windows_time::gettimeofday(memory, arg0, arg1);
         } else if operation == knix_abi::SYS_CLOCK_GETTIME {
-            result = clock_gettime(memory, arg0, arg1);
+            result = knix_windows_time::clock_gettime(memory, arg0, arg1);
+        } else if operation == knix_abi::SYS_NANOSLEEP || operation == knix_abi::SYS_CLOCK_NANOSLEEP {
+            let clock_wait = operation == knix_abi::SYS_CLOCK_NANOSLEEP;
+            let timer: knix_execution::ClockWait& = threads.group.entries[slot].clock_wait;
+            result = knix_windows_time::start_wait(memory, code_map,
+                if clock_wait { arg0 } else { knix_linux_clock::MONOTONIC }, if clock_wait { arg1 } else { 0 },
+                if clock_wait { arg2 } else { arg0 }, if clock_wait { regs[knix_windows_gate::R10] } else { arg1 }, timer);
+            if result == knix_windows_time::WAIT {
+                trap.parked = true;
+                result = 0;
+            }
         } else if operation == knix_abi::SYS_GETRANDOM {
             let write = fn[deadline: i64](address: u64, data: const u8[:]) -> i64 {
                 if knix_windows_threads::monotonic_ms() >= deadline { return knix_abi::ERR_TIMEDOUT; }

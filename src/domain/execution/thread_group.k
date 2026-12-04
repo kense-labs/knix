@@ -1,3 +1,4 @@
+import domain.execution.clock_wait;
 import domain.execution.cpu_time;
 
 namespace knix_execution;
@@ -34,6 +35,7 @@ struct GuestThread {
     reply: i64 = 0,
     robust_head: u64 = 0,
     cpu: CpuTime = CpuTime {},
+    clock_wait: ClockWait = ClockWait {},
 }
 
 struct ThreadGroup {

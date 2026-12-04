@@ -11,7 +11,7 @@ import domain.resources.pipes;
 import domain.resources.terminals;
 import platform.windows_api;
 import shim.elf64;
-import shim.linux_stat;
+import shim.linux_clock;
 import shim.linux_x86_64.readiness;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
@@ -19,9 +19,8 @@ import shim.x86_64.code_map;
 namespace knix_windows_readiness;
 
 let WAIT: i64 = -4098;
-let NS_PER_MS: u64 = 1000000;
-let NS_PER_SEC: u64 = 1000000000;
-let MAX_TIME: i64 = 0x7fffffffffffffff;
+let NS_PER_MS: u64 = knix_linux_clock::NANOS_PER_MILLISECOND as u64;
+let MAX_TIME: i64 = knix_linux_clock::MAX_TIME;
 
 enum WaitKind { None, Poll, Select, EventPoll }
 
@@ -118,18 +117,12 @@ fn prepare_timeout(request: Request&, memory: const knix_execution::GuestMemory&
     }
     var bytes: u8[knix_ready_abi::TIME_BYTES] = [0; knix_ready_abi::TIME_BYTES];
     knix_windows_code::read(code, pointer, bytes[..]);
-    let seconds = knix_elf::le64(bytes[..], 0) as! i64;
-    let fraction = knix_elf::le64(bytes[..], 8) as! i64;
-    let units: i64 = if microseconds { 1000000 } else { 1000000000 };
-    if seconds < 0 || fraction < 0 || fraction >= units { return knix_abi::ERR_INVAL; }
-    let nanos = (fraction as u64) * (if microseconds { 1000 } else { 1 });
-    let whole = seconds as u64;
-    let maximum = MAX_TIME as u64;
-    let ns = if whole <= (maximum - nanos) / NS_PER_SEC { whole * NS_PER_SEC + nanos } else { maximum };
-    let milliseconds = ((ns + NS_PER_MS - 1) / NS_PER_MS) as i64;
+    let ns = knix_linux_clock::decode_duration(bytes[..], microseconds);
+    if ns < 0 { return knix_abi::ERR_INVAL; }
+    let milliseconds = knix_linux_clock::ceil_milliseconds(ns);
     request.deadline = now + min(milliseconds, MAX_TIME - now);
     request.timeout = pointer;
-    request.timeout_ns = ns;
+    request.timeout_ns = ns as u64;
     request.microseconds = microseconds;
     return 0;
 }
@@ -255,10 +248,8 @@ fn update_timeout(request: const Request&, memory: const knix_execution::GuestMe
     let remaining = max(0, request.deadline - now) as u64;
     // Round the wait up to the scheduler's tick and never increase the caller's timeout.
     let nanos = min(request.timeout_ns, remaining * NS_PER_MS);
-    let fraction = nanos % NS_PER_SEC;
     var bytes: u8[knix_ready_abi::TIME_BYTES] = [0; knix_ready_abi::TIME_BYTES];
-    knix_stat::put_field(bytes[..], 0, nanos / NS_PER_SEC, 8);
-    knix_stat::put_field(bytes[..], 8, if request.microseconds { fraction / 1000 } else { fraction }, 8);
+    knix_linux_clock::encode_time(bytes[..], nanos as i64, request.microseconds);
     knix_win::copy_native_bytes(pointer, bytes[0], knix_ready_abi::TIME_BYTES as u64);
 }
 

@@ -229,6 +229,14 @@ an exit is collected by a wait. The Linux ABI shim converts the measurements to
 clock ticks for `times` and time values for `getrusage` and `wait4`.
 [Windows thread CPU counters](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreadtimes)
 
+A timed wait belongs to the calling guest thread. It carries a clock, an
+absolute deadline, and the optional address for a relative interval's
+remainder. The scheduler considers the deadline alongside blocked I/O and futex
+waits. It keeps the request across task switches and completes it when the
+deadline expires or a signal interrupts it. Guest monotonic timestamps and
+absolute futex deadlines use the same host clock.
+[Windows interrupt time](https://learn.microsoft.com/en-us/windows/win32/sysinfo/interrupt-time)
+
 `vfork` gives the child another reference to the parent's address space and
 parks the calling thread. Other threads remain eligible to run. The child
 can make changes to the shared pages and mappings until it exits or succeeds

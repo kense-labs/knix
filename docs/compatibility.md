@@ -449,8 +449,16 @@ workspace of one Knix run.
 
 Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`,
 `getppid`, `gettid`, `sched_yield`, `exit`, `exit_group`, and `arch_prctl` for
-`ARCH_SET_FS` and `ARCH_GET_FS`. `clock_gettime` exposes the
-host realtime and monotonic clocks through the Linux x86-64 `timespec` layout.
+`ARCH_SET_FS` and `ARCH_GET_FS`. `clock_gettime` exposes the realtime,
+monotonic, and boottime clocks through the Linux x86-64 `timespec` layout.
+`nanosleep` parks the calling thread against a monotonic deadline.
+`clock_nanosleep` accepts relative and absolute waits on realtime,
+monotonic, and boottime. Relative realtime waits use elapsed monotonic time.
+A caught signal interrupts either wait with `EINTR`, including under
+`SA_RESTART`. Relative waits can return the remaining interval. Absolute
+waits ignore the remainder pointer.
+[Linux nanosleep(2)](https://man7.org/linux/man-pages/man2/nanosleep.2.html) · [Linux clock_nanosleep(2)](https://man7.org/linux/man-pages/man2/clock_nanosleep.2.html)
+
 Unimplemented syscalls return `ENOSYS`.
 Output is buffered and capped at 4 MiB including record headers. The execution
 deadline is four seconds.

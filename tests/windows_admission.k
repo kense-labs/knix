@@ -223,6 +223,16 @@ fn check_processes(knix: const u8[:], fixture: const u8[:]) -> bool {
                         "hello from knix\na guest process and pipe contracts passed\n", 42, grants, "");
 }
 
+fn check_sleep(knix: const u8[:], fixture: const u8[:]) -> bool {
+    let program = beside(fixture, "readiness-x86-64.elf");
+    return check(knix, "run", program, 0, "", "", "sleep") &&
+           check(knix, "run", program, 0, "", "", "sleep\0relative") &&
+           check(knix, "run", program, 0, "", "", "sleep\0absolute\0signal") &&
+           check(knix, "run", program, 0, "", "", "sleep\0relative\0bad\0remainder") &&
+           check(knix, "run", program, 0, "", "", "sleep\0stop\0wait\0and\0continue") &&
+           check(knix, "run", program, 0, "", "", "sleep\0on\0two\0threads\0at\0once");
+}
+
 fn check_cpu_time(knix: const u8[:], fixture: const u8[:]) -> bool {
     let program = beside(fixture, "cpu-time-x86-64.elf");
     return check(knix, "run", program, 0, "", "", "") &&
@@ -675,6 +685,7 @@ fn main() {
                      "guest pseudoterminal and job control passed\n", 42, "", "") ||
        !check_output(knix, beside(argv[2], "readiness-x86-64.elf"),
                      "guest descriptor readiness, epoll and signal masks passed\n", 42, "", "") ||
+       !check_sleep(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

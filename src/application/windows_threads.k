@@ -1,15 +1,16 @@
-import os;
 import application.robust_futex;
 import application.thread_calls;
 import application.windows_code;
 import application.windows_instructions;
 import application.windows_signals;
+import application.windows_time;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import platform.windows_api;
 import platform.windows_gate;
+import shim.linux_clock;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 
@@ -30,7 +31,9 @@ struct Threads {
     saved: SavedThread[knix_execution::THREAD_LIMIT] = [SavedThread {}; knix_execution::THREAD_LIMIT],
 }
 
-fn monotonic_ms() -> i64 { return clock_ns() / 1000000; }
+fn monotonic_ms() -> i64 {
+    return knix_windows_time::now(.Monotonic) / knix_linux_clock::NANOS_PER_MILLISECOND;
+}
 
 fn save(thread: SavedThread&, regs: const u64[:], flags: u64, context: u64,
         state: const knix_windows_instructions::State&, signals: const knix_execution::SignalState&) {

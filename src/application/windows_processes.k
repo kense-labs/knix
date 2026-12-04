@@ -13,6 +13,7 @@ import application.windows_terminal_bridge;
 import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
+import application.windows_time;
 import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.cpu_time;
@@ -308,7 +309,9 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
         }
         let request = process.waits[i];
         let watch: const knix_windows_readiness::Request& = process.readiness[i];
-        if watch.kind != .None {
+        if entry.clock_wait.deadline_ns >= 0 {
+            ready[i] = knix_windows_time::ready(entry.clock_wait, now, wake);
+        } else if watch.kind != .None {
             ready[i] = knix_windows_readiness::ready(watch, descriptors, session.table, pipes, terminals,
                                                        session.event_polls, now, wake);
         } else if request.target.kind == .None {
@@ -397,6 +400,14 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
     let child = process.waits[slot];
     let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
     let io = requests.entries[slot];
+    let timer: knix_execution::ClockWait& = process.threads.group.entries[slot].clock_wait;
+    if timer.deadline_ns >= 0 {
+        let interrupted = knix_windows_signals::interrupting(process.signals, process.shared_signals, process.actions) != 0;
+        let result = knix_windows_time::finish_wait(timer, memory, interrupted);
+        if result == knix_windows_time::WAIT { return false; }
+        regs[knix_windows_gate::RAX] = result as! u64;
+        return true;
+    }
     if process.readiness[slot].kind != .None {
         let result = resume_readiness(process, memory, session, pipes, terminals, knix_windows_threads::monotonic_ms());
         if result == knix_windows_readiness::WAIT { return false; }

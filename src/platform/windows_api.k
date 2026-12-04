@@ -189,6 +189,11 @@ extern "kernel32.dll" {
     fn exit_code(process: u64, result: u32&) -> i32 = "GetExitCodeProcess";
 }
 
+extern "api-ms-win-core-realtime-l1-1-0.dll" {
+    fn interrupt_time(time: u64&) = "QueryInterruptTimePrecise";
+    fn unbiased_interrupt_time(time: u64&) = "QueryUnbiasedInterruptTimePrecise";
+}
+
 extern "advapi32.dll" {
     fn open_process_token(process: u64, access: u32, token: u64&) -> i32 = "OpenProcessToken";
     fn token_value(token: u64, class: i32, value: i32&, size: u32, needed: u32&) -> i32 = "GetTokenInformation";
