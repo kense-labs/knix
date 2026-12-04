@@ -1,4 +1,5 @@
 import os;
+import application.clock_calls;
 import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
@@ -94,24 +95,16 @@ fn expiration(pid: i32, memory: const knix_execution::GuestMemory&, address: u64
 }
 
 fn clock_gettime(pid: i32, memory: const knix_execution::GuestMemory&, clock: u64, address: u64) -> i64 {
-    var sample: i64 = 0;
-    let id = clock & 0xffffffff;
-    if id == 0 { sample = time_ns(); }
-    else if id == 1 {
-        sample = if knix_platform::knix_native_partition() != 0 { knix_platform::knix_monotonic_ms() * 1000000 }
-                 else { clock_ns() };
-    }
-    else { return knix_abi::ERR_INVAL; }
-    if sample < 0 { return knix_abi::ERR_INVAL; }
+    let monotonic = fn() -> i64 {
+        return if knix_platform::knix_native_partition() != 0 { knix_platform::knix_monotonic_ms() * 1000000 }
+               else { clock_ns() };
+    };
+    let size = knix_clock_calls::TIMESPEC_SIZE;
+    var data: u8[knix_clock_calls::TIMESPEC_SIZE] = [0; knix_clock_calls::TIMESPEC_SIZE];
+    let status = knix_clock_calls::sample(clock, monotonic, data);
+    if status != 0 { return status; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
-                                  knix_execution::CAN_WRITE) < 16 { return knix_abi::ERR_FAULT; }
-    let seconds = (sample / 1000000000) as u64;
-    let nanos = (sample % 1000000000) as u64;
-    var data: u8[16] = [0; 16];
-    for i in 8 {
-        data[i] = ((seconds >> (8 * i)) & 255) as u8;
-        data[8 + i] = ((nanos >> (8 * i)) & 255) as u8;
-    }
-    if knix_memory::write(pid, address, data[..]) != 16 { return knix_abi::ERR_FAULT; }
+                                  knix_execution::CAN_WRITE) < (size as u64) { return knix_abi::ERR_FAULT; }
+    if knix_memory::write(pid, address, data[..]) != size { return knix_abi::ERR_FAULT; }
     return 0;
 }

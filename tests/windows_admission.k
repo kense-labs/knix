@@ -332,6 +332,7 @@ fn main() {
        !check(knix, "admit", knix, 126) || !check(knix, "--admission-worker", "", 125) ||
        !check_output(knix, argv[2], "hello from knix\n") || !check_linking(knix, argv[4], argv[6], argv[3]) ||
        !check_output(knix, argv[5], "static C with TLS passed\n") ||
+       !check_output(knix, beside(argv[2], "clocks-x86-64.elf"), "clock contracts passed\n", 42, "", "") ||
        !check_snapshot(knix, argv[7]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

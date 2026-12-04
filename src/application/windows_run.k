@@ -1,5 +1,6 @@
 import std;
 import os;
+import application.clock_calls;
 import application.file_calls;
 import application.page_requests;
 import application.program_image;
@@ -106,6 +107,19 @@ fn write_guest_vectors(memory: const knix_execution::GuestMemory&, code: const k
     return total;
 }
 
+fn clock_gettime(memory: const knix_execution::GuestMemory&, clock: u64, address: u64) -> i64 {
+    let monotonic = fn() -> i64 { return clock_ns(); };
+    var record: u8[knix_clock_calls::TIMESPEC_SIZE] = [0; knix_clock_calls::TIMESPEC_SIZE];
+    let status = knix_clock_calls::sample(clock, monotonic, record);
+    if status != 0 { return status; }
+    let size = record.len as u64;
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < size {
+        return knix_abi::ERR_FAULT;
+    }
+    knix_win::copy_native_bytes(address, record[0], size);
+    return 0;
+}
+
 fn report_instruction(output: u64, used: u64&, ip: u64) {
     let message = str("knix: unsupported instruction at guest address ", ip, "\n");
     let length = message.len as u64;
@@ -189,6 +203,8 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 result = knix_windows_instructions::arch_prctl(memory, state, arg0 & 0xffffffff, arg1);
             } else if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID || operation == knix_abi::SYS_SET_TID_ADDRESS {
                 result = 1;
+            } else if operation == knix_abi::SYS_CLOCK_GETTIME {
+                result = clock_gettime(memory, arg0, arg1);
             } else if knix_pages::is_page_call(operation) {
                 let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                      regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];

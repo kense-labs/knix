@@ -68,6 +68,8 @@ windows-admission-test: windows-user-mode
 		tests/fixtures/protected_page.S -o build/windows-user-mode/protected-page-x86-64.elf
 	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie \
 		tests/fixtures/static_c.c -o build/windows-user-mode/static-musl-x86-64.elf
+	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie \
+		tests/fixtures/clocks_c.c -o build/windows-user-mode/clocks-x86-64.elf
 	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello_arm64.S -o build/windows-user-mode/hello-aarch64.elf
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -shared -Wl,-e,_start \

@@ -160,9 +160,11 @@ branch targets against the instruction index and updates the index when the
 segment is mapped or removed. Execute permission is established at mapping
 time. Removing it or unmapping code requires covering the complete segment.
 
-Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`, `gettid`, `exit`,
-`exit_group`, the single-thread `set_tid_address` return value, and `arch_prctl`
-for `ARCH_SET_FS` and `ARCH_GET_FS`. Unimplemented syscalls return `ENOSYS`.
+Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`,
+`gettid`, `exit`, `exit_group`, the single-thread `set_tid_address` return value,
+and `arch_prctl` for `ARCH_SET_FS` and `ARCH_GET_FS`. `clock_gettime` exposes the
+host realtime and monotonic clocks through the Linux x86-64 `timespec` layout.
+Unimplemented syscalls return `ENOSYS`.
 Output is buffered and capped at 4 MiB including record headers. The execution
 deadline is four seconds.
 [Execution design](design.md#windows-user-mode-execution-target)
@@ -198,6 +200,9 @@ returned 42. The host reported `HypervisorPresent=True` and
 were Kernel32 and the Universal CRT. Its K platform bindings name Kernel32,
 Advapi32, Userenv, BCrypt and MSVCRT.
 [Tested revision](https://github.com/kense-labs/knix/commit/bcafb6c4c8e1100c4f7a6f4281059e09c70bf16b)
+
+Follow-up musl and glibc fixtures on Windows 11 checked realtime, monotonic
+ordering, invalid clock IDs and invalid result pointers.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory
