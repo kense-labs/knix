@@ -222,7 +222,16 @@ corresponding timestamp. On NTFS, explicit values round down to 100 ns and
 must fit the positive Windows file time range. Both pre-1970 timestamps and
 timestamps set through a descriptor to an unlinked file are covered by the
 Windows suite.
+
+On NTFS, each explicit guest access time is persisted with the file and
+reported through all hard-link aliases and later launches. Guest reads on a
+tracked file update this time when it is at least 24 hours old or when
+the modification or change time is as recent. The broker also applies
+explicit timestamps using the host API. Windows can refresh its native
+access timestamp independently. The native suite checks that Ubuntu
+`touch -r` and `stat` agree on both guest timestamps across launches.
 [Linux utimensat(2)](https://man7.org/linux/man-pages/man2/utimensat.2.html)
+[Linux relatime](https://man7.org/linux/man-pages/man8/mount.8.html)
 [Windows SetFileTime](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfiletime)
 
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each

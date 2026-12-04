@@ -344,10 +344,13 @@ native access controls. Open aliases and later launches read the same
 metadata from the file. Timestamp changes use the same handle lookup as
 metadata queries. The worker validates both Linux
 times before sending the request, and the broker applies the pair in one
-native call. Guest file descriptors retain native metadata rights when the
-host grants them so they can update times after unlink. Where the granted handle can set
-attributes, the broker keeps metadata-only operations from advancing access
-time. A later guest read resumes the host's access-time updates.
+native call. Guest file descriptors retain metadata rights when the host
+grants them so they can update times after unlink. On NTFS, the broker
+records explicit guest access times in an extended attribute on the file.
+Timestamp updates and access-time reads share the per-inode metadata mutex.
+Relatime decisions for tracked files use actual guest reads, mappings,
+directory enumeration and symbolic link access. Windows also maintains
+its native access timestamp under its own file-system policy.
 [Windows file extended attributes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_file_full_ea_information)
 [Windows file timestamps](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_basic_info)
 

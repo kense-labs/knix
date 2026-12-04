@@ -14,9 +14,12 @@ let MAX_FILETIME: u64 = 0x7fffffffffffffff;
 let BACKUP_SEMANTICS: u32 = 0x02000000;
 let OPEN_REPARSE_POINT: u32 = 0x00200000;
 let MODE_NAME = "KNIX.MODE";
+let ACCESS_TIME_NAME = "KNIX.ATIME";
 let MUTEX_PREFIX = "Global\\Knix.Metadata.";
 let MUTEX_NAME_UNITS = MUTEX_PREFIX.len + 8 + 1 + 16 + 1;
 let VALUE_AT = 8 + MODE_NAME.len + 1;
+let ACCESS_TIME_AT = 8 + ACCESS_TIME_NAME.len + 1;
+let ACCESS_TIME_PACKET = ACCESS_TIME_AT + 9;
 let MODE_PACKET_BYTES: i64 = VALUE_AT + 12;
 let MAX_LINK_TARGET: i64 = protocol::MAX_PATH - 1;
 let MAX_MODE_PACKET: i64 = MODE_PACKET_BYTES + MAX_LINK_TARGET;
@@ -51,13 +54,35 @@ struct Permissions {
     link_length: i64 = 0,
 }
 
-fn mode_packet(permissions: Permissions, buffer: u8[:], target: const u8[:] = "") -> i64 {
-    for i in MODE_PACKET_BYTES { buffer[i] = 0; }
-    buffer[5] = MODE_NAME.len as u8;
-    let size = 12 + target.len;
+fn ea_header(name: const u8[:], size: i64, buffer: u8[:]) {
+    for i in 9 + name.len { buffer[i] = 0; }
+    buffer[5] = name.len as u8;
     buffer[6] = (size & 255) as u8;
     buffer[7] = (size >> 8) as u8;
-    for byte, index in MODE_NAME { buffer[8 + index] = byte; }
+    for byte, index in name { buffer[8 + index] = byte; }
+}
+
+fn read_ea(handle: u64, name: const u8[:], record: u8[:]) -> i64 {
+    var selected: u8[6 + ACCESS_TIME_NAME.len] = [0; 6 + ACCESS_TIME_NAME.len];
+    selected[4] = name.len as u8;
+    for byte, index in name { selected[5 + index] = byte; }
+    var status: u64[2] = [0; 2];
+    let raw = query_ea(handle, status[0], record[0], record.len as u32, 1,
+                       selected[0], (6 + name.len) as u32, 0, 1);
+    let code = raw as! u32;
+    if code == 0xc000004f || code == 0xc0000051 || code == 0xc0000052 || code == 0x80000012 { return 0; }
+    let at = name.len + 9;
+    if raw < 0 || status[1] < (at as u64) || record[5] != (name.len as u8) ||
+       record[8..at - 1] != name || record[at - 1] != 0 { return protocol::FAILED; }
+    let size = record[6] | ((record[7] as i64) << 8);
+    if at + size > record.len || status[1] != ((at + size) as u64) { return protocol::FAILED; }
+    return size;
+}
+
+fn mode_packet(permissions: Permissions, buffer: u8[:], target: const u8[:] = "") -> i64 {
+    let size = 12 + target.len;
+    ea_header(MODE_NAME, size, buffer);
+    buffer[VALUE_AT + 1] = 0;
     buffer[VALUE_AT] = if target.len != 0 { 3 } else { 2 };
     buffer[VALUE_AT + 2] = (permissions.mode & 255) as u8;
     buffer[VALUE_AT + 3] = (permissions.mode >> 8) as u8;
@@ -72,27 +97,10 @@ fn default_mode(attributes: u64) -> u64 {
 }
 
 fn read_permissions(handle: u64, attributes: u64, target: u8[:]) -> Permissions, i64 {
-    var selected: u8[5 + MODE_NAME.len + 1] = [0; 5 + MODE_NAME.len + 1];
-    selected[4] = MODE_NAME.len as u8;
-    for byte, index in MODE_NAME { selected[5 + index] = byte; }
     var record: u8[MAX_MODE_PACKET] = [0; MAX_MODE_PACKET];
-    var status: u64[2] = [0; 2];
-    let raw = query_ea(handle, status[0], record[0], record.len as u32, 1, selected[0], selected.len as u32, 0, 1);
-    let code = raw as! u32;
-    let defaults = Permissions { mode: default_mode(attributes) };
-    if code == 0xc000004f || code == 0xc0000051 || code == 0xc0000052 || code == 0x80000012 {
-        return defaults, 0;
-    }
-    if raw < 0 || status[1] < (VALUE_AT as u64) || record[5] != (MODE_NAME.len as u8) ||
-       record[8..8 + MODE_NAME.len] != MODE_NAME || record[VALUE_AT - 1] != 0 {
-        return Permissions {}, protocol::FAILED;
-    }
-    if status[1] == (VALUE_AT as u64) && record[6] == 0 && record[7] == 0 {
-        return defaults, 0;
-    }
-    let value_size = record[6] | ((record[7] as i64) << 8);
-    if value_size < 4 || value_size > 12 + MAX_LINK_TARGET || status[1] != ((VALUE_AT + value_size) as u64) ||
-       record[VALUE_AT + 1] != 0 || record[VALUE_AT + 3] > (MODE_MASK >> 8) {
+    let value_size = read_ea(handle, MODE_NAME, record[..]);
+    if value_size == 0 { return Permissions { mode: default_mode(attributes) }, 0; }
+    if value_size < 4 || record[VALUE_AT + 1] != 0 || record[VALUE_AT + 3] > (MODE_MASK >> 8) {
         return Permissions {}, protocol::FAILED;
     }
     let mode = record[VALUE_AT + 2] | ((record[VALUE_AT + 3] as u64) << 8);
@@ -115,6 +123,29 @@ fn read_permissions(handle: u64, attributes: u64, target: u8[:]) -> Permissions,
         if index < target.len { target[index] = byte; }
     }
     return Permissions { mode, owners, length }, 0;
+}
+
+fn guest_access_time(handle: u64) -> u64, i64 {
+    var record: u8[ACCESS_TIME_PACKET] = [0; ACCESS_TIME_PACKET];
+    let size = read_ea(handle, ACCESS_TIME_NAME, record[..]);
+    if size <= 0 { return 0, size; }
+    if size != 9 || record[ACCESS_TIME_AT] != 1 { return 0, protocol::FAILED; }
+    var ticks: u64 = 0;
+    for i in 8 { ticks |= (record[ACCESS_TIME_AT + 1 + i] as u64) << (8 * i); }
+    if ticks == 0 || ticks > MAX_FILETIME { return 0, protocol::FAILED; }
+    return ticks, 0;
+}
+
+fn set_guest_access_time(handle: u64, ticks: u64) -> i32 {
+    var record: u8[ACCESS_TIME_PACKET] = [0; ACCESS_TIME_PACKET];
+    let size = if ticks == 0 { 0 } else { 9 };
+    ea_header(ACCESS_TIME_NAME, size, record[..]);
+    if size != 0 {
+        record[ACCESS_TIME_AT] = 1;
+        for i in 8 { record[ACCESS_TIME_AT + 1 + i] = ((ticks >> (8 * i)) & 255) as u8; }
+    }
+    var status: u64[2] = [0; 2];
+    return set_ea(handle, status[0], record[0], (ACCESS_TIME_AT + size) as u32);
 }
 
 fn permissions(handle: u64, attributes: u64) -> Permissions, i64 {
@@ -151,9 +182,14 @@ fn complete_stat(handle: u64, result: protocol::Reply&) {
     }
     var basic: u64[5] = [0; 5];
     if knix_win::file_information_ex(handle, 0, basic[0], 40) != 0 {
+        let accessed, failure = guest_access_time(handle);
+        if failure < 0 {
+            result.result = failure;
+            return;
+        }
         result.valid |= STAT_TIMES;
         result.created = basic[0];
-        result.accessed = basic[1];
+        result.accessed = if accessed != 0 { accessed } else { basic[1] };
         result.modified = basic[2];
         result.changed = basic[3];
     }

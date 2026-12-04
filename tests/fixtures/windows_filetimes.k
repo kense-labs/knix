@@ -117,7 +117,30 @@ fn check_timestamps() -> i32 {
 
 export fn knix_fixture_main(argc: i32) -> i32 {
     if argc == 1 { return check_timestamps(); }
+    let alias = "/work/timestamps-alias.bin\0";
+    if call(knix_abi::SYS_LINK, address(SAVED), address(alias)) != 0 { return 65; }
+    defer call(knix_abi::SYS_UNLINK, address(alias));
     var observed: u64[32] = [0; 32];
-    return if timestamps(AT_FDCWD, address(SAVED), observed) &&
-              observed[14] == MODIFIED && observed[15] == MODIFIED_NS { 0 } else { 63 };
+    if !timestamps(AT_FDCWD, address(alias), observed) ||
+       observed[8] != 1700000004 || observed[9] != 150000000 ||
+       observed[14] != MODIFIED || observed[15] != MODIFIED_NS { return 63; }
+    let changed = observed[12];
+    let changed_ns = observed[13];
+    let opened = open(alias, 0);
+    if opened < 0 { return 65; }
+    let fd = opened as u64;
+    defer call(knix_abi::SYS_CLOSE, fd);
+    var bytes: u8[5] = [0; 5];
+    let start = clock_seconds();
+    if call(knix_abi::SYS_PREAD64, fd, address(bytes[..]), 5, 0) != 5 || bytes[..] != "clock" ||
+       !timestamps(fd, address("\0"), observed, AT_EMPTY_PATH) ||
+       observed[8] < start || observed[8] > clock_seconds() ||
+       observed[12] != changed || observed[13] != changed_ns ||
+       observed[14] != MODIFIED || observed[15] != MODIFIED_NS { return 66; }
+    let accessed = observed[8];
+    let accessed_ns = observed[9];
+    if call(knix_abi::SYS_PREAD64, fd, address(bytes[..]), 5, 0) != 5 ||
+       !timestamps(AT_FDCWD, address(SAVED), observed) ||
+       observed[8] != accessed || observed[9] != accessed_ns { return 67; }
+    return 0;
 }

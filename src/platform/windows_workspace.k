@@ -42,6 +42,7 @@ let RENAME_REPLACE_POSIX: u64 = 3;
 let TOKEN_LIMIT: i64 = protocol::HANDLE_LIMIT;
 let EA_OFFSET: u64 = 2 * (protocol::MAX_PATH as u64) + 32;
 let HARD_LINK_LIMIT: u64 = 1024;
+let ACCESS_TIME_DAY: u64 = 86400 * (posix::FILETIME_TICKS_PER_SECOND as u64);
 
 extern "ntdll.dll" {
     fn create(handle: u64&, access: u32, attributes: const u64&, status: u64&, allocation: u64,
@@ -137,9 +138,23 @@ fn metadata(workspace: const Workspace&, handle: u64) -> protocol::Reply {
     return file;
 }
 
+fn lock_metadata(file: protocol::Reply) -> u64 {
+    let mutex = posix::permission_mutex(file.device, file.inode);
+    if mutex == 0 { return 0; }
+    let waited = knix_win::wait(mutex, 1000);
+    if waited == 0 || waited == 0x80 { return mutex; }
+    knix_win::close_handle(mutex);
+    return 0;
+}
+
 fn stat_handle(workspace: const Workspace&, handle: u64) -> protocol::Reply {
     var reply = metadata(workspace, handle);
-    if reply.result >= 0 { posix::complete_stat(handle, reply); }
+    if reply.result < 0 { return reply; }
+    let mutex = lock_metadata(reply);
+    if mutex == 0 { return protocol::Reply { result: protocol::FAILED }; }
+    defer knix_win::close_handle(mutex);
+    defer knix_win::release_mutex(mutex);
+    posix::complete_stat(handle, reply);
     return reply;
 }
 
@@ -207,11 +222,9 @@ fn access_handle(workspace: const Workspace&, handle: u64, access: u64) -> i64 {
 fn update_permissions(workspace: const Workspace&, handle: u64, request: protocol::Request, direct: bool) -> i64 {
     let about = metadata(workspace, handle);
     if about.result < 0 { return about.result; }
-    let mutex = posix::permission_mutex(about.device, about.inode);
+    let mutex = lock_metadata(about);
     if mutex == 0 { return protocol::FAILED; }
     defer knix_win::close_handle(mutex);
-    let waited = knix_win::wait(mutex, 1000);
-    if waited != 0 && waited != 0x80 { return protocol::FAILED; }
     defer knix_win::release_mutex(mutex);
     var link: u8[posix::MAX_LINK_TARGET] = [0; posix::MAX_LINK_TARGET];
     let current, problem = posix::read_permissions(handle, about.attributes, link[..]);
@@ -254,7 +267,7 @@ fn preserve_access_time(handle: u64) -> bool {
 }
 
 fn set_node_times(workspace: const Workspace&, handle: u64, accessed: u64, modified: u64,
-                  direct: bool) -> i64, bool {
+                  rights: u32) -> i64, bool {
     if (accessed > posix::MAX_FILETIME && accessed != protocol::TIME_NOW) ||
        (modified > posix::MAX_FILETIME && modified != protocol::TIME_NOW) { return protocol::INVALID_REQUEST, false; }
     if accessed == protocol::TIME_UNCHANGED && modified == protocol::TIME_UNCHANGED { return 0, false; }
@@ -267,9 +280,16 @@ fn set_node_times(workspace: const Workspace&, handle: u64, accessed: u64, modif
         if accessed != protocol::TIME_NOW || modified != protocol::TIME_NOW { return protocol::NOT_PERMITTED, false; }
         if !permitted(workspace.identity, file, about.attributes, 2) { return protocol::DENIED, false; }
     }
+    let direct = (rights & posix::WRITE_ATTRIBUTES) != 0;
     var target = handle;
+    var target_rights = rights;
     if !direct {
-        let reopened, failure = reopen_node(workspace, handle, about, posix::WRITE_ATTRIBUTES);
+        target_rights = posix::WRITE_ATTRIBUTES | (if accessed != protocol::TIME_UNCHANGED { posix::WRITE_EA } else { 0 });
+        var reopened, failure = reopen_node(workspace, handle, about, target_rights);
+        if target_rights != posix::WRITE_ATTRIBUTES && (failure == protocol::DENIED || failure == protocol::WRITE_PROTECTED) {
+            target_rights = posix::WRITE_ATTRIBUTES;
+            reopened, failure = reopen_node(workspace, handle, about, target_rights);
+        }
         if failure < 0 { return failure, false; }
         target = reopened;
     }
@@ -278,10 +298,31 @@ fn set_node_times(workspace: const Workspace&, handle: u64, accessed: u64, modif
     if accessed == protocol::TIME_NOW || modified == protocol::TIME_NOW { knix_win::precise_file_time(current); }
     let at = if accessed == protocol::TIME_NOW { current } else { accessed };
     let mt = if modified == protocol::TIME_NOW { current } else { modified };
-    if knix_win::set_file_time(target, 0, at, mt) == 0 { return native_error(knix_win::last_error()), false; }
-    if accessed == protocol::TIME_UNCHANGED { return 0, false; }
+    if accessed == protocol::TIME_UNCHANGED {
+        let status = if knix_win::set_file_time(target, 0, at, mt) != 0 { 0 } else { native_error(knix_win::last_error()) };
+        return status, false;
+    }
 
-    // Discard the deferred access time on this handle so closing it preserves the explicit update.
+    let mutex = lock_metadata(about);
+    if mutex == 0 { return protocol::FAILED, false; }
+    defer knix_win::close_handle(mutex);
+    defer knix_win::release_mutex(mutex);
+    let previous, read_status = posix::guest_access_time(handle);
+    if read_status < 0 { return read_status, false; }
+    var recorded = false;
+    if (target_rights & posix::WRITE_EA) != 0 {
+        let written = error(posix::set_guest_access_time(target, at));
+        if written < 0 && (previous != 0 || (written != protocol::OP_NOT_SUPPORTED && written != protocol::DENIED &&
+            written != protocol::WRITE_PROTECTED)) { return written, false; }
+        recorded = written == 0;
+    } else if previous != 0 { return protocol::DENIED, false; }
+
+    if knix_win::set_file_time(target, 0, at, mt) == 0 {
+        let status = native_error(knix_win::last_error());
+        if recorded && posix::set_guest_access_time(target, previous) < 0 { return protocol::FAILED, false; }
+        return status, false;
+    }
+
     let fixed = preserve_access_time(target);
     return 0, direct && fixed;
 }
@@ -294,6 +335,40 @@ fn resume_access_time(entry: Entry&) {
     if set_information(entry.handle, status[0], info[0], 40, FILE_BASIC_INFORMATION) >= 0 {
         entry.access_time_fixed = false;
     }
+}
+
+fn record_guest_access(workspace: const Workspace&, entry: Entry) {
+    let stamped, status = posix::guest_access_time(entry.handle);
+    if status < 0 || stamped == 0 { return; }
+    let file = metadata(workspace, entry.handle);
+    if file.result < 0 { return; }
+    let mutex = lock_metadata(file);
+    if mutex == 0 { return; }
+    defer knix_win::close_handle(mutex);
+    defer knix_win::release_mutex(mutex);
+    let accessed, failure = posix::guest_access_time(entry.handle);
+    if failure < 0 || accessed == 0 { return; }
+    var now: u64 = 0;
+    knix_win::precise_file_time(now);
+    var basic: u64[5] = [0; 5];
+    if knix_win::file_information_ex(entry.handle, 0, basic[0], 40) == 0 { return; }
+    if accessed > basic[2] && accessed > basic[3] && (now <= accessed || now - accessed < ACCESS_TIME_DAY) { return; }
+    let needed = posix::WRITE_ATTRIBUTES | posix::WRITE_EA;
+    var target = entry.handle;
+    let reopen = (entry.metadata_rights & needed) != needed;
+    if reopen {
+        let writable, problem = reopen_node(workspace, target, file, needed);
+        if problem < 0 { return; }
+        target = writable;
+    }
+    defer { if reopen { knix_win::close_handle(target); } }
+    // Updating internal access metadata is not a guest change to the inode's ctime.
+    let suppress: u64[5] = [0, 0, 0, 0xffffffffffffffff, 0];
+    let restore: u64[5] = [0, 0, 0, 0xfffffffffffffffe, 0];
+    var io: u64[2] = [0; 2];
+    if set_information(target, io[0], suppress[0], 40, FILE_BASIC_INFORMATION) < 0 { return; }
+    posix::set_guest_access_time(target, now);
+    if !reopen { set_information(target, io[0], restore[0], 40, FILE_BASIC_INFORMATION); }
 }
 
 fn open_root(workspace: Workspace&, path: const u8[:]) -> bool {
@@ -1150,8 +1225,7 @@ fn query_handle(workspace: const Workspace&, handle: u64, request: protocol::Req
                 rights: u32 = 0) -> protocol::Reply, bool {
     if request.operation == protocol::STAT { return stat_handle(workspace, handle), false; }
     if request.operation == protocol::SET_TIMES {
-        let direct = (rights & posix::WRITE_ATTRIBUTES) != 0;
-        let result, fixed = set_node_times(workspace, handle, request.offset, request.extra, direct);
+        let result, fixed = set_node_times(workspace, handle, request.offset, request.extra, rights);
         return protocol::Reply { result: result }, fixed;
     }
     let result = if request.operation == protocol::ACCESS { access_handle(workspace, handle, request.offset) }
@@ -1175,7 +1249,10 @@ fn read_link(workspace: const Workspace&, request: protocol::Request, data: u8[:
         if request.flags != 0 || request.path_length != 0 { return protocol::INVALID_REQUEST; }
         let index = token_index(workspace, request.token);
         if index < 0 || workspace.entries[index].handle == 0 { return protocol::INVALID_HANDLE; }
-        return read_link_target(workspace, workspace.entries[index].handle, data, protocol::NOT_FOUND);
+        let entry = workspace.entries[index];
+        let count = read_link_target(workspace, entry.handle, data, protocol::NOT_FOUND);
+        if count > 0 { record_guest_access(workspace, entry); }
+        return count;
     }
     let root, close_root, problem = base_handle(workspace, request.token);
     if problem < 0 { return problem; }
@@ -1184,7 +1261,9 @@ fn read_link(workspace: const Workspace&, request: protocol::Request, data: u8[:
     let handle, status, _ = open_relative(workspace, root, data[..(request.path_length as i64)], 0, FILE_OPEN, options);
     if status < 0 { return status; }
     defer knix_win::close_handle(handle);
-    return read_link_target(workspace, handle, data, protocol::INVALID_REQUEST);
+    let count = read_link_target(workspace, handle, data, protocol::INVALID_REQUEST);
+    if count > 0 { record_guest_access(workspace, Entry { handle: handle }); }
+    return count;
 }
 
 fn hard_link(workspace: const Workspace&, request: protocol::Request, data: const u8[:]) -> i64 {
@@ -1291,7 +1370,12 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
             var failure = protocol::DENIED;
             var rights: u32 = 0;
             var created = false;
-            if path.len != 0 {
+            if path.len != 0 && request.operation == protocol::SET_TIMES && request.offset != protocol::TIME_UNCHANGED {
+                let desired = posix::WRITE_ATTRIBUTES | posix::WRITE_EA;
+                handle, failure, created = open_relative(workspace, root, path, desired, FILE_OPEN, options);
+                if failure >= 0 { rights = desired; }
+            }
+            if path.len != 0 && (failure == protocol::DENIED || failure == protocol::WRITE_PROTECTED) {
                 handle, failure, created = open_relative(workspace, root, path, posix::WRITE_ATTRIBUTES, FILE_OPEN, options);
                 if failure >= 0 { rights = posix::WRITE_ATTRIBUTES; }
             }
@@ -1333,17 +1417,23 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
         let checked = metadata(workspace, entry.handle).result;
         if checked < 0 { return protocol::Reply { result: checked }; }
         if (entry.flags & protocol::ACCESS_READ) != 0 { resume_access_time(workspace.entries[index]); }
-        return acquire_shared(workspace.cache, worker, entry, request, data);
+        let mapped = acquire_shared(workspace.cache, worker, entry, request, data);
+        if mapped.result > 0 { record_guest_access(workspace, entry); }
+        return mapped;
     }
     if request.operation == protocol::DIRECTORY_ENTRY {
         if (entry.attributes & protocol::DIRECTORY) != 0 { resume_access_time(workspace.entries[index]); }
-        return directory_entry(workspace, index, request.offset, data);
+        let listed = directory_entry(workspace, index, request.offset, data);
+        if listed.result > 0 { record_guest_access(workspace, entry); }
+        return listed;
     }
     if request.operation == protocol::READ || request.operation == protocol::WRITE {
         if request.operation == protocol::READ && data.len != 0 && (entry.flags & protocol::ACCESS_READ) != 0 {
             resume_access_time(workspace.entries[index]);
         }
-        return data_transfer(workspace.cache, entry, request, data);
+        let transferred = data_transfer(workspace.cache, entry, request, data);
+        if request.operation == protocol::READ && transferred.result > 0 { record_guest_access(workspace, entry); }
+        return transferred;
     }
     if request.operation == protocol::SYNC {
         let file = shared::find_file(workspace.cache, entry.device, entry.inode);

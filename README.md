@@ -83,8 +83,9 @@ ownership with each workspace file and directory. New entries use the process
 umask and inherit their parent directory's group when setgid is enabled.
 The broker applies guest permissions alongside Windows access controls.
 Guest programs can update workspace access and modification times with
-`utimensat`. Ubuntu `touch` has been verified against the resulting NTFS file
-timestamps.
+`utimensat`. On NTFS, explicit guest access times persist across launches and
+advance with guest data access under Linux's relatime rules. Ubuntu
+`touch -r` can copy both timestamps inside the guest.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings
