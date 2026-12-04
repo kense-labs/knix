@@ -240,9 +240,13 @@ absolute futex deadlines use the same host clock.
 The process owns its POSIX timers and real interval timer. The scheduler
 checks the nearest expiration at native dispatch stops and while all guest
 tasks are parked. Each POSIX timer can have one pending notification. Further
-expirations update its overrun count, and the signal frame carries the timer
-ID, overrun count, and notification value. A signal wait applies its temporary
-mask while parked and restores the previous mask through the signal frame.
+expirations update its overrun count. Both the signal frame and a synchronous
+wait result carry the timer ID, overrun count, and notification value.
+`rt_sigsuspend` applies a temporary mask while parked and restores the previous
+mask through the signal frame. `rt_sigtimedwait` keeps the caller's mask and
+parks a per-thread request for a selected set of signals. The scheduler checks
+the thread and process queues before completing the wait and considers its
+monotonic deadline when choosing how long to park the native thread.
 [Linux timer notifications](https://man7.org/linux/man-pages/man2/timer_create.2.html)
 
 `vfork` gives the child another reference to the parent's address space and

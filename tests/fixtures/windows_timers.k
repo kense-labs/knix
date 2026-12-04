@@ -204,6 +204,79 @@ fn after_exec() -> i32 {
     return 0;
 }
 
+fn wait_signal(bits: u64, info: u64, timeout: u64) -> i64 {
+    let set: u64[1] = [bits];
+    return call(knix_abi::SYS_RT_SIGTIMEDWAIT, address(bytes_of(set)), info, timeout, 8);
+}
+
+fn synchronous_timer() -> i32 {
+    if !install() || !set_mask(MASK) { return 233; }
+    let bound: u64[2] = [1, 0];
+    let payload: u64 = 0x181e123456789abc;
+    let event: u64[8] = [payload, ALARM, 0, 0, 0, 0, 0, 0];
+    let id = timer_create(time::MONOTONIC, address(bytes_of(event)));
+    var info: u64[16] = [0; 16];
+    let output = address(bytes_of(info));
+    if id < 0 || arm(id, 35_000_000, 15_000_000) != 0 || wait_signal(MASK, output, address(bytes_of(bound))) != (ALARM as i64) ||
+       info[0] != ALARM || info[1] != knix_execution::SI_TIMER || (info[2] & 0xffffffff) != (id as u64) || info[3] != payload {
+        return 234;
+    }
+    if sleep(120_000_000) != 0 || pending() != MASK || wait_signal(MASK, output, 0) != (ALARM as i64) ||
+       (info[2] >> 32) < 5 || call(knix_abi::SYS_TIMER_GETOVERRUN, id as u64) != ((info[2] >> 32) as i64) ||
+       arm(id, 0) != 0 || pending() != 0 || knix_fixture_timer_count() != 0 { return 235; }
+    let tid = call(knix_abi::SYS_GETTID);
+    let directed: u64[8] = [payload, ((knix_timer_abi::SIGEV_THREAD_ID as u64) << 32) | ALARM, tid as u64, 0, 0, 0, 0, 0];
+    let thread_timer = timer_create(time::MONOTONIC, address(bytes_of(directed)));
+    if thread_timer < 0 || arm(thread_timer, 40_000_000) != 0 || wait_signal(MASK, 0, 0) != (ALARM as i64) ||
+       knix_fixture_timer_count() != 0 { return 236; }
+    return 0;
+}
+
+fn synchronous_order() -> i32 {
+    let user1: u64 = 10;
+    let user2: u64 = 12;
+    let fault: u64 = 11;
+    let child = knix_execution::SIG_CHILD;
+    let bits = knix_execution::signal_bit(10) | knix_execution::signal_bit(12) |
+               knix_execution::signal_bit(11) | knix_execution::signal_bit(child as i32);
+    let pid = call(knix_abi::SYS_GETPID) as u64;
+    let tid = call(knix_abi::SYS_GETTID) as u64;
+    let uid = call(knix_abi::SYS_GETUID) as u64;
+    if !set_mask(bits) || call(knix_abi::SYS_KILL, pid, user1) != 0 || call(knix_abi::SYS_TGKILL, pid, tid, user2) != 0 ||
+       call(knix_abi::SYS_KILL, pid, fault) != 0 || call(knix_abi::SYS_KILL, pid, child) != 0 { return 237; }
+    let poll: u64[2] = [0, 0];
+    let invalid: u64[2] = [0, 1_000_000_000];
+    var info: u64[16] = [0xffffffffffffffff; 16];
+    let poll_at = address(bytes_of(poll));
+    let output = address(bytes_of(info));
+    if wait_signal(bits, output, address(bytes_of(invalid))) != knix_abi::ERR_INVAL ||
+       wait_signal(bits, output, 1) != knix_abi::ERR_FAULT ||
+       wait_signal(bits, output, poll_at) != (user2 as i64) || info[0] != user2 || info[1] != 0xfffffffa ||
+       info[2] != (pid | (uid << 32)) || info[15] != 0 { return 238; }
+    if wait_signal(bits, output, poll_at) != (fault as i64) || info[0] != fault || info[1] != 0 { return 239; }
+    if wait_signal(bits, 1, poll_at) != knix_abi::ERR_FAULT { return 244; }
+    if wait_signal(bits, 0, poll_at) != (child as i64) || wait_signal(bits, 0, poll_at) != knix_abi::ERR_AGAIN { return 245; }
+    return 0;
+}
+
+fn synchronous_timeout() -> i32 {
+    if !install() || call(knix_abi::SYS_RT_SIGTIMEDWAIT, 0, 0, 0, 16) != knix_abi::ERR_INVAL ||
+       call(knix_abi::SYS_RT_SIGTIMEDWAIT, 0, 0, 0, 8) != knix_abi::ERR_FAULT { return 240; }
+    let id = timer_create();
+    let bound: u64[2] = [0, 600_000_000];
+    let never = knix_execution::signal_bit(10);
+    if id < 0 || arm(id, 45_000_000) != 0 || wait_signal(never, 1, address(bytes_of(bound))) != knix_abi::ERR_INTR ||
+       knix_fixture_timer_count() != 1 { return 241; }
+    let delay: u64[2] = [0, 60_000_000];
+    var before: u64[2] = [0; 2];
+    var after: u64[2] = [0; 2];
+    if call(knix_abi::SYS_CLOCK_GETTIME, time::MONOTONIC, address(bytes_of(before))) != 0 ||
+       wait_signal(never, 1, address(bytes_of(delay))) != knix_abi::ERR_AGAIN ||
+       call(knix_abi::SYS_CLOCK_GETTIME, time::MONOTONIC, address(bytes_of(after))) != 0 { return 242; }
+    let elapsed = (after[0] - before[0]) * (time::NANOS_PER_SECOND as u64) + after[1] - before[1];
+    return if elapsed >= delay[1] { 0 } else { 243 };
+}
+
 export fn knix_fixture_main(argc: i32) -> i32 {
     if argc == 1 { return lifecycle(); }
     if argc == 2 { return queued(); }
@@ -213,5 +286,8 @@ export fn knix_fixture_main(argc: i32) -> i32 {
     if argc == 6 { return legacy(); }
     if argc == 7 { return kills_wait(); }
     if argc == 8 { return start_exec(); }
-    return after_exec();
+    if argc == 9 { return after_exec(); }
+    if argc == 10 { return synchronous_timer(); }
+    if argc == 11 { return synchronous_order(); }
+    return synchronous_timeout();
 }

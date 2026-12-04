@@ -233,7 +233,10 @@ fn check_timers(knix: const u8[:], fixture: const u8[:]) -> bool {
            check(knix, "run", program, 0, "", "", "timer\0for\0one\0thread") &&
            check(knix, "run", program, 0, "", "", "legacy\0real\0interval\0and\0alarm") &&
            check(knix, "run", program, 137, "", "", "kill\0a\0parked\0guest\0with\0timer") &&
-           check(knix, "run", program, 0, "", exec_grant, "exec\0preserves\0alarm\0but\0clears\0posix\0timers");
+           check(knix, "run", program, 0, "", exec_grant, "exec\0preserves\0alarm\0but\0clears\0posix\0timers") &&
+           check(knix, "run", program, 0, "", "", "synchronous\0timer\0wait\0delivers\0data\0and\0overrun\0with\0deadline") &&
+           check(knix, "run", program, 0, "", "", "thread\0queue\0precedes\0shared\0queue\0and\0consumes\0faulting\0output\0pointer") &&
+           check(knix, "run", program, 0, "", "", "signal\0wait\0reports\0interruption\0as\0well\0as\0elapsed\0deadline\0with\0separate\0errno");
 }
 
 fn check_sleep(knix: const u8[:], fixture: const u8[:]) -> bool {

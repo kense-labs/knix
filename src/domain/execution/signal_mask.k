@@ -41,6 +41,7 @@ struct PendingSignal {
     sender: i32 = 0,
     status: u32 = 0,
     value: u64 = 0,
+    uid: u32 = 0,
 }
 
 fn terminal_stop(number: u64) -> bool { return number >= SIG_TSTP && number <= SIG_TTOU; }
@@ -52,6 +53,13 @@ struct SignalState {
     suspended: bool = false,
     stack: AlternateStack = AlternateStack {},
     pending: PendingSignal[..PENDING_LIMIT + knix_timers::LIMIT] = [],
+}
+
+struct SignalWait {
+    active: bool = false,
+    mask: u64 = 0,
+    info: u64 = 0,
+    deadline_ns: i64 = -1,
 }
 
 fn on_signal_stack(stack: AlternateStack, address: u64) -> bool {
@@ -129,14 +137,21 @@ fn take_signal(state: SignalState&, actions: const SignalActions&) -> PendingSig
     return take_pending(state, actions, state.blocked);
 }
 
-fn take_pending(state: SignalState&, actions: const SignalActions&, blocked: u64) -> PendingSignal {
+fn take_pending(state: SignalState&, actions: const SignalActions&, blocked: u64,
+                synchronous: bool = false) -> PendingSignal {
     var slot: i64 = -1;
     var number: i32 = 65;
+    var excluded = blocked;
+    // Linux selects fault-related signal numbers first within each queue.
+    if synchronous {
+        let faults = signal_bit(4) | signal_bit(5) | signal_bit(7) | signal_bit(8) | signal_bit(11) | signal_bit(31);
+        if (pending_mask(state) & ~blocked & faults) != 0 { excluded |= ~faults; }
+    }
     var i: i64 = 0;
     while i < state.pending.len {
         let current = state.pending[i].number;
-        if (signal_bit(current) & blocked) == 0 {
-            if discard_signal(actions, current) {
+        if (signal_bit(current) & excluded) == 0 {
+            if !synchronous && discard_signal(actions, current) {
                 remove_pending(state, i);
                 continue;
             }

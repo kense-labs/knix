@@ -312,6 +312,10 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
             ready[i] = knix_windows_signals::interrupting(signals, process.shared_signals, process.actions) != 0;
             continue;
         }
+        if entry.signal_wait.active {
+            ready[i] = knix_windows_signals::wait_ready(entry.signal_wait, signals, process.shared_signals, process.actions, now, wake);
+            continue;
+        }
         if entry.wait.key.address != 0 {
             if entry.wait.expires >= 0 && entry.wait.expires < wake { wake = entry.wait.expires; }
             continue;
@@ -361,6 +365,15 @@ fn service_terminal(session: Session&, process: Process&, banks: ParkedProcess[:
 fn native_timeout(now: i64, deadline: i64) -> u32 {
     let remaining = if deadline > now { deadline - now } else { 0 };
     return (if remaining <= 0xfffffffe { remaining } else { 0xfffffffe }) as u32;
+}
+
+fn complete_signal_wait(process: Process&, session: Session&, memory: const knix_execution::GuestMemory&) -> i64 {
+    let wait: knix_execution::SignalWait& = process.threads.group.entries[process.slot].signal_wait;
+    let alarm_pending = process.timers.real_waiting;
+    let result = knix_windows_signals::finish_wait(memory, wait, process.signals, process.shared_signals, process.actions, process.timers);
+    if alarm_pending && !process.timers.real_waiting { session.timer_wake = 0; }
+    if result != knix_windows_time::WAIT { wait = knix_execution::SignalWait {}; }
+    return result;
 }
 
 fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, process: Process&,
@@ -415,6 +428,12 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
     }
     let child = process.waits[slot];
     let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
+    if process.threads.group.entries[slot].signal_wait.active {
+        let result = complete_signal_wait(process, session, memory);
+        if result == knix_windows_time::WAIT { return false; }
+        regs[knix_windows_gate::RAX] = result as! u64;
+        return true;
+    }
     let io = requests.entries[slot];
     let timer: knix_execution::ClockWait& = process.threads.group.entries[slot].clock_wait;
     if timer.deadline_ns >= 0 {
@@ -462,7 +481,8 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
             terminal_event(session, process, banks, notice);
             if !blocked && knix_resources::is_terminal(file.kind) { reap_terminals(terminals, session, process, banks); }
             if broken {
-                knix_windows_signals::queue(process.signals, process.actions, knix_windows_io::SIGPIPE as u64, false, caller.pid);
+                knix_windows_signals::queue(process.signals, process.actions, knix_windows_io::SIGPIPE as u64,
+                                            false, caller.pid, session.workspace.identity.uid);
             }
         }
     } else { return true; }
@@ -485,13 +505,13 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
     return true;
 }
 
-fn send_child_notice(parent: Process&, child: const knix_execution::ProcessEntry, code: u32, value: u32) -> bool {
+fn send_child_notice(parent: Process&, child: const knix_execution::ProcessEntry, code: u32, value: u32, uid: u32) -> bool {
     let number = knix_execution::SIG_CHILD as i32;
     let handler = parent.actions.handlers[number];
     let flags = parent.actions.flags[number];
     let terminal = code == CLD_EXITED || code == CLD_KILLED;
     if handler != 1 && (terminal || (flags & knix_execution::NO_CHILD_STOP) == 0) {
-        let info = knix_execution::PendingSignal { number, code, child.pid, value };
+        let info = knix_execution::PendingSignal { number: number, code: code, sender: child.pid, status: value, uid: uid };
         knix_windows_threads::signal_process(parent.threads, parent.slot, parent.signals, parent.shared_signals,
                                             parent.actions, info);
     }
@@ -503,8 +523,8 @@ fn notify_parent(session: const Session&, process: Process&, banks: ParkedProces
     let entry = session.processes.entries[child];
     let parent = knix_execution::process_slot(session.processes, entry.parent);
     if parent < 0 { return false; }
-    if parent == session.active { return send_child_notice(process, entry, code, value); }
-    return send_child_notice(banks[parent].process, entry, code, value);
+    let destination: Process& = if parent == session.active { process } else { banks[parent].process };
+    return send_child_notice(destination, entry, code, value, session.workspace.identity.uid);
 }
 
 fn stop_guest(session: Session&, process: Process&, banks: ParkedProcess[:], child: i64, number: u32) {
@@ -797,7 +817,7 @@ fn send_signal(session: Session&, process: Process&, banks: ParkedProcess[:], ta
 fn kill(session: Session&, process: Process&, banks: ParkedProcess[:], pid: i32, number: u64) -> i64 {
     if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
     let caller = session.processes.entries[session.active];
-    let info = knix_execution::PendingSignal { number as i32, 0, caller.pid };
+    let info = knix_execution::PendingSignal { number: number as i32, sender: caller.pid, uid: session.workspace.identity.uid };
     if pid > 0 {
         let target = process_slot(session, process, banks, pid);
         return if target < 0 { knix_abi::ERR_SRCH } else { send_signal(session, process, banks, target, 0, info) };
@@ -819,7 +839,10 @@ fn thread_kill(session: Session&, process: Process&, banks: ParkedProcess[:], tg
     let owner = if tgid == 0 { thread_owner(session, process, banks, tid) } else { knix_execution::process_slot(session.processes, tgid) };
     if owner < 0 { return knix_abi::ERR_SRCH; }
     let sender = session.processes.entries[session.active].pid;
-    return send_signal(session, process, banks, owner, tid, knix_execution::PendingSignal { number as i32, 0xfffffffa, sender });
+    let info = knix_execution::PendingSignal {
+        number: number as i32, code: 0xfffffffa, sender: sender, uid: session.workspace.identity.uid,
+    };
+    return send_signal(session, process, banks, owner, tid, info);
 }
 
 

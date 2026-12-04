@@ -5,6 +5,7 @@ let SA_NODEFER: u64 = 0x40000000;
 let ACTION_FLAGS: u64 = 0xdc000807;
 let SS_DISABLE: u64 = 2;
 let SIGNAL_INFO: i64 = 312;
+let INFO_SIZE: i64 = 128;
 let USER_CONTEXT: i64 = 8;
 let GENERAL_REGISTERS: i64 = 48;
 let EFLAGS: i64 = 184;
@@ -12,7 +13,7 @@ let SELECTORS: i64 = 192;
 let OLD_MASK: i64 = 216;
 let FP_STATE: i64 = 232;
 let SIGNAL_MASK: i64 = 304;
-let SIZE: i64 = 440;
+let SIZE: i64 = SIGNAL_INFO + INFO_SIZE;
 let RED_ZONE: u64 = 128;
 
 let ARITHMETIC_FLAGS: u64 = 0x8d5;

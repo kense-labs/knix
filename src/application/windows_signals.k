@@ -2,12 +2,14 @@ import application.windows_code;
 import application.windows_instructions;
 import application.windows_time;
 import domain.execution.address_space;
+import domain.execution.clock_wait;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
 import domain.execution.timers;
 import platform.windows_api;
 import platform.windows_gate;
 import shim.elf64;
+import shim.linux_clock;
 import shim.linux_stat;
 import shim.linux_x86_64.signal_frame;
 import shim.linux_x86_64.syscall;
@@ -88,12 +90,30 @@ fn suspend(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     return 0;
 }
 
+fn start_wait(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+              wait: knix_execution::SignalWait&, set: u64, info: u64, timeout: u64, size: u64) -> i64 {
+    if size != 8 { return knix_abi::ERR_INVAL; }
+    if set == 0 || !window(memory, set, 8, knix_execution::CAN_READ) { return knix_abi::ERR_FAULT; }
+    var requested: u8[8] = [0; 8];
+    knix_windows_code::read(code, set, requested[..]);
+    let signals = knix_execution::signal_mask_after(0, knix_elf::le64(requested[..], 0), knix_execution::SET_MASK);
+    var deadline: i64 = -1;
+    if timeout != 0 {
+        var timer = knix_execution::ClockWait {};
+        let status = knix_windows_time::start_wait(memory, code, knix_linux_clock::MONOTONIC, 0, timeout, 0, timer);
+        if status != 0 && status != knix_windows_time::WAIT { return status; }
+        deadline = if status == 0 { 0 } else { timer.deadline_ns };
+    }
+    wait = knix_execution::SignalWait { true, signals, info, deadline };
+    return 0;
+}
+
 fn queue(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
-         number: u64, directed: bool, sender: i32) -> i64 {
+         number: u64, directed: bool, sender: i32, uid: u32) -> i64 {
     if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
     if number == 0 { return 0; }
     let source: u32 = if directed { 0xfffffffa } else { 0 }; // SI_TKILL or SI_USER.
-    return post(signals, actions, knix_execution::PendingSignal { number as i32, source, sender });
+    return post(signals, actions, knix_execution::PendingSignal { number: number as i32, code: source, sender: sender, uid: uid });
 }
 
 fn post(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
@@ -122,6 +142,60 @@ fn interrupting(signals: const knix_execution::SignalState&, shared: const knix_
     return knix_execution::interrupting_signal(actions, knix_execution::pending_mask(shared) & mask);
 }
 
+fn wait_ready(wait: knix_execution::SignalWait, signals: const knix_execution::SignalState&,
+              shared: const knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
+              now: i64, wake: i64&) -> bool {
+    if ((knix_execution::pending_mask(signals) | knix_execution::pending_mask(shared)) & wait.mask) != 0 ||
+       interrupting(signals, shared, actions) != 0 { return true; }
+    return wait.deadline_ns >= 0 && knix_windows_time::ready(knix_execution::ClockWait { wait.deadline_ns }, now, wake);
+}
+
+fn consumed(signal: knix_execution::PendingSignal, timers: knix_timers::Timers&) {
+    if signal.code == knix_execution::SI_TIMER {
+        let timer = knix_timers::timer_slot(timers, signal.sender);
+        if timer >= 0 { timers.entries[timer].overrun = signal.status; }
+    }
+    if signal.number == (knix_execution::SIG_ALARM as i32) && timers.real_waiting {
+        // Keep the original period when advancing beyond missed deadlines.
+        timers.real_waiting = false;
+        knix_timers::expire(timers.real, knix_windows_time::now(.Monotonic));
+    }
+}
+
+fn encode_info(bytes: u8[:], signal: knix_execution::PendingSignal) {
+    knix_stat::put_field(bytes, 0, signal.number as u64, 4);
+    knix_stat::put_field(bytes, 8, signal.code, 4);
+    knix_stat::put_field(bytes, 16, signal.sender as u64, 4);
+    if signal.code == knix_execution::SI_TIMER {
+        knix_stat::put_field(bytes, 20, signal.status, 4);
+        knix_stat::put_field(bytes, 24, signal.value, 8);
+    } else {
+        knix_stat::put_field(bytes, 20, signal.uid, 4);
+        knix_stat::put_field(bytes, 24, signal.status, 4);
+    }
+}
+
+fn finish_wait(memory: const knix_execution::GuestMemory&, wait: knix_execution::SignalWait,
+               signals: knix_execution::SignalState&, shared: knix_execution::SignalState&,
+               actions: const knix_execution::SignalActions&, timers: knix_timers::Timers&) -> i64 {
+    var signal = knix_execution::take_pending(signals, actions, ~wait.mask, true);
+    if signal.number == 0 { signal = knix_execution::take_pending(shared, actions, ~wait.mask, true); }
+    if signal.number == 0 {
+        if wait.deadline_ns >= 0 && knix_windows_time::now(.Monotonic) >= wait.deadline_ns { return knix_abi::ERR_AGAIN; }
+        if interrupting(signals, shared, actions) != 0 { return knix_abi::ERR_INTR; }
+        return knix_windows_time::WAIT;
+    }
+    consumed(signal, timers);
+    if wait.info != 0 {
+        let size = knix_x64_signal_frame::INFO_SIZE as u64;
+        if !window(memory, wait.info, size, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }
+        var info: u8[knix_x64_signal_frame::INFO_SIZE] = [0; knix_x64_signal_frame::INFO_SIZE];
+        encode_info(info[..], signal);
+        knix_win::copy_native_bytes(wait.info, info[0], size);
+    }
+    return signal.number;
+}
+
 fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            state: knix_windows_instructions::State&, signals: knix_execution::SignalState&,
            shared: knix_execution::SignalState&,
@@ -139,15 +213,7 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
         signals.blocked = saved_mask;
         return 0;
     }
-    if pending_signal.code == knix_execution::SI_TIMER {
-        let timer = knix_timers::timer_slot(timers, pending_signal.sender);
-        if timer >= 0 { timers.entries[timer].overrun = pending_signal.status; }
-    }
-    if number == (knix_execution::SIG_ALARM as i32) && timers.real_waiting {
-        // Keep the original period when advancing beyond missed deadlines.
-        timers.real_waiting = false;
-        knix_timers::expire(timers.real, knix_windows_time::now(.Monotonic));
-    }
+    consumed(pending_signal, timers);
     let handler = actions.handlers[number];
     if handler == 0 {
         signals.blocked = saved_mask;
@@ -183,15 +249,7 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     knix_stat::put_field(frame[..], knix_x64_signal_frame::OLD_MASK, saved_mask, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::FP_STATE, fx, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_MASK, saved_mask, 8);
-    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO, number as u64, 4);
-    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 8, pending_signal.code, 4);
-    knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 16, pending_signal.sender as u64, 4);
-    if pending_signal.code == knix_execution::SI_TIMER {
-        knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 20, pending_signal.status, 4);
-        knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 24, pending_signal.value, 8);
-    } else {
-        knix_stat::put_field(frame[..], knix_x64_signal_frame::SIGNAL_INFO + 24, pending_signal.status, 4);
-    }
+    encode_info(frame[knix_x64_signal_frame::SIGNAL_INFO..], pending_signal);
 
     var saved_fx: u8[knix_windows_instructions::FX_AREA] = [0; knix_windows_instructions::FX_AREA];
     knix_windows_instructions::capture_fx(state, context, saved_fx[..]);

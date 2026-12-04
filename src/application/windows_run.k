@@ -361,7 +361,10 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 trap.parked = response == knix_windows_io::WAIT;
                 result = if trap.parked { 0 } else { response };
                 guest::terminal_event(session, process, banks, notice);
-                if broken { knix_windows_signals::queue(signals, actions, knix_windows_io::SIGPIPE as u64, false, pid); }
+                if broken {
+                    knix_windows_signals::queue(signals, actions, knix_windows_io::SIGPIPE as u64,
+                                                false, pid, session.workspace.identity.uid);
+                }
             }
         } else if operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_WRITEV {
             let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
@@ -404,6 +407,12 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = knix_windows_signals::mask(memory, code_map, signals, arg0 & 0xffffffff, arg1, arg2, regs[knix_windows_gate::R10]);
         } else if operation == knix_abi::SYS_RT_SIGPENDING {
             result = knix_windows_signals::pending(memory, signals, shared_signals, arg0, arg1);
+        } else if operation == knix_abi::SYS_RT_SIGTIMEDWAIT {
+            result = knix_windows_signals::start_wait(memory, code_map, threads.group.entries[slot].signal_wait,
+                                                       arg0, arg1, arg2, regs[knix_windows_gate::R10]);
+            if result == 0 { result = guest::complete_signal_wait(process, session, memory); }
+            trap.parked = result == knix_windows_time::WAIT;
+            if trap.parked { result = 0; }
         } else if operation == knix_abi::SYS_RT_SIGSUSPEND {
             result = knix_windows_signals::suspend(memory, code_map, signals, arg0, arg1);
             trap.parked = result == 0;
@@ -585,7 +594,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
         }
         if result == knix_workspace_files::FILE_LIMIT_HIT {
-            knix_windows_signals::queue(signals, actions, knix_limit_abi::SIGXFSZ, false, pid);
+            knix_windows_signals::queue(signals, actions, knix_limit_abi::SIGXFSZ, false, pid, session.workspace.identity.uid);
             result = knix_abi::ERR_FBIG;
         }
         if !knix_windows_pages::refresh_shared(memory, session.backings) { return .Failure; }

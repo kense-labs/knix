@@ -334,8 +334,8 @@ per launch and up to five event sets along a nested path. The worker rejects
 [Linux select(2)](https://man7.org/linux/man-pages/man2/select.2.html) ·
 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)
 
-Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`, and
-`rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
+Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`,
+`rt_sigtimedwait`, and `rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
 and `tgkill` target threads within the current launch. The dispatcher applies
 signal masks and dispositions at syscall boundaries and when it switches tasks.
 Caught signals use a Linux x86-64
@@ -350,6 +350,15 @@ group with stopped jobs receives `SIGHUP` and `SIGCONT`. Alternate signal
 stacks remain outside this profile.
 Synchronous CPU faults terminate the affected process.
 [Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
+
+`rt_sigtimedwait` consumes a matching signal from the calling thread's queue
+before checking the process queue. It preserves the caller's signal mask and
+can return a `siginfo_t` record with the notification details. A zero duration
+polls both queues, a finite duration parks the thread against a monotonic
+deadline, and a null timeout waits indefinitely. Deadline expiry returns
+`EAGAIN`. A caught signal outside the requested set interrupts the wait with
+`EINTR`.
+[Linux sigwaitinfo(2)](https://man7.org/linux/man-pages/man2/sigtimedwait.2.html)
 
 `clone` and `clone3` create up to 32 threads in one guest process. Threads
 share the address space, file descriptors, and signal dispositions. Each
