@@ -22,7 +22,13 @@ def main():
 
     image = OUT / "image"
     boot = OUT / "boot"
-    run(args.k, "build", HERE / "image.k", "--offline", "--debug", "-o", image)
+    program = OUT / "image.c"
+    assembly = OUT / "portable-abi.S"
+    run(args.k, "-o", program, "--standalone", "--offline", "--debug", HERE / "image.k")
+    with assembly.open("wb") as generated:
+        subprocess.run([args.k, "run", ROOT / "scripts" / "portable_abi.k", "--offline"],
+                       stdout=generated, cwd=ROOT, check=True)
+    run(args.zig, "cc", "-O2", "-pthread", program, assembly, "-lm", "-o", image)
     raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", boot)
     linux = (args.zig, "cc", "-target", "x86_64-linux-musl", "-nostdlib", "-Wl,-e,_start")

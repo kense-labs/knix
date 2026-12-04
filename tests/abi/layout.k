@@ -52,12 +52,132 @@ fn startup_numbers(pread: i64, sendfile: i64, prlimit: i64, prctl: i64, architec
     expect("SYS_sigaltstack", abi.sigaltstack);
 }
 
+fn controller_numbers(values: const i64[:]) {
+    let names = ["SYS_ptrace", "SYS_wait4", "SYS_kill", "SYS_tgkill", "SYS_process_vm_readv", "SYS_process_vm_writev",
+                 "SYS_readlinkat", "SYS_setpgid", "SYS_fcntl", "SYS_dup3", "SYS_close", "SYS_rt_sigaction",
+                 "SYS_rt_sigprocmask", "SYS_execve", "SYS_pipe2", "SYS_ppoll", "SYS_sendto", "SYS_splice",
+                 "SYS_nanosleep", "SYS_rt_sigtimedwait", "SYS_clock_gettime", "SYS_openat", "SYS_ioctl", "SYS_memfd_create",
+                 "SYS_write", "SYS_pread64", "SYS_fstat"];
+    assert(names.len == values.len);
+    for i in names.len { expect(names[i], values[i]); }
+}
+
+fn controller() {
+    let ptrace_requests = ["PTRACE_CONT", "PTRACE_SYSCALL", "PTRACE_SETOPTIONS", "PTRACE_GETEVENTMSG", "PTRACE_GETSIGINFO",
+                           "PTRACE_SETSIGINFO", "PTRACE_GETREGSET", "PTRACE_SETREGSET", "PTRACE_PEEKSIGINFO",
+                           "PTRACE_GETSIGMASK", "PTRACE_SETSIGMASK", "PTRACE_GET_SYSCALL_INFO"];
+    let numbers: i64[12] = [7, 24, 0x4200, 0x4201, 0x4202, 0x4203, 0x4204, 0x4205, 0x4209, 0x420a, 0x420b, 0x420e];
+    for i in numbers.len { expect(ptrace_requests[i], numbers[i]); }
+    expect("(PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT)", 0x100049);
+    size("unsigned long", 8);
+    expect("NT_PRSTATUS", 1);
+    expect("NT_ARM_TLS", 0x401);
+    expect("NT_ARM_SYSTEM_CALL", 0x404);
+    size("struct iovec", 16);
+    offset("struct iovec", "iov_base", 0);
+    offset("struct iovec", "iov_len", 8);
+    expect("__WALL", 0x40000000);
+    expect("WNOHANG", 1);
+    expect("SIGCHLD", 17);
+    expect("SIG_BLOCK", 0);
+    expect("SIG_UNBLOCK", 1);
+    expect("SA_NOCLDSTOP", 1);
+    expect("SA_NOCLDWAIT", 2);
+    expect("SYS_close_range", 436);
+    expect("AT_FDCWD", -100);
+    expect("F_SETFD", 2);
+    expect("SIG_SETMASK", 2);
+    expect("RLIMIT_CORE", 4);
+    expect("PR_SET_NO_NEW_PRIVS", 38);
+    expect("O_NONBLOCK", 0x800);
+    expect("O_NOCTTY", 0x100);
+    expect("POLLOUT", 4);
+    expect("MSG_DONTWAIT", 0x40);
+    expect("MSG_NOSIGNAL", 0x4000);
+    expect("SPLICE_F_NONBLOCK", 2);
+    expect("SIGPIPE", 13);
+    size("struct pollfd", 8);
+    offset("struct pollfd", "events", 4);
+    offset("struct pollfd", "revents", 6);
+    expect("CLOCK_MONOTONIC", 1);
+    size("struct timespec", 16);
+    offset("struct timespec", "tv_nsec", 8);
+    size("pid_t", 4);
+    size("errno", 4);
+    expect("ENOSYS", 38);
+    size("siginfo_t", 128);
+    offset("siginfo_t", "si_signo", 0);
+    offset("siginfo_t", "si_errno", 4);
+    offset("siginfo_t", "si_code", 8);
+    offset("siginfo_t", "si_pid", 16);
+    offset("siginfo_t", "si_uid", 20);
+    offset("siginfo_t", "si_value", 24);
+    expect("SI_USER", 0);
+    expect("SI_QUEUE", -1);
+    expect("SI_TKILL", -6);
+    expect("SIGSTOP", 19);
+    expect("SIGKILL", 9);
+    expect("SIGTRAP", 5);
+    expect("SI_KERNEL", 128);
+    expect("TRAP_BRKPT", 1);
+    size("struct ptrace_peeksiginfo_args", 16);
+    offset("struct ptrace_peeksiginfo_args", "off", 0);
+    offset("struct ptrace_peeksiginfo_args", "flags", 8);
+    offset("struct ptrace_peeksiginfo_args", "nr", 12);
+    expect("PTRACE_PEEKSIGINFO_SHARED", 1);
+    offset("struct ptrace_syscall_info", "op", 0);
+    offset("struct ptrace_syscall_info", "arch", 4);
+    offset("struct ptrace_syscall_info", "instruction_pointer", 8);
+    offset("struct ptrace_syscall_info", "stack_pointer", 16);
+    offset("struct ptrace_syscall_info", "entry.nr", 24);
+    offset("struct ptrace_syscall_info", "entry.args", 32);
+    size("((struct ptrace_syscall_info *)0)->entry.args", 48);
+    offset("struct ptrace_syscall_info", "exit.rval", 24);
+    size("((struct ptrace_syscall_info *)0)->exit.rval", 8);
+    expect("PTRACE_SYSCALL_INFO_ENTRY", 1);
+    expect("PTRACE_SYSCALL_INFO_EXIT", 2);
+    expect("S_IFMT", 0xf000);
+    expect("S_IFREG", 0x8000);
+    expect("S_IFIFO", 0x1000);
+    expect("S_IFSOCK", 0xc000);
+    expect("S_IFCHR", 0x2000);
+    expect("F_ADD_SEALS", 1033);
+    expect("F_GET_SEALS", 1034);
+    expect("MFD_CLOEXEC", 1);
+    expect("MFD_ALLOW_SEALING", 2);
+
+    write_stdout("#if defined(__aarch64__)\n#include <asm/ptrace.h>\n");
+    controller_numbers([117, 260, 129, 131, 270, 271, 78, 154, 25, 24, 57, 134, 135, 221, 59, 73, 206, 76,
+                        101, 137, 113, 56, 29, 279, 64, 67, 80]);
+    size("struct user_pt_regs", 272);
+    offset("struct user_pt_regs", "regs", 0);
+    offset("struct user_pt_regs", "sp", 31 * 8);
+    offset("struct user_pt_regs", "pc", 32 * 8);
+    size("struct stat", 128);
+    offset("struct stat", "st_mode", 16);
+    write_stdout("#elif defined(__x86_64__)\n#include <sys/user.h>\n");
+    controller_numbers([101, 61, 62, 234, 310, 311, 267, 109, 72, 292, 3, 13, 14, 59, 293, 271, 44, 275,
+                        35, 128, 228, 257, 16, 319, 1, 17, 5]);
+    size("struct user_regs_struct", 216);
+    let registers = ["r15", "rdi", "rsi", "rdx", "r10", "r8", "r9", "rax", "orig_rax", "rip", "eflags", "rsp", "fs_base", "gs_base"];
+    let words = [0, 14, 13, 12, 7, 9, 8, 10, 15, 16, 18, 19, 21, 22];
+    for i in words.len { offset("struct user_regs_struct", registers[i], words[i] * 8); }
+    size("struct stat", 144);
+    offset("struct stat", "st_mode", 24);
+    write_stdout("#endif\n");
+    offset("struct stat", "st_size", 48);
+}
+
 fn linux() {
     write_stdout("""
         #define _GNU_SOURCE
+        #include <elf.h>
+        #include <errno.h>
         #include <fcntl.h>
         #include <linux/filter.h>
+        #include <linux/memfd.h>
         #include <linux/seccomp.h>
+        #include <poll.h>
         #include <signal.h>
         #include <stddef.h>
         #include <stdint.h>
@@ -65,7 +185,13 @@ fn linux() {
         #include <sys/prctl.h>
         #include <sys/ptrace.h>
         #include <sys/resource.h>
+        #include <sys/socket.h>
+        #include <sys/stat.h>
         #include <sys/syscall.h>
+        #include <sys/uio.h>
+        #include <sys/wait.h>
+        #include <time.h>
+        #include <linux/ptrace.h>
 
         """);
     size("struct sock_filter", 8);
@@ -103,6 +229,7 @@ fn linux() {
     write_stdout("#elif defined(__x86_64__)\n");
     startup_numbers(17, 40, 302, 157, knix_linux_audit::X86_64);
     write_stdout("#else\n#error Knix bootstrap requires AArch64 or x86-64\n#endif\n");
+    controller();
 }
 
 fn main() {

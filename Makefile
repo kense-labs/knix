@@ -10,8 +10,6 @@ build:
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		$(K) run tests/abi/layout.k $(KFLAGS) -- linux > build/bootstrap-abi-check.c && \
 		$(CC) -Wall -Wextra -Werror -c build/bootstrap-abi-check.c -o build/bootstrap-abi-check.o && \
-		$(CC) -Wall -Wextra -Werror -DKNIX_LINUX_NATIVE_BUILD -c src/platform/native.c -o build/linux-host-abi-check.o && \
-		$(CC) -Wall -Wextra -Werror -DKNIX_LINUX_NATIVE_BUILD -c src/platform/linux_file.c -o build/linux-file-abi-check.o && \
 		$(K) run scripts/linux_abi.k $(KFLAGS) > build/knix-linux-abi.S && \
 		$(K) -o build/knix-bootstrap.c --standalone --stack-reserve 64K $(KFLAGS) knix_bootstrap.k && \
 		$(CC) -O2 -fPIE -pie -pthread -DKNIX_BUILD_BOOTSTRAP build/knix-bootstrap.c build/knix-linux-abi.S \
@@ -25,14 +23,16 @@ build:
 		$(K) run scripts/darwin_abi.k $(KFLAGS) > build/knix-darwin-abi.S && \
 		$(K) -o build/knix.c --standalone $(KFLAGS) knix_darwin.k && \
 		$(CC) -O2 build/knix.c build/knix-darwin-abi.S -o build/knix ;; \
-	*) $(K) build knix.k $(KFLAGS) -o build/knix ;; \
+	*) printf '%s\n' 'No native build for this host. Use windows-x64 for a Windows x64 executable.' >&2; exit 1 ;; \
 	esac
 
 check: build
 	$(K) build check.k $(KFLAGS) --debug -o build/contracts
 	./build/contracts
 	python3 tests/architecture.py
-	$(K) build tests/portable_files.k $(KFLAGS) --debug -o build/portable-file-test
+	$(K) run scripts/portable_abi.k $(KFLAGS) > build/portable-abi.S
+	$(K) -o build/portable-file-test.c --standalone $(KFLAGS) --debug tests/portable_files.k
+	$(CC) -O2 -pthread build/portable-file-test.c build/portable-abi.S -lm -o build/portable-file-test
 	python3 tests/portable_files.py ./build/portable-file-test ./build/knix
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
 		CC="$(CC)" K="$(K)" KFLAGS="$(KFLAGS)" python3 tests/integration.py ;; \
@@ -117,7 +117,10 @@ snp-report:
 			$(K) -o build/snp_report.c --standalone $(KFLAGS) snp_report_linux.k && \
 			$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_report.c build/snp-report-linux-abi.S \
 				$(LDFLAGS) -lm -o build/knix-snp-report ;; \
-		*) $(K) build snp_report.k $(KFLAGS) -o build/knix-snp-report ;; \
+		*) $(K) run scripts/portable_abi.k $(KFLAGS) > build/snp-report-portable-abi.S && \
+			$(K) -o build/snp_report.c --standalone $(KFLAGS) snp_report.k && \
+			$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread -DKNIX_PORTABLE_NO_KERNEL \
+				build/snp_report.c build/snp-report-portable-abi.S $(LDFLAGS) -lm -o build/knix-snp-report ;; \
 	esac
 
 snp-verify:
@@ -132,7 +135,9 @@ snp-verify:
 			entry=snp_verify_darwin.k; \
 			$(K) run scripts/darwin_abi.k $(KFLAGS) > build/snp-verify-darwin-abi.S || exit; \
 			set -- build/snp-verify-darwin-abi.S ;; \
-		*) entry=snp_verify.k; set -- src/platform/native.c src/platform/linux_file.c ;; \
+		*) entry=snp_verify.k; \
+			$(K) run scripts/portable_abi.k $(KFLAGS) > build/snp-verify-portable-abi.S || exit; \
+			set -- build/snp-verify-portable-abi.S ;; \
 	esac; \
 	$(K) -o build/snp_verify.c --standalone $(KFLAGS) "$$entry" && \
 	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c "$$@" \

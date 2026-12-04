@@ -5,6 +5,7 @@ from contextlib import ExitStack
 import mmap
 import os
 from pathlib import Path
+import re
 import select
 import shlex
 import socket
@@ -288,10 +289,24 @@ def main():
     def run(*command):
         subprocess.run(command, cwd=ROOT, check=True)
 
-    run(args.k, "-o", OUT / "knix.c", "--standalone", "--offline", ROOT / "knix.k")
-    run(args.zig, "cc", "-O2", "-DKNIX_QEMU_TEST_TRANSPORT", OUT / "knix.c",
-        ROOT / "src" / "platform" / "native.c", ROOT / "src" / "platform" / "linux_file.c",
-        HERE / "qemu_transport.c", "-o", OUT / "knix")
+    transport = OUT / "transport.c"
+    run(args.k, "-o", OUT / "knix.c", "--standalone", "--offline", HERE / "controller.k")
+    run(args.k, "-o", transport, "--header", OUT / "transport.h", "--offline", HERE / "qemu_transport.k")
+    version = re.search(r"^#define K_RUNTIME_VERSION (\w+)$", transport.read_text(), re.MULTILINE)
+    if version is None:
+        raise ValueError("The generated partition transport has no K runtime version")
+    assembly = OUT / "transport-abi.S"
+    with assembly.open("wb") as generated:
+        subprocess.run([args.k, "run", HERE / "transport_abi.k", "--offline"], stdout=generated, cwd=ROOT, check=True)
+    portable = OUT / "portable-abi.S"
+    with portable.open("wb") as generated:
+        subprocess.run([args.k, "run", ROOT / "scripts" / "portable_abi.k", "--offline"],
+                       stdout=generated, cwd=ROOT, check=True)
+    transport_obj = OUT / "transport.o"
+    run(args.zig, "cc", "-O2", "-fPIC", "-Dk_init=knix_partition_init", "-Dk_exit=knix_partition_exit",
+        f"-Dk_rt_start_{version[1]}=knix_partition_runtime_start", "-c", transport, "-o", transport_obj)
+    run(args.zig, "cc", "-O2", "-DKNIX_PORTABLE_NO_KERNEL", OUT / "knix.c", transport_obj, assembly, portable,
+        "-o", OUT / "knix")
     raw = (args.zig, "cc", "-nostdlib", "-static", "-no-pie", "-Wl,--build-id=none")
     run(*raw, "-target", "x86-linux-musl", f"-Wl,-T,{HERE / 'boot.ld'}", HERE / "boot.S", "-o", OUT / "boot")
     fixtures = ROOT / "tests" / "fixtures"

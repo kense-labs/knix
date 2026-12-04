@@ -50,7 +50,6 @@ struct Startup {
     files: Backing[MAX_BACKINGS] = [Backing {}; MAX_BACKINGS],
 }
 
-extern fn knix_linux_worker_fork() -> i32;
 extern fn exit_child(code: i32) = "_Exit";
 
 fn worker_path(path: u8[:]) -> i32 {

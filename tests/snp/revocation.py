@@ -24,8 +24,10 @@ def test(openssl, k, work):
     binary = work / "verify-fixture"
     compiler = shlex.split(os.environ.get("CC", "cc"))
     linkflags = shlex.split(os.environ.get("LDFLAGS", ""))
+    assembly = work / "portable-abi.S"
+    assembly.write_bytes(run(k, "run", ROOT / "scripts/portable_abi.k", "--offline", cwd=ROOT))
     run(k, "-o", program, "--standalone", "--offline", ROOT / "tests/snp/crypto.k", cwd=ROOT)
-    run(*compiler, "-O2", "-pthread", program, ROOT / "src/platform/native.c", ROOT / "src/platform/linux_file.c",
+    run(*compiler, "-O2", "-pthread", program, assembly,
         *linkflags, "-lcrypto", "-lm", "-o", binary, cwd=work)
 
     def crypto(*args):

@@ -12,7 +12,6 @@ from initramfs import Initramfs
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests" / "fixtures"
-PLATFORM = ROOT / "src" / "platform"
 GLIBC_LOADER = {"x86_64": "lib64/ld-linux-x86-64.so.2", "aarch64": "lib/ld-linux-aarch64.so.1"}
 ASSEMBLY = (
     "hello", "fault", "loop", "files", "policy", "quota", "short_read", "pages",
@@ -38,8 +37,6 @@ def compile_runner(out, cc, native, compiler):
     with bootstrap_layout.open("wb") as generated:
         run(compiler, "run", ROOT / "tests" / "abi" / "layout.k", "--offline", "--", "linux", stdout=generated)
     run(*cc, "-c", bootstrap_layout, "-o", out / "bootstrap-abi-check.o")
-    run(*cc, "-DKNIX_LINUX_NATIVE_BUILD", "-c", PLATFORM / "native.c", "-o", out / "linux-host-abi-check.o")
-    run(*cc, "-DKNIX_LINUX_NATIVE_BUILD", "-c", PLATFORM / "linux_file.c", "-o", out / "linux-file-abi-check.o")
     abi = out / "knix-linux-abi.S"
     with abi.open("wb") as assembly:
         run(compiler, "run", ROOT / "scripts" / "linux_abi.k", "--offline", stdout=assembly)
