@@ -173,6 +173,16 @@ apply. Linux owner changes and links are pending.
 [Linux chmod(2)](https://man7.org/linux/man-pages/man2/chmod.2.html)
 [Linux umask(2)](https://man7.org/linux/man-pages/man2/umask.2.html)
 
+The broker updates access and modification times for `utimensat`, including
+`futimens` on an open file and the older `utime`, `utimes`, and `futimesat`
+calls. `UTIME_NOW` uses the host clock, and `UTIME_OMIT` preserves the
+corresponding timestamp. On NTFS, explicit values round down to 100 ns and
+must fit the positive Windows file time range. Both pre-1970 timestamps and
+timestamps set through a descriptor to an unlinked file are covered by the
+Windows suite.
+[Linux utimensat(2)](https://man7.org/linux/man-pages/man2/utimensat.2.html)
+[Windows SetFileTime](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfiletime)
+
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
 `writev`. Both endpoints support `F_GETPIPE_SZ`, and `F_SETFL` can toggle

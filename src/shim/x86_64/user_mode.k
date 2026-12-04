@@ -7,7 +7,7 @@ let RSP: i64 = 4;
 
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
 enum Op {
-    None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate, Multiply,
+    None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate, Multiply, MultiplyImmediate,
     Exchange, ExchangeAdd, CompareExchange, Increment, Decrement, BitTest, BitSet, BitReset, BitComplement,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes, VectorAnd,
     Push, Pop, Leave, LoadString, MoveString, StoreString,
@@ -33,6 +33,7 @@ struct Instruction {
     op: Op = .None,
     dst: Operand = Operand {},
     src: Operand = Operand {},
+    immediate: u64 = 0,
     displacement: i64 = 0,
     condition: u8 = 0,
     intercept: bool = false,
@@ -353,12 +354,18 @@ fn decode(input: const u8[:]) -> Instruction {
     }
     if !fs && (opcode == 0x69 || opcode == 0x6b || (opcode == 0x0f && second == 0xaf)) {
         if touches_stack(reg) { return Instruction {}; }
-        if opcode == 0x0f && memory_or_stack(rm) {
-            return Instruction { length: offset, op: .Multiply, dst: reg, src: rm, intercept: true };
+        if opcode == 0x0f {
+            if memory_or_stack(rm) { return Instruction { length: offset, op: .Multiply, dst: reg, src: rm, intercept: true }; }
+            return Instruction { length: offset };
         }
-        if memory_or_stack(rm) { return Instruction {}; }
-        let size: i64 = if opcode == 0x6b { 1 } else if opcode == 0x69 { if width == 2 { 2 } else { 4 } } else { 0 };
-        return if code.len - offset >= size { Instruction { length: offset + size } } else { Instruction {} };
+        let size: u64 = if opcode == 0x6b { 1 } else if width == 2 { 2 } else { 4 };
+        let length = offset + (size as i64);
+        if length > code.len { return Instruction {}; }
+        if !memory_or_stack(rm) { return Instruction { length: length }; }
+        let immediate = sign_extend(unsigned_imm(code[offset..], size), size);
+        return Instruction {
+            length: length, op: .MultiplyImmediate, dst: reg, src: rm, immediate: immediate, intercept: true,
+        };
     }
     let shift_group = group == 0 || group == 1 || group == 4 || group == 5 || group == 7;
     if !fs && (byte_shift || opcode == 0xc1 || opcode == 0xd1 || opcode == 0xd3) && shift_group {

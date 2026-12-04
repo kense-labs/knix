@@ -128,6 +128,11 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     if !check(knix, "run", metadata_program, 0, "", executable_grant, "") ||
        !check(knix, "run", metadata_program, 0, "", grant, "workspace") ||
        !check(knix, "run", metadata_program, 0, "", grant, "workspace\0persist") { return false; }
+    let time_program = beside(fixture, "filetimes-x86-64.elf");
+    let saved_time = str(path, "/timestamps-saved.bin");
+    defer delete_file(saved_time);
+    if !check(knix, "run", time_program, 0, "", grant, "") ||
+       !check(knix, "run", time_program, 0, "", grant, "persist") { return false; }
     let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
     var shared_bytes: u8[>..] = [];
     if !check(knix, "run", shared_program, 0, "", grant, "") ||
@@ -373,6 +378,48 @@ fn check_atomic_memory(knix: const u8[:], template: const u8[:]) -> bool {
     return replace_text(program[..], text, code[..]) && write_file(path, program[..]) && check(knix, "run", path, 42);
 }
 
+fn check_memory_multiply(knix: const u8[:], template: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    var program: u8[>..] = [];
+    if !temp_dir(directory) || !read_file(template, program) { return false; }
+    let text = entry_segment(program[..]);
+    var code: u8[>..] = [];
+    var failures: i64[..9] = [];
+    // Signed overflow of a 32-bit memory value multiplied by an 8-bit immediate.
+    code.append("\x48\x83\xec\x10\xc7\x04\x24\xff\xff\xff\x7f\x6b\x04\x24\x02\x71\x00");
+    failures.push(code.len - 1);
+    code.append("\x73\x00");
+    failures.push(code.len - 1);
+    code.append("\x83\xf8\xfe\x75\x00");
+    failures.push(code.len - 1);
+    // A negative 32-bit immediate sign-extends before the 64-bit multiplication.
+    code.append("\x48\xc7\x04\x24\xfe\xff\xff\xff\x48\x69\x1c\x24\xfd\xff\xff\xff\x70\x00");
+    failures.push(code.len - 1);
+    code.append("\x72\x00");
+    failures.push(code.len - 1);
+    code.append("\x48\x83\xfb\x06\x75\x00");
+    failures.push(code.len - 1);
+    // The 16-bit form preserves the upper bits of its destination.
+    code.append("\xb8\x00\x00\x34\x12\x66\xc7\x04\x24\xff\x7f\x66\x69\x04\x24\x02\x00\x71\x00");
+    failures.push(code.len - 1);
+    code.append("\x73\x00");
+    failures.push(code.len - 1);
+    code.append("\x3d\xfe\xff\x34\x12\x75\x00");
+    failures.push(code.len - 1);
+    code.append("\xbf\x2a\x00\x00\x00\xeb\x05");
+    let failed = code.len;
+    code.append("\xbf\x63\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b");
+    for jump in failures { code[jump] = (failed - jump - 1) as u8; }
+    let path = str(directory[..], "/knix-imul-", getpid(), "-", random_seed(), ".elf");
+    defer delete_file(path);
+    if !replace_text(program[..], text, code[..]) || !write_file(path, program[..]) || !check(knix, "run", path, 42) {
+        return false;
+    }
+    // imul eax,[rdi],2 with a null source must raise a guest memory fault.
+    let fault = "\x31\xff\x6b\x07\x02\xbf\x2a\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05";
+    return replace_text(program[..], text, fault) && write_file(path, program[..]) && check(knix, "run", path, 139);
+}
+
 fn check_fx_state(knix: const u8[:], template: const u8[:]) -> bool {
     var directory: u8[>..] = [];
     var program: u8[>..] = [];
@@ -567,7 +614,7 @@ fn main() {
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
-       !check_atomic_memory(knix, argv[2]) || !check_fx_state(knix, argv[2]) ||
+       !check_atomic_memory(knix, argv[2]) || !check_memory_multiply(knix, argv[2]) || !check_fx_state(knix, argv[2]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

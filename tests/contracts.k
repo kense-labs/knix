@@ -264,6 +264,16 @@ fn check_contracts() {
     let packed_add = knix_x64_user::decode("\x66\x0f\xd4\xc2");
     assert(packed_add.length == 4 && !packed_add.intercept);
     assert(knix_x64_user::decode("\x66\x0f\xd4\x02").length == 0);
+    let memory_multiplier = knix_x64_user::decode("\x6b\x06\xff");
+    assert(memory_multiplier.op == .MultiplyImmediate && memory_multiplier.intercept && memory_multiplier.length == 3);
+    assert(memory_multiplier.src.location == .Memory && memory_multiplier.src.reg == 6 && memory_multiplier.dst.width == 4);
+    assert(memory_multiplier.immediate == 0xffffffffffffffff);
+    let rip_multiplier = knix_x64_user::decode("\x48\x69\x0d\x04\x00\x00\x00\x00\x00\x00\x80");
+    assert(rip_multiplier.op == .MultiplyImmediate && rip_multiplier.length == 11 && rip_multiplier.src.rip_relative);
+    assert(rip_multiplier.dst.width == 8 && rip_multiplier.immediate == 0xffffffff80000000);
+    assert(knix_x64_user::decode("\x6b\x06").length == 0);
+    assert(knix_x64_user::decode("\x6b\x26\xff").length == 0);
+    assert(!knix_x64_user::decode("\x6b\xc6\xff").intercept);
     let product = knix_x64_user::decode("\x0f\xaf\x03");
     assert(product.length == 3 && product.intercept && product.op == .Multiply && product.src.width == 4);
     var multiply_flags: u64 = 0x202;

@@ -1,4 +1,5 @@
 import application.file_calls;
+import application.windows_code;
 import application.windows_paths;
 import application.windows_terminals;
 import application.windows_workspace_files;
@@ -11,6 +12,7 @@ import domain.resources.terminals;
 import domain.resources.virtual_files;
 import platform.windows_api;
 import platform.windows_workspace_transport;
+import platform.windows_workspace_metadata;
 import shim.elf64;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;
@@ -21,6 +23,9 @@ namespace paths = knix_windows_paths;
 namespace workspace = knix_workspace_files;
 namespace protocol = knix_workspace_transport;
 
+let UTIME_NOW: u64 = 0x3fffffff;
+let UTIME_OMIT: u64 = 0x3ffffffe;
+
 struct Query {
     operation: u64 = protocol::STAT,
     directory: u64 = knix_io::AT_FDCWD,
@@ -30,13 +35,16 @@ struct Query {
     output: u64 = 0,
     descriptor: bool = false,
     extended: bool = false,
+    extra: u64 = 0,
 }
 
 fn accepts(operation: u64) -> bool {
     return operation == knix_abi::SYS_STAT || operation == knix_abi::SYS_LSTAT || operation == knix_abi::SYS_FSTAT ||
            operation == knix_abi::SYS_NEWFSTATAT || operation == knix_abi::SYS_STATX || operation == knix_abi::SYS_ACCESS ||
            operation == knix_abi::SYS_FACCESSAT || operation == knix_abi::SYS_FACCESSAT2 || operation == knix_abi::SYS_CHMOD ||
-           operation == knix_abi::SYS_FCHMOD || operation == knix_abi::SYS_FCHMODAT || operation == knix_abi::SYS_FCHMODAT2;
+           operation == knix_abi::SYS_FCHMOD || operation == knix_abi::SYS_FCHMODAT || operation == knix_abi::SYS_FCHMODAT2 ||
+           operation == knix_abi::SYS_UTIMENSAT || operation == knix_abi::SYS_UTIME || operation == knix_abi::SYS_UTIMES ||
+           operation == knix_abi::SYS_FUTIMESAT;
 }
 
 fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 {
@@ -78,6 +86,15 @@ fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 
         if query.argument > 7 || (query.flags & ~(knix_stat::AT_EACCESS | knix_stat::AT_EMPTY_PATH | knix_stat::AT_SYMLINK_NOFOLLOW)) != 0 {
             return query, knix_abi::ERR_INVAL;
         }
+    } else if operation == knix_abi::SYS_UTIMENSAT || operation == knix_abi::SYS_FUTIMESAT ||
+              operation == knix_abi::SYS_UTIME || operation == knix_abi::SYS_UTIMES {
+        query.operation = protocol::SET_TIMES;
+        let at = operation == knix_abi::SYS_UTIMENSAT || operation == knix_abi::SYS_FUTIMESAT;
+        query.directory = if at { a } else { knix_io::AT_FDCWD };
+        query.address = if at { b } else { a };
+        query.argument = if at { c } else { b };
+        query.flags = if operation == knix_abi::SYS_UTIMENSAT { d & 0xffffffff } else { 0 };
+        query.descriptor = query.address == 0 && (query.directory & 0xffffffff) != knix_io::AT_FDCWD;
     } else {
         query.operation = protocol::SET_MODE;
         let at = operation != knix_abi::SYS_CHMOD;
@@ -90,6 +107,37 @@ fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 
         }
     }
     return query, 0;
+}
+
+fn timestamp(seconds: u64, fraction: u64, nanosecond_input: bool) -> u64, i64 {
+    if nanosecond_input {
+        if fraction == UTIME_NOW { return protocol::TIME_NOW, 0; }
+        if fraction == UTIME_OMIT { return protocol::TIME_UNCHANGED, 0; }
+    }
+    let limit: u64 = if nanosecond_input { 1000000000 } else { 1000000 };
+    if fraction >= limit { return 0, knix_abi::ERR_INVAL; }
+    let nanos = if nanosecond_input { fraction } else { fraction * 1000 };
+    let ticks = knix_windows_metadata::unix_to_filetime(seconds as! i64, nanos);
+    return ticks, if ticks == 0 { knix_abi::ERR_OVERFLOW } else { 0 };
+}
+
+fn timestamps(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, operation: u64,
+              address: u64) -> u64, u64, i64 {
+    if address == 0 { return protocol::TIME_NOW, protocol::TIME_NOW, 0; }
+    let split = if operation == knix_abi::SYS_UTIME { 8 } else { 16 };
+    var bytes: u8[32] = [0; 32];
+    let size = split * 2;
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < (size as u64) {
+        return 0, 0, knix_abi::ERR_FAULT;
+    }
+    knix_windows_code::read(code, address, bytes[..size]);
+    let nanosecond_input = operation == knix_abi::SYS_UTIMENSAT;
+    let first_fraction = if split == 8 { 0 } else { knix_elf::le64(bytes[..], 8) };
+    let second_fraction = if split == 8 { 0 } else { knix_elf::le64(bytes[..], 24) };
+    let accessed, access_status = timestamp(knix_elf::le64(bytes[..], 0), first_fraction, nanosecond_input);
+    if access_status < 0 { return 0, 0, access_status; }
+    let modified, modified_status = timestamp(knix_elf::le64(bytes[..], split), second_fraction, nanosecond_input);
+    return accessed, modified, modified_status;
 }
 
 fn virtual_metadata(files: const knix_resources::VirtualFiles&, entry: knix_resources::PathEntry) -> knix_resources::FileMetadata {
@@ -115,7 +163,7 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
     var file = knix_resources::FileMetadata {};
     if workspace::mounted(entry.kind) {
         let native = workspace::query(mount, query.operation, entry.resource as u64, path, by_path,
-                                      location.require_directory, query.argument);
+                                      location.require_directory, query.argument, query.extra);
         if native.result < 0 || query.operation != protocol::STAT { return native.result; }
         file = workspace::file_metadata(native);
     } else {
@@ -123,7 +171,7 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
             let _, status = knix_windows_terminals::stat_device(terminals, entry.resource);
             if status < 0 { return status; }
         } else if entry.resource < 0 { return knix_abi::ERR_NOENT; }
-        if query.operation == protocol::SET_MODE { return knix_abi::ERR_ROFS; }
+        if query.operation == protocol::SET_MODE || query.operation == protocol::SET_TIMES { return knix_abi::ERR_ROFS; }
         file = virtual_metadata(files, entry);
         if query.operation == protocol::ACCESS {
             if (query.argument & 2) != 0 && (entry.kind == .File || paths::is_directory(entry.kind)) { return knix_abi::ERR_ROFS; }
@@ -147,8 +195,18 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
              table: const knix_resources::DescriptorTable&, terminals: const knix_terminals::Terminals&,
              mount: const workspace::Mount&, cwd: knix_resources::PathEntry, operation: u64,
              a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 {
-    let query, status = decode(operation, a, b, c, d, e);
+    let decoded, status = decode(operation, a, b, c, d, e);
     if status < 0 { return status; }
+    var query = decoded;
+    if query.operation == protocol::SET_TIMES {
+        let accessed, modified, failure = timestamps(memory, code, operation, query.argument);
+        if failure < 0 { return failure; }
+        if accessed == protocol::TIME_UNCHANGED && modified == protocol::TIME_UNCHANGED { return 0; }
+        if (query.flags & ~(knix_stat::AT_EMPTY_PATH | knix_stat::AT_SYMLINK_NOFOLLOW)) != 0 ||
+           (query.descriptor && query.flags != 0) { return knix_abi::ERR_INVAL; }
+        query.argument = accessed;
+        query.extra = modified;
+    }
     var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     let empty = (query.flags & knix_stat::AT_EMPTY_PATH) != 0;
     let length = if query.descriptor || (empty && query.address == 0) { 0 }

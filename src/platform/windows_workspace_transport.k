@@ -62,6 +62,9 @@ let ANCHOR_DIRECTORY: u64 = 16;
 let ACCESS: u64 = 17;
 let SET_MODE: u64 = 18;
 let PARENT_DIRECTORY: u64 = 19;
+let SET_TIMES: u64 = 20;
+let TIME_UNCHANGED: u64 = 0;
+let TIME_NOW: u64 = 0xffffffffffffffff;
 let LOOKUP_PATH: u64 = 1;
 let REQUIRE_DIRECTORY: u64 = 2;
 let OP_NOT_SUPPORTED: i64 = -18;
@@ -74,6 +77,7 @@ struct Request {
     offset: u64 = 0,
     count: u64 = 0,
     path_length: u64 = 0,
+    extra: u64 = 0,
 }
 
 struct Reply {
@@ -110,9 +114,9 @@ struct Link {
 }
 
 fn read_request(link: Link) -> Request {
-    var words: u64[7] = [0; 7];
-    knix_win::read_native_words(words[0], link.base, 56);
-    return Request { words[0], words[1], words[2], words[3], words[4], words[5], words[6] };
+    var words: u64[8] = [0; 8];
+    knix_win::read_native_words(words[0], link.base, 64);
+    return Request { words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7] };
 }
 
 fn send_reply(link: Link, reply: Reply) -> bool {
@@ -126,10 +130,10 @@ fn call(link: Link, request: Request, input: const u8[:], output: u8[:]) -> Repl
     if link.base == 0 || input.len > IO_LIMIT || output.len > IO_LIMIT {
         return Reply { result: FAILED };
     }
-    let words: u64[7] = [request.operation, request.token, request.target, request.flags,
-                         request.offset, request.count, request.path_length];
+    let words: u64[8] = [request.operation, request.token, request.target, request.flags,
+                         request.offset, request.count, request.path_length, request.extra];
     if input.len > 0 { knix_win::copy_native_bytes(link.base + HEADER_BYTES, input[0], input.len as u64); }
-    knix_win::copy_native_words(link.base, words[0], 56);
+    knix_win::copy_native_words(link.base, words[0], 64);
     if knix_win::signal_event(link.events.request) == 0 || knix_win::wait(link.events.reply, 0xffffffff) != 0 {
         return Reply { result: FAILED };
     }

@@ -198,11 +198,12 @@ fn reap(mount: Mount&, table: const knix_resources::DescriptorTable&) {
 }
 
 fn query(mount: const Mount&, operation: u64, token: u64, path: const u8[:], by_path: bool,
-         directory: bool, argument: u64 = 0) -> protocol::Reply {
+         directory: bool, argument: u64 = 0, extra: u64 = 0) -> protocol::Reply {
     var request = protocol::request(operation, token);
     request.flags = (if by_path { protocol::LOOKUP_PATH } else { 0 }) |
                     (if directory { protocol::REQUIRE_DIRECTORY } else { 0 });
     request.offset = argument;
+    request.extra = extra;
     request.path_length = path.len as u64;
     request.count = request.path_length;
     return command(mount.link, request, path);
@@ -213,13 +214,11 @@ fn stat(mount: const Mount&, token: u64, path: const u8[:], by_path: bool, direc
 }
 
 fn filetime(value: u64) -> knix_resources::FileTime {
-    if value == 0 { return knix_resources::FileTime {}; }
-    let ticks = (value as i64) - 116444736000000000;
-    let seconds = ticks / 10000000;
-    let rest = ticks % 10000000;
-    if rest < 0 {
-        return knix_resources::FileTime { seconds - 1, ((rest + 10000000) * 100) as u32 };
-    }
+    if value == 0 || value > knix_windows_metadata::MAX_FILETIME { return knix_resources::FileTime {}; }
+    let per_second = knix_windows_metadata::FILETIME_TICKS_PER_SECOND;
+    let ticks = (value as i64) - knix_windows_metadata::FILETIME_EPOCH_SECONDS * per_second;
+    let rest = ticks % per_second;
+    let seconds = (ticks - rest) / per_second;
     return knix_resources::FileTime { seconds, (rest * 100) as u32 };
 }
 

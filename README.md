@@ -78,6 +78,9 @@ Linux programs can query file metadata with `statx` and check permissions with
 `faccessat2`. On NTFS, `chmod` changes the guest permission bits stored with
 workspace files and directories. The process umask applies to new entries,
 and ordinary Windows permissions also apply to broker I/O.
+Guest programs can update workspace access and modification times with
+`utimensat`. Ubuntu `touch` has been verified against the resulting NTFS file
+timestamps.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings

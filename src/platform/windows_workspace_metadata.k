@@ -7,6 +7,10 @@ namespace protocol = knix_workspace_transport;
 let READ_EA: u32 = 8;
 let WRITE_EA: u32 = 16;
 let READ_ATTRIBUTES: u32 = 0x80;
+let WRITE_ATTRIBUTES: u32 = 0x100;
+let FILETIME_EPOCH_SECONDS: i64 = 11644473600;
+let FILETIME_TICKS_PER_SECOND: i64 = 10000000;
+let MAX_FILETIME: u64 = 0x7fffffffffffffff;
 let BACKUP_SEMANTICS: u32 = 0x02000000;
 let OPEN_REPARSE_POINT: u32 = 0x00200000;
 let MODE_NAME = "KNIX.MODE";
@@ -68,6 +72,14 @@ fn set_mode(handle: u64, mode: u64) -> i32 {
     mode_packet(mode, record[..]);
     var status: u64[2] = [0; 2];
     return set_ea(handle, status[0], record[0], record.len as u32);
+}
+
+fn unix_to_filetime(seconds: i64, nanoseconds: u64) -> u64 {
+    let span = FILETIME_TICKS_PER_SECOND;
+    let epoch = FILETIME_EPOCH_SECONDS;
+    if seconds < -epoch || seconds > ((MAX_FILETIME as i64) / span) - epoch { return 0; }
+    let value = ((seconds + epoch) as u64) * (span as u64) + nanoseconds / 100;
+    return if value <= MAX_FILETIME { value } else { 0 };
 }
 
 fn complete_stat(handle: u64, result: protocol::Reply&) {

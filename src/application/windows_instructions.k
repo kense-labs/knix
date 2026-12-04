@@ -327,6 +327,10 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     let source, source_ok = read(memory, state, code, insn.src, regs, next_ip);
     if !source_ok { return false; }
     if insn.op == .Move { return move_to(memory, state, insn.dst, regs, next_ip, source); }
+    if insn.op == .MultiplyImmediate {
+        let result = knix_x64_user::evaluate(.Multiply, insn.dst.width, source, insn.immediate, flags);
+        return move_to(memory, state, insn.dst, regs, next_ip, result);
+    }
     if insn.op == .Not { return move_to(memory, state, insn.dst, regs, next_ip, ~source); }
     if insn.op == .Negate {
         let result = knix_x64_user::evaluate(.Subtract, insn.dst.width, 0, source, flags);

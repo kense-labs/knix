@@ -21,6 +21,7 @@ import platform.windows_workspace_transport;
 import shim.elf64;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;
+import shim.linux_x86_64.terminal;
 import shim.linux_x86_64.workspace;
 import shim.x86_64.code_map;
 
@@ -49,14 +50,15 @@ fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     defer workspace::close_directory(mount, location.owned);
     let entry = location.entry;
     let require_directory = knix_io::directory_flag(knix_elf::X86_64);
-    let flags = (argument & 0xffffffff) | (if location.require_directory { require_directory } else { 0 });
+    let requested = (argument & 0xffffffff) | (if location.require_directory { require_directory } else { 0 });
+    if knix_resources::is_terminal(entry.kind) {
+        return knix_windows_terminals::open_device(terminals, table, caller, entry.resource, requested);
+    }
+    let flags = requested & ~knix_tty_abi::O_NOCTTY;
     if entry.kind == .WorkspaceDirectory {
         return workspace::open_file(mount, table, entry.resource as u64, buffer[location.start..location.end], flags, mode);
     }
     if entry.kind == .Character { return knix_windows_devices::open_node(table, entry.resource, flags); }
-    if knix_resources::is_terminal(entry.kind) {
-        return knix_windows_terminals::open_device(terminals, table, caller, entry.resource, flags);
-    }
     let access = knix_io::readonly_flags(flags & ~(require_directory | knix_io::O_NONBLOCK | knix_workspace_abi::O_NOFOLLOW), knix_elf::X86_64);
     if access < 0 { return access; }
     if entry.resource < 0 { return knix_abi::ERR_NOENT; }
