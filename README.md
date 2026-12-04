@@ -75,9 +75,10 @@ snapshot directories, `/dev`, and `/work`. Children inherit the working director
 and `execve` preserves it. The guest provides `/dev/null`, `/dev/zero`, `/dev/full`,
 `/dev/random`, and `/dev/urandom`.
 Linux programs can query file metadata with `statx` and check permissions with
-`faccessat2`. On NTFS, `chmod` changes the guest permission bits stored with
-workspace files and directories. The process umask applies to new entries,
-and ordinary Windows permissions also apply to broker I/O.
+`faccessat2`. On NTFS, `chmod` and `chown` persist guest permissions and
+ownership with each workspace file and directory. New entries use the process
+umask and inherit their parent directory's group when setgid is enabled.
+The broker applies guest permissions alongside Windows access controls.
 Guest programs can update workspace access and modification times with
 `utimensat`. Ubuntu `touch` has been verified against the resulting NTFS file
 timestamps.
@@ -122,6 +123,8 @@ Build the Windows user-mode executable with
 runs admitted code. Use `--ro GUEST_PATH HOST_FILE` before `--` to supply a file
 snapshot, including the image named by `PT_INTERP`. Add
 `--rw HOST_DIRECTORY` before `--` to let guest programs persist files under
-`/work`. The loader, ABI dispatcher, broker, and Windows bindings are written in
-K. The build compiles C emitted by the K toolchain.
+`/work`. Set the launch's guest identity with `--uid UID` and `--gid GID`
+before `--`. Each defaults to 1000. UID 0 has guest ownership privileges within
+the granted workspace. The loader, ABI dispatcher, broker, and Windows
+bindings are written in K. The build compiles C emitted by the K toolchain.
 [Compatibility and verification](docs/compatibility.md#windows-user-mode-target)

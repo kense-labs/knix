@@ -25,6 +25,7 @@ namespace protocol = knix_workspace_transport;
 
 let UTIME_NOW: u64 = 0x3fffffff;
 let UTIME_OMIT: u64 = 0x3ffffffe;
+let OWNER_AT_FLAGS = knix_stat::AT_EMPTY_PATH | knix_stat::AT_SYMLINK_NOFOLLOW;
 
 struct Query {
     operation: u64 = protocol::STAT,
@@ -38,13 +39,18 @@ struct Query {
     extra: u64 = 0,
 }
 
+fn changes_owner(operation: u64) -> bool {
+    return operation == knix_abi::SYS_CHOWN || operation == knix_abi::SYS_LCHOWN ||
+           operation == knix_abi::SYS_FCHOWN || operation == knix_abi::SYS_FCHOWNAT;
+}
+
 fn accepts(operation: u64) -> bool {
     return operation == knix_abi::SYS_STAT || operation == knix_abi::SYS_LSTAT || operation == knix_abi::SYS_FSTAT ||
            operation == knix_abi::SYS_NEWFSTATAT || operation == knix_abi::SYS_STATX || operation == knix_abi::SYS_ACCESS ||
            operation == knix_abi::SYS_FACCESSAT || operation == knix_abi::SYS_FACCESSAT2 || operation == knix_abi::SYS_CHMOD ||
            operation == knix_abi::SYS_FCHMOD || operation == knix_abi::SYS_FCHMODAT || operation == knix_abi::SYS_FCHMODAT2 ||
            operation == knix_abi::SYS_UTIMENSAT || operation == knix_abi::SYS_UTIME || operation == knix_abi::SYS_UTIMES ||
-           operation == knix_abi::SYS_FUTIMESAT;
+           operation == knix_abi::SYS_FUTIMESAT || changes_owner(operation);
 }
 
 fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 {
@@ -86,6 +92,17 @@ fn decode(operation: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> Query, i64 
         if query.argument > 7 || (query.flags & ~(knix_stat::AT_EACCESS | knix_stat::AT_EMPTY_PATH | knix_stat::AT_SYMLINK_NOFOLLOW)) != 0 {
             return query, knix_abi::ERR_INVAL;
         }
+    } else if changes_owner(operation) {
+        query.operation = protocol::SET_OWNER;
+        let at = operation == knix_abi::SYS_FCHOWNAT;
+        query.descriptor = operation == knix_abi::SYS_FCHOWN;
+        query.directory = if at || query.descriptor { a } else { knix_io::AT_FDCWD };
+        query.address = if at { b } else { a };
+        query.flags = if at { e & 0xffffffff } else { 0 };
+        if (query.flags & ~OWNER_AT_FLAGS) != 0 { return query, knix_abi::ERR_INVAL; }
+        let uid = (if at { c } else { b }) & 0xffffffff;
+        let gid = (if at { d } else { c }) & 0xffffffff;
+        query.argument = protocol::owners(uid as u32, gid as u32);
     } else if operation == knix_abi::SYS_UTIMENSAT || operation == knix_abi::SYS_FUTIMESAT ||
               operation == knix_abi::SYS_UTIME || operation == knix_abi::SYS_UTIMES {
         query.operation = protocol::SET_TIMES;
@@ -171,11 +188,12 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
             let _, status = knix_windows_terminals::stat_device(terminals, entry.resource);
             if status < 0 { return status; }
         } else if entry.resource < 0 { return knix_abi::ERR_NOENT; }
-        if query.operation == protocol::SET_MODE || query.operation == protocol::SET_TIMES { return knix_abi::ERR_ROFS; }
+        if query.operation == protocol::SET_MODE || query.operation == protocol::SET_TIMES ||
+           query.operation == protocol::SET_OWNER { return knix_abi::ERR_ROFS; }
         file = virtual_metadata(files, entry);
         if query.operation == protocol::ACCESS {
             if (query.argument & 2) != 0 && (entry.kind == .File || paths::is_directory(entry.kind)) { return knix_abi::ERR_ROFS; }
-            return if knix_resources::can_access(file, knix_policy::GUEST_UID, knix_policy::GUEST_GID, query.argument as u32) {
+            return if knix_resources::can_access(file, mount.identity.uid, mount.identity.gid, query.argument as u32) {
                 0
             } else { knix_abi::ERR_ACCES };
         }

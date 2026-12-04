@@ -399,9 +399,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if operation == knix_abi::SYS_GETPGRP {
             result = session.processes.entries[session.active].pgid;
         } else if operation == knix_abi::SYS_GETUID || operation == knix_abi::SYS_GETEUID {
-            result = knix_policy::GUEST_UID;
+            result = session.workspace.identity.uid;
         } else if operation == knix_abi::SYS_GETGID || operation == knix_abi::SYS_GETEGID {
-            result = knix_policy::GUEST_GID;
+            result = session.workspace.identity.gid;
         } else if operation == knix_abi::SYS_GETGROUPS {
             result = if ((arg0 & 0xffffffff) as! i32) < 0 { knix_abi::ERR_INVAL } else { 0 };
         } else if operation == knix_abi::SYS_GETPGID || operation == knix_abi::SYS_GETSID {
@@ -716,12 +716,12 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
 
 fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: const knix_resources::VirtualFiles&,
            input: const u8[:], input_granted: bool, terminal: knix_terminal_transport::Handles,
-           workspace: knix_workspace_transport::Events, reply: u64[:]) {
+           workspace: knix_workspace_transport::Events, identity: knix_policy::Identity, reply: u64[:]) {
     let live = terminal.mutex != 0;
     var first_code = knix_x64_code::CodeMap {};
     var environment: u8[>..] = [];
     if live { environment.append("TERM=xterm-256color\0"); }
-    let prepared = knix_windows_exec::prepare(first, first_code, files, packed_args, environment[..]);
+    let prepared = knix_windows_exec::prepare(first, first_code, files, packed_args, environment[..], identity);
     if prepared != 0 {
         if prepared == knix_windows_exec::STACK_ENTROPY_FAILED { reply[3] = FAILED_INITIAL_STACK; }
         else { reply[0] = prepared; }
@@ -735,6 +735,7 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: con
     defer knix_win::unmap_view(output);
 
     var session = guest::Session {};
+    session.workspace.identity = identity;
     defer shared::close(session.backings);
     if writable {
         session.workspace.link = knix_workspace_transport::Link {

@@ -312,13 +312,16 @@ performing host I/O. Executable images and executable file mappings come from la
 
 The resource context carries file identity, mode, ownership and timestamps in
 a common metadata record. The ABI shim encodes that record for `stat` and
-`statx`. On the workspace side, the broker reads the permission bits from
-one versioned NTFS extended attribute on the verified object. Creation
-supplies the masked mode together with the native open request. Access checks
-apply the virtual owner's permission bits and the host's access controls.
-Since the attribute belongs to the file, open aliases and later launches see
-the same mode without a separate path-indexed database. Timestamp changes use
-the same handle lookup as metadata queries. The worker validates both Linux
+`statx`. The launcher gives the workspace broker and worker the same guest
+UID and GID through launch configuration and the read-only worker snapshot.
+The broker reads mode, UID and GID from one versioned NTFS extended attribute
+on the verified file or directory. Creation supplies the masked mode and
+guest ownership together with the native open request. A broker serializes
+metadata updates with a mutex named by the native device and file identity.
+File authorization applies guest owner, group and other mode bits alongside
+native access controls. Open aliases and later launches read the same
+metadata from the file. Timestamp changes use the same handle lookup as
+metadata queries. The worker validates both Linux
 times before sending the request, and the broker applies the pair in one
 native call. Guest file descriptors retain native metadata rights when the
 host grants them so they can update times after unlink. Where the granted handle can set

@@ -128,6 +128,20 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     if !check(knix, "run", metadata_program, 0, "", executable_grant, "") ||
        !check(knix, "run", metadata_program, 0, "", grant, "workspace") ||
        !check(knix, "run", metadata_program, 0, "", grant, "workspace\0persist") { return false; }
+    let ownership = beside(fixture, "ownership-x86-64.elf");
+    let owned_path = str(path, "/owned");
+    var owned_native: u16[32768] = [0; 32768];
+    if knix_win::utf8_to_wide(65001, 8, owned_path[0], owned_path.len as i32, owned_native[0], (owned_native.len - 1) as i32) == 0 {
+        return false;
+    }
+    defer knix_win::remove_directory(owned_native[0]);
+    defer delete_file(str(owned_path, "/record"));
+    let root = str(grant, "--uid\0", "0\0--gid\0", "0\0");
+    let owner = str(grant, "--uid\0", "4242\0--gid\0", "702\0");
+    let group = str(grant, "--uid\0", "4243\0--gid\0", "700\0");
+    let outside = str(grant, "--uid\0", "4243\0--gid\0", "702\0");
+    if !check(knix, "run", ownership, 0, "", root, "") || !check(knix, "run", ownership, 0, "", owner, "") ||
+       !check(knix, "run", ownership, 0, "", group, "") || !check(knix, "run", ownership, 0, "", outside, "") { return false; }
     let time_program = beside(fixture, "filetimes-x86-64.elf");
     let saved_time = str(path, "/timestamps-saved.bin");
     defer delete_file(saved_time);

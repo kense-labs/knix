@@ -63,11 +63,19 @@ let ACCESS: u64 = 17;
 let SET_MODE: u64 = 18;
 let PARENT_DIRECTORY: u64 = 19;
 let SET_TIMES: u64 = 20;
+let SET_OWNER: u64 = 21;
+let NOT_PERMITTED: i64 = -19;
+let UNCHANGED_ID: u32 = 0xffffffff;
+let DEFAULT_OWNERS: u64 = 1000 | ((1000 as u64) << 32);
 let TIME_UNCHANGED: u64 = 0;
 let TIME_NOW: u64 = 0xffffffffffffffff;
 let LOOKUP_PATH: u64 = 1;
 let REQUIRE_DIRECTORY: u64 = 2;
 let OP_NOT_SUPPORTED: i64 = -18;
+
+fn owners(uid: u32, gid: u32) -> u64 { return uid | ((gid as u64) << 32); }
+fn owner(value: u64) -> u32 { return (value & 0xffffffff) as u32; }
+fn group(value: u64) -> u32 { return (value >> 32) as u32; }
 
 struct Request {
     operation: u64 = 0,
@@ -94,6 +102,7 @@ struct Reply {
     changed: u64 = 0,
     created: u64 = 0,
     allocation: u64 = 0,
+    owners: u64 = DEFAULT_OWNERS,
 }
 
 fn request(operation: u64, token: u64 = 0) -> Request {
@@ -120,9 +129,9 @@ fn read_request(link: Link) -> Request {
 }
 
 fn send_reply(link: Link, reply: Reply) -> bool {
-    let words: u64[13] = [reply.result as! u64, reply.size, reply.inode, reply.attributes, reply.device, reply.links,
-                          reply.permissions, reply.valid, reply.accessed, reply.modified, reply.changed, reply.created, reply.allocation];
-    knix_win::copy_native_words(link.base, words[0], 104);
+    let words: u64[14] = [reply.result as! u64, reply.size, reply.inode, reply.attributes, reply.device, reply.links,
+                          reply.permissions, reply.valid, reply.accessed, reply.modified, reply.changed, reply.created, reply.allocation, reply.owners];
+    knix_win::copy_native_words(link.base, words[0], HEADER_BYTES);
     return knix_win::signal_event(link.events.reply) != 0;
 }
 
@@ -137,13 +146,13 @@ fn call(link: Link, request: Request, input: const u8[:], output: u8[:]) -> Repl
     if knix_win::signal_event(link.events.request) == 0 || knix_win::wait(link.events.reply, 0xffffffff) != 0 {
         return Reply { result: FAILED };
     }
-    var reply: u64[13] = [0; 13];
-    knix_win::read_native_words(reply[0], link.base, 104);
+    var reply: u64[14] = [0; 14];
+    knix_win::read_native_words(reply[0], link.base, HEADER_BYTES);
     let result = reply[0] as! i64;
     if result > 0 && output.len > 0 {
         if result > output.len { return Reply { result: FAILED }; }
         knix_win::read_native_bytes(output[0], link.base + HEADER_BYTES, result as u64);
     }
     return Reply { result, reply[1], reply[2], reply[3], reply[4], reply[5], reply[6], reply[7],
-                   reply[8], reply[9], reply[10], reply[11], reply[12] };
+                   reply[8], reply[9], reply[10], reply[11], reply[12], reply[13] };
 }

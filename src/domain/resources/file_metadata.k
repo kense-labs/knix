@@ -25,6 +25,7 @@ struct FileMetadata {
 }
 
 fn can_access(file: FileMetadata, uid: u32, gid: u32, mode: u32) -> bool {
+    if uid == 0 { return (mode & 1) == 0 || (file.mode & 0xf000) == 0x4000 || (file.mode & 0x49) != 0; }
     let shift = if file.uid == uid { 6 } else if file.gid == gid { 3 } else { 0 };
     return ((file.mode >> shift) & mode) == mode;
 }

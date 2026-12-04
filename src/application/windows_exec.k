@@ -6,6 +6,7 @@ import application.windows_paths;
 import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.page_arena;
+import domain.policy.identity;
 import domain.resources.virtual_files;
 import domain.resources.descriptor_table;
 import shim.elf64;
@@ -39,7 +40,8 @@ fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
 }
 
 fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
-           packed_args: u8[:], packed_env: u8[:], path: const u8[:] = "") -> u64 {
+           packed_args: u8[:], packed_env: u8[:], identity: knix_policy::Identity = knix_policy::Identity {},
+           path: const u8[:] = "") -> u64 {
     let problem = knix_program::plan_program(executable.image, files, knix_elf::X86_64, executable.program);
     if problem != 0 { return problem as u64; }
     let plan = executable.program.plan;
@@ -76,7 +78,7 @@ fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const 
     if !random_bytes(entropy[..]) { return STACK_ENTROPY_FAILED; }
     executable.stack.resize(size, 0);
     executable.stack_pointer = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP,
-                                                      executable.stack[..], env[..], path);
+                                                      executable.stack[..], env[..], path, identity);
     return if executable.stack_pointer == 0 { INVALID_ARGUMENTS } else { 0 };
 }
 
@@ -149,5 +151,5 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     executable.image.clear();
     executable.image.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
                                                        0, knix_execution::MAX_IMAGE_BYTES));
-    return errno(prepare(executable, prepared_code, files, args[..], environment[..], view));
+    return errno(prepare(executable, prepared_code, files, args[..], environment[..], mount.identity, view));
 }

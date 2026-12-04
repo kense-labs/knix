@@ -91,9 +91,10 @@
     </g>
     <g>
       <rect x="686" y="442" width="260" height="112" rx="8" fill="#FDFCF9" stroke="#394DF2" stroke-width="1.15"/>
-      <text x="816" y="476" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">宿主资源代理</text>
-      <text x="816" y="502" fill="#645F56" font-size="14" text-anchor="middle">文件快照 · 工作区共享页</text>
-      <text x="816" y="527" fill="#645F56" font-size="14" text-anchor="middle">实时终端 · 受检 IPC</text>
+      <text x="816" y="469" fill="#141413" font-size="16" text-anchor="middle" font-weight="700">宿主资源代理</text>
+      <text x="816" y="492" fill="#645F56" font-size="14" text-anchor="middle">文件快照 · 工作区共享页</text>
+      <text x="816" y="513" fill="#645F56" font-size="14" text-anchor="middle">工作区权限 · UID/GID</text>
+      <text x="816" y="534" fill="#645F56" font-size="14" text-anchor="middle">实时终端 · 受检 IPC</text>
     </g>
     <path d="M686 310H648" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 5"/>
     <polyline points="655,306 648,310 655,314" fill="none" stroke="#394DF2" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>

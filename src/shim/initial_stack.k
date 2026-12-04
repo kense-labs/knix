@@ -46,7 +46,8 @@ fn put_string(bytes: u8[:], offset: i64&, value: const u8[:]) {
 
 fn build_into<Args>(argv: Args, plan: const knix_execution::LoadPlan&,
               entropy: const u8[:], stack_top: u64, bytes: u8[:],
-              env: const u8[:][:] = [], executable: const u8[:] = "") -> u64 {
+              env: const u8[:][:] = [], executable: const u8[:] = "",
+              identity: knix_policy::Identity = knix_policy::Identity {}) -> u64 {
     let size = stack_size(argv, env, executable);
     if size == 0 || entropy.len != 16 || bytes.len < size ||
        stack_top % 16 != 0 || stack_top < (size as u64) { return 0; }
@@ -76,10 +77,10 @@ fn build_into<Args>(argv: Args, plan: const knix_execution::LoadPlan&,
     aux(bytes, offset, 5, plan.header_count);
     aux(bytes, offset, 6, knix_execution::PAGE_SIZE);
     aux(bytes, offset, 9, plan.entry.value);
-    aux(bytes, offset, 11, knix_policy::GUEST_UID);
-    aux(bytes, offset, 12, knix_policy::GUEST_UID);
-    aux(bytes, offset, 13, knix_policy::GUEST_GID);
-    aux(bytes, offset, 14, knix_policy::GUEST_GID);
+    aux(bytes, offset, 11, identity.uid);
+    aux(bytes, offset, 12, identity.uid);
+    aux(bytes, offset, 13, identity.gid);
+    aux(bytes, offset, 14, identity.gid);
     aux(bytes, offset, 23, 0);
     aux(bytes, offset, 25, stack_pointer + (text_offset as u64));
     aux(bytes, offset, 31, execfn);

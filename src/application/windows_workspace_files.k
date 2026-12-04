@@ -27,6 +27,7 @@ struct DirectoryHold {
 }
 
 struct Mount {
+    identity: knix_policy::Identity = knix_policy::Identity {},
     link: knix_workspace_transport::Link = knix_workspace_transport::Link {},
     tokens: u64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
     working_directories: DirectoryHold[knix_execution::PROCESS_LIMIT + 1] =
@@ -43,6 +44,7 @@ fn linux_result(result: i64) -> i64 {
     if result >= 0 { return result; }
     if result == protocol::NOT_FOUND { return knix_abi::ERR_NOENT; }
     if result == protocol::DENIED { return knix_abi::ERR_ACCES; }
+    if result == protocol::NOT_PERMITTED { return knix_abi::ERR_PERM; }
     if result == protocol::ALREADY_EXISTS { return knix_abi::ERR_EXIST; }
     if result == protocol::DIFFERENT_DEVICE { return knix_abi::ERR_XDEV; }
     if result == protocol::WRITE_PROTECTED { return knix_abi::ERR_ROFS; }
@@ -228,7 +230,7 @@ fn file_metadata(stat: protocol::Reply) -> knix_resources::FileMetadata {
     let times = (stat.valid & knix_windows_metadata::STAT_TIMES) != 0;
     return knix_resources::FileMetadata {
         device: stat.device, inode: stat.inode, size: stat.size, blocks: (bytes + 511) / 512,
-        mode: kind | (stat.permissions as u32), links: stat.links as u32, uid: knix_policy::GUEST_UID, gid: knix_policy::GUEST_GID,
+        mode: kind | (stat.permissions as u32), links: stat.links as u32, uid: protocol::owner(stat.owners), gid: protocol::group(stat.owners),
         accessed: filetime(stat.accessed), modified: filetime(stat.modified), changed: filetime(stat.changed),
         created: filetime(stat.created), file_times: times, birth_time: times && stat.created != 0,
     };

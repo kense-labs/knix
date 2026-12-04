@@ -146,9 +146,11 @@ The broker resolves paths relative to directory handles and applies file and
 directory changes on the host. `statx` reports inode, device, link count, size,
 permissions and ownership. For workspace files, it also reports NTFS
 allocation and timestamps when the host supplies them. `access`, `faccessat`,
-and `faccessat2` check the resolved object. Guest UID and GID are 1000, matching
-the ELF auxiliary vector. Virtual snapshots are read-only and have execute
-bits when their x86-64 ELF layout has a valid entry point.
+and `faccessat2` check the resolved object. `--uid UID` and `--gid GID` select a
+launch-wide guest identity and each defaults to 1000. The identity is reported
+by the UID and GID syscalls and in the ELF auxiliary vector on launch and
+`execve`. Virtual snapshots are read-only and have execute bits when their
+x86-64 ELF layout has a valid entry point.
 [Linux statx(2)](https://man7.org/linux/man-pages/man2/statx.2.html)
 [Linux access(2)](https://man7.org/linux/man-pages/man2/access.2.html)
 
@@ -162,15 +164,30 @@ their file identity through rename and unlink. A rename between the workspace
 and the snapshot namespace returns `EXDEV`.
 
 `chmod`, `fchmod`, `fchmodat` and `fchmodat2` update permission bits on NTFS
-workspace objects. The broker stores the bits in a file extended attribute
-during creation or a mode change, so they follow the file through rename and
-subsequent launches. The initial umask is `0022`. A child inherits the mask and
-may change it independently. Opening a file checks its read and write bits.
-Directory lookup checks search permission, and changes to a directory's
-entries require write and search permission. Open descriptors retain their
-access after a mode change. Native Windows ACL and attribute checks still
-apply. Linux owner changes and links are pending.
+workspace objects. `chown`, `fchown`, `lchown` and `fchownat` update the
+guest owner and group, including through a retained descriptor after unlink.
+Mode, UID and GID follow the file through rename and later launches. Existing
+host files and records from the earlier mode-only format start with UID and
+GID 1000. An unprivileged owner can change a file's group to the launch's
+primary group. Guest UID 0 can choose arbitrary valid IDs within the grant.
+File and directory authorization uses the owner, group and other mode bits
+alongside native Windows ACL and attribute checks. Sticky directories
+restrict removal and replacement to the guest root, directory owner or target
+owner. Open descriptors retain their access after a metadata change.
+
+New entries use the creating guest identity and the process umask, initially
+`0022`. Children inherit the mask and may change it independently. In a setgid
+directory, new entries inherit the directory's group and new subdirectories
+also inherit the setgid bit. Runtime credential changes, supplementary groups,
+and Linux links remain pending.
+
+The native Windows 11 suite runs the ownership fixture as guest root, file
+owner, group member and unrelated user. Ubuntu Coreutils `chown -h` and
+`stat` also verified an ownership change on a file written by the earlier
+mode-only build. The file's permissions and its native Windows security
+descriptor retained their original values.
 [Linux chmod(2)](https://man7.org/linux/man-pages/man2/chmod.2.html)
+[Linux chown(2)](https://man7.org/linux/man-pages/man2/chown.2.html)
 [Linux umask(2)](https://man7.org/linux/man-pages/man2/umask.2.html)
 
 The broker updates access and modification times for `utimensat`, including
