@@ -142,6 +142,27 @@ fn stat(mount: const Mount&, token: u64, path: const u8[:], by_path: bool, direc
     return command(mount.link, request, path);
 }
 
+fn load_mapping(mount: const Mount&, token: u64, offset: u64, length: u64, bytes: u8[>..]&) -> i64 {
+    let file = stat(mount, token, "", false, false);
+    if file.result < 0 { return file.result; }
+    if offset >= file.size { return 0; }
+    let wanted = min(length, file.size - offset) as i64;
+    bytes.resize(wanted, 0);
+    var request = protocol::request(protocol::READ, token);
+    var used: i64 = 0;
+    while used < wanted {
+        let count = min(wanted - used, protocol::IO_LIMIT);
+        request.offset = offset + (used as u64);
+        request.count = count as u64;
+        let reply = call(mount.link, request, "", bytes[used..used + count]);
+        if reply.result < 0 { return reply.result; }
+        used += reply.result;
+        if reply.result < count { break; }
+    }
+    bytes.resize(used, 0);
+    return 0;
+}
+
 fn copy_stat(memory: const knix_execution::GuestMemory&, address: u64, stat: protocol::Reply) -> i64 {
     if stat.result < 0 { return stat.result; }
     var buffer: u8[144] = [0; 144];

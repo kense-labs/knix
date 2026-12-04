@@ -2,6 +2,7 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import shim.linux_x86_64.syscall;
+import shim.linux_x86_64.workspace;
 
 namespace knix_pages;
 
@@ -16,10 +17,11 @@ struct PageChange {
     file: i32 = -1,
     offset: u64 = 0,
     replace: i32 = 0,
+    workspace: u64 = 0,
 }
 
 fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
-               frame: const u64[:], proposed: knix_execution::GuestMemory&) -> PageChange, i64 {
+               frame: const u64[:], proposed: knix_execution::GuestMemory&, workspace_files: bool = false) -> PageChange, i64 {
     proposed = memory;
     let address = frame[1];
     let length = frame[2];
@@ -45,6 +47,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
     var file: i32 = -1;
     var offset: u64 = 0;
     var replace: i32 = 0;
+    var workspace: u64 = 0;
     if action == MAP {
         let flags = frame[4];
         let fixed = (flags & 0x10) != 0;
@@ -56,8 +59,13 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
             let id = knix_resources::GuestFd { (frame[5] & 0xffffffff) as i64 };
             let description, found = knix_resources::describe(table, id);
             if !found { return PageChange {}, knix_abi::ERR_BADF; }
-            if description.kind != .File { return PageChange {}, knix_abi::ERR_ACCES; }
-            file = description.resource as i32;
+            if description.kind == .File {
+                file = description.resource as i32;
+            } else if workspace_files && description.kind == .WorkspaceFile {
+                if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 1 ||
+                   (permissions & knix_execution::CAN_EXEC) != 0 { return PageChange {}, knix_abi::ERR_ACCES; }
+                workspace = description.resource as u64;
+            } else { return PageChange {}, knix_abi::ERR_ACCES; }
             offset = frame[6];
             if offset > 0x7fffffffffffffff || offset % knix_execution::PAGE_SIZE != 0 {
                 return PageChange {}, knix_abi::ERR_INVAL;
@@ -100,7 +108,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
     }
 
     proposed.arena = next;
-    return PageChange { action, range, permissions, file, offset, replace }, 0;
+    return PageChange { action, range, permissions, file, offset, replace, workspace }, 0;
 }
 
 fn is_page_call(operation: u64) -> bool {

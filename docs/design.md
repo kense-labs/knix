@@ -292,8 +292,10 @@ inheritance. The worker closes a broker token when the last reference disappears
 A bounded request area and two inherited events carry one request at a time.
 The broker copies request bytes into its own memory, checks the operation and
 paths, and opens each component against a checked directory handle before
-performing host I/O. The launch snapshot remains the source for executable
-images and file-backed mappings.
+performing host I/O. Executable images and executable file mappings come from launch snapshots.
+A private data mapping of a workspace file uses positioned reads
+through the broker and independently owned pages in the worker. The worker
+prepares the bytes before replacing a guest address range.
 
 ## Platform qualification
 

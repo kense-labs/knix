@@ -65,11 +65,12 @@ Signals can target guest processes, process groups and threads. A guest can
 use `execve` to replace its image with a granted ELF. The worker tears down
 the guest session before sending its reply.
 The broker validates and relays guest output over local IPC. The
-snapshot table supplies the interpreter, read-only guest files, and private
-file mappings. Use `--rw HOST_DIRECTORY` to mount a writable workspace at
-`/work`. The broker holds the host handles and applies file and directory
-changes within that grant. Executable mappings require a verified ELF code
-segment from a granted snapshot.
+snapshot table supplies the interpreter and read-only guest files. Use
+`--rw HOST_DIRECTORY` to mount a writable workspace at `/work`. The broker
+holds the host handles and applies file and directory changes within that
+grant. Workspace files support private data mappings whose changes stay
+in guest memory. Executable mappings require a verified ELF code segment
+from a granted snapshot.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 
 Optional TrustZone integration builds the OP-TEE admission app and runtime

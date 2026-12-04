@@ -141,7 +141,7 @@ Directories support enumeration, descriptor-relative lookup, creation, rename an
 removal. Duplicates and inherited descriptors share offsets. Open handles keep
 their file identity through rename and unlink. A rename between the workspace
 and the snapshot namespace returns `EXDEV`. Guest mode and ownership changes,
-link creation, and file mappings of the writable workspace are pending.
+link creation, and shared mappings of workspace files are pending.
 
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
@@ -256,7 +256,7 @@ buffers survive through those descriptors. A rejected target or invalid
 argument returns an error to the original image. Script handlers and
 `execveat` are outside this profile. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
 
-The 64 MiB guest page arena supports private anonymous and snapshot-backed
+The 64 MiB guest page arena supports private anonymous and file-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
 memory access. A runtime executable mapping must cover the pages of a complete,
@@ -266,6 +266,14 @@ runtime mapping also accepts shared objects with a zero entry point.
 branch targets against the instruction index and updates the index when the
 segment is mapped or removed. Execute permission is established at mapping
 time. Removing it or unmapping code requires covering the complete segment.
+
+Readable workspace descriptors can back private data mappings at page-aligned
+file offsets. The broker reads bounded chunks at explicit positions without
+advancing the descriptor cursor. An open descriptor can be closed after the
+mapping is established. The worker zero-fills the rest of a partial final page
+and reports `SIGBUS` for access to whole pages past EOF. Writes to a private
+mapping stay private across aliases and `fork`. Workspace mappings support
+data protections. Executable file mappings require a granted ELF snapshot.
 
 Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`,
 `getppid`, `gettid`, `sched_yield`, `exit`, `exit_group`, and `arch_prctl` for

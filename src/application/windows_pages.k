@@ -1,5 +1,6 @@
 import std;
 import application.page_requests;
+import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
@@ -94,9 +95,9 @@ fn map_backed(change: knix_pages::PageChange, bytes: const u8[:], backed: u64, c
 
 fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
          table: const knix_resources::DescriptorTable&, files: const knix_resources::VirtualFiles&,
-         frame: const u64[:]) -> i64, bool {
+         frame: const u64[:], mount: const knix_workspace_files::Mount&) -> i64, bool {
     var proposed = knix_execution::GuestMemory {};
-    let change, validation = knix_pages::plan_change(memory, table, frame, proposed);
+    let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount));
     if validation < 0 || change.range.limit == 0 { return validation, true; }
 
     let range = change.range;
@@ -116,13 +117,19 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
     }
 
     if change.action == knix_pages::MAP {
-        let from_file = change.file >= 0;
+        let snapshot = change.file >= 0;
+        let workspace = change.workspace != 0;
         let id = knix_resources::FileId { change.file };
-        let data = if from_file { knix_resources::file_bytes(files, id, change.offset, length as i64) } else { "" };
-        let backed = if from_file { knix_execution::page_range(knix_execution::GuestAddress {}, data.len as u64).limit }
+        var loaded: u8[>..] = [];
+        if workspace {
+            let status = knix_workspace_files::load_mapping(mount, change.workspace, change.offset, length, loaded);
+            if status < 0 { return status, true; }
+        }
+        let data = if snapshot { knix_resources::file_bytes(files, id, change.offset, length as i64) } else { loaded[..] };
+        let backed = if snapshot || workspace { knix_execution::page_range(knix_execution::GuestAddress {}, data.len as u64).limit }
                      else { length };
         if executable {
-            if !from_file { return knix_abi::ERR_ACCES, true; }
+            if !snapshot { return knix_abi::ERR_ACCES, true; }
             let file = knix_resources::file_bytes(files, id, 0, knix_resources::MAX_FILE_BYTES);
             if !prepare_executable(file, change, addition) { return knix_abi::ERR_ACCES, true; }
         }

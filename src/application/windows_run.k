@@ -455,7 +455,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if knix_pages::is_page_call(operation) {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
-            let response, consistent = knix_windows_pages::apply(memory, code_map, table, files, frame[..]);
+            let response, consistent = knix_windows_pages::apply(memory, code_map, table, files, frame[..], session.workspace);
             if !consistent { return .Failure; }
             // A syscall can remove or replace its own executable mapping.
             if !knix_x64_code::permits_entry(code_map, ip + 2) ||

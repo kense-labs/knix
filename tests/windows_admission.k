@@ -103,6 +103,16 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
         write_stderr("Windows workspace did not persist the expected bytes\n");
         return false;
     }
+    let mapped = str(path, "/mapped.bin");
+    defer delete_file(mapped);
+    let pages = beside(fixture, "workspace-pages-x86-64.elf");
+    var mapped_bytes: u8[>..] = [];
+    if !check(knix, "run", pages, 0, "", grant, "") ||
+       !read_file(mapped, mapped_bytes) || mapped_bytes.len != 69636 ||
+       mapped_bytes[4096..4104] != "original" || mapped_bytes[69632..] != "late" {
+        write_stderr("Windows private workspace mapping changed the file or failed\n");
+        return false;
+    }
     return true;
 }
 
