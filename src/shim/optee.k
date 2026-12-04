@@ -9,6 +9,7 @@ let BAD_PARAMETERS: u32 = 0xffff0006;
 let BAD_STATE: u32 = 0xffff0007;
 let NOT_SUPPORTED: u32 = 0xffff000a;
 let OUT_OF_MEMORY: u32 = 0xffff000c;
+let BUSY: u32 = 0xffff000d;
 let TARGET_DEAD: u32 = 0xffff3024;
 
 let VALUE_OUTPUT: u32 = 2;

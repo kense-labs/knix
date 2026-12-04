@@ -40,6 +40,39 @@ fn emit_core_memory_bindings() {
             mrs x0, cntfrq_el0
             ret
         .size knix_tee_timer_frequency, .-knix_tee_timer_frequency
+
+        .p2align 2
+        .global knix_tee_timer_counter
+        .type knix_tee_timer_counter, %function
+        knix_tee_timer_counter:
+            isb
+        #if defined(CFG_CORE_SEL2_SPMC)
+            mrs x0, cntvct_el0
+        #else
+            mrs x0, cntpct_el0
+        #endif
+            ret
+        .size knix_tee_timer_counter, .-knix_tee_timer_counter
+
+        .p2align 2
+        .global knix_tee_timer_program
+        .type knix_tee_timer_program, %function
+        knix_tee_timer_program:
+            msr cntps_cval_el1, x0
+            mov x1, #1
+            msr cntps_ctl_el1, x1
+            isb
+            ret
+        .size knix_tee_timer_program, .-knix_tee_timer_program
+
+        .p2align 2
+        .global knix_tee_timer_disarm
+        .type knix_tee_timer_disarm, %function
+        knix_tee_timer_disarm:
+            msr cntps_ctl_el1, xzr
+            isb
+            ret
+        .size knix_tee_timer_disarm, .-knix_tee_timer_disarm
         #endif
 
         """);

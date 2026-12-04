@@ -1,3 +1,4 @@
+import knix_core.application.optee_deadline;
 import knix_core.application.optee_guest;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.guest_process;
@@ -253,14 +254,14 @@ fn check_host_file() {
 
 fn check_tee_deadline() {
     var retry: u32 = 0;
-    assert(knix_tee_guest::timer_ticks(62_500_000, retry) == 3_125_000 && retry == 62_500);
-    assert(knix_tee_guest::timer_ticks(999, retry) == 0 && retry == 0);
-    assert(!knix_tee_guest::deadline_reached(0xffffffffffffffff, 1));
-    assert(knix_tee_guest::deadline_reached(1, 1));
-    assert(knix_tee_guest::deadline_reached(1, 0xffffffffffffffff));
-    assert(knix_tee_guest::finish(1, 2, false) == 0);
-    assert(knix_tee_guest::finish(1, 2, true) == knix_tee_abi::TARGET_DEAD);
-    assert(knix_tee_guest::finish(2, 2, true) == knix_tee_abi::CANCELLED);
+    assert(knix_tee_deadline::timer_ticks(62_500_000, retry) == 3_125_000 && retry == 62_500);
+    assert(knix_tee_deadline::timer_ticks(999, retry) == 0 && retry == 0);
+    assert(!knix_tee_deadline::deadline_reached(0xffffffffffffffff, 1));
+    assert(knix_tee_deadline::deadline_reached(1, 1));
+    assert(knix_tee_deadline::deadline_reached(1, 0xffffffffffffffff));
+    assert(knix_tee_deadline::finish(1, 2, false) == 0);
+    assert(knix_tee_deadline::finish(1, 2, true) == knix_tee_abi::TARGET_DEAD);
+    assert(knix_tee_deadline::finish(2, 2, true) == knix_tee_abi::CANCELLED);
 }
 
 fn check_tee_caller() {

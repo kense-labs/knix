@@ -10,7 +10,6 @@ let IMAGE_BIAS: u64 = 16 * 1024 * 1024;
 let MAX_IMAGE_BYTES: i64 = 64 * 1024;
 let MAX_MAPPED_BYTES: u64 = 1024 * 1024;
 let STACK_PAGES: u64 = 4;
-let DEADLINE_MS: u64 = 50;
 let EXECUTE_IMAGE: u32 = 0x100;
 let EXECUTE_WITH_IO: u32 = 0x101;
 
@@ -44,22 +43,6 @@ fn command_shape(command: u32, types: u32, fixtures: u32, secure_caller: bool, r
         if types != knix_tee_abi::VALUE_OUTPUT { return knix_tee_abi::BAD_PARAMETERS; }
         result_index = 0;
     }
-    return 0;
-}
-
-fn timer_ticks(frequency: u32, retry: u32&) -> u64 {
-    retry = frequency / 1000;
-    return retry * DEADLINE_MS;
-}
-
-fn deadline_reached(counter: u64, deadline: u64) -> bool {
-    // The budget spans less than half the counter range, including across a wrap.
-    return counter - deadline < ((1 as u64) << 63);
-}
-
-fn finish(counter: u64, deadline: u64, fault: bool) -> u32 {
-    if deadline_reached(counter, deadline) { return knix_tee_abi::CANCELLED; }
-    if fault { return knix_tee_abi::TARGET_DEAD; }
     return 0;
 }
 

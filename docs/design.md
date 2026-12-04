@@ -252,12 +252,14 @@ open-file cursors and the write quota. OP-TEE validates each guest copy against
 its private mappings.
 The service commits captured output to the caller after normal guest exit.
 K converts the deadline budget to counter ticks during guest preparation. On
-the QEMU execution profile, the adapter uses that budget to arm one secure
-physical timer on the executing CPU. An interrupt from S-EL0 redirects execution
-to a fixed read-execute page in that guest's mapping. Its SVC returns through
-the Knix handler, which checks the hardware counter and unwinds the expired guest.
-Interrupts during S-EL1 leave the kernel stack intact. Teardown disarms the
-timer before foreign interrupts and the caller's mappings are restored.
+the QEMU execution profile, K masks interrupts, claims the executing CPU's
+secure timer and programs the deadline. The native interrupt handler uses the
+continuation address published to its CPU's slot. An interrupt from S-EL0
+redirects execution to that fixed read-execute page. Its SVC returns through
+the Knix handler, which checks the hardware counter and unwinds the expired
+guest. Interrupts during S-EL1 leave the kernel stack intact. K disarms the
+timer and releases the slot before restoring the caller's interrupt state and
+tearing down the guest mappings.
 
 The K SEV-SNP collector encodes the caller's challenge in the kernel request,
 checks the device descriptor, and validates the challenge in the returned

@@ -13,18 +13,24 @@
 #error The Knix deadline transport requires the dedicated QEMU secure timer profile
 #endif
 
-enum { TIMER_ENABLED = 1, TIMER_ASSERTED = 4 };
+enum { TIMER_ASSERTED = 4 };
 
-static struct guest_deadline *active[CFG_TEE_CORE_NB_CORE];
+struct armed_deadline {
+    vaddr_t continuation;
+    uint32_t retry_ticks;
+    bool active;
+};
+
+static struct armed_deadline deadlines[CFG_TEE_CORE_NB_CORE];
 static bool timer_ready;
 
 static enum itr_return deadline_interrupt(struct itr_handler *handler __unused) {
-    const struct guest_deadline *deadline = active[get_core_pos()];
+    const struct armed_deadline *deadline = &deadlines[get_core_pos()];
     uint64_t saved_state = 0;
 
     if (!(read_cntps_ctl() & TIMER_ASSERTED))
         return ITRR_HANDLED;
-    if (!deadline) {
+    if (!deadline->active) {
         write_cntps_ctl(0);
         return ITRR_HANDLED;
     }
@@ -58,52 +64,24 @@ static TEE_Result register_timer(void) {
 }
 nex_early_init(register_timer);
 
-static void restore_exceptions(const struct guest_deadline *deadline) {
-    thread_set_foreign_intr(deadline->foreign_interrupts);
-    thread_set_exceptions(deadline->exception_mask);
+uint8_t knix_tee_timer_ready(void) {
+    return timer_ready;
 }
 
-TEE_Result guest_deadline_start(struct guest_deadline *deadline, vaddr_t continuation,
-                                uint64_t ticks, uint32_t retry_ticks) {
-    size_t cpu = 0;
+/* K masks native and foreign interrupts before updating the local IRQ slot. */
+uint8_t knix_tee_timer_claim(uint64_t continuation, uint32_t retry_ticks) {
+    struct armed_deadline *deadline = &deadlines[get_core_pos()];
 
-    if (!timer_ready || !ticks)
-        return TEE_ERROR_BAD_STATE;
-
-    deadline->exception_mask = thread_get_exceptions();
-    /* A local secure physical timer follows one CPU through the entire entry. */
-    thread_restore_foreign_intr();
-    deadline->foreign_interrupts = !thread_foreign_intr_disabled();
-    thread_set_foreign_intr(false);
-    thread_mask_exceptions(THREAD_EXCP_NATIVE_INTR);
-    cpu = get_core_pos();
-    if (active[cpu]) {
-        restore_exceptions(deadline);
-        return TEE_ERROR_BUSY;
-    }
-    deadline->continuation = continuation;
-    deadline->retry_ticks = retry_ticks;
-    deadline->end = barrier_read_counter_timer() + ticks;
-    active[cpu] = deadline;
-    write_cntps_cval(deadline->end);
-    write_cntps_ctl(TIMER_ENABLED);
-    isb();
-    thread_set_exceptions((deadline->exception_mask | THREAD_EXCP_FOREIGN_INTR) & ~THREAD_EXCP_NATIVE_INTR);
-    return TEE_SUCCESS;
+    if (deadline->active)
+        return false;
+    *deadline = (struct armed_deadline){ .continuation = continuation, .retry_ticks = retry_ticks, .active = true };
+    return true;
 }
 
-uint64_t guest_deadline_counter(void) {
-    return barrier_read_counter_timer();
+void knix_tee_timer_release(void) {
+    deadlines[get_core_pos()].active = false;
 }
 
-uint64_t guest_deadline_stop(struct guest_deadline *deadline) {
-    uint64_t counter = 0;
-
-    thread_mask_exceptions(THREAD_EXCP_NATIVE_INTR);
-    counter = barrier_read_counter_timer();
-    write_cntps_ctl(0);
-    isb();
-    active[get_core_pos()] = NULL;
-    restore_exceptions(deadline);
-    return counter;
+void knix_tee_set_foreign_interrupts(uint8_t enabled) {
+    thread_set_foreign_intr(enabled != 0);
 }

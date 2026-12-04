@@ -1,5 +1,6 @@
 #include <kernel/arch_scall.h>
 #include <kernel/pseudo_ta.h>
+#include <kernel/thread.h>
 #include <kernel/user_mode_ctx.h>
 #include <mm/core_mmu.h>
 #include <mm/mobj.h>
@@ -24,7 +25,8 @@ _Static_assert(TEE_MATTR_PR == (1U << 4) && TEE_MATTR_PW == (1U << 5) &&
                TEE_MATTR_UX == (1U << 9) && TEE_MATTR_MEM_TYPE_TAGGED == 3, "K OP-TEE mapping attribute bits");
 _Static_assert(sizeof(sl_u8) == 16 && offsetof(sl_u8, data) == 0 && offsetof(sl_u8, len) == 8,
                "K byte slices use two AArch64 argument registers");
-_Static_assert(TEE_ERROR_BAD_PARAMETERS == 0xffff0006 && TEE_ERROR_BAD_STATE == 0xffff0007,
+_Static_assert(TEE_ERROR_BAD_PARAMETERS == 0xffff0006 && TEE_ERROR_BAD_STATE == 0xffff0007 &&
+               TEE_ERROR_BUSY == 0xffff000d,
                "K OP-TEE memory errors");
 _Static_assert(sizeof(vaddr_t) == 8 && sizeof(size_t) == 8, "K OP-TEE virtual memory ABI");
 _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_t) == 8 &&
@@ -36,7 +38,7 @@ _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_
 struct execution {
     struct user_ta_ctx user;
     struct tee_ta_session session;
-    struct guest_deadline deadline;
+    knix_tee_deadline_Deadline_g17 deadline;
     const knix_tee_invocation_Invocation_g19 *call;
     uint8_t path[4096];
 };
@@ -103,7 +105,7 @@ static bool guest_syscall(struct thread_scall_regs *regs) {
     struct execution *run = ts_get_current_session()->user_ctx;
     bool resume = knix_tee_syscall(regs->x8, &regs->x0, regs->x1, regs->x2, regs->x3,
                                   memory_slice(&run->call->input_g), memory_slice(&run->call->output_g),
-                                  (sl_u8){ run->path, sizeof(run->path) }, guest_deadline_counter(), run->deadline.end);
+                                  (sl_u8){ run->path, sizeof(run->path) }, knix_tee_timer_counter(), run->deadline.end_g);
 
     if (!resume)
         scall_set_sys_return_regs(regs, false, 0);
@@ -131,21 +133,20 @@ void knix_tee_bind_context(uint64_t execution, r_u64 memory, r_u64 service_addre
 }
 
 static TEE_Result enter_guest(const knix_tee_invocation_Invocation_g19 *call,
-                              const knix_tee_guest_GuestEntry_g14 *entry, uint32_t *status) {
+                              knix_tee_guest_GuestEntry_g14 *entry, uint32_t *status) {
     struct execution *run = (void *)(uintptr_t)call->execution_g;
     uint32_t fault = 0, panic_code = 0;
     uint64_t counter = 0;
-    TEE_Result res = guest_deadline_start(&run->deadline, entry->deadline_pc_g,
-                                         entry->budget_ticks_g, entry->retry_ticks_g);
+    TEE_Result res = knix_tee_start_deadline(&run->deadline, entry, THREAD_EXCP_NATIVE_INTR, THREAD_EXCP_FOREIGN_INTR);
 
     if (res)
         return res;
     run->call = call;
     *status = thread_enter_user_mode(call->argument_g, 0, 0, 0, entry->stack_pointer_g,
                                      entry->program_counter_g, false, &fault, &panic_code);
-    counter = guest_deadline_stop(&run->deadline);
+    counter = knix_tee_stop_deadline(&run->deadline);
     thread_user_clear_vfp(&run->user.uctx);
-    return knix_tee_finish(counter, run->deadline.end, fault != 0);
+    return knix_tee_finish(counter, run->deadline.end_g, fault != 0);
 }
 
 static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
