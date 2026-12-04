@@ -7,8 +7,7 @@ ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 user-mode build
 runs supported x86-64 Linux ELF programs in AppContainer processes using Win32
 user-mode APIs. On Windows 11 and Windows Server 2025, a dynamically linked
 fixture ran with an explicitly granted glibc interpreter and exercised
-thread-local storage. Knix builds, runs, and tests directly on the host without
-WHP, hardware virtualization, or QEMU.
+thread-local storage. Knix builds, runs, and tests directly on the host.
 
 ## Core architecture
 
