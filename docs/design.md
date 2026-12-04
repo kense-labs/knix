@@ -319,6 +319,18 @@ root for absolute targets, keeps the parent reference for relative targets,
 and limits expansion to 40 links per lookup. The broker's native reparse
 checks apply at every host lookup.
 
+Hard-link creation uses the checked source file handle and the checked
+destination directory handle. The broker asks NTFS for every alias of a
+multiply linked file and verifies each parent directory by file ID against
+the workspace root. NTFS can retain a deleted alias while a handle still
+references the file. In that case the broker reopens the live names inside the
+grant and compares their count with NTFS's count of non-deleted links. The
+source and destination must belong to the same workspace. Linked names share
+the underlying NTFS file identity, so existing
+metadata and shared-page cache keys work across aliases.
+[Windows link information](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/46021e52-29b1-475c-b6d3-fe5497d23277)
+[Windows link counts](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/a459c580-db65-4e49-bbb5-562268ae271a)
+
 The resource context carries file identity, mode, ownership and timestamps in
 a common metadata record. The ABI shim encodes that record for `stat` and
 `statx`. The launcher gives the workspace broker and worker the same guest

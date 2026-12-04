@@ -106,6 +106,8 @@ windows-admission-test: windows-user-mode
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_symlinks.k build/windows-user-mode/symlinks-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/windows_hard_links.k build/windows-user-mode/hard-links-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_filetimes.k build/windows-user-mode/filetimes-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_workspace_pages.k build/windows-user-mode/workspace-pages-x86-64.elf static

@@ -171,6 +171,52 @@ fn readlink_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_
     return if copy_read(memory, output, target[..count]) == count { count } else { knix_abi::ERR_FAULT };
 }
 
+fn link_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+           files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&, table: const knix_resources::DescriptorTable&,
+           cwd: knix_resources::PathEntry, old_dir: u64, old_address: u64, new_dir: u64, new_address: u64, flags: u64) -> i64 {
+    let follow: u64 = 0x400;
+    if (flags & ~(follow | knix_stat::AT_EMPTY_PATH)) != 0 { return knix_abi::ERR_INVAL; }
+    var old_path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    let length = paths::read_path(memory, code, old_address, old_path[..]);
+    if length < 0 { return length; }
+    var source = paths::Location {};
+    defer workspace::close_directory(mount, source.owned);
+    var options: u64 = 0;
+    if length == 0 {
+        if (flags & knix_stat::AT_EMPTY_PATH) == 0 || mount.identity.uid != 0 { return knix_abi::ERR_NOENT; }
+        let dir = old_dir & 0xffffffff;
+        if dir == knix_io::AT_FDCWD {
+            source.entry = cwd;
+            options = knix_workspace_transport::LOOKUP_PATH;
+        } else {
+            let file, found = knix_resources::describe(table, knix_resources::GuestFd { dir as i64 });
+            if !found { return knix_abi::ERR_BADF; }
+            source.entry = knix_resources::PathEntry { file.kind, file.resource };
+        }
+    } else {
+        let policy: paths::FinalComponent = if (flags & follow) != 0 { .Follow } else { .Preserve };
+        let resolved, problem = paths::locate(files, mount, table, cwd, old_dir, old_path[..], length, policy);
+        if problem < 0 { return problem; }
+        source = resolved;
+        options = knix_workspace_transport::LOOKUP_PATH;
+        if source.require_directory { options |= knix_workspace_transport::REQUIRE_DIRECTORY; }
+    }
+    if source.entry.resource < 0 { return knix_abi::ERR_NOENT; }
+    var new_path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    let size = paths::read_path(memory, code, new_address, new_path[..]);
+    if size < 0 { return size; }
+    let target, problem = paths::locate(files, mount, table, cwd, new_dir, new_path[..], size, .Preserve);
+    if problem < 0 { return problem; }
+    defer workspace::close_directory(mount, target.owned);
+    let mounted = workspace::mounted(source.entry.kind);
+    if mounted != (target.entry.kind == .WorkspaceDirectory) { return knix_abi::ERR_XDEV; }
+    if !mounted { return knix_abi::ERR_ROFS; }
+    if target.require_directory { options |= knix_workspace_transport::LINK_DESTINATION_SLASH; }
+    return workspace::path_change(mount, knix_workspace_transport::LINK, source.entry.resource as u64,
+                                  old_path[source.start..source.end], options, target.entry.resource as u64,
+                                  new_path[target.start..target.end]);
+}
+
 fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
                       description: knix_resources::OpenFileDescription, command: u64, argument: u64) -> i64 {
     if command == F_GETFD { return if knix_resources::get_close_on_exec(table, fd) { 1 } else { 0 }; }
@@ -362,6 +408,12 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         let at = operation == knix_abi::SYS_READLINKAT;
         return readlink_at(memory, code, files, mount, table, cwd, if at { arg0 } else { knix_io::AT_FDCWD },
                            if at { arg1 } else { arg0 }, if at { arg2 } else { arg1 }, if at { arg3 } else { arg2 });
+    }
+    if operation == knix_abi::SYS_LINK || operation == knix_abi::SYS_LINKAT {
+        if operation == knix_abi::SYS_LINK {
+            return link_at(memory, code, files, mount, table, cwd, knix_io::AT_FDCWD, arg0, knix_io::AT_FDCWD, arg1, 0);
+        }
+        return link_at(memory, code, files, mount, table, cwd, arg0, arg1, arg2, arg3, arg4 & 0xffffffff);
     }
     if knix_windows_file_status::accepts(operation) {
         return knix_windows_file_status::dispatch(memory, code, files, table, terminals, mount, cwd, operation, arg0, arg1, arg2, arg3, arg4);

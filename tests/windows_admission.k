@@ -150,6 +150,11 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     if !check(knix, "run", symlinks, 0, "", symlink_grant, "") ||
        !check(knix, "run", symlinks, 0, "", symlink_grant, "paths") ||
        !check(knix, "run", symlinks, 0, "", symlink_grant, "paths\0persist") { return false; }
+    let hard_links = beside(fixture, "hard-links-x86-64.elf");
+    if !check(knix, "run", hard_links, 0, "", symlink_grant, "") ||
+       !check(knix, "run", hard_links, 0, "", grant, "persist") ||
+       !check(knix, "run", hard_links, 0, "", root, "root\0fd") ||
+       !check(knix, "run", hard_links, 0, "", grant, "user\0protected\0links") { return false; }
     let time_program = beside(fixture, "filetimes-x86-64.elf");
     let saved_time = str(path, "/timestamps-saved.bin");
     defer delete_file(saved_time);

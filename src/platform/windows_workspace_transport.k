@@ -70,13 +70,16 @@ let SET_TIMES: u64 = 20;
 let SET_OWNER: u64 = 21;
 let SYMLINK: u64 = 22;
 let READ_LINK: u64 = 23;
+let LINK: u64 = 24;
 let NOT_PERMITTED: i64 = -19;
+let TOO_MANY_LINKS: i64 = -20;
 let UNCHANGED_ID: u32 = 0xffffffff;
 let DEFAULT_OWNERS: u64 = 1000 | ((1000 as u64) << 32);
 let TIME_UNCHANGED: u64 = 0;
 let TIME_NOW: u64 = 0xffffffffffffffff;
 let LOOKUP_PATH: u64 = 1;
 let REQUIRE_DIRECTORY: u64 = 2;
+let LINK_DESTINATION_SLASH: u64 = 4;
 let OP_NOT_SUPPORTED: i64 = -18;
 
 fn owners(uid: u32, gid: u32) -> u64 { return uid | ((gid as u64) << 32); }

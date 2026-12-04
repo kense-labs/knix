@@ -45,6 +45,7 @@ fn linux_result(result: i64) -> i64 {
     if result == protocol::NOT_FOUND { return knix_abi::ERR_NOENT; }
     if result == protocol::DENIED { return knix_abi::ERR_ACCES; }
     if result == protocol::NOT_PERMITTED { return knix_abi::ERR_PERM; }
+    if result == protocol::TOO_MANY_LINKS { return knix_abi::ERR_MLINK; }
     if result == protocol::ALREADY_EXISTS { return knix_abi::ERR_EXIST; }
     if result == protocol::DIFFERENT_DEVICE { return knix_abi::ERR_XDEV; }
     if result == protocol::WRITE_PROTECTED { return knix_abi::ERR_ROFS; }

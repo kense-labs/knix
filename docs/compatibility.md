@@ -154,9 +154,9 @@ x86-64 ELF layout has a valid entry point.
 [Linux statx(2)](https://man7.org/linux/man-pages/man2/statx.2.html)
 [Linux access(2)](https://man7.org/linux/man-pages/man2/access.2.html)
 
-The workspace broker rejects reparse points and multiply linked
-files. The application resolves parent-directory components within the guest
-namespace. The parent of `/work` is the virtual guest root. Files support
+The workspace broker rejects reparse points and files with hard-link aliases
+outside the workspace grant. The application resolves parent-directory
+components within the guest namespace. The parent of `/work` is the virtual guest root. Files support
 sequential, positioned and vectored I/O, append, seek, truncate, and sync.
 Directories support enumeration, descriptor-relative lookup, creation, rename and
 removal. Duplicates and inherited descriptors share offsets. Open handles keep
@@ -176,6 +176,18 @@ the link and its target respectively. The native junction probe checks that
 following a guest link cannot reach a junction's target outside the grant.
 [Linux path resolution](https://man7.org/linux/man-pages/man7/path_resolution.7.html)
 
+`link` and `linkat` create another name for an NTFS workspace inode. The new
+name shares file data, mode, ownership and timestamps with existing names.
+`linkat` accepts descriptor-relative paths and `AT_SYMLINK_FOLLOW`. Guest UID
+0 can link a retained file descriptor using `AT_EMPTY_PATH` while the inode
+has a name in the workspace. Links between the workspace and the snapshot
+namespace return `EXDEV`. Source ownership and permissions also apply.
+Native Windows 11 tests cover shared mappings through different names,
+same-inode rename, link counts after unlink, and rejection of a host alias
+whose other name is outside the grant. Ubuntu `ln` and `stat` verify that
+the original name and a cross-directory alias share the same inode.
+[Linux link(2)](https://man7.org/linux/man-pages/man2/link.2.html)
+
 `chmod`, `fchmod`, `fchmodat` and `fchmodat2` update permission bits on NTFS
 workspace objects. `chown`, `fchown`, `lchown` and `fchownat` update the
 guest owner and group, including through a retained descriptor after unlink.
@@ -191,8 +203,8 @@ owner. Open descriptors retain their access after a metadata change.
 New entries use the creating guest identity and the process umask, initially
 `0022`. Children inherit the mask and may change it independently. In a setgid
 directory, new entries inherit the directory's group and new subdirectories
-also inherit the setgid bit. Runtime credential changes, supplementary groups,
-Linux hard links and guest extended-attribute syscalls remain pending.
+also inherit the setgid bit. Runtime credential changes, supplementary groups
+and guest extended-attribute syscalls remain pending.
 
 The native Windows 11 suite runs the ownership fixture as guest root, file
 owner, group member and unrelated user. Ubuntu Coreutils `chown -h` and
