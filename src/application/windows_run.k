@@ -8,6 +8,7 @@ import application.random_calls;
 import application.robust_futex;
 import application.thread_calls;
 import application.windows_address_spaces;
+import application.windows_child_waits;
 import application.windows_code;
 import application.windows_cpu_time;
 import application.windows_exec;
@@ -19,6 +20,7 @@ import application.windows_instructions;
 import application.windows_limits;
 import application.windows_mounts;
 import application.windows_pages;
+import application.windows_pidfds;
 import application.windows_io;
 import application.windows_processes;
 import application.windows_readiness;
@@ -272,7 +274,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
             let wake = thread_exit_waker(session, memory, banks);
             charge_cpu(gate, session, threads.group, slot);
+            let tid = threads.group.entries[slot].id;
             knix_windows_threads::exit_thread(threads, slot, memory, code_map, status, wake);
+            guest::thread_departed(session, threads.group, pid, tid);
             trap.departed = true;
             if threads.group.active == 0 { return terminate(trap, status as u32); }
             result = 0;
@@ -319,13 +323,16 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                    !knix_windows_code::enable_time_slicing(code_map) { return .Failure; }
                 charge_cpu(gate, session, threads.group, slot);
                 let executing_cpu = threads.group.entries[slot].cpu;
+                guest::reap_thread_pidfds(table, threads.group, pid);
+                knix_execution::reassign_child_threads(session.processes, pid, 0, pid);
+                guest::refresh_event_polls(session, process, banks[..], pipes, terminals);
                 threads.group = knix_execution::ThreadGroup {};
                 threads.group.next_id = pid;
                 slot = 0;
                 knix_execution::add_thread(threads.group, slot, 0, 0);
                 threads.group.entries[slot].cpu = executing_cpu;
                 threads.group.cursor = 1;
-                process.waits = [guest::ChildWait {}; knix_execution::THREAD_LIMIT];
+                process.waits = [knix_windows_child_waits::Request {}; knix_execution::THREAD_LIMIT];
                 quantum_end = knix_windows_threads::monotonic_ms() + knix_windows_threads::QUANTUM_MS;
                 for register in regs.len {
                     if register != knix_windows_gate::RSP { regs[register] = 0; }
@@ -335,21 +342,33 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 trap.syscall = false;
                 return .Continue;
             }
-        } else if operation == knix_abi::SYS_WAIT4 {
-            let target = (arg0 & 0xffffffff) as! i32;
-            let options = arg2 & 0xffffffff;
-            if (options & ~guest::WAIT_OPTIONS) != 0 {
-                result = knix_abi::ERR_INVAL;
+        } else if operation == knix_abi::SYS_WAIT4 || operation == knix_abi::SYS_WAITID {
+            let tid = threads.group.entries[slot].id;
+            var request = knix_windows_child_waits::Request {};
+            if operation == knix_abi::SYS_WAITID {
+                let prepared, status = knix_windows_child_waits::prepare_waitid(table, caller, tid, arg0 & 0xffffffff,
+                    arg1 as! i32, arg2, regs[knix_windows_gate::R10] & 0xffffffff, regs[knix_windows_gate::R8]);
+                request = prepared;
+                result = if status < 0 { knix_windows_child_waits::reply_id(memory, arg2, status) } else { status };
             } else {
-                let selector = knix_execution::select_process_id(session.processes.entries[session.active], target);
-                let request = guest::ChildWait { selector, arg1, options, regs[knix_windows_gate::R10] };
+                let prepared, status = knix_windows_child_waits::prepare_wait4(caller, tid, arg0 as! i32, arg1,
+                                                                             arg2 & 0xffffffff, regs[knix_windows_gate::R10]);
+                request = prepared;
+                result = status;
+            }
+            if result == 0 {
                 result = guest::wait_child(session, memory, request);
-                if result == guest::WAIT_CHILD {
+                if result == knix_windows_child_waits::WAIT {
                     process.waits[slot] = request;
                     trap.parked = true;
                     result = 0;
                 }
             }
+        } else if operation == knix_abi::SYS_PIDFD_OPEN {
+            result = knix_windows_pidfds::open(session, process, banks, arg0 as! i32, arg1 & 0xffffffff);
+        } else if operation == knix_abi::SYS_PIDFD_SEND_SIGNAL {
+            result = knix_windows_pidfds::send(session, process, banks, memory, code_map,
+                                                arg0 as! i32, arg1 & 0xffffffff, arg2, regs[knix_windows_gate::R10] & 0xffffffff);
         } else if operation == knix_abi::SYS_EPOLL_CREATE || operation == knix_abi::SYS_EPOLL_CREATE1 {
             result = knix_windows_event_polls::create(table, operation, arg0);
         } else if operation == knix_abi::SYS_EPOLL_CTL {
@@ -406,10 +425,14 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
             if result == knix_abi::ERR_INTR { restart_job = guest::restart_job(actions, job); }
             if result == 0 && operation == knix_abi::SYS_IOCTL {
-                let status, notice = knix_windows_terminals::ioctl(terminals, table, session.processes, session.active, memory,
-                                                                  code_map, fd, arg1 & 0xffffffff, arg2);
-                result = status;
-                guest::terminal_event(session, process, banks, notice);
+                if description.kind == .PidFd {
+                    result = knix_windows_io::flags_ioctl(table, memory, code_map, fd, arg1 & 0xffffffff, arg2);
+                } else {
+                    let status, notice = knix_windows_terminals::ioctl(terminals, table, session.processes, session.active, memory,
+                                                                      code_map, fd, arg1 & 0xffffffff, arg2);
+                    result = status;
+                    guest::terminal_event(session, process, banks, notice);
+                }
             } else if result == 0 {
                 let response, broken, notice = knix_windows_io::submit(io_requests, slot, memory, code_map, table, pipes,
                     terminals, endpoint, operation, arg1, arg2, knix_windows_threads::monotonic_ms());

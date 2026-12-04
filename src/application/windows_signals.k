@@ -154,15 +154,16 @@ fn queue(signals: knix_execution::SignalState&, actions: const knix_execution::S
 }
 
 fn read_queued_info(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
-                    address: u64, number: u64) -> knix_execution::PendingSignal, i64 {
+                    address: u64, number: u64, match_number: bool = false) -> knix_execution::PendingSignal, i64 {
     let prefix = knix_x64_signal_frame::INFO_PREFIX_SIZE;
     if address == 0 || !window(memory, address, prefix as u64, knix_execution::CAN_READ) {
         return knix_execution::PendingSignal {}, knix_abi::ERR_FAULT;
     }
     var bytes: u8[knix_x64_signal_frame::INFO_PREFIX_SIZE] = [0; knix_x64_signal_frame::INFO_PREFIX_SIZE];
     knix_windows_code::read(code, address, bytes[..]);
-    let info = knix_x64_signal_frame::read_info(bytes[..], number);
-    if !knix_x64_signal_frame::known_info(number, info.code as! i32) {
+    let signo: u64 = if match_number { knix_elf::le32(bytes[..], 0) } else { number };
+    let info = knix_x64_signal_frame::read_info(bytes[..], signo);
+    if !knix_x64_signal_frame::known_info(signo, info.code as! i32) {
         let size = knix_x64_signal_frame::INFO_SIZE;
         if !window(memory, address, size as u64, knix_execution::CAN_READ) { return info, knix_abi::ERR_FAULT; }
         var extra: u8[knix_x64_signal_frame::INFO_SIZE - knix_x64_signal_frame::INFO_PREFIX_SIZE] =
@@ -170,7 +171,7 @@ fn read_queued_info(memory: const knix_execution::GuestMemory&, code: const knix
         knix_windows_code::read(code, address + (prefix as u64), extra[..]);
         for byte in extra { if byte != 0 { return info, knix_abi::ERR_2BIG; } }
     }
-    return info, 0;
+    return info, if signo == number { 0 } else { knix_abi::ERR_INVAL };
 }
 
 fn post(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,

@@ -504,6 +504,11 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if !found { return knix_abi::ERR_BADF; }
     if operation == knix_abi::SYS_FCNTL { return descriptor_control(table, fd, description, arg1 & 0xffffffff, arg2); }
     if (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
+    if description.kind == .PidFd {
+        if operation == knix_abi::SYS_LSEEK { return if (arg2 & 0xffffffff) <= 4 { knix_abi::ERR_SPIPE } else { knix_abi::ERR_INVAL }; }
+        if operation == knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOTDIR; }
+        return knix_abi::ERR_INVAL;
+    }
     if knix_resources::is_anonymous(description.kind) && description.kind != .EventPoll {
         if operation == knix_abi::SYS_LSEEK { return if (arg2 & 0xffffffff) <= 4 { 0 } else { knix_abi::ERR_INVAL }; }
         if operation == knix_abi::SYS_PREAD64 || operation == knix_abi::SYS_PWRITE64 {

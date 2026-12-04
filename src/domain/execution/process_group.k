@@ -38,6 +38,7 @@ struct ProcessEntry {
     limits: knix_limits::Limits = knix_limits::Limits {},
     cpu: CpuTime = CpuTime {},
     waited_cpu: CpuTime = CpuTime {},
+    parent_thread: i32 = 0,
 }
 
 struct ProcessRegistry {
@@ -74,13 +75,15 @@ fn free_process(group: const ProcessRegistry&) -> i64 {
     return -1;
 }
 
-fn add_child(group: ProcessRegistry&, parent: i64, child: i64, address_space: i64 = -1, vfork_caller: i32 = 0) -> i32 {
+fn add_child(group: ProcessRegistry&, parent: i64, child: i64, address_space: i64 = -1, vfork_caller: i32 = 0,
+             parent_thread: i32 = 0) -> i32 {
     let owner = group.entries[parent];
     let pid = group.next_id;
     group.next_id += 1;
     group.entries[child] = ProcessEntry { pid: pid, parent: owner.pid, pgid: owner.pgid, sid: owner.sid,
                                          address_space: address_space, vfork_caller: vfork_caller,
-                                         controlling_terminal: owner.controlling_terminal, limits: owner.limits };
+                                         controlling_terminal: owner.controlling_terminal, limits: owner.limits,
+                                         parent_thread: if parent_thread == 0 { owner.pid } else { parent_thread } };
     return pid;
 }
 
@@ -194,7 +197,19 @@ fn exit_child(group: ProcessRegistry&, child: i64, status: ProcessExit) {
     group.entries[child].address_space = -1;
     group.entries[child].vfork_caller = 0;
     for slot in 1..PROCESS_LIMIT {
-        if group.entries[slot].parent == pid { group.entries[slot].parent = INIT_PID; }
+        if group.entries[slot].parent == pid {
+            group.entries[slot].parent = INIT_PID;
+            group.entries[slot].parent_thread = INIT_PID;
+        }
+    }
+}
+
+fn reassign_child_threads(group: ProcessRegistry&, parent: i32, departing: i32, adopter: i32) {
+    for index in PROCESS_LIMIT {
+        let child: ProcessEntry& = group.entries[index];
+        if child.parent == parent && (departing == 0 || child.parent_thread == departing) {
+            child.parent_thread = adopter;
+        }
     }
 }
 
@@ -212,14 +227,18 @@ fn matches_process(entry: const ProcessEntry&, selector: ProcessSelector) -> boo
 }
 
 fn find_child(group: const ProcessRegistry&, parent: i32, selector: ProcessSelector,
-              stopped: bool, continued: bool) -> i64, ChildEvent, bool {
+              stopped: bool, continued: bool, exited: bool = true, parent_thread: i32 = 0) -> i64, ChildEvent, bool {
     var exists = false;
     for slot in 1..PROCESS_LIMIT {
         let candidate = group.entries[slot];
-        if candidate.parent != parent || !matches_process(candidate, selector) { continue; }
-        if candidate.exited { return slot, .Exited, true; }
-        if stopped && candidate.stop_report != 0 { return slot, .Stopped, true; }
-        if continued && candidate.continue_report { return slot, .Continued, true; }
+        if candidate.parent != parent || !matches_process(candidate, selector) ||
+           (parent_thread != 0 && candidate.parent_thread != parent_thread) { continue; }
+        if candidate.exited {
+            if exited { return slot, .Exited, true; }
+        } else {
+            if stopped && candidate.stop_report != 0 { return slot, .Stopped, true; }
+            if continued && candidate.continue_report { return slot, .Continued, true; }
+        }
         exists = true;
     }
     return -1, .None, exists;

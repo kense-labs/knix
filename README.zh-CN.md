@@ -22,6 +22,8 @@ Ubuntu Bash 可通过 `ulimit` 查询或降低来宾进程的文件描述符、�
 
 Ubuntu Bash 的 `times` 和 `time` 使用来宾 CPU 用量统计。来宾可查询整个进程、调用线程及已回收子进程的 CPU 时间。GNU `sleep` 只暂停调用线程，其他来宾任务仍可运行。GNU `timeout` 通过来宾定时器和信号执行期限，支持小数秒。来宾程序可用 `sigwaitinfo` 和 `sigtimedwait` 同步取出指定的待处理信号，也可用 `sigqueue` 向其他来宾进程发送带值的信号。
 
+来宾可用 `pidfd_open` 打开进程或线程描述符，用它监视退出或发送信号。`waitid` 可查询子进程状态并保留退出记录供后续回收。
+
 来宾可用 `signalfd` 或 `signalfd4` 创建信号描述符，以阻塞或非阻塞方式读取待处理信号及其携带的数据，也可通过 `poll`、`select` 和 `epoll` 等待信号。
 来宾可用 `eventfd` 或 `eventfd2` 通过共享计数器通知其他线程或进程，并使用相同的等待接口监视计数器。
 来宾也可用 `timerfd` 等待单次或周期定时器，并读取累计到期次数。

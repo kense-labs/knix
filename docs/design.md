@@ -201,6 +201,13 @@ terminals to deliver edge notifications. Nested event sets propagate
 readiness through a bounded acyclic graph.
 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)
 
+A process descriptor binds to a guest task ID for the lifetime of its open
+file description. Its readiness follows guest exit and reaping, including
+automatic reaping by the parent. Signals sent through the descriptor use the
+guest signal and job-control paths. The child wait adapter shares event
+selection and resource accounting between `wait4` and `waitid`.
+[Linux pidfd_open(2)](https://man7.org/linux/man-pages/man2/pidfd_open.2.html)
+
 An event descriptor owns a 64-bit counter shared by all references to its open
 file description. A successful read takes the counter value or one unit in
 semaphore mode. A write waits when its value exceeds the remaining capacity.

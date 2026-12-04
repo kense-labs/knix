@@ -15,6 +15,7 @@ let DEVPTS: u64 = 0x1cd1;
 let PROC: u64 = 0x9fa0;
 let PIPEFS: u64 = 0x50495045;
 let ANON_INODE_FS: u64 = 0x09041934;
+let PIDFS: u64 = 0x50494446;
 let NTFS: u64 = 0x5346544e;
 let MSDOS: u64 = 0x4d44;
 let EXFAT: u64 = 0x2011bab0;

@@ -55,6 +55,10 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
         return if pending_event_poll(table, polls, description, pending_signals) { knix_ready_abi::READABLE } else { 0 };
     }
     if file.kind == .SignalFd { return if (file.signal_mask & pending_signals) != 0 { knix_ready_abi::READABLE } else { 0 }; }
+    if file.kind == .PidFd {
+        if file.pid_state == .Reaped { return knix_ready_abi::READABLE | knix_ready_abi::POLLHUP; }
+        return if file.pid_state == .Exited { knix_ready_abi::READABLE } else { 0 };
+    }
     if file.kind == .TimerFd { return if file.timer_ready { knix_ready_abi::POLLIN } else { 0 }; }
     if file.kind == .EventCounter {
         let readable = if file.event_counter.count != 0 { knix_ready_abi::POLLIN } else { 0 };

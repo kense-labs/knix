@@ -8,7 +8,7 @@ let TABLE_FULL: i64 = -2;
 
 enum ResourceKind {
     File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave,
-    EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter, TimerFd
+    EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter, TimerFd, PidFd
 }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
@@ -16,8 +16,10 @@ fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .Pi
 fn is_terminal(kind: ResourceKind) -> bool { return kind == .TerminalMaster || kind == .TerminalSlave; }
 
 fn is_anonymous(kind: ResourceKind) -> bool {
-    return kind == .EventPoll || kind == .SignalFd || kind == .EventCounter || kind == .TimerFd;
+    return kind == .EventPoll || kind == .SignalFd || kind == .EventCounter || kind == .TimerFd || kind == .PidFd;
 }
+
+enum PidFdState { Running, Exited, Reaped }
 
 struct GuestFd {
     value: i64 = -1,
@@ -34,6 +36,7 @@ struct OpenFileDescription {
     event_counter: knix_event_counters::Counter = knix_event_counters::Counter {},
     timer_ready: bool = false,
     timer_notifications: u64 = 0,
+    pid_state: PidFdState = .Running,
 }
 
 struct DescriptorTable {
@@ -51,6 +54,13 @@ struct DescriptorBindings {
 
 fn bindings(table: const DescriptorTable&) -> DescriptorBindings {
     return DescriptorBindings { table.entries, table.close_on_exec };
+}
+
+fn set_pidfd_state(table: DescriptorTable&, pid: i32, state: PidFdState) {
+    for index in FD_LIMIT {
+        let file: OpenFileDescription& = table.descriptions[index];
+        if file.kind == .PidFd && file.resource == pid { file.pid_state = state; }
+    }
 }
 
 fn activate_bindings(table: DescriptorTable&, active: const DescriptorBindings&) {

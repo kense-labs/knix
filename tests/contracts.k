@@ -239,6 +239,18 @@ fn check_process_groups() {
     knix_execution::exit_child(registry, 1, knix_execution::ProcessExit {});
     knix_execution::collect_child(registry, 1, .Exited, false);
     assert(registry.entries[0].waited_cpu == knix_execution::CpuTime { 22, 28 });
+
+    let creator = root.pid + 20;
+    let thread_child = knix_execution::add_child(registry, 0, 1, -1, 0, creator);
+    let selected = knix_execution::select_process_id(root, thread_child);
+    knix_execution::exit_child(registry, 1, knix_execution::ProcessExit {});
+    let _, _, belongs_to_leader = knix_execution::find_child(registry, root.pid, selected, false, false, true, root.pid);
+    assert(!belongs_to_leader);
+    let created, creator_event, belongs_to_creator = knix_execution::find_child(registry, root.pid, selected, false, false, true, creator);
+    assert(created == 1 && creator_event == .Exited && belongs_to_creator);
+    knix_execution::reassign_child_threads(registry, root.pid, creator, root.pid);
+    let adopted, adopted_event, belongs_to_adopter = knix_execution::find_child(registry, root.pid, selected, false, false, true, root.pid);
+    assert(adopted == 1 && adopted_event == .Exited && belongs_to_adopter);
 }
 
 fn check_vfork_ownership() {

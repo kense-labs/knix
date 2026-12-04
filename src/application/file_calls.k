@@ -95,6 +95,7 @@ fn metadata(files: const knix_resources::VirtualFiles&, description: knix_resour
     else if description.kind == .Character { file.mode = 0x21b6; }
     else if description.kind == .Input { file.mode = 0x1100; }
     else if knix_resources::is_pipe(description.kind) { file.mode = 0x1180; }
+    else if description.kind == .PidFd { file.mode = 0x1c0; }
     else if knix_resources::is_anonymous(description.kind) { file.mode = 0x180; }
     if knix_resources::is_terminal(description.kind) {
         file.special_device = if description.kind == .TerminalMaster { 0x502 }
