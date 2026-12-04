@@ -73,15 +73,17 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue>(group: knix_execution:
     let location = locate(address, private);
 
     if moving {
+        if !private && !requeue_mapping(memory, address, location) { return knix_abi::ERR_FAULT, false; }
         let target = frame[5];
         let target_error = check_key(memory, target, !private);
         if target_error < 0 { return target_error, false; }
+        let destination = locate(target, private);
+        if !private && !requeue_mapping(memory, target, destination) { return knix_abi::ERR_FAULT, false; }
         if command == CMP_REQUEUE {
             let expected = (frame[6] & 0xffffffff) as u32;
             let compared = compare_word(memory, address, expected, read);
             if compared < 0 { return compared, false; }
         }
-        let destination = locate(target, private);
         let woken = wake(group, location.key, 0xffffffff, value);
         return woken + requeue(group, location.key, destination, move_limit as i64), false;
     }
@@ -117,6 +119,12 @@ fn check_key(memory: const knix_execution::GuestMemory&, address: u64, mapped: b
     if !knix_execution::within(guest, 4, 0, knix_execution::USER_END) ||
        (mapped && knix_execution::accessible(memory, guest, knix_execution::CAN_READ) < 4) { return knix_abi::ERR_FAULT; }
     return 0;
+}
+
+fn requeue_mapping(memory: const knix_execution::GuestMemory&, address: u64, location: knix_execution::FutexLocation) -> bool {
+    // Shared backing keys can be resolved through read-only mappings.
+    return location.key.backing != 0 ||
+           knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) >= 4;
 }
 
 fn compare_word<Read>(memory: const knix_execution::GuestMemory&, address: u64, expected: u32, read: Read) -> i64 {

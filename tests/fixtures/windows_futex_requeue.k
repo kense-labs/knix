@@ -99,12 +99,27 @@ fn private_requeue() -> i32 {
     return if knix_pthread::pthread_join(thread, result) == 0 && result == 42 { 0 } else { 159 };
 }
 
+fn readonly_keys(source: u64) -> bool {
+    let local = call(knix_abi::SYS_MMAP, 0, PAGE, 3, 0x22, 0xffffffffffffffff);
+    let shared = call(knix_abi::SYS_MMAP, 0, PAGE, 3, 0x21, 0xffffffffffffffff);
+    if local < 0 || shared < 0 { return false; }
+    let a = local as u64;
+    let b = shared as u64;
+    return call(knix_abi::SYS_MPROTECT, a, PAGE, 1) == 0 && call(knix_abi::SYS_MPROTECT, b, PAGE, 1) == 0 &&
+           futex(source, REQUEUE, 0, 1, a) == knix_abi::ERR_FAULT &&
+           futex(a, CMP_REQUEUE, 0, 1, source) == knix_abi::ERR_FAULT &&
+           futex(a, CMP_REQUEUE | PRIVATE, 0, 1, b) == 0 && futex(b, CMP_REQUEUE, 0, 1, source) == 0 &&
+           futex(source, CMP_REQUEUE, 0, 1, b) == 0 &&
+           call(knix_abi::SYS_MUNMAP, a, PAGE) == 0 && call(knix_abi::SYS_MUNMAP, b, PAGE) == 0;
+}
+
 fn file_alias(source: u64) -> i32 {
     let file = call(knix_abi::SYS_OPENAT, 0xffffff9c, address("/work/requeue.bin\0"), 0x242, 0x180);
     if file < 0 || call(knix_abi::SYS_FTRUNCATE, file as u64, 2 * PAGE) != 0 { return 161; }
     let mapping = call(knix_abi::SYS_MMAP, 0, 2 * PAGE, 3, 1, file as u64, 0);
     let alias = call(knix_abi::SYS_MMAP, 0, PAGE, 3, 1, file as u64, PAGE);
     if mapping < 0 || alias < 0 || mapping + (PAGE as i64) == alias || call(knix_abi::SYS_CLOSE, file as u64) != 0 { return 162; }
+    if call(knix_abi::SYS_MPROTECT, (mapping as u64) + PAGE, PAGE, 1) != 0 { return 166; }
     let checked = wake_and_move(source, (mapping as u64) + PAGE, alias as u64, REQUEUE);
     if checked != 0 { return checked; }
     return if call(knix_abi::SYS_MUNMAP, mapping as u64, 2 * PAGE) == 0 &&
@@ -113,7 +128,7 @@ fn file_alias(source: u64) -> i32 {
 
 export fn knix_fixture_main(argc: i32) -> i32 {
     let mapping = call(knix_abi::SYS_MMAP, 0, PAGE, 3, 0x21, 0xffffffffffffffff);
-    if mapping < 0 || !check_arguments(mapping as u64) { return 164; }
+    if mapping < 0 || !check_arguments(mapping as u64) || !readonly_keys(mapping as u64) { return 164; }
     let source = mapping as u64;
     let shared = wake_and_move(source, source + 4, source + 4, REQUEUE);
     if shared != 0 { return shared; }
