@@ -24,6 +24,7 @@ import application.windows_terminals;
 import application.windows_space;
 import application.windows_threads;
 import application.windows_workspace_files;
+import application.windows_shared_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
@@ -45,6 +46,7 @@ import shim.x86_64.user_mode;
 
 namespace knix_windows_run;
 namespace guest = knix_windows_processes;
+namespace shared = knix_windows_shared_memory;
 
 let FAILED_IMAGE_MAPPING: u64 = 1;
 let FAILED_STREAM_MAPPING: u64 = 2;
@@ -164,6 +166,20 @@ fn resume_guest(gate: const knix_windows_gate::Gate&, trap: const guest::Trap&, 
     return knix_win::signal_and_wait(gate.resume, gate.ready, timeout, 0);
 }
 
+fn thread_exit_waker(session: const guest::Session&, memory: const knix_execution::GuestMemory&,
+                     banks: guest::ParkedProcess[:]) {
+    let registry: const knix_execution::ProcessRegistry& = session.processes;
+    let backings: const shared::Backings& = session.backings;
+    let active = session.active;
+    let space = session.spaces.active;
+    return fn[registry: const knix_execution::ProcessRegistry&, backings: const shared::Backings&,
+              memory: const knix_execution::GuestMemory&, active: i64, space: i64, banks: guest::ParkedProcess[:]]
+              (group: knix_execution::ThreadGroup&, address: u64) {
+        let location = shared::futex_location(backings, memory, address, false);
+        guest::wake_futex(registry, active, space, group, banks, location.key, 0xffffffff, 1);
+    };
+}
+
 fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::Mappings&,
                trap: guest::Trap&, process: guest::Process&, session: guest::Session&, code_map: knix_x64_code::CodeMap&,
                files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64, pipes: knix_pipes::Pipes&, terminals: knix_terminals::Terminals&,
@@ -229,7 +245,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             if threads.group.active == 1 && knix_execution::address_space_users(session.processes, session.spaces.active) > 1 {
                 return terminate(trap, status as u32);
             }
-            knix_windows_threads::exit_thread(threads, slot, memory, code_map, status);
+            let wake = thread_exit_waker(session, memory, banks);
+            knix_windows_threads::exit_thread(threads, slot, memory, code_map, status, wake);
             if threads.group.active == 0 { return terminate(trap, status as u32); }
             trap.departed = true;
             result = 0;
@@ -244,7 +261,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 if next_space < 0 { result = knix_abi::ERR_NOMEM; }
                 else {
                     let replacement = knix_windows_address_spaces::replace_space(session.spaces, next_space, mappings,
-                                                                                  next, next_code, code_map, codes, session.workspace);
+                                                                                  next, next_code, code_map, codes, session.backings);
                     if replacement == .Inconsistent { return .Failure; }
                     if replacement == .Unavailable { result = knix_abi::ERR_NOMEM; }
                 }
@@ -262,7 +279,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 knix_execution::reset_for_exec(actions);
                 let entry: knix_execution::ProcessEntry& = session.processes.entries[session.active];
                 if knix_execution::exec_process(entry, next_space) { session.switch_at = 0; }
-                knix_windows_address_spaces::reap_shared(session.spaces, session.processes, session.workspace);
+                guest::reap_shared(session, process.threads.group, banks);
                 signals.stack = knix_execution::AlternateStack {};
                 if !knix_windows_gate::set_ranges(gate, next.ranges[..]) { return .Failure; }
                 state = knix_windows_instructions::initial_state(next.stack_pointer);
@@ -413,10 +430,27 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 knix_windows_code::read(code_map, address, bytes);
                 return bytes.len;
             };
-            let response, waits = knix_futex::dispatch_with_reader(threads.group, slot, memory, frame[..], deadline, read,
-                fn() -> i64 { return knix_windows_threads::monotonic_ms(); });
+            let backings: const shared::Backings& = session.backings;
+            let registry: const knix_execution::ProcessRegistry& = session.processes;
+            let active = session.active;
+            let space = session.spaces.active;
+            let locate = fn[backings: const shared::Backings&, memory: const knix_execution::GuestMemory&]
+                           (address: u64, private: bool) -> knix_execution::FutexLocation {
+                return shared::futex_location(backings, memory, address, private);
+            };
+            let wake = fn[registry: const knix_execution::ProcessRegistry&, active: i64, space: i64,
+                           banks: guest::ParkedProcess[:]](group: knix_execution::ThreadGroup&, key: knix_execution::FutexKey,
+                                                          bitset: u32, limit: i64) -> i64 {
+                return guest::wake_futex(registry, active, space, group, banks, key, bitset, limit);
+            };
+            let response, waits = knix_futex::dispatch_with_keys(threads.group, slot, memory, frame[..], deadline, read,
+                fn() -> i64 { return knix_windows_threads::monotonic_ms(); }, locate, wake);
             result = response;
             trap.parked = waits;
+            if waits {
+                threads.group.entries[slot].wait.order = session.next_futex_order;
+                session.next_futex_order += 1;
+            } else if response > 0 { guest::reap_shared(session, threads.group, banks); }
         } else if operation == knix_abi::SYS_FORK || operation == knix_abi::SYS_VFORK ||
                   operation == knix_abi::SYS_CLONE || operation == knix_abi::SYS_CLONE3 {
             let frame: u64[6] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8]];
@@ -454,11 +488,13 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = knix_random_calls::getrandom(memory, arg0, arg1, arg2, write);
             if result == knix_abi::ERR_TIMEDOUT { return .Timeout; }
         } else if operation == knix_abi::SYS_MSYNC {
-            result = knix_windows_pages::sync(memory, session.workspace, arg0, arg1, arg2);
+            result = knix_windows_pages::sync(memory, session.workspace, session.backings, arg0, arg1, arg2);
         } else if knix_pages::is_page_call(operation) {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
-            let response, consistent = knix_windows_pages::apply(memory, code_map, table, files, frame[..], session.workspace);
+            if operation == knix_abi::SYS_MMAP { guest::reap_shared(session, threads.group, banks); }
+            let response, consistent = knix_windows_pages::apply(memory, code_map, table, files, frame[..],
+                                                                 session.workspace, session.backings);
             if !consistent { return .Failure; }
             // A syscall can remove or replace its own executable mapping.
             if !knix_x64_code::permits_entry(code_map, ip + 2) ||
@@ -467,7 +503,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
             result = response;
             if operation != knix_abi::SYS_MPROTECT {
-                knix_windows_address_spaces::reap_shared(session.spaces, session.processes, session.workspace);
+                guest::reap_shared(session, process.threads.group, banks);
             }
         } else {
             result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals,
@@ -478,7 +514,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 guest::reap_terminals(terminals, session, process, banks);
             }
         }
-        if !knix_windows_pages::refresh_shared(memory, session.workspace) { return .Failure; }
+        if !knix_windows_pages::refresh_shared(memory, session.backings) { return .Failure; }
         knix_workspace_files::reap(session.workspace, table);
         knix_windows_event_polls::refresh(session.event_polls, table, pipes, terminals);
         regs[knix_windows_gate::RAX] = if restart_job { operation } else { result as! u64 };
@@ -549,6 +585,17 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         let regs = trap.registers[..];
         while true {
             if exited {
+                let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
+                let wake = thread_exit_waker(session, memory, banks[..]);
+                let clear_tid = knix_execution::address_space_users(session.processes, session.spaces.active) > 1;
+                for index in knix_execution::THREAD_LIMIT {
+                    process.threads.group.entries[index].wait = knix_execution::FutexWait {};
+                }
+                for thread in process.threads.group.entries {
+                    if thread.id != 0 {
+                        knix_windows_threads::cleanup_thread(process.threads.group, thread, memory, code_map, wake, clear_tid);
+                    }
+                }
                 if session.active == 0 {
                     if !knix_windows_terminal_bridge::flush(session.terminal, terminals) { return -1; }
                     return exit_guest(gate, trap.context, knix_execution::shell_status(trap.status));
@@ -572,12 +619,10 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                         let space = session.processes.entries[target].address_space;
                         let keep_current = knix_execution::address_space_users(session.processes, session.spaces.active) != 0;
                         if !knix_windows_address_spaces::switch_space(session.spaces, space, keep_current, mappings,
-                                                                       code_map, codes, gate, session.workspace) { return -1; }
-                        if exited {
-                            knix_windows_address_spaces::reap_shared(session.spaces, session.processes, session.workspace);
-                        }
+                                                                       code_map, codes, gate, session.backings) { return -1; }
                         session.active = target;
                         guest::load_process(banks[target], process, session, requests, vectors);
+                        if exited { guest::reap_shared(session, process.threads.group, banks[..]); }
                     }
                     if session.processes.entries[session.active].kill_pending {
                         terminate(trap, knix_execution::SIG_KILL as u32, true);
@@ -680,7 +725,7 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: con
     defer knix_win::unmap_view(output);
 
     var session = guest::Session {};
-    defer knix_workspace_files::close_mappings(session.workspace);
+    defer shared::close(session.backings);
     if writable {
         session.workspace.link = knix_workspace_transport::Link {
             output + knix_windows_admission::output_mapping_size(live, false), workspace

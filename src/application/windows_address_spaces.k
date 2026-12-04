@@ -2,7 +2,7 @@ import slice_pool;
 import application.windows_exec;
 import application.windows_space;
 import application.windows_pages;
-import application.windows_workspace_files;
+import application.windows_shared_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
@@ -11,6 +11,7 @@ import platform.windows_gate;
 import shim.x86_64.code_map;
 
 namespace knix_windows_address_spaces;
+namespace shared = knix_windows_shared_memory;
 
 let MAX_PARKED_BYTES: u64 = 384 * 1024 * 1024;
 
@@ -96,7 +97,7 @@ fn copy_space(spaces: Spaces&, target: i64, mappings: const knix_windows_space::
 }
 
 fn switch_space(spaces: Spaces&, target: i64, keep_current: bool, mappings: knix_windows_space::Mappings&,
-                code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&, gate: const knix_windows_gate::Gate&, mount: const knix_workspace_files::Mount&) -> bool {
+                code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&, gate: const knix_windows_gate::Gate&, backings: const shared::Backings&) -> bool {
     if target == spaces.active { return true; }
     let old: AddressSpace& = spaces.entries[spaces.active];
     if keep_current {
@@ -107,7 +108,7 @@ fn switch_space(spaces: Spaces&, target: i64, keep_current: bool, mappings: knix
     }
     let next: AddressSpace& = spaces.entries[target];
     if !knix_windows_space::release(mappings) || !knix_windows_space::restore(mappings, next.pages) ||
-       !knix_windows_pages::refresh_shared(next.memory, mount, true) { return false; }
+       !knix_windows_pages::refresh_shared(next.memory, backings, true) { return false; }
     spaces.parked_bytes -= next.pages.size;
     knix_windows_space::discard(next.pages);
     restore_code(next, code, pool);
@@ -117,11 +118,11 @@ fn switch_space(spaces: Spaces&, target: i64, keep_current: bool, mappings: knix
 
 fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Mappings&,
                  executable: const knix_windows_exec::Executable&, prepared: const knix_x64_code::CodeMap&,
-                 code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&, mount: const knix_workspace_files::Mount&) -> knix_windows_space::ReplaceResult {
+                 code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&, backings: const shared::Backings&) -> knix_windows_space::ReplaceResult {
     if target == spaces.active {
         let replacement = knix_windows_space::replace(mappings, executable, prepared);
         if replacement != .Replaced {
-            if replacement == .Unavailable && !knix_windows_pages::refresh_shared(spaces.entries[spaces.active].memory, mount, true) {
+            if replacement == .Unavailable && !knix_windows_pages::refresh_shared(spaces.entries[spaces.active].memory, backings, true) {
                 return .Inconsistent;
             }
             return replacement;
@@ -131,7 +132,7 @@ fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Map
         let replacement = knix_windows_space::exchange(mappings, executable, prepared, old.pages,
                                                        MAX_PARKED_BYTES - spaces.parked_bytes);
         if replacement != .Replaced {
-            if replacement == .Unavailable && !knix_windows_pages::refresh_shared(spaces.entries[spaces.active].memory, mount, true) {
+            if replacement == .Unavailable && !knix_windows_pages::refresh_shared(spaces.entries[spaces.active].memory, backings, true) {
                 return .Inconsistent;
             }
             return replacement;
@@ -146,44 +147,30 @@ fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Map
     return .Replaced;
 }
 
-fn snapshot_byte(space: const AddressSpace&, mount: const knix_workspace_files::Mount&, address: u64) -> u64 {
-    for binding in space.memory.shared_files.entries {
+fn snapshot_byte(space: const AddressSpace&, backings: const shared::Backings&, address: u64) -> u64 {
+    for binding in space.memory.shared_ranges.entries {
         if address < binding.pages.start || address >= binding.pages.limit { continue; }
-        let index = knix_workspace_files::lease_index(mount, binding.lease);
+        let index = shared::lease_index(backings, binding.lease);
         if index < 0 { return 0; }
-        let lease = mount.mappings[index];
+        let lease = backings.leases[index];
         let displacement = address - binding.pages.start;
         let page = binding.first + displacement / knix_execution::PAGE_SIZE;
         let file_offset = lease.offset + page * knix_execution::PAGE_SIZE;
         if page >= lease.pages || !lease.writable ||
-           file_offset >= knix_workspace_files::read_shared_size(mount, lease.file) { return 0; }
-        return mount.sizes + knix_workspace_files::section_offset(lease, page) + displacement % knix_execution::PAGE_SIZE;
+           file_offset >= shared::file_size(backings, lease) { return 0; }
+        return shared::view_byte(backings, lease, page, displacement % knix_execution::PAGE_SIZE);
     }
     let offset = knix_windows_space::snapshot_offset(space.pages, address);
     return if offset >= 0 { space.pages.storage + (offset as u64) } else { 0 };
 }
 
-fn clear_parked_tid(space: const AddressSpace&, mount: const knix_workspace_files::Mount&, address: u64) {
+fn clear_parked_tid(space: const AddressSpace&, backings: const shared::Backings&, address: u64) -> bool {
     var locations: u64[4] = [0; 4];
     for i in locations.len {
-        locations[i] = snapshot_byte(space, mount, address + (i as u64));
-        if locations[i] == 0 { return; }
+        locations[i] = snapshot_byte(space, backings, address + (i as u64));
+        if locations[i] == 0 { return false; }
     }
     let zero: u8 = 0;
     for location in locations { knix_win::copy_native_bytes(location, zero, 1); }
-}
-
-fn reap_shared(spaces: const Spaces&, processes: const knix_execution::ProcessRegistry&, mount: knix_workspace_files::Mount&) {
-    if mount.section == 0 { return; }
-    var retained: bool[knix_workspace_files::MAPPING_LEASE_LIMIT] = [false; knix_workspace_files::MAPPING_LEASE_LIMIT];
-    for space in knix_execution::PROCESS_LIMIT {
-        if knix_execution::address_space_users(processes, space) == 0 { continue; }
-        for binding in spaces.entries[space].memory.shared_files.entries {
-            let index = knix_workspace_files::lease_index(mount, binding.lease);
-            if index >= 0 { retained[index] = true; }
-        }
-    }
-    for i in mount.mappings.len {
-        if !retained[i] { knix_workspace_files::forget_mapping(mount, i); }
-    }
+    return true;
 }

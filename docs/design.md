@@ -311,8 +311,16 @@ pages into its arena with the guest mapping's permissions. Parked spaces
 retain leases and restore the same page slots when scheduled. The broker
 keeps the last synchronized bytes so it can write changed spans while
 preserving untouched file data. Its file-size table controls the worker's
-EOF faults and retries after file growth.
+EOF faults and retries after file growth. Anonymous shared mappings use an
+unnamed data section owned by the worker. Forked address spaces retain that
+section and restore views with their own mapping protections.
 [Windows mapped views](https://learn.microsoft.com/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile3)
+
+The dispatcher identifies a shared futex by the backing object and its byte
+offset. It orders matching waiters across guest address spaces and keeps the
+backing alive while a thread waits, including after its mapping is removed.
+Private futexes use the address-space identity and guest address.
+[Linux futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)
 
 ## Platform qualification
 

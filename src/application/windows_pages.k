@@ -1,6 +1,7 @@
 import std;
 import application.page_requests;
 import application.windows_workspace_files;
+import application.windows_shared_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
@@ -12,6 +13,7 @@ import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 
 namespace knix_windows_pages;
+namespace shared = knix_windows_shared_memory;
 
 let MEM_COMMIT: u32 = 0x1000;
 let PAGE_READWRITE: u32 = 4;
@@ -96,19 +98,19 @@ fn map_backed(change: knix_pages::PageChange, bytes: const u8[:], backed: u64, c
     return protect(knix_execution::PageRange { range.start, range.start + backed }, change.permissions);
 }
 
-fn refresh_shared(memory: knix_execution::GuestMemory&, mount: const knix_workspace_files::Mount&, reload: bool = false) -> bool {
-    if memory.shared_files.entries.len == 0 { return true; }
-    let epoch = knix_workspace_files::mapping_epoch(mount);
+fn refresh_shared(memory: knix_execution::GuestMemory&, backings: const shared::Backings&, reload: bool = false) -> bool {
+    if memory.shared_ranges.entries.len == 0 { return true; }
+    let epoch = shared::epoch(backings);
     if !reload && memory.workspace_epoch == epoch { return true; }
-    for binding in memory.shared_files.entries {
-        let index = knix_workspace_files::lease_index(mount, binding.lease);
+    for binding in memory.shared_ranges.entries {
+        let index = shared::lease_index(backings, binding.lease);
         if index < 0 { return false; }
-        let lease = mount.mappings[index];
+        let lease = backings.leases[index];
         let page_size = knix_execution::PAGE_SIZE;
         let start = binding.pages.start;
         let length = binding.pages.limit - start;
         let offset = lease.offset + binding.first * page_size;
-        let size = knix_workspace_files::read_shared_size(mount, lease.file);
+        let size = shared::file_size(backings, lease);
         let data = if size > offset { min(length, size - offset) } else { 0 };
         let backed = (data + page_size - 1) & ~(page_size - 1);
         let change = knix_pages::PageChange { action: knix_pages::MAP, range: binding.pages };
@@ -123,8 +125,8 @@ fn refresh_shared(memory: knix_execution::GuestMemory&, mount: const knix_worksp
             if info.kind == knix_windows_page_reservation::MEM_MAPPED { continue; }
             let lease_page = binding.first + (i as u64);
             if lease_page >= lease.pages { return false; }
-            let section_page = knix_workspace_files::section_offset(lease, lease_page);
-            if !knix_windows_page_reservation::map_shared(page, mount.section, section_page, lease.writable) ||
+            let section_page = shared::section_offset(lease, lease_page);
+            if !knix_windows_page_reservation::map_shared(page, shared::section(backings, lease), section_page, lease.writable) ||
                !protect(knix_execution::PageRange { page, page + page_size },
                         knix_execution::page_permissions(memory.arena, page)) { return false; }
         }
@@ -133,7 +135,7 @@ fn refresh_shared(memory: knix_execution::GuestMemory&, mount: const knix_worksp
     return true;
 }
 
-fn sync(memory: const knix_execution::GuestMemory&, mount: const knix_workspace_files::Mount&,
+fn sync(memory: const knix_execution::GuestMemory&, mount: const knix_workspace_files::Mount&, backings: const shared::Backings&,
         address: u64, length: u64, flags: u64) -> i64 {
     if address % knix_execution::PAGE_SIZE != 0 || (flags & ~7) != 0 || (flags & 5) == 5 {
         return knix_abi::ERR_INVAL;
@@ -143,10 +145,13 @@ fn sync(memory: const knix_execution::GuestMemory&, mount: const knix_workspace_
     if range.limit == 0 || knix_execution::arena_access(memory.arena, range.start, 0) < range.limit - range.start {
         return knix_abi::ERR_NOMEM;
     }
-    for binding in memory.shared_files.entries {
+    for binding in memory.shared_ranges.entries {
         let start = max(range.start, binding.pages.start);
         let limit = min(range.limit, binding.pages.limit);
         if start >= limit { continue; }
+        let index = shared::lease_index(backings, binding.lease);
+        if index < 0 { return knix_abi::ERR_IO; }
+        if backings.leases[index].local_section != 0 { continue; }
         let offset = binding.first * knix_execution::PAGE_SIZE + start - binding.pages.start;
         let result = knix_workspace_files::sync_mapping(mount, binding.lease, offset, limit - start, (flags & 4) != 0);
         if result < 0 { return result; }
@@ -156,9 +161,9 @@ fn sync(memory: const knix_execution::GuestMemory&, mount: const knix_workspace_
 
 fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
          table: const knix_resources::DescriptorTable&, files: const knix_resources::VirtualFiles&,
-         frame: const u64[:], mount: knix_workspace_files::Mount&) -> i64, bool {
+         frame: const u64[:], mount: const knix_workspace_files::Mount&, backings: shared::Backings&) -> i64, bool {
     var proposed = knix_execution::GuestMemory {};
-    let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount));
+    let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount), true);
     if validation < 0 || change.range.limit == 0 { return validation, true; }
 
     let range = change.range;
@@ -178,28 +183,29 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
     }
 
     if change.action == knix_pages::PROTECT && (change.permissions & knix_execution::CAN_WRITE) != 0 {
-        for binding in memory.shared_files.entries {
+        for binding in memory.shared_ranges.entries {
             if !knix_execution::overlaps(binding.pages, range) { continue; }
-            let index = knix_workspace_files::lease_index(mount, binding.lease);
+            let index = shared::lease_index(backings, binding.lease);
             if index < 0 { return 0, false; }
-            if !mount.mappings[index].writable { return knix_abi::ERR_ACCES, true; }
+            if !backings.leases[index].writable { return knix_abi::ERR_ACCES, true; }
         }
     }
     if change.replace != 0 || change.action == knix_pages::UNMAP {
-        proposed.shared_files = knix_execution::SharedFileRanges {};
-        if !knix_execution::retain_shared_file_ranges(memory.shared_files, range, proposed.shared_files) {
+        proposed.shared_ranges = knix_execution::SharedRanges {};
+        if !knix_execution::retain_shared_ranges(memory.shared_ranges, range, proposed.shared_ranges) {
             return knix_abi::ERR_NOMEM, true;
         }
     }
 
     if change.shared {
-        if proposed.shared_files.entries.len == 128 { return knix_abi::ERR_NOMEM, true; }
-        let result = knix_workspace_files::map_shared(mount, change.workspace, change.offset,
-                                                      length / knix_execution::PAGE_SIZE, change.writable);
+        if proposed.shared_ranges.entries.len == 128 { return knix_abi::ERR_NOMEM, true; }
+        let result = if change.workspace == 0 { shared::map_anonymous(backings, length) }
+                     else { shared::map_file(backings, mount, change.workspace, change.offset,
+                                             length / knix_execution::PAGE_SIZE, change.writable) };
         if result < 0 { return result, true; }
-        proposed.shared_files.entries.push(knix_execution::SharedFileRange { range, result as u64, 0 });
+        proposed.shared_ranges.entries.push(knix_execution::SharedRange { range, result as u64, 0 });
         if (change.replace != 0 && !knix_windows_page_reservation::clear(range.start, range.limit)) ||
-           !refresh_shared(proposed, mount, true) { return 0, false; }
+           !refresh_shared(proposed, backings, true) { return 0, false; }
     } else if change.action == knix_pages::MAP {
         let snapshot = change.file >= 0;
         let workspace = change.workspace != 0;

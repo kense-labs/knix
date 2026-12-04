@@ -15,17 +15,17 @@ struct PageArena {
     regions: RuntimeRegion[..128] = [],
 }
 
-struct SharedFileRange {
+struct SharedRange {
     pages: PageRange = PageRange {},
     lease: u64 = 0,
     first: u64 = 0,
 }
 
-struct SharedFileRanges {
-    entries: SharedFileRange[..128] = [],
+struct SharedRanges {
+    entries: SharedRange[..128] = [],
 }
 
-fn retain_shared_file_ranges(current: const SharedFileRanges&, removed: PageRange, next: SharedFileRanges&) -> bool {
+fn retain_shared_ranges(current: const SharedRanges&, removed: PageRange, next: SharedRanges&) -> bool {
     for binding in current.entries {
         let pages = binding.pages;
         if !overlaps(pages, removed) {
@@ -35,12 +35,12 @@ fn retain_shared_file_ranges(current: const SharedFileRanges&, removed: PageRang
         }
         if pages.start < removed.start {
             if next.entries.len == 128 { return false; }
-            next.entries.push(SharedFileRange { PageRange { pages.start, removed.start }, binding.lease, binding.first });
+            next.entries.push(SharedRange { PageRange { pages.start, removed.start }, binding.lease, binding.first });
         }
         if pages.limit > removed.limit {
             if next.entries.len == 128 { return false; }
             let first = binding.first + (removed.limit - pages.start) / PAGE_SIZE;
-            next.entries.push(SharedFileRange { PageRange { removed.limit, pages.limit }, binding.lease, first });
+            next.entries.push(SharedRange { PageRange { removed.limit, pages.limit }, binding.lease, first });
         }
     }
     return true;
@@ -51,7 +51,7 @@ struct GuestMemory {
     arena: PageArena = PageArena {},
     readonly_image: PageRange[..64] = [],
     file_holes: PageArena = PageArena {},
-    shared_files: SharedFileRanges = SharedFileRanges {},
+    shared_ranges: SharedRanges = SharedRanges {},
     workspace_epoch: u64 = 0,
 }
 

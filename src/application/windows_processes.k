@@ -7,6 +7,7 @@ import application.windows_instructions;
 import application.windows_io;
 import application.windows_readiness;
 import application.windows_signals;
+import application.windows_shared_memory;
 import application.windows_terminal_bridge;
 import application.windows_terminals;
 import application.windows_space;
@@ -27,9 +28,12 @@ import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 
 namespace knix_windows_processes;
+namespace shared = knix_windows_shared_memory;
 
 struct Session {
     workspace: knix_workspace_files::Mount = knix_workspace_files::Mount {},
+    backings: shared::Backings = shared::Backings {},
+    next_futex_order: u64 = 1,
     table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {},
     deadline: i64 = 0,
     used: u64 = 0,
@@ -496,6 +500,67 @@ fn resume_orphans(session: Session&, process: Process&, banks: ParkedProcess[:],
     }
 }
 
+fn first_parked_futex(processes: const knix_execution::ProcessRegistry&, active: i64, space: i64,
+                       banks: const ParkedProcess[:], key: knix_execution::FutexKey,
+                       bitset: u32) -> i64, i64, u64 {
+    var owner: i64 = -1;
+    var selected: i64 = -1;
+    var earliest: u64 = 0;
+    for slot in knix_execution::PROCESS_LIMIT {
+        let entry = processes.entries[slot];
+        if slot == active || entry.pid == 0 || entry.exited ||
+           (key.backing == 0 && entry.address_space != space) { continue; }
+        let waiter, order = knix_execution::first_futex_waiter(banks[slot].process.threads.group, key, bitset);
+        if waiter >= 0 && (owner < 0 || order < earliest) {
+            owner = slot;
+            selected = waiter;
+            earliest = order;
+        }
+    }
+    return owner, selected, earliest;
+}
+
+fn wake_futex(processes: const knix_execution::ProcessRegistry&, active: i64, space: i64,
+              group: knix_execution::ThreadGroup&, banks: ParkedProcess[:],
+              key: knix_execution::FutexKey, bitset: u32, limit: i64) -> i64 {
+    var woken: i64 = 0;
+    while woken < limit {
+        let local, local_order = knix_execution::first_futex_waiter(group, key, bitset);
+        let owner, remote, remote_order = first_parked_futex(processes, active, space, banks, key, bitset);
+        if local < 0 && owner < 0 { break; }
+        if local >= 0 && (owner < 0 || local_order < remote_order) {
+            knix_execution::ready_futex(group, local, 0);
+        } else { knix_execution::ready_futex(banks[owner].process.threads.group, remote, 0); }
+        woken += 1;
+    }
+    return woken;
+}
+
+fn reap_shared(session: Session&, group: const knix_execution::ThreadGroup&, banks: const ParkedProcess[:]) {
+    if session.backings.active == 0 { return; }
+    var retained: bool[shared::LEASE_LIMIT] = [false; shared::LEASE_LIMIT];
+    for space in knix_execution::PROCESS_LIMIT {
+        if knix_execution::address_space_users(session.processes, space) == 0 { continue; }
+        for binding in session.spaces.entries[space].memory.shared_ranges.entries {
+            let index = shared::lease_index(session.backings, binding.lease);
+            if index >= 0 { retained[index] = true; }
+        }
+    }
+    // A futex wait can keep a backing alive after its last guest mapping disappears.
+    for slot in knix_execution::PROCESS_LIMIT {
+        let entry = session.processes.entries[slot];
+        if entry.pid == 0 || entry.exited { continue; }
+        let threads = if slot == session.active { group.entries[..] } else { banks[slot].process.threads.group.entries[..] };
+        for thread in threads {
+            let index = shared::lease_index(session.backings, thread.wait.lease);
+            if index >= 0 { retained[index] = true; }
+        }
+    }
+    for i in retained.len {
+        if !retained[i] { shared::release(session.backings, session.workspace, i); }
+    }
+}
+
 fn clear_shared_tids(session: Session&, process: const Process&, banks: ParkedProcess[:], space: i64) -> bool {
     let address_space: const knix_windows_address_spaces::AddressSpace& = session.spaces.entries[space];
     for thread in process.threads.group.entries {
@@ -504,20 +569,18 @@ fn clear_shared_tids(session: Session&, process: const Process&, banks: ParkedPr
         if space == session.spaces.active {
             let zero: u64 = 0;
             knix_win::copy_native_words(address, zero, 4);
-        } else { knix_windows_address_spaces::clear_parked_tid(address_space, session.workspace, address); }
-        let key = knix_execution::FutexKey { address, false };
-        for slot in knix_execution::PROCESS_LIMIT {
-            if slot == session.active || session.processes.entries[slot].address_space != space { continue; }
-            if knix_execution::wake_futex(banks[slot].process.threads.group, key, 0xffffffff, 1) != 0 { break; }
+        } else if !knix_windows_address_spaces::clear_parked_tid(address_space, session.backings, address) {
+            continue;
         }
+        let location = shared::futex_location(session.backings, address_space.memory, address, false);
+        let owner, waiter, _ = first_parked_futex(session.processes, session.active, space, banks, location.key, 0xffffffff);
+        if owner >= 0 { knix_execution::ready_futex(banks[owner].process.threads.group, waiter, 0); }
     }
     return true;
 }
 
 fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], requests: knix_windows_io::IoRequests&,
                 terminals: knix_terminals::Terminals&, status: knix_execution::ProcessExit) {
-    let space = session.spaces.active;
-    if knix_execution::address_space_users(session.processes, space) > 1 { clear_shared_tids(session, process, banks, space); }
     for i in knix_execution::THREAD_LIMIT {
         if requests.entries[i].description >= 0 { knix_windows_io::finish(requests, i, session.table); }
         abandon_readiness(process.readiness[i], session.table);

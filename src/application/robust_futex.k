@@ -58,11 +58,14 @@ fn cleanup(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThr
     let pid = thread.kernel_id;
     let read = fn[pid: i32](address: u64, bytes: u8[:]) -> i64 { return knix_memory::read(pid, address, bytes); };
     let write = fn[pid: i32](address: u64, value: u32) -> bool { return knix_futex::write_word(pid, address, value); };
-    cleanup_with_access(group, thread, memory, read, write);
+    let wake = fn(threads: knix_execution::ThreadGroup&, address: u64) {
+        knix_execution::wake_futex(threads, knix_execution::FutexKey { address, false }, 0xffffffff, 1);
+    };
+    cleanup_with_waker(group, thread, memory, read, write, wake);
 }
 
-fn cleanup_with_access<Read, Write>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
-                                    memory: const knix_execution::GuestMemory&, read: Read, write: Write) {
+fn cleanup_with_waker<Read, Write, Wake>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
+                                    memory: const knix_execution::GuestMemory&, read: Read, write: Write, wake: Wake) {
     let head = thread.robust_head;
     if head == 0 { return; }
     var header: u8[HEAD_SIZE] = [0; HEAD_SIZE];
@@ -76,18 +79,18 @@ fn cleanup_with_access<Read, Write>(group: knix_execution::ThreadGroup&, thread:
         if node == head { break; }
         let has_link = read_field(memory, node, link[..], read);
         if node != (pending & ~PI_TAG) && (next & PI_TAG) == 0 &&
-           !release_owner(group, thread, memory, node, offset, false, read, write) { return; }
+           !release_owner(group, thread, memory, node, offset, false, read, write, wake) { return; }
         if !has_link { return; }
         next = knix_elf::le64(link[..], 0);
     }
     if pending != 0 && (pending & PI_TAG) == 0 {
-        release_owner(group, thread, memory, pending, offset, true, read, write);
+        release_owner(group, thread, memory, pending, offset, true, read, write, wake);
     }
 }
 
-fn release_owner<Read, Write>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
+fn release_owner<Read, Write, Wake>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
                               memory: const knix_execution::GuestMemory&, node: u64, offset: i64,
-                              pending: bool, read: Read, write: Write) -> bool {
+                              pending: bool, read: Read, write: Write, wake: Wake) -> bool {
     var address = node;
     if offset < 0 {
         let distance = (-(offset + 1)) as u64 + 1;
@@ -104,15 +107,14 @@ fn release_owner<Read, Write>(group: knix_execution::ThreadGroup&, thread: knix_
     if (address & 3) != 0 || !read_field(memory, address, bytes[..], read) { return false; }
     let value = knix_elf::le32(bytes[..], 0);
     let owner = value & OWNER_MASK;
-    let key = knix_execution::FutexKey { address, false };
     if pending && owner == 0 {
-        knix_execution::wake_futex(group, key, 0xffffffff, 1);
+        wake(group, address);
     } else if owner == (thread.id as u32) {
         // Cleanup runs with every guest thread stopped, so the word cannot change before the write.
         let updated = (value & WAITERS) | OWNER_DIED;
         if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < 4 ||
            !write(address, updated) { return false; }
-        if (value & WAITERS) != 0 { knix_execution::wake_futex(group, key, 0xffffffff, 1); }
+        if (value & WAITERS) != 0 { wake(group, address); }
     }
     return true;
 }

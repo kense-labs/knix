@@ -281,7 +281,9 @@ fn open_cache_file(cache: shared::Cache&, entry: Entry, writable: bool) -> i64, 
         knix_win::close_handle(retained);
         return info.result, false;
     }
-    cache.files[file] = shared::File { handle: retained, device: entry.device, inode: entry.inode, writable: writable };
+    cache.files[file] = shared::File { handle: retained, identity: cache.next_file_identity, device: entry.device,
+                                          inode: entry.inode, writable: writable };
+    cache.next_file_identity += 1;
     shared::publish_size(cache, file, info.size);
     return file, true;
 }
@@ -351,7 +353,8 @@ fn acquire_shared(cache: shared::Cache&, worker: u64, entry: Entry, request: pro
     cache.files[file].leases += 1;
     cache.leases[binding] = shared::Lease { token, file, request.offset, count };
     committed = true;
-    return protocol::Reply { result: output.len, inode: token, attributes: file as u64, device: cache.worker_section };
+    return protocol::Reply { result: output.len, inode: token, attributes: file as u64,
+                             device: cache.worker_section, links: cache.files[file].identity };
 }
 
 fn flush_cache_page(cache: const shared::Cache&, file: i64, slot: i64, limit: u64) -> i64 {

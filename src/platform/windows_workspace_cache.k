@@ -13,6 +13,7 @@ let PAGE: u64 = wire::SHARED_PAGE;
 
 struct File {
     handle: u64 = 0,
+    identity: u64 = 0,
     device: u64 = 0,
     inode: u64 = 0,
     size: u64 = 0,
@@ -42,6 +43,7 @@ struct Cache {
     files: File[FILE_LIMIT] = [File {}; FILE_LIMIT],
     leases: Lease[LEASE_LIMIT] = [Lease {}; LEASE_LIMIT],
     next_token: u64 = 1,
+    next_file_identity: u64 = 1,
     index: u32[INDEX_SIZE] = [0; INDEX_SIZE],
     free_head: i64 = -1,
     pages: Page[>..] = [],

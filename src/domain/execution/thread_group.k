@@ -6,6 +6,12 @@ let THREAD_ID_LIMIT: i32 = 0x3fffffff;
 struct FutexKey {
     address: u64 = 0,
     process_private: bool = false,
+    backing: u64 = 0,
+}
+
+struct FutexLocation {
+    key: FutexKey = FutexKey {},
+    lease: u64 = 0,
 }
 
 struct FutexWait {
@@ -13,6 +19,7 @@ struct FutexWait {
     bitset: u32 = 0,
     expires: i64 = -1,
     order: u64 = 0,
+    lease: u64 = 0,
 }
 
 struct GuestThread {
@@ -80,8 +87,8 @@ fn remove_thread(group: ThreadGroup&, slot: i64, status: i64) {
     group.last_status = status;
 }
 
-fn park_futex(group: ThreadGroup&, slot: i64, key: FutexKey, bitset: u32, expires: i64) {
-    group.entries[slot].wait = FutexWait { key, bitset, expires, group.next_wait };
+fn park_futex(group: ThreadGroup&, slot: i64, key: FutexKey, bitset: u32, expires: i64, lease: u64 = 0) {
+    group.entries[slot].wait = FutexWait { key, bitset, expires, group.next_wait, lease };
     group.next_wait += 1;
 }
 
@@ -100,19 +107,24 @@ fn expire_futex(group: ThreadGroup&, now: i64, status: i64) {
     }
 }
 
+fn first_futex_waiter(group: const ThreadGroup&, key: FutexKey, bitset: u32) -> i64, u64 {
+    var selected: i64 = -1;
+    var oldest: u64 = 0;
+    for slot in THREAD_LIMIT {
+        let wait = group.entries[slot].wait;
+        if wait.key == key && (wait.bitset & bitset) != 0 &&
+           (selected < 0 || wait.order < oldest) {
+            oldest = wait.order;
+            selected = slot;
+        }
+    }
+    return selected, oldest;
+}
+
 fn wake_futex(group: ThreadGroup&, key: FutexKey, bitset: u32, limit: i64) -> i64 {
     var count = 0;
     while count < limit {
-        var selected = -1;
-        var oldest: u64 = 0;
-        for slot in THREAD_LIMIT {
-            let wait = group.entries[slot].wait;
-            if wait.key == key && (wait.bitset & bitset) != 0 &&
-               (selected < 0 || wait.order < oldest) {
-                oldest = wait.order;
-                selected = slot;
-            }
-        }
+        let selected, _ = first_futex_waiter(group, key, bitset);
         if selected < 0 { break; }
         ready_futex(group, selected, 0);
         count += 1;

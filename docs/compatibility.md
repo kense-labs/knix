@@ -237,9 +237,12 @@ Windows 11.
 
 Futexes support `FUTEX_WAIT`, `FUTEX_WAKE`, their bitset forms, and private
 keys. The dispatcher handles deadlines, signals that interrupt a wait, and
-`SA_RESTART` for untimed waits. Robust-list registration, queries, and cleanup
-are available. Priority-inheritance and interprocess futexes remain outside
-this profile. [Linux FUTEX_WAIT(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT.2const.html)
+`SA_RESTART` for untimed waits. Shared waits and wakes use the backing
+object and byte offset across guest address spaces, including distinct
+aliases of the same workspace page. Private keys stay in their address space.
+Robust owner-death cleanup can wake a guest using another alias. Priority
+inheritance and futex requeue operations are pending.
+[Linux futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack
@@ -256,8 +259,9 @@ buffers survive through those descriptors. A rejected target or invalid
 argument returns an error to the original image. Script handlers and
 `execveat` are outside this profile. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
 
-The 64 MiB guest page arena supports private anonymous and file-backed
-`mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
+The 64 MiB guest page arena supports private and shared anonymous and
+file-backed `mmap`, fixed replacement, `mprotect`, and `munmap`. Anonymous
+shared mappings start zeroed and retain the same pages across `fork`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
 memory access. A runtime executable mapping must cover the pages of a complete,
 verified executable segment from a granted position-independent ELF image. The

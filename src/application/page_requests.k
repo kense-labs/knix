@@ -23,7 +23,7 @@ struct PageChange {
 }
 
 fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
-               frame: const u64[:], proposed: knix_execution::GuestMemory&, workspace_files: bool = false) -> PageChange, i64 {
+               frame: const u64[:], proposed: knix_execution::GuestMemory&, workspace_files: bool = false, anonymous_shared: bool = false) -> PageChange, i64 {
     proposed = memory;
     let address = frame[1];
     let length = frame[2];
@@ -57,11 +57,16 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
         let fixed = (flags & 0x10) != 0;
         let exclusive = (flags & 0x100000) != 0;
         let sharing = flags & 0xf;
-        shared = workspace_files && sharing == 1 && (flags & 0x20) == 0;
+        let anonymous = (flags & 0x20) != 0;
+        shared = sharing == 1 && (if anonymous { anonymous_shared } else { workspace_files });
         if (flags & ~0x125833) != 0 || (!shared && sharing != 2) || (fixed && exclusive) {
             return PageChange {}, knix_abi::ERR_INVAL;
         }
-        if (flags & 0x20) == 0 {
+        if anonymous && shared {
+            if (permissions & knix_execution::CAN_EXEC) != 0 { return PageChange {}, knix_abi::ERR_ACCES; }
+            writable = true;
+        }
+        if !anonymous {
             let id = knix_resources::GuestFd { (frame[5] & 0xffffffff) as i64 };
             let description, found = knix_resources::describe(table, id);
             if !found { return PageChange {}, knix_abi::ERR_BADF; }

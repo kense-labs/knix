@@ -17,21 +17,7 @@ import shim.x86_64.code_map;
 namespace knix_workspace_files;
 namespace protocol = knix_workspace_transport;
 
-let MAPPING_LEASE_LIMIT: i64 = protocol::SHARED_LEASES;
-
-struct MappingLease {
-    token: u64 = 0,
-    file: u64 = 0,
-    slots: u64 = 0,
-    pages: u64 = 0,
-    offset: u64 = 0,
-    writable: bool = false,
-}
-
 struct Mount {
-    section: u64 = 0,
-    sizes: u64 = 0,
-    mappings: MappingLease[MAPPING_LEASE_LIMIT] = [MappingLease {}; MAPPING_LEASE_LIMIT],
     link: knix_workspace_transport::Link = knix_workspace_transport::Link {},
     tokens: u64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
 }
@@ -74,83 +60,17 @@ fn call(link: protocol::Link, request: protocol::Request, input: const u8[:], ou
     return reply;
 }
 
-fn lease_index(mount: const Mount&, token: u64) -> i64 {
-    if token != 0 {
-        for lease, index in mount.mappings {
-            if lease.token == token { return index; }
-        }
-    }
-    return -1;
-}
-
-fn map_shared(mount: Mount&, file: u64, offset: u64, pages: u64, writable: bool) -> i64 {
-    var slot: i64 = 0;
-    while slot < mount.mappings.len && mount.mappings[slot].token != 0 { slot += 1; }
-    if slot == mount.mappings.len { return knix_abi::ERR_NOMEM; }
+fn acquire_mapping(mount: const Mount&, file: u64, offset: u64, writable: bool,
+                   output: u8[:]) -> protocol::Reply {
     var request = protocol::request(protocol::MAP_SHARED, file);
     request.offset = offset;
-    request.count = pages * 4;
+    request.count = output.len as u64;
     request.flags = if writable { 1 } else { 0 };
-    var wire_bytes: u8[protocol::IO_LIMIT] = [0; protocol::IO_LIMIT];
-    let length = request.count as i64;
-    let reply = call(mount.link, request, "", wire_bytes[..length]);
-    if reply.result < 0 { return reply.result; }
-    var accepted = false;
-    defer {
-        if !accepted && reply.inode != 0 {
-            command(mount.link, protocol::request(protocol::DROP_MAPPING, reply.inode));
-        }
-    }
-    if reply.result != length || reply.inode == 0 || reply.device == 0 ||
-       reply.attributes >= (protocol::SHARED_FILES as u64) { return knix_abi::ERR_IO; }
-    if mount.section == 0 { mount.section = reply.device; }
-    if mount.section != reply.device { return knix_abi::ERR_IO; }
-    if mount.sizes == 0 {
-        mount.sizes = knix_win::map_view(mount.section, 2, 0, 0, 0);
-        if mount.sizes == 0 { return knix_abi::ERR_NOMEM; }
-    }
-    let positions = knix_win::heap_alloc(knix_win::heap(), 0, request.count);
-    if positions == 0 { return knix_abi::ERR_NOMEM; }
-    knix_win::copy_native_bytes(positions, wire_bytes[0], request.count);
-    mount.mappings[slot] = MappingLease { reply.inode, reply.attributes, positions, pages, offset, writable };
-    accepted = true;
-    return reply.inode as i64;
+    return call(mount.link, request, "", output);
 }
 
-fn forget_mapping(mount: Mount&, index: i64) {
-    let lease = mount.mappings[index];
-    if lease.token == 0 { return; }
-    let result = command(mount.link, protocol::request(protocol::DROP_MAPPING, lease.token));
-    if result.result < 0 { return; }
-    knix_win::heap_free(knix_win::heap(), 0, lease.slots);
-    mount.mappings[index] = MappingLease {};
-}
-
-fn close_mappings(mount: Mount&) {
-    for lease in mount.mappings {
-        if lease.slots != 0 { knix_win::heap_free(knix_win::heap(), 0, lease.slots); }
-    }
-    if mount.sizes != 0 { knix_win::unmap_view(mount.sizes); }
-    if mount.section != 0 { knix_win::close_handle(mount.section); }
-}
-
-fn read_shared_size(mount: const Mount&, index: u64) -> u64 {
-    var size: u64 = 0;
-    knix_win::read_native_words(size, mount.sizes + 8 + index * 8, 8);
-    return size;
-}
-
-fn mapping_epoch(mount: const Mount&) -> u64 {
-    var epoch: u64 = 0;
-    if mount.sizes != 0 { knix_win::read_native_words(epoch, mount.sizes, 8); }
-    return epoch;
-}
-
-fn section_offset(lease: MappingLease, page: u64) -> u64 {
-    var word: u8[4] = [0; 4];
-    knix_win::read_native_bytes(word[0], lease.slots + page * 4, 4);
-    let slot = knix_elf::le32(word[..], 0);
-    return protocol::SHARED_HEADER + slot * protocol::SHARED_PAGE;
+fn drop_mapping(mount: const Mount&, token: u64) -> i64 {
+    return command(mount.link, protocol::request(protocol::DROP_MAPPING, token)).result;
 }
 
 fn sync_mapping(mount: const Mount&, token: u64, offset: u64, length: u64, stable: bool) -> i64 {

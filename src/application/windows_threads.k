@@ -73,10 +73,10 @@ fn create(threads: Threads&, slot: i64, request: knix_threads::CloneRequest,
     return id;
 }
 
-fn exit_thread(threads: Threads&, slot: i64, memory: const knix_execution::GuestMemory&,
-               code: const knix_x64_code::CodeMap&, status: i64) {
-    let thread = threads.group.entries[slot];
-    if threads.group.active > 1 && thread.robust_head != 0 {
+fn cleanup_thread<Wake>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
+                        memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                        wake: Wake, clear_tid: bool = true) {
+    if thread.robust_head != 0 {
         let read = fn[code: const knix_x64_code::CodeMap&](address: u64, bytes: u8[:]) -> i64 {
             knix_windows_code::read(code, address, bytes);
             return bytes.len;
@@ -86,14 +86,19 @@ fn exit_thread(threads: Threads&, slot: i64, memory: const knix_execution::Guest
             knix_win::copy_native_words(address, word, 4);
             return true;
         };
-        knix_robust::cleanup_with_access(threads.group, thread, memory, read, write);
+        knix_robust::cleanup_with_waker(group, thread, memory, read, write, wake);
     }
     let clear = thread.clear_tid;
-    if clear != 0 && knix_threads::writable(memory, clear, 4) {
+    if clear_tid && clear != 0 && knix_threads::writable(memory, clear, 4) {
         let zero: u64 = 0;
         knix_win::copy_native_words(clear, zero, 4);
-        knix_execution::wake_futex(threads.group, knix_execution::FutexKey { clear, false }, 0xffffffff, 1);
+        wake(group, clear);
     }
+}
+
+fn exit_thread<Wake>(threads: Threads&, slot: i64, memory: const knix_execution::GuestMemory&,
+                    code: const knix_x64_code::CodeMap&, status: i64, wake: Wake) {
+    cleanup_thread(threads.group, threads.group.entries[slot], memory, code, wake);
     knix_execution::remove_thread(threads.group, slot, status);
 }
 

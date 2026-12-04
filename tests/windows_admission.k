@@ -125,6 +125,9 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
         write_stderr("Windows shared workspace mapping persistence failed\n");
         return false;
     }
+    let futex_file = str(path, "/shared-futex.bin");
+    defer delete_file(futex_file);
+    if !check(knix, "run", beside(fixture, "shared-futex-x86-64.elf"), 0, "", grant, "workspace") { return false; }
     return true;
 }
 
@@ -549,6 +552,7 @@ fn main() {
                      "guest pseudoterminal and job control passed\n", 42, "", "") ||
        !check_output(knix, beside(argv[2], "readiness-x86-64.elf"),
                      "guest descriptor readiness, epoll and signal masks passed\n", 42, "", "") ||
+       !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||

@@ -34,6 +34,18 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_e
 fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: i64,
                                     memory: const knix_execution::GuestMemory&, frame: const u64[:],
                                     deadline: i64, read: Read, now: Clock) -> i64, bool {
+    let locate = fn(address: u64, private: bool) -> knix_execution::FutexLocation {
+        return knix_execution::FutexLocation { key: knix_execution::FutexKey { address, private } };
+    };
+    let wake = fn(threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, bitset: u32, limit: i64) -> i64 {
+        return knix_execution::wake_futex(threads, key, bitset, limit);
+    };
+    return dispatch_with_keys(group, slot, memory, frame, deadline, read, now, locate, wake);
+}
+
+fn dispatch_with_keys<Read, Clock, Locate, Wake>(group: knix_execution::ThreadGroup&, slot: i64,
+                       memory: const knix_execution::GuestMemory&, frame: const u64[:], deadline: i64,
+                       read: Read, now: Clock, locate: Locate, wake: Wake) -> i64, bool {
     let flags = frame[2] & 0xffffffff;
     let command = flags & ~(PRIVATE | REALTIME);
     if command != WAIT && command != WAKE && command != WAIT_BITSET && command != WAKE_BITSET {
@@ -46,7 +58,7 @@ fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: 
     if (address & 3) != 0 { return knix_abi::ERR_INVAL, false; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
                                   knix_execution::CAN_READ) < 4 { return knix_abi::ERR_FAULT, false; }
-    let key = knix_execution::FutexKey { address, (flags & PRIVATE) != 0 };
+    let location = locate(address, (flags & PRIVATE) != 0);
 
     var bitset: u32 = 0xffffffff;
     if command == WAIT_BITSET || command == WAKE_BITSET {
@@ -56,7 +68,7 @@ fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: 
     let value = (frame[3] & 0xffffffff) as u32;
     if command == WAKE || command == WAKE_BITSET {
         if value > 2147483647 { return knix_abi::ERR_INVAL, false; }
-        return knix_execution::wake_futex(group, key, bitset, value), false;
+        return wake(group, location.key, bitset, value), false;
     }
 
     let expires, status = expiration(memory, frame[4], command == WAIT_BITSET, wall, deadline, read, now);
@@ -71,7 +83,7 @@ fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: 
 
     // Only the controller resumes workers. The compare and park are therefore
     // ordered with every write or wake performed by another guest thread.
-    knix_execution::park_futex(group, slot, key, bitset, expires);
+    knix_execution::park_futex(group, slot, location.key, bitset, expires, location.lease);
     return 0, true;
 }
 
