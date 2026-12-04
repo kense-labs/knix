@@ -248,8 +248,9 @@ interfaces to create a fresh context, populate private pages and set their final
 permissions. The platform binding enters S-EL0 and passes the syscall registers
 used by the K dispatcher. The I/O entry snapshots a separately granted input
 and captures output in per-run secure memory. K owns descriptors, shared
-open-file cursors and the write quota. OP-TEE validates each guest copy against
-its private mappings.
+open-file cursors and the write quota. It allocates the I/O path buffer in
+secure memory and releases it on completion. OP-TEE validates each guest copy
+against its private mappings.
 The service commits captured output to the caller after normal guest exit.
 K converts the deadline budget to counter ticks during guest preparation. On
 the QEMU execution profile, K masks interrupts, claims the executing CPU's
@@ -258,8 +259,9 @@ continuation address published to its CPU's slot. An interrupt from S-EL0
 redirects execution to that fixed read-execute page. Its SVC returns through
 the Knix handler, which checks the hardware counter and unwinds the expired
 guest. Interrupts during S-EL1 leave the kernel stack intact. K disarms the
-timer and releases the slot before restoring the caller's interrupt state and
-tearing down the guest mappings.
+timer, releases the slot and restores the caller's interrupt state as the first
+steps of completion. It then clears the saved guest VFP state and tears down
+the guest mappings.
 
 The K SEV-SNP collector encodes the caller's challenge in the kernel request,
 checks the device descriptor, and validates the challenge in the returned

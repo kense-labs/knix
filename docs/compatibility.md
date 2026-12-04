@@ -292,10 +292,11 @@ temporary page references.
 It rejects guest buffer ranges that wrap before calling OP-TEE's private-memory
 copy routines. K initializes the native VM context, pushes the guest session
 after initialization succeeds, and pops the session before finalizing that
-context. The platform binding supplies native handles and enters S-EL0 after the
-preparation entry point returns. On SVC, the binding passes the syscall number
-and argument registers to K. K writes the result to `x0` and translates
-`getpid`, `gettid`, `exit` and `exit_group`. Unsupported calls return `ENOSYS`,
+context. K arms the timer before preparation returns, and the platform binding
+enters S-EL0 between the preparation and completion calls. On SVC, the binding
+passes the syscall number and argument registers to K. K writes the result to
+`x0` and translates `getpid`, `gettid`, `exit` and `exit_group`. Unsupported
+calls return `ENOSYS`,
 including the number assigned to the TA return call in OP-TEE's ABI.
 The test checks normal exit, guard faults for unmapped memory,
 normal-world shared memory, writes to code and execution from the stack.
@@ -308,9 +309,10 @@ K converts the 50 ms guest budget to secure counter ticks during guest
 preparation, manages timer ownership and restores the caller's interrupt
 state. The native interrupt handler uses a per-CPU slot to redirect a guest
 after the deadline. K checks the deadline at syscall entry and classifies the
-result on exit. The probe checks that both a CPU-only loop and a syscall loop
-terminate with `TEE_ERROR_CANCEL` within a 40 ms to 2 s observation window and
-that a fresh guest can run after cancellation.
+result on exit. The completion call disarms the timer, clears saved user VFP
+state and releases the guest context. The probe checks that both a CPU-only
+loop and a syscall loop terminate with `TEE_ERROR_CANCEL` within a 40 ms to 2 s
+observation window and that a fresh guest can run after cancellation.
 
 ```sh
 make optee-runner-source K="$(sh scripts/toolchain.sh)"

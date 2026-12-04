@@ -1,3 +1,4 @@
+import application.optee_deadline;
 import application.optee_guest;
 import application.optee_io;
 import platform.optee_memory;
@@ -11,6 +12,8 @@ struct Invocation {
     image: knix_tee_abi::MemoryReference = knix_tee_abi::MemoryReference {},
     input: knix_tee_abi::MemoryReference = knix_tee_abi::MemoryReference {},
     output: knix_tee_abi::MemoryReference = knix_tee_abi::MemoryReference {},
+    path: knix_tee_abi::MemoryReference = knix_tee_abi::MemoryReference {},
+    deadline: knix_tee_deadline::Deadline = knix_tee_deadline::Deadline {},
     argument: u64 = 0,
     result_index: u32 = 0,
     image_owned: bool = false,
@@ -70,14 +73,22 @@ fn prepare(command: u32, types: u32, fixtures: u32, secure_caller: bool,
         if input.size != 0 && call.input.address == 0 { return knix_tee_abi::OUT_OF_MEMORY; }
         call.output = allocate(output.size);
         if output.size != 0 && call.output.address == 0 { return knix_tee_abi::OUT_OF_MEMORY; }
+        call.path = allocate(knix_optee_io::PATH_BYTES);
+        if call.path.address == 0 { return knix_tee_abi::OUT_OF_MEMORY; }
         knix_optee_io::configure(input_requested, call.output_requested);
     }
     return 0;
 }
 
-fn complete(call: const Invocation&, params: knix_tee_abi::Parameters&, result: u32, status: u32) -> u32 {
+fn complete(call: const Invocation&, params: knix_tee_abi::Parameters&, preparation: u32,
+            status: u32, fault: bool) -> u32 {
+    var outcome = preparation;
+    if preparation == 0 {
+        let counter = knix_tee_deadline::stop(call.deadline);
+        knix_tee_platform::clear_user_vfp(call.context);
+        outcome = knix_tee_deadline::finish(counter, call.deadline.end, fault);
+    }
     knix_tee_platform::knix_tee_close_context(call.context);
-    var outcome = result;
     if call.output_requested {
         params.slots[2].size = 0;
         if outcome == 0 {
@@ -94,6 +105,7 @@ fn complete(call: const Invocation&, params: knix_tee_abi::Parameters&, result: 
     if call.image_owned { knix_tee_platform::knix_tee_release(call.image.address); }
     knix_tee_platform::knix_tee_release(call.input.address);
     knix_tee_platform::knix_tee_release(call.output.address);
+    knix_tee_platform::knix_tee_release(call.path.address);
     knix_tee_platform::knix_tee_release(call.execution);
     if outcome == 0 { params.slots[call.result_index as i64].address = status; }
     return outcome;

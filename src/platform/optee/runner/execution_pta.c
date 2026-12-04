@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "deadline.h"
 #include "runner_k.h"
 
 #if !defined(ARM64) || defined(CFG_TA_PAUTH) || defined(CFG_TA_GPROF_SUPPORT)
@@ -38,9 +37,7 @@ _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_
 struct execution {
     struct user_ta_ctx user;
     struct tee_ta_session session;
-    knix_tee_deadline_Deadline_g17 deadline;
     const knix_tee_invocation_Invocation_g19 *call;
-    uint8_t path[4096];
 };
 
 extern const struct ts_ops user_ta_ops;
@@ -105,7 +102,7 @@ static bool guest_syscall(struct thread_scall_regs *regs) {
     struct execution *run = ts_get_current_session()->user_ctx;
     bool resume = knix_tee_syscall(regs->x8, &regs->x0, regs->x1, regs->x2, regs->x3,
                                   memory_slice(&run->call->input_g), memory_slice(&run->call->output_g),
-                                  (sl_u8){ run->path, sizeof(run->path) }, knix_tee_timer_counter(), run->deadline.end_g);
+                                  memory_slice(&run->call->path_g), run->call->deadline_g.end_g);
 
     if (!resume)
         scall_set_sys_return_regs(regs, false, 0);
@@ -132,39 +129,29 @@ void knix_tee_bind_context(uint64_t execution, r_u64 memory, r_u64 service_addre
     *session_address = (uintptr_t)session;
 }
 
-static TEE_Result enter_guest(const knix_tee_invocation_Invocation_g19 *call,
-                              knix_tee_guest_GuestEntry_g14 *entry, uint32_t *status) {
-    struct execution *run = (void *)(uintptr_t)call->execution_g;
-    uint32_t fault = 0, panic_code = 0;
-    uint64_t counter = 0;
-    TEE_Result res = knix_tee_start_deadline(&run->deadline, entry, THREAD_EXCP_NATIVE_INTR, THREAD_EXCP_FOREIGN_INTR);
-
-    if (res)
-        return res;
-    run->call = call;
-    *status = thread_enter_user_mode(call->argument_g, 0, 0, 0, entry->stack_pointer_g,
-                                     entry->program_counter_g, false, &fault, &panic_code);
-    counter = knix_tee_stop_deadline(&run->deadline);
-    thread_user_clear_vfp(&run->user.uctx);
-    return knix_tee_finish(counter, run->deadline.end_g, fault != 0);
-}
-
 static TEE_Result invoke(void *session __unused, uint32_t command, uint32_t types, TEE_Param params[4]) {
     knix_tee_abi_Parameters_g12 arguments;
     knix_tee_invocation_Invocation_g19 call;
     knix_tee_guest_GuestEntry_g14 entry;
     TEE_Result res = TEE_SUCCESS;
     uint32_t status = 0;
+    uint32_t fault = 0;
 
     /* The pseudo TA uses OP-TEE's serialized invocation mode. */
     memcpy(&arguments, params, sizeof(arguments));
     k_init(0, NULL);
     res = knix_tee_prepare(command, types, ARRAY_SIZE(fixtures), ts_get_calling_session() != NULL,
-                           &arguments, &call, &entry);
+                           &arguments, &call, &entry, THREAD_EXCP_NATIVE_INTR, THREAD_EXCP_FOREIGN_INTR);
     /* Enter S-EL0 between K exports so the guest SVC handler can call back into K. */
-    if (!res)
-        res = enter_guest(&call, &entry, &status);
-    res = knix_tee_complete(&call, &arguments, res, status);
+    if (!res) {
+        struct execution *run = (void *)(uintptr_t)call.execution_g;
+        uint32_t panic_code = 0;
+
+        run->call = &call;
+        status = thread_enter_user_mode(call.argument_g, 0, 0, 0, entry.stack_pointer_g,
+                                        entry.program_counter_g, false, &fault, &panic_code);
+    }
+    res = knix_tee_complete(&call, &arguments, res, status, fault != 0);
     k_exit();
     memcpy(params, &arguments, sizeof(arguments));
     return res;

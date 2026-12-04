@@ -23,6 +23,17 @@ fn emit_core_memory_bindings() {
     write_stdout("#endif\n");
     write_stdout("""
         .p2align 2
+        .global knix_tee_clear_user_vfp
+        .type knix_tee_clear_user_vfp, %function
+        knix_tee_clear_user_vfp:
+        #if defined(CFG_WITH_VFP)
+            b thread_user_clear_vfp
+        #else
+            ret
+        #endif
+        .size knix_tee_clear_user_vfp, .-knix_tee_clear_user_vfp
+
+        .p2align 2
         .global knix_tee_copy_from_private
         .type knix_tee_copy_from_private, %function
         knix_tee_copy_from_private:

@@ -20,6 +20,7 @@ extern fn knix_tee_get_user_range(base: u64&, size: u64&) = "core_mmu_get_user_v
 extern fn knix_tee_bind_context(execution: u64, memory: u64&, service: u64&, session: u64&);
 extern fn init_context(memory: u64, service: u64) -> u32 = "vm_info_init";
 extern fn release_context(memory: u64) = "vm_info_final";
+extern fn clear_user_vfp(context: u64) = "knix_tee_clear_user_vfp";
 extern fn push_session(session: u64) = "ts_push_current_session";
 extern fn pop_session() -> u64 = "ts_pop_current_session";
 extern fn knix_tee_new_execution() -> u64;

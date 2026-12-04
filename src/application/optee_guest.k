@@ -17,8 +17,6 @@ struct GuestEntry {
     program_counter: u64 = 0,
     stack_pointer: u64 = 0,
     deadline_pc: u64 = 0,
-    budget_ticks: u64 = 0,
-    retry_ticks: u32 = 0,
 }
 
 fn command_shape(command: u32, types: u32, fixtures: u32, secure_caller: bool, result_index: u32&) -> u32 {

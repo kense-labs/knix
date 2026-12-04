@@ -12,6 +12,7 @@ import shim.linux_x86_64.syscall;
 namespace knix_optee_io;
 
 let IO_LIMIT: i64 = 16 * 1024;
+let PATH_BYTES: u64 = 4096;
 
 fn accepts_buffer(size: u64, present: bool) -> bool {
     return size <= (IO_LIMIT as u64) && (size == 0 || present);
