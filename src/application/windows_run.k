@@ -9,10 +9,12 @@ import application.windows_code;
 import application.windows_files;
 import application.windows_instructions;
 import application.windows_pages;
+import application.windows_pipes;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
+import domain.resources.pipes;
 import domain.resources.virtual_files;
 import platform.windows_admission;
 import platform.windows_api;
@@ -81,7 +83,8 @@ fn write_guest_stream(memory: const knix_execution::GuestMemory&, code: const kn
 }
 
 fn write_guest_vectors(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, output: u64, used: u64&,
-                       fd: u64, address: u64, count: u64) -> i64 {
+                       table: const knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&,
+                       description: knix_resources::OpenFileDescription, address: u64, count: u64) -> i64 {
     if count > MAX_IOV { return knix_abi::ERR_INVAL; }
     if count == 0 { return 0; }
     let bytes = (count as i64) * IOV_SIZE;
@@ -89,21 +92,24 @@ fn write_guest_vectors(memory: const knix_execution::GuestMemory&, code: const k
         return knix_abi::ERR_FAULT;
     }
     var vectors: u8[>..] = [];
+    var spans: knix_windows_pipes::WriteSpan[>..] = [];
     vectors.resize(bytes, 0);
     knix_windows_code::read(code, address, vectors[..]);
     for i in count as i64 {
-        let size = knix_elf::le64(vectors[..], i * IOV_SIZE + 8);
+        let start = i * IOV_SIZE;
+        let size = knix_elf::le64(vectors[..], start + 8);
         if size > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+        spans.push(knix_windows_pipes::WriteSpan { knix_elf::le64(vectors[..], start), size });
+    }
+    if description.kind == .PipeWrite {
+        return knix_windows_pipes::write(memory, code, table, pipes, description, spans[..]);
     }
     var total: i64 = 0;
-    for i in count as i64 {
-        let start = i * IOV_SIZE;
-        let base = knix_elf::le64(vectors[..], start);
-        let size = knix_elf::le64(vectors[..], start + 8);
-        let result = write_guest_stream(memory, code, output, used, fd, base, size);
+    for span in spans {
+        let result = write_guest_stream(memory, code, output, used, description.resource as u64, span.address, span.size);
         if result < 0 { return if total == 0 { result } else { total }; }
         total += result;
-        if (result as u64) != size { break; }
+        if (result as u64) != span.size { break; }
     }
     return total;
 }
@@ -138,6 +144,8 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
     var state = knix_windows_instructions::initial_state(sp);
     var memory = knix_execution::GuestMemory { image: plan };
     var table = knix_resources::DescriptorTable {};
+    var pipes = knix_pipes::Pipes {};
+    var pipe_signal: u64[4] = [0; 4];
     if input_granted { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0); }
     knix_io::install_streams(table, knix_policy::GrantSet { stdout: true, stderr: true });
     while true {
@@ -196,11 +204,18 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
             if operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_WRITEV {
                 let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
                 let description, found = knix_resources::describe(table, fd);
-                result = if found && description.kind == .Stream {
-                    let stream = description.resource as u64;
-                    if operation == knix_abi::SYS_WRITE { write_guest_stream(memory, code_map, output, used, stream, arg1, arg2) }
-                    else { write_guest_vectors(memory, code_map, output, used, stream, arg1, arg2) }
-                } else { knix_abi::ERR_BADF };
+                if !found || (description.kind != .Stream && description.kind != .PipeWrite) {
+                    result = knix_abi::ERR_BADF;
+                } else if operation == knix_abi::SYS_WRITEV {
+                    result = write_guest_vectors(memory, code_map, output, used, table, pipes, description, arg1, arg2);
+                } else if description.kind == .PipeWrite {
+                    let spans: knix_windows_pipes::WriteSpan[1] = [knix_windows_pipes::WriteSpan { arg1, arg2 }];
+                    result = knix_windows_pipes::write(memory, code_map, table, pipes, description, spans[..]);
+                } else {
+                    result = write_guest_stream(memory, code_map, output, used, description.resource as u64, arg1, arg2);
+                }
+            } else if operation == knix_abi::SYS_RT_SIGACTION && (arg0 & 0xffffffff) == knix_windows_pipes::SIGPIPE {
+                result = knix_windows_pipes::signal_action(memory, code_map, pipe_signal, arg1, arg2, regs[knix_windows_gate::R10]);
             } else if operation == knix_abi::SYS_ARCH_PRCTL {
                 result = knix_windows_instructions::arch_prctl(memory, state, arg0 & 0xffffffff, arg1);
             } else if operation == knix_abi::SYS_GETPID || operation == knix_abi::SYS_GETTID || operation == knix_abi::SYS_SET_TID_ADDRESS {
@@ -227,8 +242,17 @@ fn dispatch(gate: const knix_windows_gate::Gate&, plan: const knix_execution::Lo
                 }
                 result = response;
             } else {
-                result = knix_windows_files::dispatch(memory, code_map, files, input, table,
+                result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes,
                                                       operation, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
+            }
+            if result == knix_windows_pipes::WAIT {
+                // A second guest task is needed to advance a blocking pipe operation.
+                let blocked_at = knix_win::tick_count();
+                if blocked_at >= deadline { return 124; }
+                return if knix_win::wait(gate.thread, (deadline - blocked_at) as u32) == 258 { 124 } else { -1 };
+            }
+            if result == knix_abi::ERR_PIPE && pipe_signal[0] == 0 {
+                return exit_guest(gate, context, (128 + knix_windows_pipes::SIGPIPE) as u32);
             }
             regs[knix_windows_gate::RAX] = result as! u64;
             regs[knix_windows_gate::RIP] = ip + 2;

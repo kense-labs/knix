@@ -1,9 +1,11 @@
 import std;
 import application.file_calls;
 import application.windows_code;
+import application.windows_pipes;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
+import domain.resources.pipes;
 import domain.resources.virtual_files;
 import platform.windows_api;
 import shim.elf64;
@@ -17,7 +19,9 @@ let F_DUPFD: u64 = 0;
 let F_GETFD: u64 = 1;
 let F_SETFD: u64 = 2;
 let F_GETFL: u64 = 3;
+let F_SETFL: u64 = 4;
 let F_DUPFD_CLOEXEC: u64 = 1030;
+let F_GETPIPE_SZ: u64 = 1032;
 
 fn read_path(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, address: u64, buffer: u8[:]) -> i64 {
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ);
@@ -86,6 +90,15 @@ fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resource
         return 0;
     }
     if command == F_GETFL { return description.status_flags as i64; }
+    if knix_resources::is_pipe(description.kind) {
+        if command == F_GETPIPE_SZ { return knix_pipes::CAPACITY; }
+        if command == F_SETFL {
+            if (argument & ~(knix_io::O_NONBLOCK | 3)) != 0 { return knix_abi::ERR_INVAL; }
+            let flags = (description.status_flags & ~knix_io::O_NONBLOCK) | (argument & knix_io::O_NONBLOCK);
+            knix_resources::set_status_flags(table, fd, flags);
+            return 0;
+        }
+    }
     if command == F_DUPFD || command == F_DUPFD_CLOEXEC {
         let minimum = (argument & 0xffffffff) as i64;
         if minimum >= knix_resources::FD_LIMIT { return knix_abi::ERR_INVAL; }
@@ -108,11 +121,15 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
 }
 
 fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
-             input: const u8[:], table: knix_resources::DescriptorTable&, operation: u64,
+             input: const u8[:], table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&, operation: u64,
              arg0: u64, arg1: u64, arg2: u64, arg3: u64) -> i64 {
     if operation == knix_abi::SYS_OPEN { return open_at(memory, code, files, table, knix_io::AT_FDCWD, arg0, arg1); }
     if operation == knix_abi::SYS_OPENAT { return open_at(memory, code, files, table, arg0, arg1, arg2); }
     if operation == knix_abi::SYS_NEWFSTATAT { return stat_at(memory, code, files, table, arg0, arg1, arg2, arg3); }
+    if operation == knix_abi::SYS_PIPE || operation == knix_abi::SYS_PIPE2 {
+        let flags = if operation == knix_abi::SYS_PIPE2 { arg1 & 0xffffffff } else { 0 };
+        return knix_windows_pipes::create(memory, table, pipes, arg0, flags);
+    }
     if operation == knix_abi::SYS_GETCWD {
         // Relative paths in this profile always resolve from the snapshot root.
         let root = "/\0";
@@ -148,6 +165,11 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if operation == knix_abi::SYS_FSTAT { return stat_file(memory, files, description, arg1); }
     if operation == knix_abi::SYS_GETDENTS64 {
         return read_directory(memory, files, table, fd, description, arg1, arg2 & 0xffffffff);
+    }
+    if knix_resources::is_pipe(description.kind) {
+        if operation != knix_abi::SYS_READ { return knix_abi::ERR_SPIPE; }
+        if description.kind != .PipeRead { return knix_abi::ERR_BADF; }
+        return knix_windows_pipes::read(memory, table, pipes, description, arg1, arg2);
     }
     if description.kind == .Stream {
         return if operation == knix_abi::SYS_READ { knix_abi::ERR_BADF } else { knix_abi::ERR_SPIPE };

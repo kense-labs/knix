@@ -80,6 +80,8 @@ windows-admission-test: windows-user-mode
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/stdin.k build/windows-user-mode/stdin-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/pipes.k build/windows-user-mode/pipes-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/directories.k build/windows-user-mode/directories-x86-64.elf static
 	$(ZIG) cc -target aarch64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello_arm64.S -o build/windows-user-mode/hello-aarch64.elf

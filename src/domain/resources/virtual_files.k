@@ -175,6 +175,7 @@ fn next_entry(files: const VirtualFiles&, directory: DirectoryId, offset: u64) -
 
 fn inode(kind: ResourceKind, resource: i64) -> u64 {
     if kind == .Directory { return (MAX_FILES + 1 + resource) as u64; }
+    if is_pipe(kind) { return 0x100000000 + (resource as u64); }
     return (resource + 1) as u64;
 }
 

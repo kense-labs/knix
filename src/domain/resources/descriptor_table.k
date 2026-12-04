@@ -4,7 +4,9 @@ let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream, Directory, Input }
+enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite }
+
+fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
 
 struct GuestFd {
     value: i64 = -1,
@@ -91,6 +93,11 @@ fn describe(table: const DescriptorTable&, fd: GuestFd) -> OpenFileDescription, 
     let index = slot(table, fd);
     if index == INVALID_FD { return OpenFileDescription {}, false; }
     return table.descriptions[index], true;
+}
+
+fn set_status_flags(table: DescriptorTable&, fd: GuestFd, flags: u64) {
+    let index = slot(table, fd);
+    if index != INVALID_FD { table.descriptions[index].status_flags = flags; }
 }
 
 fn seek(table: DescriptorTable&, fd: GuestFd, offset: u64) -> bool {

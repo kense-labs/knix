@@ -131,6 +131,16 @@ limit with named grants. An empty snapshot supplies immediate EOF.
 `dup2`, `dup3`, and `fcntl` commands `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD`,
 `F_SETFD`, and `F_GETFL` support input redirection and restoration of an earlier
 descriptor binding. Duplicates share the underlying read cursor.
+
+`pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
+has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
+`writev`. Both endpoints support `F_GETPIPE_SZ`, and `F_SETFL` can toggle
+nonblocking mode. Duplicating an endpoint keeps it open until the last alias
+closes. Reads drain queued bytes before reaching EOF. A write with no reader
+uses the guest's default or ignored `SIGPIPE` disposition. The single-thread
+profile applies the execution deadline when a blocking pipe operation cannot
+advance.
+
 The 64 MiB guest page arena supports private anonymous and snapshot-backed
 `mmap`, fixed replacement, `mprotect`, and `munmap`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
@@ -211,6 +221,8 @@ With the same loader and library grants, add `--stdin .\input.txt` and use
 `-c 'read -r line; echo $line'` to read a line from the standard input snapshot.
 To use Bash input redirection, grant `--ro /input .\input.txt` and use
 `-c 'read -r line < /input; echo $line'`.
+The same Bash executable uses an anonymous pipe for a short here-string such
+as `-c 'read -r line <<< KNIX_PIPE_PASS; echo $line'`.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

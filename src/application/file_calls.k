@@ -81,6 +81,7 @@ fn encode_stat(files: const knix_resources::VirtualFiles&, description: knix_res
         mode = 0x8124;
     } else if description.kind == .Directory { mode = 0x416d; }
     else if description.kind == .Input { mode = 0x1100; }
+    else if knix_resources::is_pipe(description.kind) { mode = 0x1180; }
     let inode = knix_resources::inode(description.kind, description.resource);
     return knix_stat::encode(buffer, machine, inode, mode, size);
 }
