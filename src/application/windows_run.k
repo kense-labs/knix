@@ -407,6 +407,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = knix_windows_signals::mask(memory, code_map, signals, arg0 & 0xffffffff, arg1, arg2, regs[knix_windows_gate::R10]);
         } else if operation == knix_abi::SYS_RT_SIGPENDING {
             result = knix_windows_signals::pending(memory, signals, shared_signals, arg0, arg1);
+        } else if operation == knix_abi::SYS_SIGALTSTACK {
+            result = knix_windows_signals::alternate_stack(memory, code_map, signals.stack, state.stack_pointer, arg0, arg1);
         } else if operation == knix_abi::SYS_RT_SIGTIMEDWAIT {
             result = knix_windows_signals::start_wait(memory, code_map, threads.group.entries[slot].signal_wait,
                                                        arg0, arg1, arg2, regs[knix_windows_gate::R10]);

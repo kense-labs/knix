@@ -5,13 +5,16 @@ import shim.linux_stat;
 namespace knix_x64_signal_frame;
 
 let SA_RESTORER: u64 = 0x04000000;
+let SA_ONSTACK: u64 = 0x08000000;
 let SA_NODEFER: u64 = 0x40000000;
 let ACTION_FLAGS: u64 = 0xdc000807;
-let SS_DISABLE: u64 = 2;
+let STACK_SIZE: i64 = 24;
+let MIN_STACK_SIZE: u64 = 2048;
 let SIGNAL_INFO: i64 = 312;
 let INFO_SIZE: i64 = 128;
 let INFO_PREFIX_SIZE: i64 = 48;
 let USER_CONTEXT: i64 = 8;
+let USER_STACK: i64 = USER_CONTEXT + 16;
 let GENERAL_REGISTERS: i64 = 48;
 let EFLAGS: i64 = 184;
 let SELECTORS: i64 = 192;
@@ -24,6 +27,16 @@ let RED_ZONE: u64 = 128;
 let ARITHMETIC_FLAGS: u64 = 0x8d5;
 let DIRECTION_FLAG: u64 = 0x400;
 let FIXED_FLAGS: u64 = 0x202;
+
+fn read_stack(bytes: const u8[:]) -> knix_execution::AlternateStack {
+    return knix_execution::AlternateStack { knix_elf::le64(bytes, 0), knix_elf::le64(bytes, 16), knix_elf::le32(bytes, 8) };
+}
+
+fn write_stack(bytes: u8[:], stack: knix_execution::AlternateStack) {
+    knix_stat::put_field(bytes, 0, stack.base, 8);
+    knix_stat::put_field(bytes, 8, stack.flags, 4);
+    knix_stat::put_field(bytes, 16, stack.length, 8);
+}
 
 fn known_info(number: u64, code: i32) -> bool {
     if code <= 0 { return code >= -7 || code == -60; }

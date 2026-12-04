@@ -23,6 +23,9 @@ let REALTIME_FIRST: i32 = 32;
 let SI_TIMER: u32 = 0xfffffffe;
 let SI_TKILL: u32 = 0xfffffffa;
 let PENDING_LIMIT: i64 = 128;
+let SS_ONSTACK: u32 = 1;
+let SS_DISABLE: u32 = 2;
+let SS_AUTODISARM: u32 = 0x80000000;
 
 struct SignalActions {
     handlers: u64[65] = [0; 65],
@@ -34,6 +37,7 @@ struct SignalActions {
 struct AlternateStack {
     base: u64 = 0,
     length: u64 = 0,
+    flags: u32 = SS_DISABLE,
 }
 
 struct PendingSignal {
@@ -68,8 +72,12 @@ struct SignalWait {
     deadline_ns: i64 = -1,
 }
 
-fn on_signal_stack(stack: AlternateStack, address: u64) -> bool {
+fn within_signal_stack(stack: AlternateStack, address: u64) -> bool {
     return stack.length != 0 && address > stack.base && address - stack.base <= stack.length;
+}
+
+fn on_signal_stack(stack: AlternateStack, address: u64) -> bool {
+    return (stack.flags & SS_AUTODISARM) == 0 && within_signal_stack(stack, address);
 }
 
 fn signal_bit(number: i32) -> u64 { return (1 as u64) << (number - 1); }

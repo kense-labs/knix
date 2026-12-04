@@ -255,6 +255,12 @@ recipient within the launch and checks which event codes a caller can send to
 another task. The execution domain records the origin of each timer notification
 so it can track overruns and remove notifications for a deleted timer.
 
+The execution domain keeps an alternate signal stack descriptor with each
+thread's signal state. The dispatcher chooses the guest stack for a caught
+signal and checks the frame against the registered bounds and writable guest
+memory. The x86-64 ABI shim saves the descriptor in `ucontext_t`. Signal
+return reads it back through the same configuration rules used by `sigaltstack`.
+
 `vfork` gives the child another reference to the parent's address space and
 parks the calling thread. Other threads remain eligible to run. The child
 can make changes to the shared pages and mappings until it exits or succeeds

@@ -29,6 +29,43 @@ fn executable(memory: const knix_execution::GuestMemory&, code: const knix_x64_c
            knix_x64_code::permits_entry(code, address);
 }
 
+fn change_stack(stack: knix_execution::AlternateStack&, requested: knix_execution::AlternateStack, pointer: u64) -> i64 {
+    if knix_execution::on_signal_stack(stack, pointer) { return knix_abi::ERR_PERM; }
+    let mode = requested.flags & ~knix_execution::SS_AUTODISARM;
+    if mode == knix_execution::SS_DISABLE {
+        stack = knix_execution::AlternateStack { flags: requested.flags };
+        return 0;
+    }
+    if mode != 0 && mode != knix_execution::SS_ONSTACK { return knix_abi::ERR_INVAL; }
+    if requested.length < knix_x64_signal_frame::MIN_STACK_SIZE { return knix_abi::ERR_NOMEM; }
+    stack = requested;
+    return 0;
+}
+
+fn alternate_stack(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                   stack: knix_execution::AlternateStack&, pointer: u64, input: u64, output: u64) -> i64 {
+    let size = knix_x64_signal_frame::STACK_SIZE as u64;
+    var previous = stack;
+    let status = if stack.length == 0 { knix_execution::SS_DISABLE }
+                 else if knix_execution::on_signal_stack(stack, pointer) { knix_execution::SS_ONSTACK } else { 0 };
+    previous.flags = status | (stack.flags & knix_execution::SS_AUTODISARM);
+    var bytes: u8[knix_x64_signal_frame::STACK_SIZE] = [0; knix_x64_signal_frame::STACK_SIZE];
+    if input != 0 {
+        if !window(memory, input, size, knix_execution::CAN_READ) { return knix_abi::ERR_FAULT; }
+        knix_windows_code::read(code, input, bytes[..]);
+        let result = change_stack(stack, knix_x64_signal_frame::read_stack(bytes[..]), pointer);
+        if result != 0 { return result; }
+    }
+    if output != 0 {
+        if !window(memory, output, size, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }
+        // The output descriptor can alias the input.
+        bytes = [0; knix_x64_signal_frame::STACK_SIZE];
+        knix_x64_signal_frame::write_stack(bytes[..], previous);
+        knix_win::copy_native_bytes(output, bytes[0], size);
+    }
+    return 0;
+}
+
 fn action(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
           signals: knix_execution::SignalState&, actions: knix_execution::SignalActions&,
           number: u64, input: u64, output: u64, size: u64) -> i64 {
@@ -231,20 +268,29 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     if (action_flags & knix_x64_signal_frame::SA_RESTORER) == 0 || !executable(memory, code, handler) ||
        !executable(memory, code, restorer) { return 139; }
 
+    let stack = signals.stack;
+    let red_zone = knix_x64_signal_frame::RED_ZONE;
+    let nested = knix_execution::on_signal_stack(stack, state.stack_pointer);
+    var top = state.stack_pointer - min(state.stack_pointer, red_zone);
+    let switch_stack = (action_flags & knix_x64_signal_frame::SA_ONSTACK) != 0 && stack.length != 0 &&
+                       !knix_execution::on_signal_stack(stack, top);
+    if switch_stack {
+        if stack.base >= knix_execution::USER_END || stack.length > knix_execution::USER_END - stack.base { return 139; }
+        top = stack.base + stack.length;
+    }
     let fx_size = knix_windows_instructions::FX_AREA as u64;
     let frame_size = knix_x64_signal_frame::SIZE as u64;
-    if state.stack_pointer < knix_x64_signal_frame::RED_ZONE + fx_size + frame_size + 16 {
-        return 139;
-    }
-    let fx = (state.stack_pointer - knix_x64_signal_frame::RED_ZONE - fx_size) & ~15;
+    if top < fx_size + frame_size + 16 { return 139; }
+    let fx = (top - fx_size) & ~15;
     let frame_address = ((fx - frame_size - 8) & ~15) + 8;
     let length = fx + fx_size - frame_address;
+    if (switch_stack || nested) && !knix_execution::within_signal_stack(stack, frame_address) { return 139; }
     if !window(memory, frame_address, length, knix_execution::CAN_WRITE) { return 139; }
 
     var frame: u8[knix_x64_signal_frame::SIZE] = [0; knix_x64_signal_frame::SIZE];
     knix_stat::put_field(frame[..], 0, restorer, 8);
     knix_stat::put_field(frame[..], knix_x64_signal_frame::USER_CONTEXT, 6, 8); // UC_SIGCONTEXT_SS | UC_STRICT_RESTORE_SS.
-    knix_stat::put_field(frame[..], knix_x64_signal_frame::USER_CONTEXT + 24, knix_x64_signal_frame::SS_DISABLE, 4);
+    knix_x64_signal_frame::write_stack(frame[knix_x64_signal_frame::USER_STACK..], stack);
     for i in SIGNAL_REGISTERS.len {
         let slot = SIGNAL_REGISTERS[i];
         let value = if slot == knix_windows_gate::RSP { state.stack_pointer } else { regs[slot] };
@@ -262,6 +308,7 @@ fn deliver(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     knix_windows_instructions::capture_fx(state, context, saved_fx[..]);
     knix_win::copy_native_bytes(frame_address, frame[0], frame_size);
     knix_win::copy_native_bytes(fx, saved_fx[0], fx_size);
+    if (stack.flags & knix_execution::SS_AUTODISARM) != 0 { signals.stack = knix_execution::AlternateStack {}; }
     knix_windows_instructions::reset_fx(state, context);
     state.stack_pointer = frame_address;
     state.backward = false;
@@ -306,6 +353,9 @@ fn restore(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     }
     let saved_flags = knix_elf::le64(frame[..], knix_x64_signal_frame::EFLAGS);
     flags = (saved_flags & knix_x64_signal_frame::ARITHMETIC_FLAGS) | knix_x64_signal_frame::FIXED_FLAGS;
+    let stack = knix_x64_signal_frame::read_stack(frame[knix_x64_signal_frame::USER_STACK..]);
+    // rt_sigreturn ignores alternate-stack validation errors after reading its frame.
+    change_stack(signals.stack, stack, state.stack_pointer);
     state.stack_pointer = sp;
     state.backward = (saved_flags & knix_x64_signal_frame::DIRECTION_FLAG) != 0;
     let saved_mask = knix_elf::le64(frame[..], knix_x64_signal_frame::SIGNAL_MASK);

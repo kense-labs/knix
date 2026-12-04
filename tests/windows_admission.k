@@ -243,6 +243,18 @@ fn check_timers(knix: const u8[:], fixture: const u8[:]) -> bool {
            check(knix, "run", program, 0, "", "", "user\0records\0with\0the\0timer\0code\0keep\0their\0payload\0independently\0of\0the\0actual\0timer\0state");
 }
 
+fn check_signal_stack(knix: const u8[:], fixture: const u8[:]) -> bool {
+    let program = beside(fixture, "signal-stack-x86-64.elf");
+    let exec_grant = str("--ro\0/signal-stack\0", program, "\0");
+    return check(knix, "run", program, 0, "", "", "") &&
+           check(knix, "run", program, 0, "", "", "nested") &&
+           check(knix, "run", program, 0, "", "", "nested\0autodisarm") &&
+           check(knix, "run", program, 0, "", "", "fork\0and\0thread") &&
+           check(knix, "run", program, 0, "", exec_grant, "/signal-stack\0exec\0clears\0registration") &&
+           check(knix, "run", program, 139, "", "", "nested\0overflow\0within\0the\0writable\0mapping") &&
+           check(knix, "run", program, 139, "", "", "delivery\0after\0the\0registered\0stack\0loses\0write\0access");
+}
+
 fn check_sleep(knix: const u8[:], fixture: const u8[:]) -> bool {
     let program = beside(fixture, "readiness-x86-64.elf");
     return check(knix, "run", program, 0, "", "", "sleep") &&
@@ -706,7 +718,7 @@ fn main() {
        !check_output(knix, beside(argv[2], "readiness-x86-64.elf"),
                      "guest descriptor readiness, epoll and signal masks passed\n", 42, "", "") ||
        !check_sleep(knix, argv[2]) ||
-       !check_timers(knix, argv[2]) ||
+       !check_timers(knix, argv[2]) || !check_signal_stack(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

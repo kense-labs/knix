@@ -335,7 +335,7 @@ per launch and up to five event sets along a nested path. The worker rejects
 [Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)
 
 Signal calls include `rt_sigaction`, `rt_sigprocmask`, `rt_sigpending`, `rt_sigsuspend`,
-`rt_sigtimedwait`, and `rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
+`rt_sigtimedwait`, `sigaltstack`, and `rt_sigreturn`. `kill` targets virtual processes and process groups. `tkill`
 and `tgkill` target threads within the current launch. The dispatcher applies
 signal masks and dispositions at syscall boundaries and when it switches tasks.
 Caught signals use a Linux x86-64
@@ -346,10 +346,17 @@ The signal record carries the child PID, event code, and status. `SA_NOCLDSTOP`
 suppresses stop and continuation notices. `SA_NOCLDWAIT` or explicit `SIG_IGN`
 allows the worker to reap a child automatically. If the last connection
 to another group in the same session disappears on exit, a newly orphaned
-group with stopped jobs receives `SIGHUP` and `SIGCONT`. Alternate signal
-stacks remain outside this profile.
+group with stopped jobs receives `SIGHUP` and `SIGCONT`.
 Synchronous CPU faults terminate the affected process.
 [Linux signal(7)](https://man7.org/linux/man-pages/man7/signal.7.html)
+
+Each thread can configure its own alternate signal stack. `SA_ONSTACK`
+directs the handler to that stack, and nested handlers use space below the
+active frame. `SS_AUTODISARM` disables the registration during handler
+execution and `rt_sigreturn` restores it from the saved context. `fork`
+inherits the calling thread's registration. New threads and images installed
+by `execve` start with the alternate stack disabled.
+[Linux sigaltstack(2)](https://man7.org/linux/man-pages/man2/sigaltstack.2.html)
 
 `rt_sigtimedwait` consumes a matching signal from the calling thread's queue
 before checking the process queue. It preserves the caller's signal mask and
