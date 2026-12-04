@@ -244,7 +244,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 if next_space < 0 { result = knix_abi::ERR_NOMEM; }
                 else {
                     let replacement = knix_windows_address_spaces::replace_space(session.spaces, next_space, mappings,
-                                                                                  next, next_code, code_map, codes);
+                                                                                  next, next_code, code_map, codes, session.workspace);
                     if replacement == .Inconsistent { return .Failure; }
                     if replacement == .Unavailable { result = knix_abi::ERR_NOMEM; }
                 }
@@ -262,6 +262,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 knix_execution::reset_for_exec(actions);
                 let entry: knix_execution::ProcessEntry& = session.processes.entries[session.active];
                 if knix_execution::exec_process(entry, next_space) { session.switch_at = 0; }
+                knix_windows_address_spaces::reap_shared(session.spaces, session.processes, session.workspace);
                 signals.stack = knix_execution::AlternateStack {};
                 if !knix_windows_gate::set_ranges(gate, next.ranges[..]) { return .Failure; }
                 state = knix_windows_instructions::initial_state(next.stack_pointer);
@@ -452,6 +453,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             };
             result = knix_random_calls::getrandom(memory, arg0, arg1, arg2, write);
             if result == knix_abi::ERR_TIMEDOUT { return .Timeout; }
+        } else if operation == knix_abi::SYS_MSYNC {
+            result = knix_windows_pages::sync(memory, session.workspace, arg0, arg1, arg2);
         } else if knix_pages::is_page_call(operation) {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
@@ -463,6 +466,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 return terminate(trap, 11, true);
             }
             result = response;
+            if operation != knix_abi::SYS_MPROTECT {
+                knix_windows_address_spaces::reap_shared(session.spaces, session.processes, session.workspace);
+            }
         } else {
             result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals,
                                                   session.processes.entries[session.active], session.workspace,
@@ -472,6 +478,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 guest::reap_terminals(terminals, session, process, banks);
             }
         }
+        if !knix_windows_pages::refresh_shared(memory, session.workspace) { return .Failure; }
         knix_workspace_files::reap(session.workspace, table);
         knix_windows_event_polls::refresh(session.event_polls, table, pipes, terminals);
         regs[knix_windows_gate::RAX] = if restart_job { operation } else { result as! u64 };
@@ -565,7 +572,10 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                         let space = session.processes.entries[target].address_space;
                         let keep_current = knix_execution::address_space_users(session.processes, session.spaces.active) != 0;
                         if !knix_windows_address_spaces::switch_space(session.spaces, space, keep_current, mappings,
-                                                                       code_map, codes, gate) { return -1; }
+                                                                       code_map, codes, gate, session.workspace) { return -1; }
+                        if exited {
+                            knix_windows_address_spaces::reap_shared(session.spaces, session.processes, session.workspace);
+                        }
                         session.active = target;
                         guest::load_process(banks[target], process, session, requests, vectors);
                     }
@@ -670,6 +680,7 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: con
     defer knix_win::unmap_view(output);
 
     var session = guest::Session {};
+    defer knix_workspace_files::close_mappings(session.workspace);
     if writable {
         session.workspace.link = knix_workspace_transport::Link {
             output + knix_windows_admission::output_mapping_size(live, false), workspace

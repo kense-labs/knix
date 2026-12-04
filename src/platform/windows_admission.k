@@ -295,7 +295,7 @@ fn wait_worker(process: u64, terminal: knix_terminal_transport::Link, host: knix
                      else { knix_win::wait_for_handles(2, handles[0], 0, interval) };
         if waited == 0 { return if !live || relay_terminal_output(terminal) { 0 } else { 0xffffffff }; }
         if waited != 1 && waited != 258 { return waited; }
-        if waited == 1 && !knix_windows_workspace::serve(workspace, link) { return 0xffffffff; }
+        if waited == 1 && !knix_windows_workspace::serve(workspace, process, link) { return 0xffffffff; }
         if live && (!relay_terminal_output(terminal) || !update_terminal_input(terminal, host)) {
             disconnect_terminal(terminal);
             knix_win::wait(process, 1000);
@@ -505,6 +505,8 @@ fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u6
         }
     }
     let status, step = launch(image, arguments, files, inherited, reply, timeout_ms, terminal, host, workspace_link, workspace);
+    let persisted = knix_windows_workspace::flush_mappings(workspace);
+    if status == 0 && persisted < 0 { return 31, "persisting workspace mappings"; }
     if status != 0 || reply[0] != 0 { return status, step; }
     if reply[2] > OUTPUT_LIMIT || reply[1] > 255 || (reply[3] != 0 && (reply[1] != 125 || reply[2] != 0)) {
         return 13, "checking guest output range";

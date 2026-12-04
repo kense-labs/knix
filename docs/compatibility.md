@@ -140,8 +140,8 @@ sequential, positioned and vectored I/O, append, seek, truncate, and sync.
 Directories support enumeration, descriptor-relative lookup, creation, rename and
 removal. Duplicates and inherited descriptors share offsets. Open handles keep
 their file identity through rename and unlink. A rename between the workspace
-and the snapshot namespace returns `EXDEV`. Guest mode and ownership changes,
-link creation, and shared mappings of workspace files are pending.
+and the snapshot namespace returns `EXDEV`. Guest mode and ownership changes
+and link creation are pending.
 
 `pipe` and `pipe2` create anonymous byte streams in the Windows worker. Each
 has 64 KiB of capacity and supports atomic writes of up to 4 KiB, including
@@ -274,6 +274,19 @@ mapping is established. The worker zero-fills the rest of a partial final page
 and reports `SIGBUS` for access to whole pages past EOF. Writes to a private
 mapping stay private across aliases and `fork`. Workspace mappings support
 data protections. Executable file mappings require a granted ELF snapshot.
+
+`MAP_SHARED` on a readable workspace file binds each mapped page to the
+broker's data cache for that file. Mappings survive descriptor closure and
+rename. Aliases and forked guests see each other's writes, and ordinary
+descriptor I/O uses the same bytes. Adding write permission requires a
+read-write open description at mapping time. `msync(MS_SYNC)` flushes
+the selected pages to the host file and synchronizes the file. The broker
+also writes dirty pages before releasing their backing and when the worker
+exits. Truncate and create with `O_TRUNC` update active and parked
+mappings. Pages past EOF fault with `SIGBUS`, and bytes past EOF in a
+partial page are excluded from writeback. Shared pages belong to the
+workspace of one Knix run.
+[Linux mapping synchronization](https://man7.org/linux/man-pages/man2/msync.2.html)
 
 Other supported calls cover `write` and `writev` to stdout or stderr, `getpid`,
 `getppid`, `gettid`, `sched_yield`, `exit`, `exit_group`, and `arch_prctl` for

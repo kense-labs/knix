@@ -21,6 +21,7 @@ let SYS_WRITEV: u64 = 20;
 let SYS_PIPE: u64 = 22;
 let SYS_SELECT: u64 = 23;
 let SYS_SCHED_YIELD: u64 = 24;
+let SYS_MSYNC: u64 = 26;
 let SYS_DUP: u64 = 32;
 let SYS_DUP2: u64 = 33;
 let SYS_GETPID: u64 = 39;

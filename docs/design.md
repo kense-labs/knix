@@ -304,6 +304,16 @@ permissions and its holes past EOF. When it captures a parked address space,
 adjacent copies with matching permissions share a snapshot span.
 [Windows placeholder allocation](https://learn.microsoft.com/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc2)
 
+For workspace shared mappings, the broker owns a data-only section and
+retains the file handle for the mapping's lifetime. It assigns slots by file
+identity and offset. The worker holds an opaque lease and maps the section's
+pages into its arena with the guest mapping's permissions. Parked spaces
+retain leases and restore the same page slots when scheduled. The broker
+keeps the last synchronized bytes so it can write changed spans while
+preserving untouched file data. Its file-size table controls the worker's
+EOF faults and retries after file growth.
+[Windows mapped views](https://learn.microsoft.com/windows/win32/api/memoryapi/nf-memoryapi-mapviewoffile3)
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

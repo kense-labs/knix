@@ -68,8 +68,10 @@ The broker validates and relays guest output over local IPC. The
 snapshot table supplies the interpreter and read-only guest files. Use
 `--rw HOST_DIRECTORY` to mount a writable workspace at `/work`. The broker
 holds the host handles and applies file and directory changes within that
-grant. Workspace files support private data mappings whose changes stay
-in guest memory. Executable mappings require a verified ELF code segment
+grant. Workspace files support private and shared data mappings. Shared
+mappings use the same cached pages across aliases and forked guests. Writes
+reach the host through `msync` or the broker's writeback. Executable mappings
+require a verified ELF code segment
 from a granted snapshot.
 [Windows execution design](docs/design.md#windows-user-mode-execution-target)
 

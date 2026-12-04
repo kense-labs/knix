@@ -15,11 +15,44 @@ struct PageArena {
     regions: RuntimeRegion[..128] = [],
 }
 
+struct SharedFileRange {
+    pages: PageRange = PageRange {},
+    lease: u64 = 0,
+    first: u64 = 0,
+}
+
+struct SharedFileRanges {
+    entries: SharedFileRange[..128] = [],
+}
+
+fn retain_shared_file_ranges(current: const SharedFileRanges&, removed: PageRange, next: SharedFileRanges&) -> bool {
+    for binding in current.entries {
+        let pages = binding.pages;
+        if !overlaps(pages, removed) {
+            if next.entries.len == 128 { return false; }
+            next.entries.push(binding);
+            continue;
+        }
+        if pages.start < removed.start {
+            if next.entries.len == 128 { return false; }
+            next.entries.push(SharedFileRange { PageRange { pages.start, removed.start }, binding.lease, binding.first });
+        }
+        if pages.limit > removed.limit {
+            if next.entries.len == 128 { return false; }
+            let first = binding.first + (removed.limit - pages.start) / PAGE_SIZE;
+            next.entries.push(SharedFileRange { PageRange { removed.limit, pages.limit }, binding.lease, first });
+        }
+    }
+    return true;
+}
+
 struct GuestMemory {
     image: LoadPlan = LoadPlan {},
     arena: PageArena = PageArena {},
     readonly_image: PageRange[..64] = [],
     file_holes: PageArena = PageArena {},
+    shared_files: SharedFileRanges = SharedFileRanges {},
+    workspace_epoch: u64 = 0,
 }
 
 fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {
@@ -89,6 +122,14 @@ fn seal_image(memory: GuestMemory&, address: u64, length: u64) -> PageRange {
     }
     memory.readonly_image = merged;
     return requested;
+}
+
+fn page_permissions(arena: const PageArena&, address: u64) -> u32 {
+    for region in arena.regions {
+        if address < region.pages.start { break; }
+        if address < region.pages.limit { return region.permissions; }
+    }
+    return 0;
 }
 
 fn arena_access(arena: const PageArena&, address: u64, permissions: u32) -> u64 {

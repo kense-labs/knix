@@ -126,18 +126,6 @@ fn snapshot_offset(snapshot: const Snapshot&, address: u64) -> i64 {
     return -1;
 }
 
-fn clear_snapshot_word(snapshot: const Snapshot&, address: u64) -> bool {
-    var offsets: u64[4] = [0; 4];
-    for i in offsets.len {
-        let offset = snapshot_offset(snapshot, address + (i as u64));
-        if offset < 0 { return false; }
-        offsets[i] = offset as u64;
-    }
-    let zero: u8 = 0;
-    for offset in offsets { knix_win::copy_native_bytes(snapshot.storage + offset, zero, 1); }
-    return true;
-}
-
 fn guest_access(protection: u32) -> i64 {
     if protection == 1 { return 0; }
     if protection == 2 { return knix_execution::CAN_READ; }
@@ -160,9 +148,16 @@ fn capture(mappings: const Mappings&, snapshot: Snapshot&, budget: u64) -> bool,
         while address < range.limit {
             var info = knix_win::MemoryInfo {};
             if knix_win::query_memory(address, info, MEMORY_INFO_BYTES) != MEMORY_INFO_BYTES ||
-               info.base != address || info.kind != MEM_PRIVATE || info.size == 0 ||
+               info.base != address || info.size == 0 ||
                info.size > range.limit - address { return false, false; }
             if info.allocation != (if runtime { address } else { range.start }) { return false, false; }
+            if runtime && info.kind == knix_windows_page_reservation::MEM_MAPPED &&
+               info.state == knix_windows_pages::MEM_COMMIT && info.size == knix_execution::PAGE_SIZE {
+                // Shared pages are rebound to the broker's section when their space is restored.
+                address += info.size;
+                continue;
+            }
+            if info.kind != MEM_PRIVATE { return false, false; }
             if info.state == knix_windows_pages::MEM_COMMIT {
                 let access = guest_access(info.protection);
                 if access < 0 { return false, false; }

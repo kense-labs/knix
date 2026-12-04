@@ -113,6 +113,18 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
         write_stderr("Windows private workspace mapping changed the file or failed\n");
         return false;
     }
+    let shared_start = str(path, "/shared-start.bin");
+    let shared_end = str(path, "/shared-end.bin");
+    defer delete_file(shared_start);
+    defer delete_file(shared_end);
+    let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
+    var shared_bytes: u8[>..] = [];
+    if !check(knix, "run", shared_program, 0, "", grant, "") ||
+       !read_file(shared_end, shared_bytes) || shared_bytes.len != 12288 ||
+       knix_elf::le64(shared_bytes[..], 4096) != 0 || knix_elf::le64(shared_bytes[..], 8192) != 0x47463524 {
+        write_stderr("Windows shared workspace mapping persistence failed\n");
+        return false;
+    }
     return true;
 }
 

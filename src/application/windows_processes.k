@@ -504,7 +504,7 @@ fn clear_shared_tids(session: Session&, process: const Process&, banks: ParkedPr
         if space == session.spaces.active {
             let zero: u64 = 0;
             knix_win::copy_native_words(address, zero, 4);
-        } else if !knix_windows_space::clear_snapshot_word(address_space.pages, address) { return false; }
+        } else { knix_windows_address_spaces::clear_parked_tid(address_space, session.workspace, address); }
         let key = knix_execution::FutexKey { address, false };
         for slot in knix_execution::PROCESS_LIMIT {
             if slot == session.active || session.processes.entries[slot].address_space != space { continue; }

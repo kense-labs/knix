@@ -1,9 +1,11 @@
 import std;
 import platform.windows_api;
 import platform.windows_workspace_transport;
+import platform.windows_workspace_cache;
 
 namespace knix_windows_workspace;
 namespace protocol = knix_workspace_transport;
+namespace shared = knix_workspace_cache;
 
 let READ_DATA: u32 = 1;
 let WRITE_DATA: u32 = 2;
@@ -57,6 +59,8 @@ struct Entry {
     flags: u64 = 0,
     cursor: u64 = 0,
     is_root: bool = false,
+    inode: u64 = 0,
+    device: u64 = 0,
 }
 
 struct Workspace {
@@ -66,6 +70,7 @@ struct Workspace {
     scan_token: u64 = 0,
     next_token: u64 = 1,
     entries: Entry[TOKEN_LIMIT] = [Entry {}; TOKEN_LIMIT],
+    cache: shared::Cache = shared::Cache {},
 }
 
 fn error(status: i32) -> i64 {
@@ -127,6 +132,7 @@ fn open_root(workspace: Workspace&, path: const u8[:]) -> bool {
 }
 
 fn release(workspace: Workspace&) {
+    shared::dispose(workspace.cache);
     for entry in workspace.entries { if entry.handle != 0 { knix_win::close_handle(entry.handle); } }
     if workspace.root != 0 { knix_win::close_handle(workspace.root); }
     if workspace.scratch != 0 { knix_win::heap_free(knix_win::heap(), 0, workspace.scratch); }
@@ -219,6 +225,272 @@ fn resize(handle: u64, bytes: u64) -> i64 {
     return error(set_size(handle, status[0], bytes, 8, FILE_END_OF_FILE_INFORMATION));
 }
 
+fn cached_bytes(size: u64, offset: u64) -> u64 {
+    return if size > offset { min(size - offset, shared::PAGE) } else { 0 };
+}
+
+fn observe_cache_size(cache: shared::Cache&, file: i64) -> i64 {
+    var measured: i64 = 0;
+    if knix_win::file_size(cache.files[file].handle, measured) == 0 || measured < 0 { return protocol::FAILED; }
+    let size = measured as u64;
+    let previous = cache.files[file].size;
+    if size <= previous {
+        cache_resize(cache, file, size);
+        return 0;
+    }
+    for entry, slot in cache.pages {
+        if entry.file != file { continue; }
+        let before = cached_bytes(previous, entry.offset);
+        let after = cached_bytes(size, entry.offset);
+        if before == after { continue; }
+        let count = after - before;
+        let position = (entry.offset + before) as i64;
+        var bytes: u8[shared::PAGE] = [0; shared::PAGE];
+        var status: u64[2] = [0; 2];
+        let result = error(read_at(cache.files[file].handle, 0, 0, 0, status[0], bytes[0], count as u32, position, 0));
+        if result < 0 { return result; }
+        knix_win::copy_native_bytes(shared::contents(cache, slot) + before, bytes[0], count);
+        knix_win::copy_native_bytes(shared::clean_copy(cache, slot) + before, bytes[0], count);
+    }
+    shared::publish_size(cache, file, size);
+    return 0;
+}
+
+fn open_cache_file(cache: shared::Cache&, entry: Entry, writable: bool) -> i64, bool {
+    var file = shared::find_file(cache, entry.device, entry.inode);
+    if file >= 0 && (cache.files[file].writable || !writable) { return file, false; }
+    let created = file < 0;
+    if created {
+        file = 0;
+        while file < shared::FILE_LIMIT && cache.files[file].handle != 0 { file += 1; }
+        if file == shared::FILE_LIMIT { return protocol::NO_MEMORY, false; }
+    }
+    let local_process = knix_win::current_process();
+    var retained: u64 = 0;
+    if knix_win::duplicate_handle(local_process, entry.handle, local_process, retained, 0, 0, 2) == 0 {
+        return protocol::FAILED, false;
+    }
+    if !created {
+        knix_win::close_handle(cache.files[file].handle);
+        cache.files[file].handle = retained;
+        cache.files[file].writable = writable;
+        return file, false;
+    }
+    let info = metadata(retained);
+    if info.result < 0 {
+        knix_win::close_handle(retained);
+        return info.result, false;
+    }
+    cache.files[file] = shared::File { handle: retained, device: entry.device, inode: entry.inode, writable: writable };
+    shared::publish_size(cache, file, info.size);
+    return file, true;
+}
+
+fn forget_cache_file(cache: shared::Cache&, file: i64) {
+    knix_win::close_handle(cache.files[file].handle);
+    cache.files[file] = shared::File {};
+    shared::publish_size(cache, file, 0);
+}
+
+fn load_cache_page(cache: const shared::Cache&, file: i64, offset: u64, slot: i64) -> i64 {
+    var bytes: u8[shared::PAGE] = [0; shared::PAGE];
+    let count = cached_bytes(cache.files[file].size, offset);
+    if count != 0 {
+        var status: u64[2] = [0; 2];
+        let position = offset as i64;
+        let result = error(read_at(cache.files[file].handle, 0, 0, 0, status[0], bytes[0], count as u32, position, 0));
+        if result < 0 { return result; }
+    }
+    knix_win::copy_native_bytes(shared::contents(cache, slot), bytes[0], shared::PAGE);
+    knix_win::copy_native_bytes(shared::clean_copy(cache, slot), bytes[0], shared::PAGE);
+    return 0;
+}
+
+fn acquire_shared(cache: shared::Cache&, worker: u64, entry: Entry, request: protocol::Request,
+                  output: u8[:]) -> protocol::Reply {
+    let writable = request.flags == 1;
+    if (entry.attributes & protocol::DIRECTORY) != 0 { return protocol::Reply { result: protocol::IS_DIRECTORY }; }
+    if (entry.flags & protocol::ACCESS_READ) == 0 || (writable && (entry.flags & protocol::ACCESS_WRITE) == 0) {
+        return protocol::Reply { result: protocol::DENIED };
+    }
+    let count = output.len / 4;
+    if request.flags > 1 || output.len == 0 || output.len % 4 != 0 || request.offset % shared::PAGE != 0 ||
+       request.offset > 0x7fffffffffffffff - (count as u64) * shared::PAGE {
+        return protocol::Reply { result: protocol::INVALID_REQUEST };
+    }
+    var binding: i64 = 0;
+    while binding < shared::LEASE_LIMIT && cache.leases[binding].token != 0 { binding += 1; }
+    if binding == shared::LEASE_LIMIT || !shared::start(cache, worker) {
+        return protocol::Reply { result: protocol::NO_MEMORY };
+    }
+    let file, created = open_cache_file(cache, entry, writable);
+    if file < 0 { return protocol::Reply { result: file }; }
+    var pinned: i64 = 0;
+    var committed = false;
+    defer {
+        if !committed {
+            for i in pinned { shared::unpin(cache, file, request.offset + (i as u64) * shared::PAGE); }
+            if created { forget_cache_file(cache, file); }
+        }
+    }
+    let observed = observe_cache_size(cache, file);
+    if observed < 0 { return protocol::Reply { result: observed }; }
+    for page in count {
+        let offset = request.offset + (page as u64) * shared::PAGE;
+        let slot, fresh = shared::pin(cache, file, offset);
+        if slot < 0 { return protocol::Reply { result: protocol::NO_MEMORY }; }
+        pinned += 1;
+        if fresh {
+            let loaded = load_cache_page(cache, file, offset, slot);
+            if loaded < 0 { return protocol::Reply { result: loaded }; }
+        }
+        for byte in 4 { output[page * 4 + byte] = ((slot >> (8 * byte)) & 255) as u8; }
+    }
+    let token = cache.next_token;
+    cache.next_token += 1;
+    cache.files[file].leases += 1;
+    cache.leases[binding] = shared::Lease { token, file, request.offset, count };
+    committed = true;
+    return protocol::Reply { result: output.len, inode: token, attributes: file as u64, device: cache.worker_section };
+}
+
+fn flush_cache_page(cache: const shared::Cache&, file: i64, slot: i64, limit: u64) -> i64 {
+    let offset = cache.pages[slot].offset;
+    let count = cached_bytes(limit, offset) as i64;
+    if count == 0 { return 0; }
+    var current: u8[shared::PAGE] = [0; shared::PAGE];
+    var clean: u8[shared::PAGE] = [0; shared::PAGE];
+    knix_win::read_native_bytes(current[0], shared::contents(cache, slot), count as u64);
+    knix_win::read_native_bytes(clean[0], shared::clean_copy(cache, slot), count as u64);
+    if current[..count] == clean[..count] { return 0; }
+    let handle = cache.files[file].handle;
+    var begin: i64 = 0;
+    while begin < count {
+        while begin < count && current[begin] == clean[begin] { begin += 1; }
+        if begin == count { break; }
+        var end = begin + 1;
+        while end < count && current[end] != clean[end] { end += 1; }
+        let position = (offset + (begin as u64)) as i64;
+        var status: u64[2] = [0; 2];
+        let result = error(write_at(handle, 0, 0, 0, status[0], current[begin], (end - begin) as u32, position, 0));
+        if result < 0 { return result; }
+        if status[1] == 0 || status[1] > ((end - begin) as u64) { return protocol::FAILED; }
+        knix_win::copy_native_bytes(shared::clean_copy(cache, slot) + (begin as u64), current[begin], status[1]);
+        begin += status[1] as i64;
+    }
+    return 0;
+}
+
+fn sync_cached_file(cache: shared::Cache&, file: i64, start: u64, end: u64, limit: u64, stable: bool) -> i64 {
+    let observed = observe_cache_size(cache, file);
+    if observed < 0 { return observed; }
+    if !cache.files[file].writable { return 0; }
+    let size = min(cache.files[file].size, limit);
+    for entry, slot in cache.pages {
+        if entry.file != file || entry.offset < start || entry.offset >= end { continue; }
+        let status = flush_cache_page(cache, file, slot, size);
+        if status < 0 { return status; }
+    }
+    if !stable { return 0; }
+    var status: u64[2] = [0; 2];
+    return error(flush(cache.files[file].handle, status[0]));
+}
+
+fn sync_mapping(cache: shared::Cache&, request: protocol::Request) -> i64 {
+    let index = shared::lease_index(cache, request.token);
+    if index < 0 { return protocol::INVALID_HANDLE; }
+    let lease = cache.leases[index];
+    let length = (lease.pages as u64) * shared::PAGE;
+    let drop = request.operation == protocol::DROP_MAPPING;
+    if request.flags > 1 || (drop && request.flags != 0) { return protocol::INVALID_REQUEST; }
+    let relative = if drop { 0 as u64 } else { request.offset };
+    let bytes = if drop { length } else { request.target };
+    if relative > length || bytes > length - relative || relative % shared::PAGE != 0 || bytes % shared::PAGE != 0 {
+        return protocol::INVALID_REQUEST;
+    }
+    let start = lease.offset + relative;
+    let result = sync_cached_file(cache, lease.file, start, start + bytes, 0xffffffffffffffff, request.flags == 1);
+    if result < 0 || !drop { return result; }
+    for page in lease.pages { shared::unpin(cache, lease.file, lease.offset + (page as u64) * shared::PAGE); }
+    cache.leases[index] = shared::Lease {};
+    cache.files[lease.file].leases -= 1;
+    if cache.files[lease.file].leases == 0 { forget_cache_file(cache, lease.file); }
+    return 0;
+}
+
+fn flush_mappings(workspace: Workspace&) -> i64 {
+    let cache: shared::Cache& = workspace.cache;
+    for entry, file in cache.files {
+        if entry.handle == 0 { continue; }
+        let result = sync_cached_file(cache, file, 0, 0xffffffffffffffff, 0xffffffffffffffff, true);
+        if result < 0 { return result; }
+    }
+    return 0;
+}
+
+fn cache_resize(cache: shared::Cache&, file: i64, size: u64) {
+    let previous = cache.files[file].size;
+    if size == previous { return; }
+    let zeros: u8[shared::PAGE] = [0; shared::PAGE];
+    for entry, slot in cache.pages {
+        if entry.file != file { continue; }
+        let before = cached_bytes(previous, entry.offset);
+        let after = cached_bytes(size, entry.offset);
+        if before == after { continue; }
+        let first = min(before, after);
+        // The partial page beyond EOF never carries data into the file on growth.
+        knix_win::copy_native_bytes(shared::contents(cache, slot) + first, zeros[0], shared::PAGE - first);
+        knix_win::copy_native_bytes(shared::clean_copy(cache, slot) + first, zeros[0], shared::PAGE - first);
+    }
+    shared::publish_size(cache, file, size);
+}
+
+fn resize_file(workspace: Workspace&, handle: u64, identity: protocol::Reply, size: u64) -> i64 {
+    if size > 0x7fffffffffffffff { return protocol::INVALID_REQUEST; }
+    let file = shared::find_file(workspace.cache, identity.device, identity.inode);
+    if file >= 0 {
+        let status = sync_cached_file(workspace.cache, file, 0, 0xffffffffffffffff, size, false);
+        if status < 0 { return status; }
+    }
+    let result = resize(handle, size);
+    if file >= 0 && result == 0 { cache_resize(workspace.cache, file, size); }
+    return result;
+}
+
+fn coherent_io(cache: shared::Cache&, file: i64, offset: u64, bytes: u8[:], writing: bool) {
+    var done: i64 = 0;
+    var current: u8[shared::PAGE] = [0; shared::PAGE];
+    var clean: u8[shared::PAGE] = [0; shared::PAGE];
+    while done < bytes.len {
+        let at = offset + (done as u64);
+        let page = at & ~(shared::PAGE - 1);
+        let inside = at - page;
+        let count = min(bytes.len - done, (shared::PAGE - inside) as i64);
+        let slot = shared::find_page(cache, file, page);
+        if slot >= 0 {
+            let view = shared::contents(cache, slot) + inside;
+            let baseline = shared::clean_copy(cache, slot) + inside;
+            if writing {
+                knix_win::copy_native_bytes(view, bytes[done], count as u64);
+                knix_win::copy_native_bytes(baseline, bytes[done], count as u64);
+            } else {
+                knix_win::read_native_bytes(current[0], view, count as u64);
+                knix_win::read_native_bytes(clean[0], baseline, count as u64);
+                for i in count {
+                    if current[i] != clean[i] { bytes[done + i] = current[i]; }
+                    else {
+                        current[i] = bytes[done + i];
+                        clean[i] = bytes[done + i];
+                    }
+                }
+                knix_win::copy_native_bytes(view, current[0], count as u64);
+                knix_win::copy_native_bytes(baseline, clean[0], count as u64);
+            }
+        }
+        done += count;
+    }
+}
+
 fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64) -> protocol::Reply {
     if (flags & ~protocol::OPEN_FLAGS) != 0 || (flags & (protocol::ACCESS_READ | protocol::ACCESS_WRITE)) == 0 ||
        (flags & (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY)) == (protocol::CREATE_FILE | protocol::OPEN_DIRECTORY) {
@@ -239,7 +511,7 @@ fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64) -
     let handle, problem = open_relative(workspace, root, path, desired, disposition, options);
     if problem < 0 { return protocol::Reply { result: problem }; }
     var reply = metadata(handle);
-    if reply.result == 0 && truncate { reply.result = resize(handle, 0); }
+    if reply.result == 0 && truncate { reply.result = resize_file(workspace, handle, reply, 0); }
     if reply.result < 0 {
         knix_win::close_handle(handle);
         return reply;
@@ -247,7 +519,8 @@ fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64) -
     let token = workspace.next_token;
     workspace.next_token += 1;
     workspace.entries[slot] = Entry { handle: handle, token: token, attributes: reply.attributes, flags: flags,
-                                     is_root: reply.inode == workspace.root_inode && (reply.attributes & protocol::DIRECTORY) != 0 };
+                                     is_root: reply.inode == workspace.root_inode && (reply.attributes & protocol::DIRECTORY) != 0,
+                                     inode: reply.inode, device: reply.device };
     reply.result = token as i64;
     return reply;
 }
@@ -297,7 +570,7 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
     return error(set_rename(handle, status[0], workspace.scratch, (20 + length) as u32, FILE_RENAME_INFORMATION_EX));
 }
 
-fn data_transfer(entry: Entry, request: protocol::Request, data: u8[:]) -> protocol::Reply {
+fn data_transfer(cache: shared::Cache&, entry: Entry, request: protocol::Request, data: u8[:]) -> protocol::Reply {
     let writing = request.operation == protocol::WRITE;
     let required = if writing { protocol::ACCESS_WRITE } else { protocol::ACCESS_READ };
     if (entry.attributes & protocol::DIRECTORY) != 0 { return protocol::Reply { result: protocol::IS_DIRECTORY }; }
@@ -306,20 +579,28 @@ fn data_transfer(entry: Entry, request: protocol::Request, data: u8[:]) -> proto
     let append = writing && request.flags == 1;
     let offset = if append { -1 } else { request.offset as i64 };
     if data.len == 0 { return protocol::Reply {}; }
+    let file = shared::find_file(cache, entry.device, entry.inode);
+    if file >= 0 {
+        let observed = observe_cache_size(cache, file);
+        if observed < 0 { return protocol::Reply { result: observed }; }
+    }
     var status: u64[2] = [0; 2];
     let raw = if writing { write_at(entry.handle, 0, 0, 0, status[0], data[0], data.len as u32, offset, 0) }
               else { read_at(entry.handle, 0, 0, 0, status[0], data[0], data.len as u32, offset, 0) };
     let result = error(raw);
     if result < 0 { return protocol::Reply { result: result }; }
     if status[1] > (data.len as u64) { return protocol::Reply { result: protocol::FAILED }; }
+    let transferred = status[1];
+    var end = request.offset + transferred;
     if append {
-        let transferred = status[1];
-        var end: u64 = 0;
         let problem = error(query_info(entry.handle, status[0], end, 8, FILE_POSITION_INFORMATION));
         if problem != 0 { return protocol::Reply { result: problem }; }
-        return protocol::Reply { result: transferred as i64, size: end };
     }
-    return protocol::Reply { result: status[1] as i64, size: request.offset + status[1] };
+    if file >= 0 && transferred != 0 {
+        if writing && end > cache.files[file].size { cache_resize(cache, file, end); }
+        coherent_io(cache, file, end - transferred, data[..(transferred as i64)], writing);
+    }
+    return protocol::Reply { result: transferred as i64, size: end };
 }
 
 fn directory_entry(workspace: Workspace&, index: i64, cookie: u64, data: u8[:]) -> protocol::Reply {
@@ -363,7 +644,7 @@ fn directory_entry(workspace: Workspace&, index: i64, cookie: u64, data: u8[:]) 
     return protocol::Reply { result: protocol::FAILED };
 }
 
-fn process(workspace: Workspace&, request: protocol::Request, data: u8[:]) -> protocol::Reply {
+fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data: u8[:]) -> protocol::Reply {
     if request.operation == protocol::OPEN ||
        request.operation == protocol::MKDIR ||
        request.operation == protocol::UNLINK ||
@@ -390,6 +671,9 @@ fn process(workspace: Workspace&, request: protocol::Request, data: u8[:]) -> pr
         }
         return protocol::Reply { result: node_change(workspace, root, request, path, data[length..]) };
     }
+    if request.operation == protocol::SYNC_MAPPING || request.operation == protocol::DROP_MAPPING {
+        return protocol::Reply { result: sync_mapping(workspace.cache, request) };
+    }
     let index = token_index(workspace, request.token);
     if index < 0 { return protocol::Reply { result: protocol::INVALID_HANDLE }; }
     let entry = workspace.entries[index];
@@ -399,11 +683,17 @@ fn process(workspace: Workspace&, request: protocol::Request, data: u8[:]) -> pr
         return protocol::Reply {};
     }
     if request.operation == protocol::STAT { return metadata(entry.handle); }
+    if request.operation == protocol::MAP_SHARED { return acquire_shared(workspace.cache, worker, entry, request, data); }
     if request.operation == protocol::DIRECTORY_ENTRY { return directory_entry(workspace, index, request.offset, data); }
     if request.operation == protocol::READ || request.operation == protocol::WRITE {
-        return data_transfer(entry, request, data);
+        return data_transfer(workspace.cache, entry, request, data);
     }
     if request.operation == protocol::SYNC {
+        let file = shared::find_file(workspace.cache, entry.device, entry.inode);
+        if file >= 0 {
+            let status = sync_cached_file(workspace.cache, file, 0, 0xffffffffffffffff, 0xffffffffffffffff, true);
+            if status < 0 { return protocol::Reply { result: status }; }
+        }
         if (entry.flags & protocol::ACCESS_WRITE) == 0 { return protocol::Reply {}; }
         var status: u64[2] = [0; 2];
         return protocol::Reply { result: error(flush(entry.handle, status[0])) };
@@ -412,12 +702,13 @@ fn process(workspace: Workspace&, request: protocol::Request, data: u8[:]) -> pr
         if (entry.attributes & protocol::DIRECTORY) != 0 || (entry.flags & protocol::ACCESS_WRITE) == 0 {
             return protocol::Reply { result: protocol::INVALID_REQUEST };
         }
-        return protocol::Reply { result: resize(entry.handle, request.offset) };
+        let identity = protocol::Reply { device: entry.device, inode: entry.inode };
+        return protocol::Reply { result: resize_file(workspace, entry.handle, identity, request.offset) };
     }
     return protocol::Reply { result: protocol::UNSUPPORTED };
 }
 
-fn serve(workspace: Workspace&, link: protocol::Link) -> bool {
+fn serve(workspace: Workspace&, worker: u64, link: protocol::Link) -> bool {
     let request = protocol::read_request(link);
     if request.count > (protocol::IO_LIMIT as u64) {
         return protocol::send_reply(link, protocol::Reply { result: protocol::INVALID_REQUEST });
@@ -425,10 +716,10 @@ fn serve(workspace: Workspace&, link: protocol::Link) -> bool {
     var buffer: u8[protocol::IO_LIMIT] = [0; protocol::IO_LIMIT];
     let capacity = request.count as i64;
     let reading = request.operation == protocol::READ ||
-                  request.operation == protocol::DIRECTORY_ENTRY;
+                  request.operation == protocol::DIRECTORY_ENTRY || request.operation == protocol::MAP_SHARED;
     let data = link.base + protocol::HEADER_BYTES;
     if capacity > 0 && !reading { knix_win::read_native_bytes(buffer[0], data, capacity as u64); }
-    let reply = process(workspace, request, buffer[..capacity]);
+    let reply = process(workspace, worker, request, buffer[..capacity]);
     if reading && reply.result > 0 && reply.result <= capacity {
         knix_win::copy_native_bytes(data, buffer[0], reply.result as u64);
     }
