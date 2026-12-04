@@ -96,6 +96,9 @@ stack, and file-size limits. Children inherit their process's limits. The
 open-file limit controls descriptor allocation, the stack limit bounds the
 next executable's initial stack, and the file-size limit governs writes and
 truncation in the writable workspace. The core-dump limit is fixed at zero.
+Ubuntu Bash `times` and `time` use guest CPU accounting. A process can query
+its CPU time, the calling thread's CPU time, and the CPU time of children it has
+waited for.
 Workspace files support private and shared data mappings. Shared
 mappings use the same cached pages across aliases and forked guests. Writes
 reach the host through `msync` or the broker's writeback. Executable mappings

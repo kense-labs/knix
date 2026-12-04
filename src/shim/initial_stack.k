@@ -1,10 +1,13 @@
 import domain.execution.address_space;
 import domain.policy.identity;
+import shim.linux_cpu_time;
 
 namespace knix_stack;
 
 let MAX_ARG_COUNT: i64 = 256;
 let MAX_ARG_BYTES: i64 = 32 * 1024;
+// argc, two terminators, and fifteen auxiliary-vector entries.
+let STACK_WORDS: i64 = 33;
 
 fn put_word(bytes: u8[:], offset: i64&, word: u64) {
     for i in 8 { bytes[offset + i] = ((word >> (i * 8)) & 255) as u8; }
@@ -31,7 +34,7 @@ fn stack_size<Args>(argv: Args, env: const u8[:][:] = [], executable: const u8[:
         if executable.len >= MAX_ARG_BYTES - text_size { return 0; }
         text_size += executable.len + 1;
     }
-    let size = (argv.len + env.len + 31) * 8 + text_size + 16;
+    let size = (argv.len + env.len + STACK_WORDS) * 8 + text_size + 16;
     return (size + 15) / 16 * 16;
 }
 
@@ -51,8 +54,7 @@ fn build_into<Args>(argv: Args, plan: const knix_execution::LoadPlan&,
     let size = stack_size(argv, env, executable);
     if size == 0 || entropy.len != 16 || bytes.len < size ||
        stack_top % 16 != 0 || stack_top < (size as u64) { return 0; }
-    // argc, argv[], two terminators, and 14 auxiliary-vector entries.
-    let words_size = (argv.len + env.len + 31) * 8;
+    let words_size = (argv.len + env.len + STACK_WORDS) * 8;
     let stack_pointer = stack_top - (size as u64);
     var offset = 0;
     put_word(bytes, offset, argv.len as u64);
@@ -85,6 +87,7 @@ fn build_into<Args>(argv: Args, plan: const knix_execution::LoadPlan&,
     aux(bytes, offset, 25, stack_pointer + (text_offset as u64));
     aux(bytes, offset, 31, execfn);
     aux(bytes, offset, 7, plan.interpreter_base);
+    aux(bytes, offset, 17, knix_cpu_abi::CLOCK_TICKS);
     aux(bytes, offset, 0, 0);
     for byte in entropy {
         bytes[text_offset] = byte;

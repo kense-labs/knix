@@ -223,6 +223,21 @@ fn check_processes(knix: const u8[:], fixture: const u8[:]) -> bool {
                         "hello from knix\na guest process and pipe contracts passed\n", 42, grants, "");
 }
 
+fn check_cpu_time(knix: const u8[:], fixture: const u8[:]) -> bool {
+    let program = beside(fixture, "cpu-time-x86-64.elf");
+    return check(knix, "run", program, 0, "", "", "") &&
+           check(knix, "run", program, 0, "", "", "child") &&
+           check(knix, "run", program, 0, "", "", "guest\0thread");
+}
+
+fn check_division(knix: const u8[:], fixture: const u8[:]) -> bool {
+    let program = beside(fixture, "divide-x86-64.elf");
+    return check(knix, "run", program, 42, "", "", "") &&
+           check(knix, "run", program, 136, "", "", "zero") &&
+           check(knix, "run", program, 136, "", "", "quotient\0overflow") &&
+           check(knix, "run", program, 139, "", "", "bad\0memory\0operand");
+}
+
 fn check_job_control(knix: const u8[:], fixture: const u8[:]) -> bool {
     let job = beside(fixture, "job-control-x86-64.elf");
     let grant = str("--ro\0/job\0", job, "\0");
@@ -630,6 +645,7 @@ fn main() {
        !check_output(knix, argv[2], "hello from knix\n") || !check_linking(knix, argv[4], argv[6], argv[3]) ||
        !check_output(knix, argv[5], "static ELF with TLS passed\n") ||
        !check_output(knix, beside(argv[2], "clocks-x86-64.elf"), "clock contracts passed\n", 42, "", "") ||
+       !check_cpu_time(knix, argv[2]) ||
        !check_output(knix, beside(argv[2], "entropy-x86-64.elf"), "entropy contracts passed\n", 42, "", "") ||
        !check_output(knix, beside(argv[2], "cwd-x86-64.elf"), "/", 42, "", "") ||
        !check_stdin(knix, argv[2]) ||
@@ -666,7 +682,8 @@ fn main() {
        !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 42, "", "", "") ||
        !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 139, "", "", "fault") ||
        !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 136, "", "", "unmasked\0exception") ||
-       !check_atomic_memory(knix, argv[2]) || !check_memory_multiply(knix, argv[2]) || !check_fx_state(knix, argv[2]) ||
+       !check_atomic_memory(knix, argv[2]) || !check_memory_multiply(knix, argv[2]) || !check_division(knix, argv[2]) ||
+       !check_fx_state(knix, argv[2]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");
 }

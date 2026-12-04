@@ -174,6 +174,7 @@ extern "kernel32.dll" {
     fn terminate_process(process: u64, code: u32) -> i32 = "TerminateProcess";
     fn exit_process(code: u32) = "ExitProcess";
     fn thread_exit_code(thread: u64, result: u32&) -> i32 = "GetExitCodeThread";
+    fn thread_times(thread: u64, created: u64&, exited: u64&, kernel: u64&, user: u64&) -> i32 = "GetThreadTimes";
     fn create_event(security: u64, manual_reset: i32, signaled: i32, name: u64) -> u64 = "CreateEventW";
     fn create_inherited_event(security: const SecurityAttributes&, manual_reset: i32, signaled: i32, name: u64) -> u64 = "CreateEventW";
     fn create_mutex(security: const SecurityAttributes&, owner: i32, name: u64) -> u64 = "CreateMutexW";

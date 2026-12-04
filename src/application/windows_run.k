@@ -10,6 +10,7 @@ import application.robust_futex;
 import application.thread_calls;
 import application.windows_address_spaces;
 import application.windows_code;
+import application.windows_cpu_time;
 import application.windows_exec;
 import application.windows_devices;
 import application.windows_event_polls;
@@ -46,6 +47,7 @@ import platform.windows_gate;
 import platform.windows_terminal_transport;
 import platform.windows_workspace_transport;
 import shim.linux_x86_64.syscall;
+import shim.linux_cpu_time;
 import shim.linux_resource_limits;
 import shim.linux_x86_64.workspace;
 import shim.x86_64.code_map;
@@ -136,6 +138,23 @@ fn clock_gettime(memory: const knix_execution::GuestMemory&, clock: u64, address
     return 0;
 }
 
+fn gettimeofday(memory: const knix_execution::GuestMemory&, timeval: u64, timezone: u64) -> i64 {
+    if timeval != 0 {
+        if !knix_threads::writable(memory, timeval, 16) { return knix_abi::ERR_FAULT; }
+        let time = time_ns();
+        if time < 0 { return knix_abi::ERR_IO; }
+        let second = knix_clock_calls::NANOS_PER_SECOND;
+        let words: u64[2] = [(time / second) as u64, (time % second / 1000) as u64];
+        knix_win::copy_native_words(timeval, words[0], 16);
+    }
+    if timezone != 0 {
+        if !knix_threads::writable(memory, timezone, 8) { return knix_abi::ERR_FAULT; }
+        let utc: u64 = 0;
+        knix_win::copy_native_words(timezone, utc, 8);
+    }
+    return 0;
+}
+
 fn report_instruction(output: u64, used: u64&, ip: u64) {
     let message = str("knix: unsupported instruction at guest address ", ip, "\n");
     let length = message.len as u64;
@@ -171,6 +190,11 @@ fn resume_guest(gate: const knix_windows_gate::Gate&, trap: const guest::Trap&, 
     knix_win::copy_native_words(trap.context + knix_windows_gate::CONTEXT_REGISTER_OFFSET, trap.registers[0],
                                 (trap.registers.len * 8) as u64);
     return knix_win::signal_and_wait(gate.resume, gate.ready, timeout, 0);
+}
+
+fn charge_cpu(gate: const knix_windows_gate::Gate&, session: guest::Session&,
+              group: knix_execution::ThreadGroup&, slot: i64) -> bool {
+    return knix_windows_cpu::charge(session.cpu_meter, gate.thread, session.processes.entries[session.active], group.entries[slot]);
 }
 
 fn thread_exit_waker(session: const guest::Session&, memory: const knix_execution::GuestMemory&,
@@ -253,9 +277,10 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 return terminate(trap, status as u32);
             }
             let wake = thread_exit_waker(session, memory, banks);
+            charge_cpu(gate, session, threads.group, slot);
             knix_windows_threads::exit_thread(threads, slot, memory, code_map, status, wake);
-            if threads.group.active == 0 { return terminate(trap, status as u32); }
             trap.departed = true;
+            if threads.group.active == 0 { return terminate(trap, status as u32); }
             result = 0;
         } else if operation == knix_abi::SYS_EXECVE {
             result = knix_windows_exec::replace(memory, code_map, files, session.workspace, table, process.cwd, arg0, arg1, arg2,
@@ -294,10 +319,13 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 knix_windows_instructions::reset_fx(state, context);
                 if (session.terminal.master >= 0 || knix_execution::has_other_process(session.processes, session.active)) &&
                    !knix_windows_code::enable_time_slicing(code_map) { return .Failure; }
+                charge_cpu(gate, session, threads.group, slot);
+                let executing_cpu = threads.group.entries[slot].cpu;
                 threads.group = knix_execution::ThreadGroup {};
                 threads.group.next_id = pid;
                 slot = 0;
                 knix_execution::add_thread(threads.group, slot, 0, 0);
+                threads.group.entries[slot].cpu = executing_cpu;
                 threads.group.cursor = 1;
                 process.waits = [guest::ChildWait {}; knix_execution::THREAD_LIMIT];
                 quantum_end = knix_windows_threads::monotonic_ms() + knix_windows_threads::QUANTUM_MS;
@@ -312,11 +340,11 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if operation == knix_abi::SYS_WAIT4 {
             let target = (arg0 & 0xffffffff) as! i32;
             let options = arg2 & 0xffffffff;
-            if (options & ~guest::WAIT_OPTIONS) != 0 || regs[knix_windows_gate::R10] != 0 {
+            if (options & ~guest::WAIT_OPTIONS) != 0 {
                 result = knix_abi::ERR_INVAL;
             } else {
                 let selector = knix_execution::select_process_id(session.processes.entries[session.active], target);
-                let request = guest::ChildWait { selector, arg1, options };
+                let request = guest::ChildWait { selector, arg1, options, regs[knix_windows_gate::R10] };
                 result = guest::wait_child(session, memory, request);
                 if result == guest::WAIT_CHILD {
                     process.waits[slot] = request;
@@ -504,6 +532,20 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                     session.processes.next_id = threads.group.next_id;
                 }
             }
+        } else if operation == knix_abi::SYS_TIMES {
+            result = knix_abi::ERR_IO;
+            if arg0 == 0 || charge_cpu(gate, session, threads.group, slot) {
+                result = knix_windows_cpu::times(memory, arg0, clock_ns(), session.processes.entries[session.active]);
+            }
+        } else if operation == knix_abi::SYS_GETRUSAGE {
+            let who = (arg0 & 0xffffffff) as! i32;
+            let current = who == knix_cpu_abi::RUSAGE_SELF || who == knix_cpu_abi::RUSAGE_THREAD;
+            result = knix_abi::ERR_IO;
+            if !current || charge_cpu(gate, session, threads.group, slot) {
+                result = knix_windows_cpu::rusage(memory, who, arg1, session.processes.entries[session.active], threads.group.entries[slot]);
+            }
+        } else if operation == knix_abi::SYS_GETTIMEOFDAY {
+            result = gettimeofday(memory, arg0, arg1);
         } else if operation == knix_abi::SYS_CLOCK_GETTIME {
             result = clock_gettime(memory, arg0, arg1);
         } else if operation == knix_abi::SYS_GETRANDOM {
@@ -616,9 +658,15 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         var rotate = now >= session.switch_at && knix_execution::has_other_process(session.processes, session.active);
         var schedule = rotate || trap.parked || trap.departed || entry.stopped ||
                        (process.threads.group.active > 1 && (trap.syscall || now >= process.quantum_end));
+        // This trap belongs to the last task that ran on the gate thread.
+        var uncharged = !trap.departed;
         let regs = trap.registers[..];
         while true {
             if exited {
+                if uncharged {
+                    charge_cpu(gate, session, process.threads.group, process.slot);
+                    uncharged = false;
+                }
                 let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
                 let wake = thread_exit_waker(session, memory, banks[..]);
                 let clear_tid = knix_execution::address_space_users(session.processes, session.spaces.active) > 1;
@@ -644,6 +692,10 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                 if target < 0 { return result; }
                 let previous = session.active;
                 if target != previous || slot != process.slot {
+                    if uncharged {
+                        charge_cpu(gate, session, process.threads.group, process.slot);
+                        uncharged = false;
+                    }
                     if !exited && !trap.departed {
                         knix_windows_threads::save(process.threads.saved[process.slot], regs, trap.flags,
                                                    trap.context, process.state, process.signals);
@@ -730,6 +782,7 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
     }
     reply[3] = FAILED_GUEST_START;
     if session.terminal.master >= 0 && !knix_windows_code::enable_time_slicing(code_map) { return -1; }
+    session.cpu_meter = knix_windows_cpu::sample(gate.thread);
     if !knix_windows_gate::start(gate, executable.program.transfer.value, executable.ranges[..]) { return -1; }
     session.deadline = if session.terminal.master >= 0 { 0x7fffffffffffffff }
                        else { knix_windows_threads::monotonic_ms() + 4000 };

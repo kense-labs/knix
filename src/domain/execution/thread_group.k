@@ -1,3 +1,5 @@
+import domain.execution.cpu_time;
+
 namespace knix_execution;
 
 let THREAD_LIMIT: i64 = 32;
@@ -31,6 +33,7 @@ struct GuestThread {
     reply_pending: bool = false,
     reply: i64 = 0,
     robust_head: u64 = 0,
+    cpu: CpuTime = CpuTime {},
 }
 
 struct ThreadGroup {

@@ -341,6 +341,24 @@ fn reset_fx(state: State&, context: u64) {
     restore_fx(state, context, bytes[..]);
 }
 
+fn divide(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_x64_user::Instruction,
+           regs: u64[:], next_ip: u64, divisor: u64) -> bool {
+    let width = insn.src.width;
+    let low = knix_windows_gate::RAX;
+    let high = knix_windows_gate::RDX;
+    let upper = if width == 1 { regs[low] >> 8 } else { regs[high] };
+    let quotient, remainder, ok = knix_x64_user::divide(width, upper, regs[low], divisor, insn.op == .SignedDivide);
+    if !ok { state.fault = 136; return false; }
+    if width == 1 {
+        let ax = knix_x64_user::Operand { location: .Register, width: 2, reg: low };
+        return move_to(memory, state, ax, regs, next_ip, quotient | (remainder << 8));
+    }
+    let quotient_register = knix_x64_user::Operand { location: .Register, width: width, reg: low };
+    let remainder_register = knix_x64_user::Operand { location: .Register, width: width, reg: high };
+    return move_to(memory, state, quotient_register, regs, next_ip, quotient) &&
+           move_to(memory, state, remainder_register, regs, next_ip, remainder);
+}
+
 fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&, insn: knix_x64_user::Instruction,
              regs: u64[:], next_ip: u64, context: u64, flags: u64&) -> bool {
     if insn.op == .CpuId { cpu_id(regs); return true; }
@@ -415,6 +433,7 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
         return move_to(memory, state, insn.dst, regs, next_ip, if insn.store { bits - 1 - count } else { count });
     }
     if insn.op == .Move { return move_to(memory, state, insn.dst, regs, next_ip, source); }
+    if insn.op == .Divide || insn.op == .SignedDivide { return divide(memory, state, insn, regs, next_ip, source); }
     if insn.op == .MultiplyImmediate {
         let result = knix_x64_user::evaluate(.Multiply, insn.dst.width, source, insn.immediate, flags);
         return move_to(memory, state, insn.dst, regs, next_ip, result);

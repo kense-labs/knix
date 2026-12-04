@@ -75,6 +75,8 @@ windows-admission-test: windows-user-mode
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/clocks.k build/windows-user-mode/clocks-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/windows_cpu_time.k build/windows-user-mode/cpu-time-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/entropy.k build/windows-user-mode/entropy-x86-64.elf
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/cwd.k build/windows-user-mode/cwd-x86-64.elf
@@ -119,6 +121,9 @@ windows-admission-test: windows-user-mode
 	$(K) run tests/fixtures/windows_sse.k $(KFLAGS) > build/windows-user-mode/sse-x86-64.S
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		build/windows-user-mode/sse-x86-64.S -o build/windows-user-mode/sse-x86-64.elf
+	$(K) run tests/fixtures/windows_divide.k $(KFLAGS) > build/windows-user-mode/divide-x86-64.S
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		build/windows-user-mode/divide-x86-64.S -o build/windows-user-mode/divide-x86-64.elf
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_workspace_pages.k build/windows-user-mode/workspace-pages-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \

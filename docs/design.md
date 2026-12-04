@@ -222,6 +222,13 @@ Each child receives a copy of its parent's limits and keeps it across
 when it restores descriptor bindings. Image preparation uses that process's
 stack limit when placing startup data and committing the initial stack.
 
+The worker samples native guest-thread CPU counters at task switches, exits,
+and CPU usage queries. It charges each interval to the guest thread and process
+that ran on the native thread. The process registry tallies child usage when
+an exit is collected by a wait. The Linux ABI shim converts the measurements to
+clock ticks for `times` and time values for `getrusage` and `wait4`.
+[Windows thread CPU counters](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreadtimes)
+
 `vfork` gives the child another reference to the parent's address space and
 parks the calling thread. Other threads remain eligible to run. The child
 can make changes to the shared pages and mappings until it exits or succeeds

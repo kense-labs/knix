@@ -2,6 +2,7 @@ import slice_pool;
 import application.thread_calls;
 import application.windows_address_spaces;
 import application.windows_code;
+import application.windows_cpu_time;
 import application.windows_event_polls;
 import application.windows_instructions;
 import application.windows_io;
@@ -14,6 +15,7 @@ import application.windows_space;
 import application.windows_threads;
 import application.windows_workspace_files;
 import domain.execution.address_space;
+import domain.execution.cpu_time;
 import domain.execution.page_arena;
 import domain.execution.process_group;
 import domain.execution.signal_mask;
@@ -44,12 +46,14 @@ struct Session {
     switch_at: i64 = 0,
     event_polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
     terminal: knix_windows_terminal_bridge::Terminal = knix_windows_terminal_bridge::Terminal {},
+    cpu_meter: knix_windows_cpu::Meter = knix_windows_cpu::Meter {},
 }
 
 struct ChildWait {
     target: knix_execution::ProcessSelector = knix_execution::ProcessSelector {},
     address: u64 = 0,
     options: u64 = 0,
+    usage: u64 = 0,
 }
 
 struct Process {
@@ -230,12 +234,16 @@ fn wait_child(session: Session&, memory: const knix_execution::GuestMemory&, req
     if !exists { return knix_abi::ERR_CHILD; }
     if child < 0 { return if (request.options & WNOHANG) != 0 { 0 } else { WAIT_CHILD }; }
     let entry = session.processes.entries[child];
+    knix_execution::collect_child(session.processes, child, event);
     if request.address != 0 {
         if !knix_threads::writable(memory, request.address, 4) { return knix_abi::ERR_FAULT; }
         let status = knix_execution::child_wait_status(entry, event) as u64;
         knix_win::copy_native_words(request.address, status, 4);
     }
-    knix_execution::collect_child(session.processes, child, event);
+    if request.usage != 0 {
+        let status = knix_windows_cpu::write_rusage(memory, request.usage, knix_execution::sum_cpu(entry.cpu, entry.waited_cpu));
+        if status < 0 { return status; }
+    }
     return entry.pid;
 }
 
@@ -482,7 +490,7 @@ fn notify_exit(session: Session&, process: Process&, banks: ParkedProcess[:], ch
     let status = session.processes.entries[child].status;
     let code = if status.signaled { CLD_KILLED } else { CLD_EXITED };
     if notify_parent(session, process, banks, child, code, status.value) {
-        knix_execution::collect_child(session.processes, child, .Exited);
+        knix_execution::collect_child(session.processes, child, .Exited, false);
     }
 }
 

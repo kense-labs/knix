@@ -8,7 +8,8 @@ let RSP: i64 = 4;
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
 enum Op {
     None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate, Multiply, MultiplyImmediate,
-    Exchange, ExchangeAdd, CompareExchange, Increment, Decrement, BitTest, BitSet, BitReset, BitComplement, BitScan, CountZeros,
+    Divide, SignedDivide, Exchange, ExchangeAdd, CompareExchange, Increment, Decrement,
+    BitTest, BitSet, BitReset, BitComplement, BitScan, CountZeros,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes, VectorAnd,
     VectorAndNot, VectorOr, VectorXor, VectorAddQwords, VectorSubtractQwords,
     ScalarFloatMove, ScalarFloatMath, ScalarFloatCompare, ScalarFromInteger, ScalarToInteger,
@@ -396,6 +397,10 @@ fn decode(input: const u8[:]) -> Instruction {
     if (opcode == 0xf6 || opcode == 0xf7) && group >= 4 && !memory_or_stack(rm) {
         return Instruction { length: offset };
     }
+    if (opcode == 0xf6 || opcode == 0xf7) && group >= 6 {
+        let op = if group == 6 { Op.Divide } else { Op.SignedDivide };
+        return Instruction { length: offset, op: op, src: rm, intercept: true };
+    }
     if opcode == 0x0f && (second == 0xbc || second == 0xbd) {
         return Instruction { length: offset, op: .BitScan, dst: reg, src: rm, store: second == 0xbd,
                              intercept: memory_or_stack(rm) || touches_stack(reg) };
@@ -529,6 +534,35 @@ fn effective_address(operand: Operand, registers: const u64[:], next_ip: u64, fs
 
 fn mask(width: u64) -> u64 {
     return 0xffffffffffffffff >> (64 - width * 8);
+}
+
+fn divide(width: u64, upper: u64, lower: u64, divisor: u64, signed: bool) -> u64, u64, bool {
+    let bits = mask(width);
+    let sign = (1 as u64) << (width * 8 - 1);
+    let high = upper & bits;
+    let low = lower & bits;
+    let rhs = divisor & bits;
+    let dividend_negative = signed && (high & sign) != 0;
+    let divisor_negative = signed && (rhs & sign) != 0;
+    let quotient_negative = dividend_negative != divisor_negative;
+    let numerator = if dividend_negative { (0 - low) & bits } else { low };
+    let denominator = if divisor_negative { (0 - rhs) & bits } else { rhs };
+    var remainder = if dividend_negative { (~high + (if low == 0 { 1 } else { 0 })) & bits } else { high };
+    // A zero divisor and an oversized quotient both raise the divide exception.
+    if remainder >= denominator { return 0, 0, false; }
+    var quotient: u64 = 0;
+    for i in (width * 8) as i64 {
+        let shift = (width * 8) - 1 - (i as u64);
+        let carry = (remainder & sign) != 0;
+        remainder = ((remainder << 1) | ((numerator >> shift) & 1)) & bits;
+        if carry || remainder >= denominator {
+            remainder = (remainder - denominator) & bits;
+            quotient |= (1 as u64) << shift;
+        }
+    }
+    if signed && quotient > (if quotient_negative { sign } else { sign - 1 }) { return 0, 0, false; }
+    return if quotient_negative { (0 - quotient) & bits } else { quotient },
+           if dividend_negative { (0 - remainder) & bits } else { remainder }, true;
 }
 
 fn condition(code: u8, flags: u64) -> bool {

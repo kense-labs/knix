@@ -1,5 +1,6 @@
-import domain.execution.thread_group;
+import domain.execution.cpu_time;
 import domain.execution.resource_limits;
+import domain.execution.thread_group;
 
 namespace knix_execution;
 
@@ -35,6 +36,8 @@ struct ProcessEntry {
     vfork_caller: i32 = 0,
     controlling_terminal: i64 = -1,
     limits: knix_limits::Limits = knix_limits::Limits {},
+    cpu: CpuTime = CpuTime {},
+    waited_cpu: CpuTime = CpuTime {},
 }
 
 struct ProcessRegistry {
@@ -228,8 +231,15 @@ fn child_wait_status(entry: const ProcessEntry&, event: ChildEvent) -> u32 {
     return wait_status(entry.status);
 }
 
-fn collect_child(group: ProcessRegistry&, child: i64, event: ChildEvent) {
-    if event == .Exited { group.entries[child] = ProcessEntry {}; }
-    else if event == .Stopped { group.entries[child].stop_report = 0; }
+fn collect_child(group: ProcessRegistry&, child: i64, event: ChildEvent, waited: bool = true) {
+    if event == .Exited {
+        let entry = group.entries[child];
+        let parent = process_slot(group, entry.parent);
+        if waited && parent >= 0 {
+            let collected = sum_cpu(entry.cpu, entry.waited_cpu);
+            group.entries[parent].waited_cpu = sum_cpu(group.entries[parent].waited_cpu, collected);
+        }
+        group.entries[child] = ProcessEntry {};
+    } else if event == .Stopped { group.entries[child].stop_report = 0; }
     else if event == .Continued { group.entries[child].continue_report = false; }
 }

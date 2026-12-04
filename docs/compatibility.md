@@ -367,8 +367,19 @@ descriptions share file offsets, status flags and pipe buffers. Each launch
 has eight process slots. `setpgid`, `getpgid`, `getpgrp`, `setsid`, and `getsid` manage and query
 virtual process groups and sessions. `wait4` can select one child, any child,
 or children in a process group. Its options include `WNOHANG`, `WUNTRACED`,
-and `WCONTINUED`. `wait4` resource usage accounting remains outside this profile.
+and `WCONTINUED`. `wait4` can return CPU usage for the reported child. When
+the parent reaps a child, the child's own CPU time and the time of descendants
+it already reaped are added to the parent's child total.
 [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html) · [Linux setpgid(2)](https://man7.org/linux/man-pages/man2/setpgid.2.html)
+
+`times` reports user and system CPU time for the guest process and its
+reaped children in 100 Hz ticks. `getrusage` reports the CPU time of the
+process, the calling thread, or its reaped children. The `rusage` user
+and system time fields reflect native guest-thread CPU time. Other
+fields are zero in this profile. `gettimeofday` returns realtime with
+microsecond precision in its Linux ABI. Ubuntu Bash `times` and `time` use
+these measurements.
+[Linux times(2)](https://man7.org/linux/man-pages/man2/times.2.html) · [Linux getrusage(2)](https://man7.org/linux/man-pages/man2/getrusage.2.html)
 
 With `vfork` or the `CLONE_VM | CLONE_VFORK` form of `clone` or `clone3`,
 the child uses the parent's live mappings. Only the calling thread waits for

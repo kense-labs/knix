@@ -3,6 +3,7 @@ import knix_core.application.optee_deadline;
 import knix_core.application.optee_fixtures;
 import knix_core.application.optee_guest;
 import knix_core.domain.execution.address_space;
+import knix_core.domain.execution.cpu_time;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
 import knix_core.domain.execution.process_group;
@@ -126,9 +127,9 @@ fn check_stack() {
     assert(pointer % 16 == 0);
     assert(pointer + (stack.len as u64) == knix_execution::STACK_TOP);
     assert(knix_elf::le64(stack, 0) == 3);
-    assert(knix_elf::le64(stack, 8) == pointer + 272);
-    assert(knix_elf::le64(stack, 16) == pointer + 280);
-    assert(knix_elf::le64(stack, 24) == pointer + 281);
+    assert(knix_elf::le64(stack, 8) == pointer + 288);
+    assert(knix_elf::le64(stack, 16) == pointer + 296);
+    assert(knix_elf::le64(stack, 24) == pointer + 297);
     assert(knix_elf::le64(stack, 32) == 0);
     assert(knix_elf::le64(stack, 40) == 0);
     assert(knix_elf::le64(stack, 48) == 3);
@@ -138,9 +139,11 @@ fn check_stack() {
     assert(knix_elf::le64(stack, 112) == 9);
     assert(knix_elf::le64(stack, 120) == plan.entry.value);
     assert(knix_elf::le64(stack, 208) == 25);
-    assert(knix_elf::le64(stack, 216) == pointer + 283);
-    assert(stack[272..283] == "./hello\x00\x00x\x00");
-    assert(stack[283..299] == entropy[..]);
+    assert(knix_elf::le64(stack, 216) == pointer + 299);
+    assert(knix_elf::le64(stack, 256) == 17);
+    assert(knix_elf::le64(stack, 264) == 100);
+    assert(stack[288..299] == "./hello\x00\x00x\x00");
+    assert(stack[299..315] == entropy[..]);
     assert(knix_stack::build_stack(argv[..0], plan, entropy[..], stack) == 0 && stack.len == 0);
 
     let env: const u8[:][1] = ["X=y"];
@@ -149,10 +152,10 @@ fn check_stack() {
     stack.resize(size, 0);
     let replaced = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP, stack[..], env[..], path);
     let env_pointer = knix_elf::le64(stack, 40);
-    assert(knix_elf::le64(stack, 48) == 0 && env_pointer == replaced + 291);
-    assert(stack[291..295] == "X=y\x00");
-    assert(knix_elf::le64(stack, 232) == 31 && knix_elf::le64(stack, 240) == replaced + 295);
-    assert(stack[295..295 + path.len] == path && stack[295 + path.len] == 0);
+    assert(knix_elf::le64(stack, 48) == 0 && env_pointer == replaced + 307);
+    assert(stack[307..311] == "X=y\x00");
+    assert(knix_elf::le64(stack, 232) == 31 && knix_elf::le64(stack, 240) == replaced + 311);
+    assert(stack[311..311 + path.len] == path && stack[311 + path.len] == 0);
 }
 
 fn check_linux_signal_projection() {
@@ -195,9 +198,12 @@ fn check_linux_signal_projection() {
 fn check_process_groups() {
     var registry = knix_execution::ProcessRegistry {};
     knix_execution::start_group(registry);
+    registry.entries[0].cpu = knix_execution::CpuTime { 5, 7 };
     let root = registry.entries[0];
     let pid = knix_execution::add_child(registry, 0, 1);
     assert(registry.entries[1].pgid == root.pgid && registry.entries[1].sid == root.sid);
+    assert(registry.entries[1].cpu == knix_execution::CpuTime {});
+    registry.entries[1].cpu = knix_execution::CpuTime { 9, 11 };
     assert(knix_execution::set_process_group(registry, 0, pid, 0) == .None);
     assert(!knix_execution::orphaned(registry, 1));
     let child_group = knix_execution::select_process_id(root, -pid);
@@ -213,10 +219,25 @@ fn check_process_groups() {
     assert(knix_execution::child_wait_status(registry.entries[1], changed) == 0xffff);
     knix_execution::collect_child(registry, resumed, changed);
     assert(!registry.entries[1].stopped && !registry.entries[1].continue_report);
+    assert(registry.entries[0].waited_cpu == knix_execution::CpuTime {});
     assert(knix_execution::start_session(registry, 1) == .Permission);
     let grandchild = knix_execution::add_child(registry, 1, 2);
     assert(knix_execution::start_session(registry, 2) == .None);
     assert(knix_execution::set_process_group(registry, 1, grandchild, 0) == .Permission);
+    registry.entries[2].cpu = knix_execution::CpuTime { 13, 17 };
+    knix_execution::exit_child(registry, 2, knix_execution::ProcessExit {});
+    knix_execution::collect_child(registry, 2, .Exited);
+    assert(registry.entries[1].waited_cpu == knix_execution::CpuTime { 13, 17 });
+    assert(registry.entries[0].waited_cpu == knix_execution::CpuTime {});
+
+    knix_execution::exit_child(registry, 1, knix_execution::ProcessExit {});
+    knix_execution::collect_child(registry, 1, .Exited);
+    assert(registry.entries[0].waited_cpu == knix_execution::CpuTime { 22, 28 });
+    knix_execution::add_child(registry, 0, 1);
+    registry.entries[1].cpu = knix_execution::CpuTime { 2, 3 };
+    knix_execution::exit_child(registry, 1, knix_execution::ProcessExit {});
+    knix_execution::collect_child(registry, 1, .Exited, false);
+    assert(registry.entries[0].waited_cpu == knix_execution::CpuTime { 22, 28 });
 }
 
 fn check_vfork_ownership() {
