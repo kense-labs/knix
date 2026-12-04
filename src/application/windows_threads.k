@@ -124,9 +124,9 @@ fn unblocked_thread(threads: const Threads&, slot: i64, current: const knix_exec
 }
 
 fn signal_thread(threads: Threads&, slot: i64, current: knix_execution::SignalState&, target: i64,
-                 actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal) -> i64 {
+                 actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal, arrivals: u64&) -> i64 {
     let destination: knix_execution::SignalState& = if target == slot { current } else { threads.saved[target].signals };
-    let result = knix_windows_signals::post(destination, actions, signal);
+    let result = knix_windows_signals::post(destination, actions, signal, arrivals);
     let number = signal.number;
     let default_stop = knix_execution::terminal_stop(number as u64) && actions.handlers[number] == 0;
     if result == 0 && !default_stop && !knix_execution::discard_signal(actions, number) &&
@@ -137,12 +137,12 @@ fn signal_thread(threads: Threads&, slot: i64, current: knix_execution::SignalSt
 }
 
 fn signal_process(threads: Threads&, slot: i64, current: knix_execution::SignalState&, shared: knix_execution::SignalState&,
-                  actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal) -> i64 {
+                  actions: const knix_execution::SignalActions&, signal: knix_execution::PendingSignal, arrivals: u64&) -> i64 {
     let target = unblocked_thread(threads, slot, current, signal.number);
     var info = signal;
     info.process_directed = true;
-    if target < 0 { return knix_windows_signals::post(shared, actions, info, true); }
-    return signal_thread(threads, slot, current, target, actions, info);
+    if target < 0 { return knix_windows_signals::post(shared, actions, info, arrivals, true); }
+    return signal_thread(threads, slot, current, target, actions, info, arrivals);
 }
 
 fn reply(group: knix_execution::ThreadGroup&, slot: i64, regs: u64[:]) {

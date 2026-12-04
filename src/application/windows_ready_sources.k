@@ -9,16 +9,51 @@ import shim.linux_x86_64.workspace;
 
 namespace knix_windows_ready_sources;
 
+fn pending_event_poll(table: const knix_resources::DescriptorTable&, polls: const knix_event_polls::EventPolls&,
+                      owner: i64, pending_signals: u64) -> bool {
+    var owners = (1 as u64) << owner;
+    while owners != 0 {
+        var nested: u64 = 0;
+        for watch in polls.registrations {
+            if watch.order == 0 || (owners & ((1 as u64) << watch.owner)) == 0 { continue; }
+            if watch.nested { nested |= (1 as u64) << watch.target; }
+            else if signal_visible(table, watch, pending_signals) { return true; }
+        }
+        owners = nested;
+    }
+    return false;
+}
+
+fn signal_visible(table: const knix_resources::DescriptorTable&, watch: knix_event_polls::Registration,
+                  pending_signals: u64) -> bool {
+    return watch.signal_group == 0 || (table.descriptions[watch.target].signal_mask & pending_signals) != 0;
+}
+
+// The caller has sampled these event sets and found all queued notifications stale.
+fn discard_unready(polls: knix_event_polls::EventPolls&, owners: u64) {
+    var pending = owners;
+    while pending != 0 {
+        var nested: u64 = 0;
+        for watch, index in polls.registrations {
+            if watch.order == 0 || (pending & ((1 as u64) << watch.owner)) == 0 { continue; }
+            if watch.nested { nested |= (1 as u64) << watch.target; }
+            polls.registrations[index].order = 0;
+        }
+        pending = nested;
+    }
+}
+
 fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
           terminals: const knix_terminals::Terminals&, polls: const knix_event_polls::EventPolls&,
-          description: i64, selecting: bool = false) -> u32 {
+          description: i64, selecting: bool = false, pending_signals: u64 = 0) -> u32 {
     let file = table.descriptions[description];
     if (file.status_flags & knix_workspace_abi::O_PATH) != 0 {
         return if selecting { knix_ready_abi::READABLE | knix_ready_abi::WRITABLE } else { knix_ready_abi::POLLNVAL };
     }
     if file.kind == .EventPoll {
-        return if knix_event_polls::pending(polls, description) { knix_ready_abi::READABLE } else { 0 };
+        return if pending_event_poll(table, polls, description, pending_signals) { knix_ready_abi::READABLE } else { 0 };
     }
+    if file.kind == .SignalFd { return if (file.signal_mask & pending_signals) != 0 { knix_ready_abi::READABLE } else { 0 }; }
     if file.kind == .PipeRead {
         let buffered = knix_pipes::available(pipes, file.resource) != 0;
         let writer = knix_pipes::has_end(table, file.resource, .PipeWrite);

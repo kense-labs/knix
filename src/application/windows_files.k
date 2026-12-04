@@ -228,7 +228,7 @@ fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resource
     if command == F_GETFL { return description.status_flags as i64; }
     if (description.status_flags & knix_workspace_abi::O_PATH) != 0 &&
        command != F_DUPFD && command != F_DUPFD_CLOEXEC { return knix_abi::ERR_BADF; }
-    if (workspace::mounted(description.kind) || description.kind == .Character) && command == F_SETFL {
+    if (workspace::mounted(description.kind) || description.kind == .Character || description.kind == .SignalFd) && command == F_SETFL {
         let mutable = knix_workspace_abi::O_APPEND | knix_io::O_NONBLOCK;
         let flags = (description.status_flags & ~mutable) | (argument & mutable);
         knix_resources::set_status_flags(table, fd, flags);
@@ -503,6 +503,14 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if !found { return knix_abi::ERR_BADF; }
     if operation == knix_abi::SYS_FCNTL { return descriptor_control(table, fd, description, arg1 & 0xffffffff, arg2); }
     if (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
+    if description.kind == .SignalFd {
+        if operation == knix_abi::SYS_LSEEK { return if (arg2 & 0xffffffff) <= 4 { 0 } else { knix_abi::ERR_INVAL }; }
+        if operation == knix_abi::SYS_PREAD64 || operation == knix_abi::SYS_PWRITE64 {
+            return if (arg3 >> 63) != 0 { knix_abi::ERR_INVAL } else { knix_abi::ERR_SPIPE };
+        }
+        if operation == knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOTDIR; }
+        return knix_abi::ERR_INVAL;
+    }
     if knix_workspace_files::mounted(description.kind) {
         if data_io {
             return knix_workspace_files::transfer(memory, code, mount, table, fd, description, operation, arg1, arg2, arg3,

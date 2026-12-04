@@ -21,6 +21,7 @@ struct Registration {
     order: u64 = 0,
     seen_reads: u64 = 0,
     seen_writes: u64 = 0,
+    signal_group: i32 = 0,
 }
 
 struct EventPolls {
@@ -103,10 +104,22 @@ fn refresh(polls: EventPolls&, index: i64, events: u32, readable: u32, writable:
         return;
     }
     if arrived { polls.notifications[watch.owner] += 1; }
-    if watch.order == 0 && (!watch.edge || arrived) {
-        polls.sequence += 1;
-        watch.order = polls.sequence;
-    }
+    if !watch.edge || arrived { enqueue(polls, index); }
+}
+
+fn enqueue(polls: EventPolls&, index: i64) {
+    let watch: Registration& = polls.registrations[index];
+    if watch.order != 0 { return; }
+    polls.sequence += 1;
+    watch.order = polls.sequence;
+}
+
+fn notify(polls: EventPolls&, index: i64, events: u32) {
+    let watch: Registration& = polls.registrations[index];
+    watch.current = events & watch.interest;
+    if !watch.enabled || watch.current == 0 { return; }
+    polls.notifications[watch.owner] += 1;
+    enqueue(polls, index);
 }
 
 fn next(polls: const EventPolls&, owner: i64, through: u64) -> i64 {

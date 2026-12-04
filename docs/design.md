@@ -249,6 +249,15 @@ the thread and process queues before completing the wait and considers its
 monotonic deadline when choosing how long to park the native thread.
 [Linux timer notifications](https://man7.org/linux/man-pages/man2/timer_create.2.html)
 
+A signal descriptor stores its selection mask in the open file description.
+Copies made with `dup` or inherited across `fork` share that mask. A read
+consumes records from the caller's private signal queue and then from its
+process queue. A parked read retains the open file description. The Linux
+x86-64 ABI shim writes fixed 128-byte records into the caller's buffers.
+Poll and select sample the caller's queues. An epoll registration receives
+notifications from the process that added it and checks the waiting task's
+queues when reporting an event.
+
 The Linux x86-64 ABI shim decodes queued signal records and encodes the same
 record for signal handlers and synchronous waits. The dispatcher resolves the
 recipient within the launch and checks which event codes a caller can send to

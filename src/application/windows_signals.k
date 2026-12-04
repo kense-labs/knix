@@ -146,11 +146,11 @@ fn start_wait(memory: const knix_execution::GuestMemory&, code: const knix_x64_c
 }
 
 fn queue(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
-         number: u64, directed: bool, sender: i32, uid: u32) -> i64 {
+         number: u64, directed: bool, sender: i32, uid: u32, arrivals: u64&) -> i64 {
     if number > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
     if number == 0 { return 0; }
     let source: u32 = if directed { knix_execution::SI_TKILL } else { 0 };
-    return post(signals, actions, knix_execution::PendingSignal { number: number as i32, code: source, sender: sender, uid: uid });
+    return post(signals, actions, knix_execution::PendingSignal { number: number as i32, code: source, sender: sender, uid: uid }, arrivals);
 }
 
 fn read_queued_info(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
@@ -174,9 +174,20 @@ fn read_queued_info(memory: const knix_execution::GuestMemory&, code: const knix
 }
 
 fn post(signals: knix_execution::SignalState&, actions: const knix_execution::SignalActions&,
-        info: knix_execution::PendingSignal, blocked_by_all: bool = false) -> i64 {
+        info: knix_execution::PendingSignal, arrivals: u64&, blocked_by_all: bool = false) -> i64 {
+    let before = signals.pending.len;
     let queued = knix_execution::enqueue_signal(signals, actions, info, blocked_by_all);
+    if signals.pending.len != before { arrivals += 1; }
     return if queued { 0 } else { knix_abi::ERR_AGAIN };
+}
+
+fn take_matching(signals: knix_execution::SignalState&, shared: knix_execution::SignalState&,
+                 actions: const knix_execution::SignalActions&, timers: knix_timers::Timers&,
+                 mask: u64) -> knix_execution::PendingSignal {
+    var signal = knix_execution::take_pending(signals, actions, ~mask, true);
+    if signal.number == 0 { signal = knix_execution::take_pending(shared, actions, ~mask, true); }
+    if signal.number != 0 { consumed(signal, timers); }
+    return signal;
 }
 
 fn next_signal(signals: knix_execution::SignalState&, shared: knix_execution::SignalState&,
@@ -222,14 +233,12 @@ fn consumed(signal: knix_execution::PendingSignal, timers: knix_timers::Timers&)
 fn finish_wait(memory: const knix_execution::GuestMemory&, wait: knix_execution::SignalWait,
                signals: knix_execution::SignalState&, shared: knix_execution::SignalState&,
                actions: const knix_execution::SignalActions&, timers: knix_timers::Timers&) -> i64 {
-    var signal = knix_execution::take_pending(signals, actions, ~wait.mask, true);
-    if signal.number == 0 { signal = knix_execution::take_pending(shared, actions, ~wait.mask, true); }
+    let signal = take_matching(signals, shared, actions, timers, wait.mask);
     if signal.number == 0 {
         if wait.deadline_ns >= 0 && knix_windows_time::now(.Monotonic) >= wait.deadline_ns { return knix_abi::ERR_AGAIN; }
         if interrupting(signals, shared, actions) != 0 { return knix_abi::ERR_INTR; }
         return knix_windows_time::WAIT;
     }
-    consumed(signal, timers);
     if wait.info != 0 {
         let size = knix_x64_signal_frame::INFO_SIZE as u64;
         if !window(memory, wait.info, size, knix_execution::CAN_WRITE) { return knix_abi::ERR_FAULT; }

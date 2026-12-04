@@ -96,6 +96,23 @@ fn load_vectors(memory: const knix_execution::GuestMemory&, code: const knix_x64
     return 0;
 }
 
+fn save_vectors(requests: IoRequests&, slot: i64, spans: const WriteSpan[:]) -> u64 {
+    var length: u64 = 0;
+    for span in spans { length = min(MAX_RW_COUNT, length + min(span.size, MAX_RW_COUNT)); }
+    if length == 0 { return 0; }
+    let begin = slot * MAX_IOV;
+    let end = begin + spans.len;
+    if requests.vectors.len < end { requests.vectors.resize(end, WriteSpan { 0, 0 }); }
+    for span, index in spans { requests.vectors[begin + index] = span; }
+    return length;
+}
+
+fn hold(requests: IoRequests&, slot: i64, table: knix_resources::DescriptorTable&, entry: IoRequest) {
+    knix_resources::retain_description(table, entry.description);
+    requests.entries[slot] = entry;
+    requests.active += 1;
+}
+
 fn submit(requests: IoRequests&, slot: i64, memory: const knix_execution::GuestMemory&,
           code: const knix_x64_code::CodeMap&, table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&,
           terminals: knix_terminals::Terminals&, description: i64, operation: u64, address: u64, count: u64,
@@ -111,20 +128,12 @@ fn submit(requests: IoRequests&, slot: i64, memory: const knix_execution::GuestM
         var spans: WriteSpan[>..] = [];
         let status = load_vectors(memory, code, address, count, spans);
         if status < 0 { return status, false, none; }
-        length = 0;
-        for span in spans { length = min(MAX_RW_COUNT, length + min(span.size, MAX_RW_COUNT)); }
-        if length == 0 { return 0, false, none; }
+        length = save_vectors(requests, slot, spans[..]);
         vector_count = spans.len;
-        let begin = slot * MAX_IOV;
-        let end = begin + vector_count;
-        if requests.vectors.len < end { requests.vectors.resize(end, WriteSpan { 0, 0 }); }
-        for span, index in spans { requests.vectors[begin + index] = span; }
     }
     if length == 0 { return 0, false, none; }
     // A sleeping operation retains the open description even if its fd is closed and reused.
-    knix_resources::retain_description(table, description);
-    requests.entries[slot] = IoRequest { description, operation, address, length, 0, vector_count };
-    requests.active += 1;
+    hold(requests, slot, table, IoRequest { description, operation, address, length, 0, vector_count });
     return resume(requests, slot, memory, code, table, pipes, terminals, now, false);
 }
 

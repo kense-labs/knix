@@ -104,6 +104,9 @@ the calling thread waits. GNU `timeout` uses guest process timers and
 signals to enforce deadlines, including fractional durations. Guest programs
 can consume selected pending signals with `sigwaitinfo` and `sigtimedwait`.
 `sigqueue` sends a value with a signal to another guest process.
+With `signalfd` or `signalfd4`, guests can receive pending signals and their
+payloads through blocking or nonblocking reads and monitor signal descriptors
+with `poll`, `select`, and `epoll`.
 Guest threads can register an alternate stack for signal handlers with `sigaltstack`.
 Guest handlers can inspect and resume from supported x86-64 instruction and memory faults.
 Workspace files support private and shared data mappings. Shared

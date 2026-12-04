@@ -4,7 +4,7 @@ let FD_LIMIT: i64 = 64;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
 
-enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave, EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character }
+enum ResourceKind { File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave, EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
 
@@ -21,6 +21,7 @@ struct OpenFileDescription {
     references: i64 = 0,
     status_flags: u64 = 0,
     identity: u64 = 0,
+    signal_mask: u64 = 0,
 }
 
 struct DescriptorTable {
