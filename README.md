@@ -61,9 +61,10 @@ Optional profiles have independent entry points. The OP-TEE admission app and
 its runtime entry points are built from K. In the execution profile, K loads the
 ELF from a bounded secure snapshot, manages the guest context, verifies private
 page mappings, checks buffer ranges and dispatches guest syscalls. The SEV-SNP
-collector builds Linux report requests in K. The K offline verifier uses
-OpenSSL to authenticate reports and applies admission policy for launch
-measurements and the trusted computing base (TCB).
+collector builds Linux report requests in K and uses the same K-generated
+syscall entry as the native Linux runner. The K offline verifier uses OpenSSL
+to authenticate reports and applies admission policy for launch measurements
+and the trusted computing base (TCB).
 [Domain model](docs/design.md)
 
 ## Quick start

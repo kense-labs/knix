@@ -103,7 +103,15 @@ optee-runner-source: optee-ta-source
 
 snp-report:
 	mkdir -p build
-	$(K) build snp_report.k $(KFLAGS) -o build/knix-snp-report
+	@target=$$($(CC) $(CPPFLAGS) $(CFLAGS) -dumpmachine 2>/dev/null) || target=; \
+	case "$$target" in \
+		x86_64-*linux*|aarch64-*linux*) \
+			$(K) run scripts/linux_abi.k $(KFLAGS) > build/snp-report-linux-abi.S && \
+			$(K) -o build/snp_report.c --standalone $(KFLAGS) snp_report_linux.k && \
+			$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_report.c build/snp-report-linux-abi.S \
+				$(LDFLAGS) -lm -o build/knix-snp-report ;; \
+		*) $(K) build snp_report.k $(KFLAGS) -o build/knix-snp-report ;; \
+	esac
 
 snp-verify:
 	mkdir -p build

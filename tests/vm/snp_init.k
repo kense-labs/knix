@@ -1,9 +1,8 @@
 import std;
 import os;
 import knix_core from "../../src";
+import knix_core.application.snp_collection;
 import knix_core.platform.linux_file;
-import knix_core.platform.snp;
-import knix_core.shim.sev_snp.report;
 
 let MOUNT_NOSUID: u64 = 2;
 let MOUNT_NODEV: u64 = 4;
@@ -70,16 +69,15 @@ fn run() -> const u8[:] {
 
     write_stdout("KNIX_SNP_READY\n");
     flush_stdout();
-    var challenge: u8[knix_snp_report::CHALLENGE_SIZE] = [0; knix_snp_report::CHALLENGE_SIZE];
+    var challenge: u8[knix_snp_collection::CHALLENGE_SIZE] = [0; knix_snp_collection::CHALLENGE_SIZE];
     if !read_challenge(challenge[..]) { return "invalid challenge"; }
-    var response: u8[knix_snp_report::RESPONSE_SIZE] = [0; knix_snp_report::RESPONSE_SIZE];
-    let request = knix_snp_platform::request_report(challenge[..], response[..]);
+    var response: u8[knix_snp_collection::RESPONSE_SIZE] = [0; knix_snp_collection::RESPONSE_SIZE];
+    let report, request = knix_snp_collection::collect(challenge[..], response[..]);
     if request == device_file_missing || request == device_unavailable {
         write_stdout("KNIX_SNP_UNAVAILABLE\n");
         return "";
     }
     if request != 0 { return "report device request failed"; }
-    let report = knix_snp_report::from_response(response[..], challenge[..]);
     if report.len == 0 { return "invalid firmware report"; }
     var frame: u8[>..] = [];
     for byte in report {

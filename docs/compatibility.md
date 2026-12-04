@@ -360,8 +360,9 @@ Linux x86-64 inside an SNP guest, it takes a 64-byte challenge file and a
 report destination. It passes the challenge to `/dev/sev-guest`, requests
 VMPL 0, validates the report framing and challenge, and writes the raw
 firmware report. K builds the Linux ioctl record and owns the request and
-response buffers. The collector shares the Linux file bindings with the host
-runner.
+response buffers. The native Linux collector uses the K file reader and the
+K-generated syscall entry used by the host runner. The direct-boot fixture
+shares the report collection logic and syscall entry.
 
 Portable contracts exercise response parsing and rejection. The x86-64
 QEMU suite checks that an ordinary VM returns an error and leaves the report

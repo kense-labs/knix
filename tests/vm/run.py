@@ -38,6 +38,7 @@ def compile_runner(out, cc, native, compiler):
         "-pthread", "-lm", "-o", out / "knix-bootstrap")
     run(compiler, "-o", out / "knix.c", "--standalone", "--offline", ROOT / "knix_linux.k")
     run(*cc, *native, "-DKNIX_LINUX_NATIVE_BUILD", out / "knix.c", abi, "-pthread", "-lm", "-o", out / "knix")
+    return abi
 
 
 def compile_guest(out, arch, compiler, glibc_root):
@@ -46,7 +47,7 @@ def compile_guest(out, arch, compiler, glibc_root):
     native = ("-O2", "-s", "-static")
     raw = ("-nostdlib", "-static", "-no-pie", "-Wl,-e,_start")
     run(*cc, *native, ROOT / "tests" / "vm" / "init.c", "-o", out / "init")
-    compile_runner(out, cc, native, compiler)
+    abi = compile_runner(out, cc, native, compiler)
     run(*cc, *native, "-no-pie", SOURCE / "static_c.c", "-o", out / "static-c")
     run(*cc, *native, "-no-pie", SOURCE / "directories_c.c", "-o", out / "directories")
     run(*cc, *native, "-no-pie", SOURCE / "clone3_c.c", "-o", out / "clone3")
@@ -82,9 +83,8 @@ def compile_guest(out, arch, compiler, glibc_root):
     run(*cc, *raw, "-DREAD_BEYOND_EOF", SOURCE / "file_pages.S", "-o", out / "file_eof")
     run(*cc, *raw, "-DWRITE_BEYOND_EOF", SOURCE / "file_pages.S", "-o", out / "file_eof_write")
 
-    run(compiler, "-o", out / "knix-snp-report.c", "--standalone", "--offline", ROOT / "snp_report.k")
-    run(*cc, *native, out / "knix-snp-report.c", PLATFORM / "native.c", PLATFORM / "linux_file.c",
-        "-o", out / "knix-snp-report")
+    run(compiler, "-o", out / "knix-snp-report.c", "--standalone", "--offline", ROOT / "snp_report_linux.k")
+    run(*cc, *native, out / "knix-snp-report.c", abi, "-o", out / "knix-snp-report")
     interpreter = out / "interpreter.so"
     run(*cc, "-nostdlib", "-shared", "-Wl,-e,_start", SOURCE / "interpreter.S", "-o", interpreter)
     run(*cc, "-nostdlib", "-no-pie", "-Wl,-e,_start", "-Wl,--dynamic-linker,/interpreter",
