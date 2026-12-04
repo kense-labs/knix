@@ -57,9 +57,9 @@ segment from a granted file.
 
 Optional profiles have independent entry points. The OP-TEE admission app and
 its runtime entry points are built from K. In the execution profile, K controls
-the guest context lifetime, sets permissions on private secure-world pages and
-dispatches guest syscalls. The SEV-SNP collector builds Linux report requests
-in K. The K offline verifier uses OpenSSL to
+the guest context lifetime, manages private page mappings, checks guest buffer
+ranges and dispatches guest syscalls. The SEV-SNP collector builds Linux report
+requests in K. The K offline verifier uses OpenSSL to
 authenticate reports and applies admission policy for launch measurements and
 the trusted computing base (TCB).
 [Domain model](docs/design.md)

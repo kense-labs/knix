@@ -66,6 +66,13 @@ _start:
     syscall 64
     expect -27
 #else
+    // A copy that wraps the address space fails before touching the input cursor.
+    mov x0, #0
+    mov x1, #-2
+    mov x2, #3
+    syscall 63
+    expect -14
+
     // A failed copy to an RX page neither changes it nor advances the input offset.
     mov x0, #0
     adr x1, _start
@@ -150,6 +157,12 @@ _start:
     syscall 64
     expect -9
 
+    // The same address check applies to writes, with no output committed.
+    mov x0, #1
+    mov x1, #-2
+    mov x2, #3
+    syscall 64
+    expect -14
     mov x0, #1
     mov x1, #0
     mov x2, #1

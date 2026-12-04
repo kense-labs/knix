@@ -1,4 +1,35 @@
 import os;
+import std;
+
+fn emit_native_branch(name: const u8[:], target: const u8[:]) {
+    write_stdout(str(".p2align 2\n.global ", name, "\n.type ", name, ", %function\n", name,
+                     ":\n    b ", target, "\n.size ", name, ", .-", name, "\n"));
+}
+
+fn emit_core_memory_bindings() {
+    write_stdout("#if defined(KNIX_OPTEE_CORE)\n.text\n#if !defined(ENABLE_MDBG)\n");
+    emit_native_branch("knix_tee_allocate", "malloc");
+    write_stdout("#endif\n");
+    emit_native_branch("knix_tee_release", "free");
+    emit_native_branch("knix_tee_copy_memory", "memcpy");
+    emit_native_branch("knix_tee_clear_guest", "clear_user");
+    emit_native_branch("knix_tee_get_entropy", "crypto_rng_read");
+    emit_native_branch("knix_tee_copy_to_private", "copy_to_user_private");
+    write_stdout("""
+        .p2align 2
+        .global knix_tee_copy_from_private
+        .type knix_tee_copy_from_private, %function
+        knix_tee_copy_from_private:
+            // Convert (slice.data, slice.len, address) to (destination, source, length).
+            mov x3, x1
+            mov x1, x2
+            mov x2, x3
+            b copy_from_user_private
+        .size knix_tee_copy_from_private, .-knix_tee_copy_from_private
+        #endif
+
+        """);
+}
 
 fn main() {
     write_stdout("""
@@ -103,4 +134,5 @@ fn main() {
         .section .note.GNU-stack,"",%progbits
 
         """);
+    emit_core_memory_bindings();
 }

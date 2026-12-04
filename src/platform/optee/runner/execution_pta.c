@@ -1,7 +1,5 @@
-#include <crypto/crypto.h>
 #include <kernel/arch_scall.h>
 #include <kernel/pseudo_ta.h>
-#include <kernel/user_access.h>
 #include <kernel/user_mode_ctx.h>
 #include <mm/core_mmu.h>
 #include <mm/mobj.h>
@@ -24,7 +22,10 @@ enum { NORMAL_SHARED_READ = 4 };
 _Static_assert(SMALL_PAGE_SIZE == 4096, "Knix requires 4 KiB guest pages");
 _Static_assert(TEE_MATTR_PR == (1U << 4) && TEE_MATTR_PW == (1U << 5) &&
                TEE_MATTR_UR == (1U << 7) && TEE_MATTR_UW == (1U << 8) &&
-               TEE_MATTR_UX == (1U << 9), "K OP-TEE mapping attribute bits");
+               TEE_MATTR_UX == (1U << 9) && TEE_MATTR_MEM_TYPE_TAGGED == 3, "K OP-TEE mapping attribute bits");
+_Static_assert(sizeof(sl_u8) == 16 && offsetof(sl_u8, data) == 0 && offsetof(sl_u8, len) == 8,
+               "K byte slices use two AArch64 argument registers");
+_Static_assert(TEE_ERROR_BAD_PARAMETERS == 0xffff0006, "K OP-TEE guest copy error");
 _Static_assert(sizeof(TEE_Param) == 16 && sizeof(uintptr_t) == 8 && sizeof(size_t) == 8 &&
                offsetof(TEE_Param, memref.buffer) == 0 && offsetof(TEE_Param, memref.size) == 8 &&
                offsetof(TEE_Param, value.a) == 0 && offsetof(TEE_Param, value.b) == 4 &&
@@ -67,34 +68,27 @@ static const struct fixture {
     { guest_syscall_loop_start, guest_syscall_loop_end },
 };
 
-int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes);
-TEE_Result knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes);
-uint64_t knix_tee_new_mapping(uint64_t count);
+uint64_t knix_tee_allocate_pages(uint64_t count);
+void knix_tee_put_pages(uint64_t pages);
 void knix_tee_put_mapping(uint64_t mapping);
 TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size, uint32_t attributes, uint64_t mapping);
-TEE_Result knix_tee_clear_guest(uint64_t address, uint64_t size);
 TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t attributes);
-TEE_Result knix_tee_get_entropy(sl_u8 bytes);
 void knix_tee_get_user_range(r_u64 base, r_u64 size);
 TEE_Result knix_tee_open_context(uint64_t execution);
 void knix_tee_close_context(uint64_t execution);
 uint64_t knix_tee_new_execution(void);
+#if defined(ENABLE_MDBG)
 uint64_t knix_tee_allocate(uint64_t size);
-void knix_tee_release(uint64_t address);
-void knix_tee_copy_memory(uint64_t target, uint64_t source, uint64_t size);
+#endif
 TEE_Result knix_tee_get_fixture(uint32_t command, r_u64 address, r_u64 size, r_u64 argument);
 
 uint64_t knix_tee_new_execution(void) {
     return (uintptr_t)calloc(1, sizeof(struct execution));
 }
 
+#if defined(ENABLE_MDBG)
 uint64_t knix_tee_allocate(uint64_t size) { return (uintptr_t)malloc(size); }
-
-void knix_tee_release(uint64_t address) { free((void *)(uintptr_t)address); }
-
-void knix_tee_copy_memory(uint64_t target, uint64_t source, uint64_t size) {
-    memcpy((void *)(uintptr_t)target, (const void *)(uintptr_t)source, size);
-}
+#endif
 
 TEE_Result knix_tee_get_fixture(uint32_t command, r_u64 address, r_u64 size, r_u64 argument) {
     if (command >= ARRAY_SIZE(fixtures))
@@ -110,18 +104,6 @@ TEE_Result knix_tee_get_fixture(uint32_t command, r_u64 address, r_u64 size, r_u
     *address = (uintptr_t)fixtures[command].start;
     *size = (uintptr_t)fixtures[command].end - *address;
     return TEE_SUCCESS;
-}
-
-int32_t knix_tee_copy_from_guest(uint64_t address, sl_u8 bytes) {
-    if (bytes.len < 0 || (uint64_t)bytes.len > UINT64_MAX - address)
-        return -1;
-    return copy_from_user_private(bytes.data, (const void *)address, bytes.len) ? -1 : 0;
-}
-
-TEE_Result knix_tee_copy_to_guest(uint64_t address, sl_u8 bytes) {
-    if (bytes.len < 0 || (uint64_t)bytes.len > UINT64_MAX - address)
-        return TEE_ERROR_BAD_PARAMETERS;
-    return copy_to_user_private((void *)address, bytes.data, bytes.len);
 }
 
 static sl_u8 memory_slice(const knix_tee_abi_MemoryReference_g12 *memory) {
@@ -147,16 +129,9 @@ TEE_Result knix_tee_protect_guest(uint64_t address, uint64_t size, uint32_t attr
     return vm_set_prot(&run->user.uctx, address, size, attributes);
 }
 
-uint64_t knix_tee_new_mapping(uint64_t count) {
-    struct fobj *pages = fobj_ta_mem_alloc(count);
-    struct mobj *object = NULL;
+uint64_t knix_tee_allocate_pages(uint64_t count) { return (uintptr_t)fobj_ta_mem_alloc(count); }
 
-    if (!pages)
-        return 0;
-    object = mobj_with_fobj_alloc(pages, NULL, TEE_MATTR_MEM_TYPE_TAGGED);
-    fobj_put(pages);
-    return (uintptr_t)object;
-}
+void knix_tee_put_pages(uint64_t pages) { fobj_put((void *)(uintptr_t)pages); }
 
 void knix_tee_put_mapping(uint64_t mapping) { mobj_put((void *)(uintptr_t)mapping); }
 
@@ -166,14 +141,6 @@ TEE_Result knix_tee_map_guest(uint64_t address, uint64_t size, uint32_t attribut
     TEE_Result res = vm_map(&run->user.uctx, &base, size, attributes, 0, (void *)(uintptr_t)mapping, 0);
 
     return !res && base != address ? TEE_ERROR_BAD_STATE : res;
-}
-
-TEE_Result knix_tee_clear_guest(uint64_t address, uint64_t size) {
-    return clear_user((void *)address, size);
-}
-
-TEE_Result knix_tee_get_entropy(sl_u8 bytes) {
-    return crypto_rng_read(bytes.data, bytes.len);
 }
 
 void knix_tee_get_user_range(r_u64 base, r_u64 size) {

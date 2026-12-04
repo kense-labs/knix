@@ -283,9 +283,11 @@ The execution profile adds an opt-in service to OP-TEE core. It runs
 single-threaded AArch64 ELFs without an interpreter in private S-EL0 contexts.
 K validates the ELF against the private address range, manages the guest context
 lifetime, installs its segments and final page permissions, and builds the Linux
-entry stack and deadline continuation. The platform bindings expose OP-TEE
-context and mapping primitives and enter S-EL0. On SVC, the binding passes the
-AArch64 register record to K and copies back the result register. K translates
+entry stack and deadline continuation. K creates mapped objects and releases the
+temporary page references. It rejects guest buffer ranges that wrap before
+calling OP-TEE's private-memory copy routines. The platform bindings expose
+OP-TEE context and mapping primitives and enter S-EL0. On SVC, the binding passes
+the AArch64 register record to K and copies back the result register. K translates
 `getpid`, `gettid`, `exit` and `exit_group`. Unsupported calls return `ENOSYS`,
 including the number assigned to the TA return call in OP-TEE's ABI.
 The test checks normal exit, guard faults for unmapped memory,
@@ -339,8 +341,9 @@ length after a normal guest exit. Guest faults and timeouts leave the caller's
 output bytes untouched.
 
 The QEMU probe checks grants, file and cursor behavior, invalid guest
-addresses, quota handling, and output isolation across runs and failures. It
-also retries rejected I/O requests at the image size limit before a valid run.
+addresses including ranges that wrap, quota handling, and output isolation
+across runs and failures. It also retries rejected I/O requests at the image
+size limit before a valid run.
 Broader Linux ABI coverage and hardware qualification remain pending.
 
 ## SEV-SNP report collection
