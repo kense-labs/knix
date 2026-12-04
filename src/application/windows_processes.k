@@ -1,5 +1,6 @@
 import slice_pool;
 import application.thread_calls;
+import application.windows_address_spaces;
 import application.windows_code;
 import application.windows_instructions;
 import application.windows_pipes;
@@ -26,7 +27,7 @@ struct Session {
     used: u64 = 0,
     processes: knix_execution::ProcessRegistry = knix_execution::ProcessRegistry {},
     active: i64 = 0,
-    backing_bytes: u64 = 0,
+    spaces: knix_windows_address_spaces::Spaces = knix_windows_address_spaces::Spaces {},
     switch_at: i64 = 0,
 }
 
@@ -37,7 +38,6 @@ struct ChildWait {
 }
 
 struct Process {
-    memory: knix_execution::GuestMemory = knix_execution::GuestMemory {},
     state: knix_windows_instructions::State = knix_windows_instructions::State {},
     threads: knix_windows_threads::Threads = knix_windows_threads::Threads {},
     slot: i64 = 0,
@@ -50,13 +50,7 @@ struct Process {
 
 struct ParkedProcess {
     process: Process = Process {},
-    pages: knix_windows_space::Snapshot = knix_windows_space::Snapshot {},
     descriptors: knix_resources::DescriptorBindings = knix_resources::DescriptorBindings {},
-    regions: knix_x64_code::Region[..32] = [],
-    original: u8[:] = default<u8[:]>(),
-    prepared: u8[:] = default<u8[:]>(),
-    marks: u8[:] = default<u8[:]>(),
-    time_slicing: bool = false,
     pipe_entries: knix_windows_pipes::PipeRequest[knix_execution::THREAD_LIMIT] =
         [knix_windows_pipes::PipeRequest {}; knix_execution::THREAD_LIMIT],
     pipe_vectors: knix_windows_pipes::WriteSpan[:] = default<knix_windows_pipes::WriteSpan[:]>(),
@@ -76,7 +70,6 @@ struct Trap {
     status: knix_execution::ProcessExit = knix_execution::ProcessExit {},
 }
 
-let MAX_PARKED_BYTES: u64 = 384 * 1024 * 1024;
 let PROCESS_QUANTUM_MS: i64 = 100;
 let WAIT_CHILD: i64 = -4097;
 let WNOHANG: u64 = 1;
@@ -88,67 +81,60 @@ let CLD_KILLED: u32 = 2;
 let CLD_STOPPED: u32 = 5;
 let CLD_CONTINUED: u32 = 6;
 
-fn save_code(bank: ParkedProcess&, code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&) {
-    bank.regions = code.regions;
-    bank.original = pool.alloc_copy(code.original[..]);
-    bank.prepared = pool.alloc_copy(code.prepared[..]);
-    bank.marks = pool.alloc_copy(code.marks[..]);
-    bank.time_slicing = code.time_slicing;
+fn process_clone_flags(flags: u64) -> bool {
+    let allowed = knix_threads::SHARE_VM | knix_threads::VFORK | knix_threads::PARENT_SET |
+                  knix_threads::CHILD_SET | knix_threads::CHILD_CLEAR | knix_threads::SET_TLS | knix_threads::CLEAR_SIGHAND;
+    return (flags & ~allowed) == 0 &&
+           ((flags & knix_threads::SHARE_VM) == 0 || (flags & knix_threads::VFORK) != 0);
 }
 
-fn restore_code(bank: ParkedProcess&, code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&) {
-    code.regions = bank.regions;
-    code.original.clear();
-    code.original.append(bank.original);
-    code.prepared.clear();
-    code.prepared.append(bank.prepared);
-    code.marks.clear();
-    code.marks.append(bank.marks);
-    code.time_slicing = bank.time_slicing;
-    pool.free_slice(bank.original);
-    pool.free_slice(bank.prepared);
-    pool.free_slice(bank.marks);
-    bank.original = default<u8[:]>();
-    bank.prepared = default<u8[:]>();
-    bank.marks = default<u8[:]>();
+fn decode_clone(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                frame: const u64[:]) -> knix_threads::CloneRequest, i64, bool {
+    let operation = frame[0];
+    if operation == knix_abi::SYS_FORK { return knix_threads::CloneRequest {}, 0, true; }
+    if operation == knix_abi::SYS_VFORK {
+        return knix_threads::CloneRequest { flags: knix_threads::SHARE_VM | knix_threads::VFORK }, 0, true;
+    }
+    if operation == knix_abi::SYS_CLONE {
+        let request = knix_threads::CloneRequest { frame[1] & ~255, frame[2], frame[3], frame[4], frame[5] };
+        let signal = frame[1] & 255;
+        if signal == 0 { return request, knix_threads::validate_clone(memory, request), false; }
+        if signal != knix_execution::SIG_CHILD || !process_clone_flags(request.flags) ||
+           (request.flags & knix_threads::CLEAR_SIGHAND) != 0 { return request, knix_abi::ERR_INVAL, true; }
+        return request, 0, true;
+    }
+    let read = fn[code: const knix_x64_code::CodeMap&](address: u64, bytes: u8[:]) -> i64 {
+        knix_windows_code::read(code, address, bytes);
+        return bytes.len;
+    };
+    let args, status = knix_threads::read_clone3(memory, frame[1], frame[2], read);
+    if status < 0 { return knix_threads::CloneRequest {}, status, false; }
+    if args.exit_signal == 0 {
+        let request, decoded = knix_threads::thread_clone3(args);
+        let valid = if decoded == 0 { knix_threads::validate_clone(memory, request) } else { decoded };
+        return request, valid, false;
+    }
+    let stack, valid = knix_threads::stack_pointer(args);
+    if args.exit_signal != knix_execution::SIG_CHILD || !process_clone_flags(args.flags) || !valid ||
+       args.pidfd != 0 || args.set_tid != 0 || args.set_tid_size != 0 || args.cgroup != 0 {
+        return knix_threads::CloneRequest {}, knix_abi::ERR_INVAL, true;
+    }
+    return knix_threads::CloneRequest { args.flags, stack, args.parent_tid, args.child_tid, args.tls }, 0, true;
 }
 
-fn save_process(bank: ParkedProcess&, process: const Process&, session: Session&,
-                mappings: const knix_windows_space::Mappings&, code: knix_x64_code::CodeMap&,
-                requests: knix_windows_pipes::PipeRequests&, codes: slice_pool<u8>&,
-                vectors: slice_pool<knix_windows_pipes::WriteSpan>&) -> bool {
-    let captured, consistent = knix_windows_space::capture(mappings, bank.pages, MAX_PARKED_BYTES - session.backing_bytes);
-    if !captured || !consistent { return false; }
-    session.backing_bytes += bank.pages.size;
+fn save_process(bank: ParkedProcess&, process: const Process&, session: const Session&,
+                requests: knix_windows_pipes::PipeRequests&, vectors: slice_pool<knix_windows_pipes::WriteSpan>&) {
     bank.process = process;
     bank.descriptors = knix_resources::bindings(session.table);
-    save_code(bank, code, codes);
     bank.pipe_entries = requests.entries;
     bank.pipe_count = requests.active;
     if requests.active != 0 { bank.pipe_vectors = vectors.alloc_copy(requests.vectors[..]); }
-    return true;
 }
 
-fn load_process(bank: ParkedProcess&, process: Process&, session: Session&, mappings: knix_windows_space::Mappings&,
-                code: knix_x64_code::CodeMap&, gate: const knix_windows_gate::Gate&,
-                requests: knix_windows_pipes::PipeRequests&, codes: slice_pool<u8>&,
-                vectors: slice_pool<knix_windows_pipes::WriteSpan>&) -> bool {
-    if !knix_windows_space::release(mappings) || !knix_windows_space::restore(mappings, bank.pages) { return false; }
-    session.backing_bytes -= bank.pages.size;
-    knix_windows_space::discard(bank.pages);
+fn load_process(bank: ParkedProcess&, process: Process&, session: Session&, requests: knix_windows_pipes::PipeRequests&,
+                vectors: slice_pool<knix_windows_pipes::WriteSpan>&) {
     process = bank.process;
     process.threads.saved[process.slot].signals = process.signals;
-    var ranges: u64[..66] = [];
-    for segment in process.memory.image.segments {
-        if (segment.permissions & knix_execution::CAN_EXEC) != 0 {
-            ranges.push(segment.address.value);
-            ranges.push(segment.address.value + segment.file_size);
-        }
-    }
-    ranges.push(knix_execution::ARENA_START);
-    ranges.push(knix_execution::ARENA_END);
-    if !knix_windows_gate::set_ranges(gate, ranges[..]) { return false; }
-    restore_code(bank, code, codes);
     knix_resources::activate_bindings(session.table, bank.descriptors);
     requests.entries = bank.pipe_entries;
     requests.active = bank.pipe_count;
@@ -157,50 +143,60 @@ fn load_process(bank: ParkedProcess&, process: Process&, session: Session&, mapp
     vectors.free_slice(bank.pipe_vectors);
     bank.pipe_vectors = default<knix_windows_pipes::WriteSpan[:]>();
     if bank.child_tid_address != 0 {
-        let tid = session.processes.entries[session.active].pid as u64;
-        knix_win::copy_native_words(bank.child_tid_address, tid, 4);
+        let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
+        if knix_threads::writable(memory, bank.child_tid_address, 4) {
+            let tid = session.processes.entries[session.active].pid as u64;
+            knix_win::copy_native_words(bank.child_tid_address, tid, 4);
+        }
         bank.child_tid_address = 0;
     }
-    return true;
 }
 
 fn fork_process(trap: const Trap&, process: const Process&, session: Session&, bank: ParkedProcess&,
                 child: i64, mappings: const knix_windows_space::Mappings&, code: knix_x64_code::CodeMap&,
-                codes: slice_pool<u8>&, clone_flags: u64) -> i64, bool {
-    let parent_tid = trap.registers[knix_windows_gate::RDX];
-    let child_tid = trap.registers[knix_windows_gate::R10];
-    if ((clone_flags & knix_threads::PARENT_SET) != 0 && !knix_threads::writable(process.memory, parent_tid, 4)) ||
-       ((clone_flags & knix_threads::CHILD_SET) != 0 && !knix_threads::writable(process.memory, child_tid, 4)) {
+                codes: slice_pool<u8>&, request: knix_threads::CloneRequest) -> i64, bool {
+    let current_space = session.spaces.active;
+    let shared_vm = (request.flags & knix_threads::SHARE_VM) != 0;
+    let child_space = if shared_vm { current_space } else { knix_execution::unused_address_space(session.processes) };
+    if child_space < 0 { return knix_abi::ERR_AGAIN, true; }
+    let memory: const knix_execution::GuestMemory& = session.spaces.entries[current_space].memory;
+    if ((request.flags & knix_threads::PARENT_SET) != 0 && !knix_threads::writable(memory, request.parent_tid, 4)) ||
+       ((request.flags & (knix_threads::CHILD_SET | knix_threads::CHILD_CLEAR)) != 0 &&
+        !knix_threads::writable(memory, request.child_tid, 4)) ||
+       ((request.flags & knix_threads::SET_TLS) != 0 && request.tls != 0 && !knix_threads::writable(memory, request.tls, 1)) ||
+       (request.stack_pointer != 0 && !knix_threads::writable(memory, request.stack_pointer - 1, 1)) {
         return knix_abi::ERR_FAULT, true;
     }
-    bank = ParkedProcess {};
     if !knix_windows_code::enable_time_slicing(code) { return 0, false; }
-    let available = MAX_PARKED_BYTES - session.backing_bytes;
-    let budget = if available > knix_windows_space::MAX_COMMITTED_BYTES {
-        available - knix_windows_space::MAX_COMMITTED_BYTES
+    if !shared_vm {
+        let captured, consistent = knix_windows_address_spaces::copy_space(session.spaces, child_space, mappings, code, codes);
+        if !captured { return knix_abi::ERR_NOMEM, consistent; }
+    }
+    bank = ParkedProcess {};
+    let caller = if (request.flags & knix_threads::VFORK) != 0 {
+        process.threads.group.entries[process.slot].id
     } else { 0 };
-    let captured, consistent = knix_windows_space::capture(mappings, bank.pages, budget);
-    if !captured { return knix_abi::ERR_NOMEM, consistent; }
-    session.backing_bytes += bank.pages.size;
-    let pid = knix_execution::add_child(session.processes, session.active, child);
+    let pid = knix_execution::add_child(session.processes, session.active, child, child_space, caller);
     let signal_state = knix_execution::SignalState { blocked: process.signals.blocked, stack: process.signals.stack };
-    bank.process = Process { memory: process.memory, actions: process.actions, signals: signal_state };
+    bank.process = Process { actions: process.actions, signals: signal_state };
+    if (request.flags & knix_threads::CLEAR_SIGHAND) != 0 { knix_execution::reset_for_exec(bank.process.actions); }
     bank.process.threads.group.next_id = pid;
-    let clear = if (clone_flags & knix_threads::CHILD_CLEAR) != 0 { child_tid } else { 0 };
+    let clear = if (request.flags & knix_threads::CHILD_CLEAR) != 0 { request.child_tid } else { 0 };
     knix_execution::add_thread(bank.process.threads.group, 0, 0, clear);
     let child_thread: knix_windows_threads::SavedThread& = bank.process.threads.saved[0];
     knix_windows_threads::save(child_thread, trap.registers[..], trap.flags, trap.context, process.state, signal_state);
+    if request.stack_pointer != 0 { child_thread.state.stack_pointer = request.stack_pointer; }
+    if (request.flags & knix_threads::SET_TLS) != 0 { child_thread.state.fs_base = request.tls; }
     let ip = trap.address + 2;
     child_thread.registers[knix_windows_gate::RAX] = 0;
     child_thread.registers[knix_windows_gate::RIP] = ip;
     child_thread.registers[knix_windows_gate::RCX] = ip;
     child_thread.registers[knix_windows_gate::R11] = trap.flags;
     bank.descriptors = knix_resources::inherit_bindings(session.table);
-    save_code(bank, code, codes);
-    if (clone_flags & knix_threads::CHILD_SET) != 0 { bank.child_tid_address = child_tid; }
-    if (clone_flags & knix_threads::PARENT_SET) != 0 {
+    if (request.flags & knix_threads::CHILD_SET) != 0 { bank.child_tid_address = request.child_tid; }
+    if (request.flags & knix_threads::PARENT_SET) != 0 {
         let tid = pid as u64;
-        knix_win::copy_native_words(parent_tid, tid, 4);
+        knix_win::copy_native_words(request.parent_tid, tid, 4);
     }
     return pid, true;
 }
@@ -232,7 +228,7 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
     var ready: bool[knix_execution::THREAD_LIMIT] = [false; knix_execution::THREAD_LIMIT];
     for i in knix_execution::THREAD_LIMIT {
         let entry = group.entries[i];
-        if entry.id == 0 { continue; }
+        if entry.id == 0 || knix_execution::awaiting_vfork(session.processes, entry.id) { continue; }
         if entry.wait.key.address != 0 {
             if entry.wait.expires >= 0 && entry.wait.expires < wake { wake = entry.wait.expires; }
             continue;
@@ -287,18 +283,19 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
     let regs = trap.registers[..];
     knix_windows_threads::reply(process.threads.group, slot, regs);
     let child = process.waits[slot];
+    let memory: const knix_execution::GuestMemory& = session.spaces.entries[session.spaces.active].memory;
     let pipe = requests.entries[slot];
     var operation: u64 = 0;
     var response: i64 = 0;
     var blocked = false;
     if child.target.kind != .None {
         operation = knix_abi::SYS_WAIT4;
-        response = wait_child(session, process.memory, child);
+        response = wait_child(session, memory, child);
         blocked = response == WAIT_CHILD;
         if !blocked { process.waits[slot] = ChildWait {}; }
     } else if pipe.description >= 0 {
         operation = pipe.operation;
-        let result, broken = knix_windows_pipes::resume(requests, slot, process.memory, code, session.table, pipes);
+        let result, broken = knix_windows_pipes::resume(requests, slot, memory, code, session.table, pipes);
         response = result;
         blocked = response == knix_windows_pipes::WAIT;
         if broken {
@@ -379,8 +376,28 @@ fn resume_orphans(session: Session&, process: Process&, banks: ParkedProcess[:],
     }
 }
 
+fn clear_shared_tids(session: Session&, process: const Process&, banks: ParkedProcess[:], space: i64) -> bool {
+    let address_space: const knix_windows_address_spaces::AddressSpace& = session.spaces.entries[space];
+    for thread in process.threads.group.entries {
+        let address = thread.clear_tid;
+        if thread.id == 0 || address == 0 || !knix_threads::writable(address_space.memory, address, 4) { continue; }
+        if space == session.spaces.active {
+            let zero: u64 = 0;
+            knix_win::copy_native_words(address, zero, 4);
+        } else if !knix_windows_space::clear_snapshot_word(address_space.pages, address) { return false; }
+        let key = knix_execution::FutexKey { address, false };
+        for slot in knix_execution::PROCESS_LIMIT {
+            if slot == session.active || session.processes.entries[slot].address_space != space { continue; }
+            if knix_execution::wake_futex(banks[slot].process.threads.group, key, 0xffffffff, 1) != 0 { break; }
+        }
+    }
+    return true;
+}
+
 fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], requests: knix_windows_pipes::PipeRequests&,
                 status: knix_execution::ProcessExit) {
+    let space = session.spaces.active;
+    if knix_execution::address_space_users(session.processes, space) > 1 { clear_shared_tids(session, process, banks, space); }
     for i in knix_execution::THREAD_LIMIT {
         if requests.entries[i].description >= 0 { knix_windows_pipes::finish(requests, i, session.table); }
     }

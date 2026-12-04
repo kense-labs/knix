@@ -9,12 +9,15 @@ import shim.linux_x86_64.syscall;
 
 namespace knix_threads;
 
+let SHARE_VM: u64 = 0x100;
 let SHARED: u64 = 0x50f00;
+let VFORK: u64 = 0x4000;
 let SET_TLS: u64 = 0x80000;
 let PARENT_SET: u64 = 0x100000;
 let CHILD_CLEAR: u64 = 0x200000;
 let DETACHED: u64 = 0x400000;
 let CHILD_SET: u64 = 0x01000000;
+let CLEAR_SIGHAND: u64 = 0x100000000;
 let CLONE_ARGS_MIN: u64 = 64;
 let CLONE_ARGS_SIZE: i64 = 88;
 
@@ -24,6 +27,20 @@ struct CloneRequest {
     parent_tid: u64 = 0,
     child_tid: u64 = 0,
     tls: u64 = 0,
+}
+
+struct Clone3Arguments {
+    flags: u64 = 0,
+    pidfd: u64 = 0,
+    child_tid: u64 = 0,
+    parent_tid: u64 = 0,
+    exit_signal: u64 = 0,
+    stack: u64 = 0,
+    stack_size: u64 = 0,
+    tls: u64 = 0,
+    set_tid: u64 = 0,
+    set_tid_size: u64 = 0,
+    cgroup: u64 = 0,
 }
 
 fn decode_clone(pid: i32, memory: const knix_execution::GuestMemory&, frame: const u64[:]) -> CloneRequest, i64 {
@@ -42,34 +59,49 @@ fn decode_request<Read>(memory: const knix_execution::GuestMemory&, frame: const
 }
 
 fn decode_clone3<Read>(memory: const knix_execution::GuestMemory&, address: u64, size: u64, read: Read) -> CloneRequest, i64 {
-    if size < CLONE_ARGS_MIN { return CloneRequest {}, knix_abi::ERR_INVAL; }
-    if size > knix_execution::PAGE_SIZE { return CloneRequest {}, knix_abi::ERR_2BIG; }
+    let args, status = read_clone3(memory, address, size, read);
+    if status < 0 { return CloneRequest {}, status; }
+    return thread_clone3(args);
+}
+
+fn read_clone3<Read>(memory: const knix_execution::GuestMemory&, address: u64, size: u64, read: Read) -> Clone3Arguments, i64 {
+    if size < CLONE_ARGS_MIN { return Clone3Arguments {}, knix_abi::ERR_INVAL; }
+    if size > knix_execution::PAGE_SIZE { return Clone3Arguments {}, knix_abi::ERR_2BIG; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < size {
-        return CloneRequest {}, knix_abi::ERR_FAULT;
+        return Clone3Arguments {}, knix_abi::ERR_FAULT;
     }
     var args: u8[knix_execution::PAGE_SIZE] = [0; knix_execution::PAGE_SIZE];
     let count = size as i64;
-    if read(address, args[..count]) != count { return CloneRequest {}, knix_abi::ERR_FAULT; }
+    if read(address, args[..count]) != count { return Clone3Arguments {}, knix_abi::ERR_FAULT; }
     if count > CLONE_ARGS_SIZE {
         for byte in args[CLONE_ARGS_SIZE..count] {
-            if byte != 0 { return CloneRequest {}, knix_abi::ERR_2BIG; }
+            if byte != 0 { return Clone3Arguments {}, knix_abi::ERR_2BIG; }
         }
     }
+    return Clone3Arguments {
+        knix_elf::le64(args[..], 0), knix_elf::le64(args[..], 8), knix_elf::le64(args[..], 16),
+        knix_elf::le64(args[..], 24), knix_elf::le64(args[..], 32), knix_elf::le64(args[..], 40),
+        knix_elf::le64(args[..], 48), knix_elf::le64(args[..], 56), knix_elf::le64(args[..], 64),
+        knix_elf::le64(args[..], 72), knix_elf::le64(args[..], 80),
+    }, 0;
+}
 
-    let flags = knix_elf::le64(args[..], 0);
-    let exit_signal = knix_elf::le64(args[..], 32);
-    let stack = knix_elf::le64(args[..], 40);
-    let stack_size = knix_elf::le64(args[..], 48);
-    let set_tid = knix_elf::le64(args[..], 64);
-    let set_tid_size = knix_elf::le64(args[..], 72);
-    if (flags & DETACHED) != 0 || exit_signal != 0 || set_tid != 0 || set_tid_size != 0 ||
-       stack == 0 || stack_size == 0 ||
-       !knix_execution::within(knix_execution::GuestAddress { stack }, stack_size, 0, knix_execution::USER_END - 1) {
-        return CloneRequest {}, knix_abi::ERR_INVAL;
+fn stack_pointer(args: const Clone3Arguments&) -> u64, bool {
+    if args.stack == 0 || args.stack_size == 0 {
+        return 0, args.stack == 0 && args.stack_size == 0;
     }
-    // The declared range can contain guard pages. The shared validation checks the initial stack pointer.
-    return CloneRequest { flags, stack + stack_size, knix_elf::le64(args[..], 24),
-                          knix_elf::le64(args[..], 16), knix_elf::le64(args[..], 56) }, 0;
+    if !knix_execution::within(knix_execution::GuestAddress { args.stack }, args.stack_size, 0, knix_execution::USER_END - 1) {
+        return 0, false;
+    }
+    return args.stack + args.stack_size, true;
+}
+
+fn thread_clone3(args: const Clone3Arguments&) -> CloneRequest, i64 {
+    let pointer, valid = stack_pointer(args);
+    if (args.flags & DETACHED) != 0 || args.exit_signal != 0 || args.set_tid != 0 || args.set_tid_size != 0 ||
+       !valid || pointer == 0 { return CloneRequest {}, knix_abi::ERR_INVAL; }
+    // The declared range can contain guard pages. Validation checks the initial stack pointer.
+    return CloneRequest { args.flags, pointer, args.parent_tid, args.child_tid, args.tls }, 0;
 }
 
 fn clone(group: knix_execution::ThreadGroup&, slot: i64, request: CloneRequest, deadline: i64,

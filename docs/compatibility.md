@@ -175,14 +175,23 @@ register-only loops can yield the CPU. Thread exit clears the address from
 [Linux clone(2)](https://man7.org/linux/man-pages/man2/clone.2.html)
 [Linux set_tid_address(2)](https://man7.org/linux/man-pages/man2/set_tid_address.2.html)
 
-`fork` and the process form of `clone` with `SIGCHLD` create a child with its own
-memory, PID and descriptor bindings. File offsets, status flags and pipe buffers
-are shared through inherited open descriptions. Each launch has eight process
-slots. `setpgid`, `getpgid`, `getpgrp`, `setsid`, and `getsid` manage and query
+`fork` and the process forms of `clone` and `clone3` with `SIGCHLD` can create a
+child with its own memory, PID and descriptor bindings. Inherited open file
+descriptions share file offsets, status flags and pipe buffers. Each launch
+has eight process slots. `setpgid`, `getpgid`, `getpgrp`, `setsid`, and `getsid` manage and query
 virtual process groups and sessions. `wait4` can select one child, any child,
 or children in a process group. Its options include `WNOHANG`, `WUNTRACED`,
 and `WCONTINUED`. `wait4` resource usage accounting remains outside this profile.
 [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html) · [Linux setpgid(2)](https://man7.org/linux/man-pages/man2/setpgid.2.html)
+
+With `vfork` or the `CLONE_VM | CLONE_VFORK` form of `clone` or `clone3`,
+the child uses the parent's live mappings. Only the calling thread waits for
+exit or a successful `execve`. The child may use the supplied stack, and
+`clone3` accepts `CLONE_CLEAR_SIGHAND` in this process profile. The Windows
+fixture checks failed and successful `posix_spawn` calls through musl. The
+same fixture linked dynamically against Ubuntu glibc 2.39 also passed on
+Windows 11.
+[Linux vfork(2)](https://man7.org/linux/man-pages/man2/vfork.2.html) · [Linux clone(2)](https://man7.org/linux/man-pages/man2/clone.2.html)
 
 Futexes support `FUTEX_WAIT`, `FUTEX_WAKE`, their bitset forms, and private
 keys. The dispatcher handles deadlines, signals that interrupt a wait, and

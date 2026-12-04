@@ -106,6 +106,27 @@ fn discard(snapshot: Snapshot&) {
     snapshot = Snapshot {};
 }
 
+fn snapshot_offset(snapshot: const Snapshot&, address: u64) -> i64 {
+    var offset: u64 = 0;
+    for span in snapshot.spans {
+        if address >= span.address && address - span.address < span.size { return (offset + address - span.address) as i64; }
+        offset += span.size;
+    }
+    return -1;
+}
+
+fn clear_snapshot_word(snapshot: const Snapshot&, address: u64) -> bool {
+    var offsets: u64[4] = [0; 4];
+    for i in offsets.len {
+        let offset = snapshot_offset(snapshot, address + (i as u64));
+        if offset < 0 { return false; }
+        offsets[i] = offset as u64;
+    }
+    let zero: u8 = 0;
+    for offset in offsets { knix_win::copy_native_bytes(snapshot.storage + offset, zero, 1); }
+    return true;
+}
+
 fn guest_access(protection: u32) -> i64 {
     if protection == 1 { return 0; }
     if protection == 2 { return knix_execution::CAN_READ; }
@@ -173,11 +194,18 @@ fn replace(mappings: Mappings&, executable: const knix_windows_exec::Executable&
            code: const knix_x64_code::CodeMap&) -> ReplaceResult {
     var previous = Snapshot {};
     defer discard(previous);
-    let captured, consistent = capture(mappings, previous, MAX_COMMITTED_BYTES);
+    return exchange(mappings, executable, code, previous, MAX_COMMITTED_BYTES);
+}
+
+// On success the caller owns the previous mappings as a snapshot.
+fn exchange(mappings: Mappings&, executable: const knix_windows_exec::Executable&,
+            code: const knix_x64_code::CodeMap&, previous: Snapshot&, budget: u64) -> ReplaceResult {
+    let captured, consistent = capture(mappings, previous, budget);
     if !consistent { return .Inconsistent; }
     if !captured { return .Unavailable; }
     if !release(mappings) { return .Inconsistent; }
     if load(mappings, executable, code) == .None { return .Replaced; }
     if !release(mappings) || !restore(mappings, previous) { return .Inconsistent; }
+    discard(previous);
     return .Unavailable;
 }

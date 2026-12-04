@@ -21,6 +21,7 @@ let SYS_DUP2: u64 = 33;
 let SYS_GETPID: u64 = 39;
 let SYS_CLONE: u64 = 56;
 let SYS_FORK: u64 = 57;
+let SYS_VFORK: u64 = 58;
 let SYS_EXECVE: u64 = 59;
 let SYS_EXIT: u64 = 60;
 let SYS_WAIT4: u64 = 61;

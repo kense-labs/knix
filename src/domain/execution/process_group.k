@@ -30,6 +30,8 @@ struct ProcessEntry {
     continue_report: bool = false,
     kill_pending: bool = false,
     status: ProcessExit = ProcessExit {},
+    address_space: i64 = -1,
+    vfork_caller: i32 = 0,
 }
 
 struct ProcessRegistry {
@@ -47,7 +49,7 @@ struct ProcessSelector {
 }
 
 fn start_group(group: ProcessRegistry&) {
-    group.entries[0] = ProcessEntry { pid: INIT_PID, pgid: INIT_PID, sid: INIT_PID };
+    group.entries[0] = ProcessEntry { pid: INIT_PID, pgid: INIT_PID, sid: INIT_PID, address_space: 0 };
 }
 
 fn process_slot(group: const ProcessRegistry&, pid: i32) -> i64 {
@@ -66,12 +68,52 @@ fn free_process(group: const ProcessRegistry&) -> i64 {
     return -1;
 }
 
-fn add_child(group: ProcessRegistry&, parent: i64, child: i64) -> i32 {
+fn add_child(group: ProcessRegistry&, parent: i64, child: i64, address_space: i64 = -1, vfork_caller: i32 = 0) -> i32 {
     let owner = group.entries[parent];
     let pid = group.next_id;
     group.next_id += 1;
-    group.entries[child] = ProcessEntry { pid, owner.pid, owner.pgid, owner.sid };
+    group.entries[child] = ProcessEntry { pid: pid, parent: owner.pid, pgid: owner.pgid, sid: owner.sid,
+                                         address_space: address_space, vfork_caller: vfork_caller };
     return pid;
+}
+
+fn address_space_users(group: const ProcessRegistry&, space: i64) -> i64 {
+    if space < 0 { return 0; }
+    var users: i64 = 0;
+    for entry in group.entries {
+        if entry.address_space == space { users += 1; }
+    }
+    return users;
+}
+
+fn unused_address_space(group: const ProcessRegistry&) -> i64 {
+    for space in PROCESS_LIMIT {
+        if address_space_users(group, space) == 0 { return space; }
+    }
+    return -1;
+}
+
+fn awaiting_vfork(group: const ProcessRegistry&, tid: i32) -> bool {
+    if tid <= 0 { return false; }
+    for entry in group.entries {
+        if entry.vfork_caller == tid { return true; }
+    }
+    return false;
+}
+
+fn has_other_process(group: const ProcessRegistry&, active: i64) -> bool {
+    for slot in PROCESS_LIMIT {
+        if slot != active && group.entries[slot].pid != 0 && !group.entries[slot].exited { return true; }
+    }
+    return false;
+}
+
+fn exec_process(entry: ProcessEntry&, space: i64) -> bool {
+    let releases_caller = entry.vfork_caller != 0;
+    entry.address_space = space;
+    entry.vfork_caller = 0;
+    entry.execed = true;
+    return releases_caller;
 }
 
 fn set_process_group(group: ProcessRegistry&, sender: i64, pid: i32, pgid: i32) -> ProcessError {
@@ -141,6 +183,8 @@ fn exit_child(group: ProcessRegistry&, child: i64, status: ProcessExit) {
     let pid = group.entries[child].pid;
     group.entries[child].exited = true;
     group.entries[child].status = status;
+    group.entries[child].address_space = -1;
+    group.entries[child].vfork_caller = 0;
     for slot in 1..PROCESS_LIMIT {
         if group.entries[slot].parent == pid { group.entries[slot].parent = INIT_PID; }
     }

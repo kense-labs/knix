@@ -219,9 +219,30 @@ fn check_process_groups() {
     assert(knix_execution::set_process_group(registry, 1, grandchild, 0) == .Permission);
 }
 
+fn check_vfork_ownership() {
+    var registry = knix_execution::ProcessRegistry {};
+    knix_execution::start_group(registry);
+    let space = registry.entries[0].address_space;
+    let caller = registry.entries[0].pid;
+    knix_execution::add_child(registry, 0, 1, space, caller);
+    assert(knix_execution::address_space_users(registry, space) == 2);
+    assert(knix_execution::awaiting_vfork(registry, caller));
+    assert(!knix_execution::awaiting_vfork(registry, registry.entries[1].pid));
+    let replacement = knix_execution::unused_address_space(registry);
+    assert(replacement != space && knix_execution::exec_process(registry.entries[1], replacement));
+    assert(knix_execution::address_space_users(registry, space) == 1);
+    assert(!knix_execution::awaiting_vfork(registry, caller));
+    knix_execution::add_child(registry, 0, 2, space, caller);
+    assert(knix_execution::awaiting_vfork(registry, caller));
+    knix_execution::exit_child(registry, 2, knix_execution::ProcessExit {});
+    assert(!knix_execution::awaiting_vfork(registry, caller));
+    assert(knix_execution::address_space_users(registry, space) == 1);
+}
+
 fn check_contracts() {
     check_threads();
     check_process_groups();
+    check_vfork_ownership();
     check_signal_queue();
     check_linux_signal_projection();
     check_syscall_record();
@@ -254,8 +275,18 @@ fn check_contracts() {
     assert(knix_x64_user::decode("\xf2\x0f\x70\x08\x00").length == 0);
     let bit_test = knix_x64_user::decode("\x0f\xba\xe3\x13");
     assert(bit_test.length == 4 && !bit_test.intercept);
-    assert(knix_x64_user::decode("\x0f\xba\x20\x13").length == 0);
+    for enc in ["\x48\x0f\xba\xe8\x1f", "\x48\x0f\xba\xf0\x1f", "\x48\x0f\xba\xf8\x1f"] {
+        let bit_update = knix_x64_user::decode(enc);
+        assert(bit_update.length == 5 && !bit_update.intercept);
+    }
+    let memory_bit = knix_x64_user::decode("\x0f\xba\x20\x13");
+    assert(memory_bit.length == 4 && memory_bit.intercept && memory_bit.op == .BitTest);
     assert(knix_x64_user::decode("\x0f\xba\xe4\x13").length == 0);
+    let locked_bit = knix_x64_user::decode("\xf0\x48\x0f\xba\x30\x1f");
+    assert(locked_bit.length == 6 && locked_bit.intercept && locked_bit.op == .BitReset);
+    assert(knix_x64_user::decode("\xf0\x0f\xba\x20\x13").length == 0);
+    assert(knix_x64_user::decode("\xf0\x0f\xba\xe8\x13").length == 0);
+    assert(knix_x64_user::decode("\x48\x0f\xba\xf4\x1f").length == 0);
     let locked_or = knix_x64_user::decode("\xf0\x83\x0c\x24\x01");
     assert(locked_or.length == 5 && locked_or.op == .Or && locked_or.intercept);
     assert(knix_x64_user::decode("\xf0\x83\xc8\x01").length == 0);

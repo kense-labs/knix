@@ -190,14 +190,22 @@ instruction target, stack pointer, and MXCSR before restoring the frame.
 Windows exception delivery uses the native stack throughout.
 
 The Windows worker schedules guest processes and their threads on the same
-native thread. A parked process keeps a copy of its committed pages, page
-protections, instruction index and thread contexts. K restores those at the
-original guest addresses while the native thread is stopped. Fork transfers
-only the calling thread into the child. Each process owns its descriptor
-bindings. Inherited descriptors refer to the same open descriptions, so file
-offsets and pipe endpoints survive independently of each process's bindings.
+native thread. Each process owns its descriptor bindings and thread contexts.
+Address spaces track committed pages, page protections and the instruction
+index. K saves and restores those at the original guest addresses when the
+native thread switches address spaces. `fork` copies the address space and
+transfers the calling thread into the child. Inherited descriptors refer to
+the same open descriptions, so file offsets and pipe endpoints are shared.
 Child exit releases those references and records a status for the parent to
 collect with `wait4`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
+
+`vfork` gives the child another reference to the parent's address space and
+parks the calling thread. Other threads remain eligible to run. The child
+can make changes to the shared pages and mappings until it exits or succeeds
+at `execve`. Image replacement preserves the old address space for its
+remaining users and installs a separate one for the new image. If the load
+fails, the caller remains parked and the child can handle the error in the
+shared address space. [Linux vfork(2)](https://man7.org/linux/man-pages/man2/vfork.2.html)
 
 The process registry owns virtual PID, process-group and session membership.
 Signal targets resolve within the registry of a single launch. A stopped

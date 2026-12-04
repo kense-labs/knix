@@ -350,6 +350,14 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     }
     let target, target_ok = read(memory, state, code, insn.dst, regs, next_ip);
     if !target_ok { return false; }
+    if insn.op == .BitTest || insn.op == .BitSet || insn.op == .BitReset || insn.op == .BitComplement {
+        let bit = (1 as u64) << (source % (insn.dst.width * 8));
+        let value = if insn.op == .BitSet { target | bit } else if insn.op == .BitReset { target & ~bit } else { target ^ bit };
+        // All guest tasks are parked while the dispatcher performs the memory update.
+        if insn.op != .BitTest && !move_to(memory, state, insn.dst, regs, next_ip, value) { return false; }
+        flags = (flags & ~1) | (if (target & bit) == 0 { 0 } else { 1 });
+        return true;
+    }
     let result = knix_x64_user::evaluate(insn.op, insn.dst.width, target, source, flags);
     if insn.op == .Compare || insn.op == .Test { return true; }
     return move_to(memory, state, insn.dst, regs, next_ip, result);

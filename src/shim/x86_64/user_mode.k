@@ -8,7 +8,7 @@ let RSP: i64 = 4;
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
 enum Op {
     None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate,
-    Exchange, ExchangeAdd, CompareExchange, Increment, Decrement,
+    Exchange, ExchangeAdd, CompareExchange, Increment, Decrement, BitTest, BitSet, BitReset, BitComplement,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes, VectorAnd,
     Push, Pop, Leave, LoadString, MoveString, StoreString,
     StringDirection, CpuId, ReadClock, ReadShadowStack, FxState
@@ -186,7 +186,8 @@ fn decode(input: const u8[:]) -> Instruction {
                             ((opcode == 0x80 || opcode == 0x81 || opcode == 0x83) &&
                              offset < code.len && (code[offset] & 0x38) != 0x38);
     let increment_group = (opcode == 0xfe || opcode == 0xff) && offset < code.len && (code[offset] & 0x30) == 0;
-    if locked && (repeat != 0 || (!exchange && !locked_exchange && !locked_arithmetic && !increment_group)) {
+    let locked_bit = opcode == 0x0f && offset + 1 < code.len && code[offset] == 0xba && (code[offset + 1] & 0x38) >= 0x28;
+    if locked && (repeat != 0 || (!exchange && !locked_exchange && !locked_arithmetic && !increment_group && !locked_bit)) {
         return Instruction {};
     }
     var width: u64 = if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
@@ -343,8 +344,12 @@ fn decode(input: const u8[:]) -> Instruction {
     }
     if !fs && opcode == 0x0f && (second == 0xa3 || second == 0xab || second == 0xb3 || second == 0xbb) &&
        !memory_or_stack(rm) && !touches_stack(reg) { return Instruction { length: offset }; }
-    if !fs && opcode == 0x0f && second == 0xba && group == 4 && !memory_or_stack(rm) && offset < code.len {
-        return Instruction { length: offset + 1 };
+    if opcode == 0x0f && second == 0xba && group >= 4 && offset < code.len {
+        if touches_stack(rm) { return Instruction {}; }
+        if rm.location == .Register { return Instruction { length: offset + 1 }; }
+        let op = if group == 4 { Op.BitTest } else if group == 5 { Op.BitSet } else if group == 6 { Op.BitReset } else { Op.BitComplement };
+        let bit = Operand { location: .Immediate, value: code[offset] };
+        return Instruction { length: offset + 1, op: op, dst: rm, src: bit, intercept: true };
     }
     if !fs && (opcode == 0x69 || opcode == 0x6b || (opcode == 0x0f && second == 0xaf)) {
         if memory_or_stack(rm) || touches_stack(reg) { return Instruction {}; }
