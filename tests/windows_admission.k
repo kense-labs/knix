@@ -712,6 +712,7 @@ fn check_cpu_placement(knix: const u8[:], seed: const u8[:]) -> bool {
     let fixture = beside(seed, "cpu-placement-x86-64.elf");
     return check(knix, "run", fixture, 0, "", "", "guest-placement") &&
            check(knix, "run", fixture, 0, "", "", "") &&
+           check(knix, "run", fixture, 0, "", "", "utilization") &&
            check(knix, "run", fixture, 0, "", str("--uid\0", "0\0"), "realtime");
 }
 

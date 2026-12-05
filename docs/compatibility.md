@@ -519,9 +519,11 @@ masks that include it. The raw getter returns the number of bytes written.
 `sched_getattr` and `sched_setattr` share policy, priority and reset-on-fork
 state with the traditional scheduler calls. Both support versioned buffers.
 The getter reports the copied structure size and zeros trailing bytes in
-larger buffers. The setter supports `SCHED_FLAG_KEEP_POLICY` and
-`SCHED_FLAG_KEEP_PARAMS`. Custom nice values, custom fair time slices and
-utilization clamp updates are pending.
+larger buffers. The setter supports `SCHED_FLAG_KEEP_POLICY`,
+`SCHED_FLAG_KEEP_PARAMS` and utilization clamp hints in the 0 to 1024 range.
+Each hint can be reset to its policy default with `-1`. The hints have
+guest-thread scope and follow scheduling attribute inheritance. Custom nice
+values and custom fair time slices are pending.
 [Linux sched_setattr(2)](https://man7.org/linux/man-pages/man2/sched_setattr.2.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.

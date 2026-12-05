@@ -10,6 +10,7 @@ let RESET_ON_FORK: u64 = 1;
 let KEEP_POLICY: u64 = 8;
 let KEEP_PARAMS: u64 = 16;
 let UTIL_CLAMP_MIN: u64 = 32;
+let UTIL_CLAMP_MAX: u64 = 64;
 let LARGE_TID: u64 = 0x7fffffff;
 
 extern fn knix_fixture_copy_memory(target: u64, source: u64, length: u64);
@@ -106,22 +107,55 @@ fn attributes(native_kernel: bool = false) -> i32 {
     return if set_attributes(0, pointer) == 0 { 0 } else { 94 };
 }
 
+fn utilization_hints(native_kernel: bool = false) -> i32 {
+    let minimum: u64 = 128;
+    let maximum: u64 = 768;
+    let bounds = minimum | (maximum << 32);
+    var attr: u64[9] = [0; 9];
+    let pointer = raw::address(bytes_of(attr));
+    attr[0] = ATTR_BYTES;
+    attr[1] = UTIL_CLAMP_MIN | UTIL_CLAMP_MAX;
+    attr[6] = bounds;
+    let status = set_attributes(0, pointer);
+    if native_kernel && status == -95 { return 0; }
+    if status != 0 || get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[6] != bounds { return 103; }
+    let priority: u32[1] = [0];
+    if raw::call(142, 118, 0, raw::address(bytes_of(priority))) != 0 ||
+       get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[6] != bounds { return 104; }
+
+    attr[1] = UTIL_CLAMP_MIN;
+    attr[6] = maximum + 1;
+    if set_attributes(0, pointer) != -22 || get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[6] != bounds { return 105; }
+    attr[1] = UTIL_CLAMP_MAX;
+    attr[6] = (1025 as u64) << 32;
+    if set_attributes(0, pointer) != -22 || get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[6] != bounds { return 106; }
+    attr[1] = UTIL_CLAMP_MIN;
+    attr[6] = 0xffffffff;
+    if set_attributes(0, pointer) != 0 || get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[6] != (maximum << 32) { return 107; }
+    attr[1] = UTIL_CLAMP_MAX;
+    attr[6] = 0xffffffff00000000;
+    return if set_attributes(0, pointer) == 0 && get_attributes(0, pointer, ATTR_BYTES) == 0 &&
+              attr[6] == ((1024 as u64) << 32) { 0 } else { 108 };
+}
+
 fn realtime_attributes() -> i32 {
     var attr: u64[9] = [0; 9];
     let pointer = raw::address(bytes_of(attr));
     attr[0] = ATTR_BYTES | ((1 as u64) << 32);
-    attr[1] = RESET_ON_FORK;
+    let bounds = ((768 as u64) << 32) | 256;
+    attr[1] = RESET_ON_FORK | UTIL_CLAMP_MIN | UTIL_CLAMP_MAX;
     attr[2] = (28 as u64) << 32;
+    attr[6] = bounds;
     if set_attributes(0, pointer) != 0 || raw::call(145, 120) != 0x40000001 ||
        get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[0] != (ATTR_BYTES | ((1 as u64) << 32)) ||
-       attr[1] != RESET_ON_FORK || attr[2] != ((28 as u64) << 32) || attr[3] != 0 { return 95; }
+       attr[1] != RESET_ON_FORK || attr[2] != ((28 as u64) << 32) || attr[3] != 0 || attr[6] != bounds { return 95; }
     let child = raw::call(56, 220, 17);
     if child == 0 { return if raw::call(145, 120) == 0 { cpu_calls(true) } else { 96 }; }
     if child < 0 { return 97; }
     let tid = child as u64;
     var mask: u64[1] = [0];
     let mask_ptr = raw::address(bytes_of(mask));
-    if get_attributes(tid, pointer, ATTR_BYTES) != 0 || attr[0] != ATTR_BYTES || attr[1] != 0 ||
+    if get_attributes(tid, pointer, ATTR_BYTES) != 0 || attr[0] != ATTR_BYTES || attr[1] != 0 || attr[6] != ((1024 as u64) << 32) ||
        get_affinity(tid, 8, mask_ptr) != 8 || mask[0] != 1 || set_affinity(tid, 8, mask_ptr) != 0 { return 98; }
     var child_status: u32[1] = [0xffffffff];
     if raw::call(61, 260, tid, raw::address(bytes_of(child_status))) != child || child_status[0] != 0 { return 99; }
@@ -129,12 +163,12 @@ fn realtime_attributes() -> i32 {
     // Use the old setter between two extended operations to check that they see the same policy state.
     let priority: u32[1] = [29];
     if raw::call(142, 118, 0, raw::address(bytes_of(priority))) != 0 ||
-       get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[2] != ((29 as u64) << 32) { return 100; }
+       get_attributes(0, pointer, ATTR_BYTES) != 0 || attr[2] != ((29 as u64) << 32) || attr[6] != bounds { return 100; }
     attr[0] = ATTR_BYTES | ((2 as u64) << 32);
     attr[1] = 0;
     attr[2] = (35 as u64) << 32;
     if set_attributes(0, pointer) != 0 || raw::call(145, 120) != 2 || get_attributes(0, pointer, ATTR_BYTES) != 0 ||
-       attr[1] != 0 || attr[2] != ((35 as u64) << 32) { return 101; }
+       attr[1] != 0 || attr[2] != ((35 as u64) << 32) || attr[6] != bounds { return 101; }
     return 0;
 }
 
@@ -143,6 +177,7 @@ export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     var mode: u8[1] = [0];
     knix_fixture_copy_memory(raw::address(mode[..]), argv[1], 1);
     if mode[0] == 'k' { return attributes(true); }
+    if mode[0] == 'n' || mode[0] == 'u' { return utilization_hints(mode[0] == 'n'); }
     if mode[0] == 'r' { return realtime_attributes(); }
     return cpu_calls(mode[0] == 'g');
 }

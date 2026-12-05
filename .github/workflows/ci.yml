@@ -91,5 +91,7 @@ jobs:
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_cpu_placement.k build/linux-cpu-placement.elf static
           timeout 10s ./build/linux-cpu-placement.elf topology
           timeout 10s ./build/linux-cpu-placement.elf kernel-attributes
+          timeout 10s ./build/linux-cpu-placement.elf native-utilization
           timeout 15s ./build/knix run -- ./build/linux-cpu-placement.elf guest-placement
           timeout 15s ./build/knix run -- ./build/linux-cpu-placement.elf
+          timeout 15s ./build/knix run -- ./build/linux-cpu-placement.elf utilization

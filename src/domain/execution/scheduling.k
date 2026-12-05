@@ -8,11 +8,49 @@ let GUEST_NUMA_NODE: u32 = 0;
 let GUEST_CPU_MASK: u64 = (1 as u64) << GUEST_CPU;
 let NORMAL_QUANTUM_MS: i64 = 10;
 let REALTIME_QUANTUM_NS: i64 = 100_000_000;
+let UTILIZATION_SCALE: i32 = 1024;
+
+struct UtilizationHints {
+    minimum: i32 = 0,
+    maximum: i32 = UTILIZATION_SCALE,
+    minimum_explicit: bool = false,
+}
+
+struct UtilizationUpdate {
+    minimum: i32 = 0,
+    maximum: i32 = 0,
+    set_minimum: bool = false,
+    set_maximum: bool = false,
+}
 
 struct SchedulingParameters {
     policy: SchedulingPolicy = .Other,
     priority: i32 = 0,
     reset_on_fork: bool = false,
+    utilization: UtilizationHints = UtilizationHints {},
+}
+
+fn update_utilization(current: UtilizationHints, policy: SchedulingPolicy, changed: bool,
+                      request: UtilizationUpdate) -> UtilizationHints, bool {
+    let default_minimum = if policy == .Other { 0 } else { UTILIZATION_SCALE };
+    var next = current;
+    if !request.set_minimum && !request.set_maximum {
+        if changed && !next.minimum_explicit { next.minimum = default_minimum; }
+        return next, true;
+    }
+
+    let minimum = if request.set_minimum { request.minimum } else { current.minimum };
+    let maximum = if request.set_maximum { request.maximum } else { current.maximum };
+    if minimum < -1 || maximum < -1 || minimum > UTILIZATION_SCALE || maximum > UTILIZATION_SCALE ||
+       (minimum >= 0 && maximum >= 0 && minimum > maximum) { return current, false; }
+    if request.set_minimum {
+        next.minimum_explicit = minimum >= 0;
+        next.minimum = if minimum >= 0 { minimum } else { default_minimum };
+    }
+    if request.set_maximum {
+        next.maximum = if maximum >= 0 { maximum } else { UTILIZATION_SCALE };
+    }
+    return next, true;
 }
 
 fn child_scheduling(parent: SchedulingParameters) -> SchedulingParameters {

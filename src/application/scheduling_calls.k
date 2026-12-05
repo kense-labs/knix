@@ -33,7 +33,8 @@ fn policy_number(policy: knix_execution::SchedulingPolicy) -> u64 {
     return if policy == .RoundRobin { abi::ROUND_ROBIN } else { abi::OTHER };
 }
 
-fn change_parameters(thread: knix_execution::GuestThread&, number: u64, priority: u32, reset: bool, privileged: bool) -> i64 {
+fn change_parameters(thread: knix_execution::GuestThread&, number: u64, priority: u32, reset: bool, privileged: bool,
+                     update: knix_execution::UtilizationUpdate = knix_execution::UtilizationUpdate {}) -> i64 {
     if number > abi::ROUND_ROBIN || priority > knix_execution::SCHEDULING_MAX_PRIORITY ||
        (number == abi::OTHER) != (priority == 0) { return knix_abi::ERR_INVAL; }
     let policy: knix_execution::SchedulingPolicy =
@@ -41,7 +42,10 @@ fn change_parameters(thread: knix_execution::GuestThread&, number: u64, priority
     let current = thread.scheduling;
     if !privileged && ((number != abi::OTHER && policy != current.policy) || priority > (current.priority as u32) ||
                        (current.reset_on_fork && !reset)) { return knix_abi::ERR_PERM; }
-    thread.scheduling = knix_execution::SchedulingParameters { policy, priority as i32, reset };
+    let changed = policy != current.policy || (priority as i32) != current.priority;
+    let utilization, valid = knix_execution::update_utilization(current.utilization, policy, changed, update);
+    if !valid { return knix_abi::ERR_INVAL; }
+    thread.scheduling = knix_execution::SchedulingParameters { policy, priority as i32, reset, utilization };
     if policy != current.policy { thread.run_position.remaining_ns = knix_execution::REALTIME_QUANTUM_NS; }
     return 0;
 }
@@ -70,7 +74,8 @@ fn write_attributes<Write>(group: const knix_execution::ThreadGroup&, slot: i64,
     let current = group.entries[slot].scheduling;
     let reset = if current.reset_on_fork { abi::ATTR_RESET_ON_FORK } else { 0 };
     let runtime = if current.policy == .Other { NORMAL_INTERVAL_NS as u64 } else { 0 };
-    let attr = abi::Attributes { policy_number(current.policy), reset, 0, current.priority as u32, runtime };
+    let attr = abi::Attributes { policy_number(current.policy), reset, 0, current.priority as u32, runtime,
+                                current.utilization.minimum, current.utilization.maximum };
     var bytes: u8[knix_execution::PAGE_SIZE] = [0; knix_execution::PAGE_SIZE];
     if size > abi::ATTR_BYTES {
         let tail = pointer + (abi::ATTR_BYTES as u64);
@@ -111,7 +116,7 @@ fn read_attributes<Read, Write>(memory: const knix_execution::GuestMemory&, poin
             if byte != 0 { return empty, attribute_size_error(memory, address, write); }
         }
     }
-    let attr = abi::decode_attributes(bytes[..size]);
+    let attr = abi::decode_attributes(bytes[..abi::ATTR_BYTES]);
     if size < abi::ATTR_BYTES && (attr.flags & abi::ATTR_UTIL_CLAMP) != 0 { return empty, knix_abi::ERR_INVAL; }
     return attr, 0;
 }
@@ -134,7 +139,9 @@ fn set_attributes<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, m
     let reset = if keep_policy { current.reset_on_fork } else { (attr.flags & abi::ATTR_RESET_ON_FORK) != 0 };
     if !keep_params && number == abi::OTHER &&
        (attr.nice != 0 || (attr.runtime != 0 && attr.runtime != (NORMAL_INTERVAL_NS as u64))) { return knix_abi::ERR_OPNOTSUPP; }
-    return change_parameters(thread, number, priority, reset, privileged);
+    let clamp = knix_execution::UtilizationUpdate { attr.utilization_minimum, attr.utilization_maximum,
+        (attr.flags & abi::ATTR_UTIL_CLAMP_MIN) != 0, (attr.flags & abi::ATTR_UTIL_CLAMP_MAX) != 0 };
+    return change_parameters(thread, number, priority, reset, privileged, clamp);
 }
 
 fn dispatch<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
