@@ -462,10 +462,11 @@ deadline when the handler requests `SA_RESTART`.
 
 `futex_wait`, `futex_wake` and `futex_requeue` operate on the same 32-bit
 wait queues as `futex(2)` and `futex_waitv`. The single-word wait supports
-bitmasks, absolute deadlines and `SA_RESTART`. Waking with a count of zero
-leaves the queue unchanged. Requeue compares the source word and requires
-matching private flags in the two records. A migrated wait retains its
-original mask and deadline.
+bitmasks, absolute deadlines and `SA_RESTART`. A zero count in the standalone
+`futex_wake` leaves the queue unchanged. `FUTEX_WAKE` and `FUTEX_WAKE_BITSET`
+wake one matching waiter when their signed count is zero or negative.
+Requeue compares the source word and requires matching private flags in the
+two records. A migrated wait retains its original mask and deadline.
 [Linux futex syscall implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/66d64899eae85dc9b96c5433933787cdcd9b21e4/kernel/futex/syscalls.c)
 
 `FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`, `FUTEX_TRYLOCK_PI` and

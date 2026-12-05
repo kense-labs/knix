@@ -769,6 +769,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "flags") ||
        !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "legacy") ||
        !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "absolute") ||
+       !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "wake-count") ||
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "owner") ||
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "shared") ||

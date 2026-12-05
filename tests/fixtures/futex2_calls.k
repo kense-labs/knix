@@ -7,6 +7,7 @@ let PRIVATE_WORD: u64 = raw::SIZE32 | raw::PRIVATE;
 let MASK: u64 = 2;
 let TARGET: u64 = 4;
 let MODE: u64 = 8;
+let WAIT_FOR_WAKE_COUNT: u32 = 3;
 
 fn wait(address: u64, value: u64, mask: u64, flags: u64, timeout: u64 = 0, clock: u64 = 1) -> i64 {
     return raw::call(455, 455, address, value, mask, flags, timeout, clock);

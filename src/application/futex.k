@@ -564,8 +564,7 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue, Update>(group: knix_ex
         if bitset == 0 { return knix_abi::ERR_INVAL, false; }
     }
     if waking {
-        if value > 2147483647 { return knix_abi::ERR_INVAL, false; }
-        return wake(group, location.key, bitset, value), false;
+        return wake(group, location.key, bitset, nonzero_wake_limit(value)), false;
     }
 
     let expires, status = expiration(memory, frame[4], command == WAIT_BITSET, wall, deadline, read, now);

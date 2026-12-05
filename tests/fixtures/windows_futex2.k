@@ -118,11 +118,40 @@ fn within_process(mode: i32, legacy: bool = false, absolute: bool = false) -> i3
               futex2::wake(base + futex2::TARGET, futex2::MASK, 1, flags) == 0 { 0 } else { 72 };
 }
 
+fn wake_count(base: u64, command: u64, count: u64) -> i32 {
+    var other: u64 = 0;
+    if !pthread::create(other, base) || !raw::queued(base, raw::PRIVATE) { return 73; }
+    let strict = futex2::wake(base, futex2::MASK, 0, futex2::PRIVATE_WORD);
+    let mismatch = raw::call(202, 98, base, raw::PRIVATE | 10, count, 0, 0, 1);
+    let matching = raw::call(202, 98, base, raw::PRIVATE | command, count, 0, 0, futex2::MASK);
+    let remaining = raw::futex(base, raw::PRIVATE | raw::WAKE, 1);
+    var result: u64 = 0;
+    if pthread::pthread_join(other, result) != 0 || result != 0 { return 74; }
+    if strict != 0 { return 75; }
+    if mismatch != 0 { return 76; }
+    if matching != 1 { return 77; }
+    return if remaining == 0 { 0 } else { 78 };
+}
+
+fn wake_counts() -> i32 {
+    let base = pthread::knix_fixture_thread_state();
+    pthread::knix_fixture_write_word(base + futex2::MODE, futex2::WAIT_FOR_WAKE_COUNT);
+    let counts: u64[4] = [0, 0xffffffff, 0x80000000, 0x100000000];
+    for count in counts {
+        let wake = wake_count(base, raw::WAKE, count);
+        if wake != 0 { return wake; }
+        let bitset = wake_count(base, 10, count);
+        if bitset != 0 { return bitset; }
+    }
+    return 0;
+}
+
 export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     if argc > 1 {
         var argument: u8[1] = [0];
         knix_fixture_copy_memory(raw::address(argument[..]), argv[1], 1);
         let mode = argument[0];
+        if mode == 'w' { return wake_counts(); }
         if mode == 'f' {
             let base = pthread::knix_fixture_thread_state();
             return if futex2::requeue(base, base + futex2::TARGET, futex2::PRIVATE_WORD, raw::SIZE32) == -22 { 0 } else { 43 };
