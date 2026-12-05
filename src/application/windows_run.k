@@ -622,12 +622,13 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = 0;
         } else if knix_scheduling::accepts(operation) {
             let tid = (arg0 & 0xffffffff) as! i32;
-            let owner = if tid > 0 && !knix_scheduling::priority_range(operation) {
+            let needs_tid = knix_scheduling::takes_tid(operation);
+            let owner = if tid > 0 && needs_tid {
                 guest::thread_owner(session, process, banks, tid)
             } else { session.active };
             let target: knix_execution::ThreadGroup& =
                 if owner < 0 || owner == session.active { threads.group } else { banks[owner].process.threads.group };
-            let selected = if tid == 0 { slot } else { knix_execution::thread_slot(target, arg0 & 0xffffffff) };
+            let selected = if tid == 0 || !needs_tid { slot } else { knix_execution::thread_slot(target, arg0 & 0xffffffff) };
             let read = fn[code_map: const knix_x64_code::CodeMap&](address: u64, data: u8[:]) -> i64 {
                 knix_windows_code::read(code_map, address, data);
                 return data.len;
@@ -636,7 +637,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 knix_win::copy_native_bytes(address, data[0], data.len as u64);
                 return data.len;
             };
-            result = knix_scheduling::dispatch(target, selected, memory, operation, arg0, arg1, arg2,
+            result = knix_scheduling::dispatch(target, selected, memory, operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                                session.workspace.identity.uid == 0, read, write);
             if result == 0 && selected >= 0 && target.entries[selected].scheduling.priority > 0 { session.realtime_scheduling = true; }
         } else if futex_call {

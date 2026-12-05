@@ -3,6 +3,9 @@ namespace knix_execution;
 enum SchedulingPolicy { Other, Fifo, RoundRobin }
 
 let SCHEDULING_MAX_PRIORITY: u32 = 99;
+let GUEST_CPU: u32 = 0;
+let GUEST_NUMA_NODE: u32 = 0;
+let GUEST_CPU_MASK: u64 = (1 as u64) << GUEST_CPU;
 let NORMAL_QUANTUM_MS: i64 = 10;
 let REALTIME_QUANTUM_NS: i64 = 100_000_000;
 

@@ -558,6 +558,11 @@ dispatcher tracks the remaining round-robin interval across guest resumes
 and checkpoints. Slice expiration and earlier wait deadlines both trigger
 selection.
 
+Both dispatchers expose CPU 0 in NUMA node 0 because they schedule one
+guest thread at a time. The CPU placement adapter intersects guest affinity
+requests with that topology. The scheduling adapter translates legacy and
+versioned Linux records into the same thread parameters.
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

@@ -708,6 +708,13 @@ fn check_scheduling(knix: const u8[:], seed: const u8[:]) -> bool {
            check(knix, "run", fixture, 0, "", str(root, "--ro\0/sched-self\0", fixture, "\0"), "exec");
 }
 
+fn check_cpu_placement(knix: const u8[:], seed: const u8[:]) -> bool {
+    let fixture = beside(seed, "cpu-placement-x86-64.elf");
+    return check(knix, "run", fixture, 0, "", "", "guest-placement") &&
+           check(knix, "run", fixture, 0, "", "", "") &&
+           check(knix, "run", fixture, 0, "", str("--uid\0", "0\0"), "realtime");
+}
+
 fn main() {
     let argv = args();
     if argv.len != 8 {
@@ -789,6 +796,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", str("--uid\0", "0\0"), "chain") ||
        !check_pi_requeue(knix, argv[2]) ||
        !check_scheduling(knix, argv[2]) ||
+       !check_cpu_placement(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

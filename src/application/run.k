@@ -275,10 +275,12 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = 0;
             } else if knix_scheduling::accepts(frame[0]) {
                 let tid = frame[1] & 0xffffffff;
-                let selected = if tid == 0 { slot } else { knix_execution::thread_slot(threads, tid) };
+                let selected = if tid == 0 || !knix_scheduling::takes_tid(frame[0]) { slot }
+                               else { knix_execution::thread_slot(threads, tid) };
                 let read = fn[target: i32](address: u64, data: u8[:]) -> i64 { return knix_memory::read(target, address, data); };
                 let write = fn[target: i32](address: u64, data: const u8[:]) -> i64 { return knix_memory::write(target, address, data); };
-                result = knix_scheduling::dispatch(threads, selected, memory, frame[0], frame[1], frame[2], frame[3], false, read, write);
+                result = knix_scheduling::dispatch(threads, selected, memory, frame[0], frame[1], frame[2], frame[3], frame[4],
+                                                   false, read, write);
             } else if frame[0] == knix_abi::SYS_GETTID {
                 result = thread.id;
             } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS {

@@ -61,6 +61,8 @@ waiters to a PI mutex with their original absolute deadlines. Job control
 is planned.
 Linux guests run under `SCHED_OTHER`. They can query priority ranges and
 the ordinary 10 ms guest scheduling interval with `sched_rr_get_interval`.
+The CPU placement and scheduling attribute calls below also apply to the
+Linux backends.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -507,6 +509,20 @@ scheduling parameters.
 Futex wakes and requeues select real-time waiters by their priority at
 enqueue time and keep queue order among waiters of equal priority.
 [Linux futex queue implementation](https://codebrowser.dev/linux/linux/kernel/futex/core.c.html#891)
+
+`sched_getaffinity` reports one virtual CPU and `sched_setaffinity` accepts
+masks that include it. The raw getter returns the number of bytes written.
+`getcpu` reports CPU 0 and NUMA node 0.
+[Linux sched_setaffinity(2)](https://man7.org/linux/man-pages/man2/sched_setaffinity.2.html)
+[Linux getcpu(2)](https://man7.org/linux/man-pages/man2/getcpu.2.html)
+
+`sched_getattr` and `sched_setattr` share policy, priority and reset-on-fork
+state with the traditional scheduler calls. Both support versioned buffers.
+The getter reports the copied structure size and zeros trailing bytes in
+larger buffers. The setter supports `SCHED_FLAG_KEEP_POLICY` and
+`SCHED_FLAG_KEEP_PARAMS`. Custom nice values, custom fair time slices and
+utilization clamp updates are pending.
+[Linux sched_setattr(2)](https://man7.org/linux/man-pages/man2/sched_setattr.2.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack
