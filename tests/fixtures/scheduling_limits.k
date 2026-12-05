@@ -3,6 +3,7 @@ import fixtures from ".";
 import fixtures.fair_scheduling_calls;
 import fixtures.futex_waitv_calls;
 import fixtures.pthread_api;
+import knix_core.platform.linux_kernel;
 import knix_core.shim.linux_scheduling;
 
 namespace fair = knix_fixture_fair;
@@ -106,11 +107,19 @@ fn pipe() -> i32, i32, i64 {
 
 fn receive(fd: i32) -> bool {
     var data: u8[1] = [0];
-    return raw::call(0, 63, fd as u64, raw::address(data[..]), 1) == 1 && data[0] == 'x';
+    let call = knix_linux_kernel::number(0, 63);
+    let got = knix_linux_kernel::knix_linux_syscall(call, fd as u64, raw::address(data[..]), 1, 0, 0, 0);
+    return got == 1 && data[0] == 'x';
 }
 
 fn send(fd: i32) -> bool {
     return raw::call(1, 64, fd as u64, raw::address("x"), 1) == 1;
+}
+
+fn child_status(pid: u64) -> i32 {
+    var status: u32[1] = [0xffffffff];
+    if raw::call(61, 260, pid, raw::address(bytes_of(status))) != (pid as i64) { return 68; }
+    return if (status[0] & 0xff) == 0 { (status[0] >> 8) as i32 } else { 69 };
 }
 
 fn process_limits() -> i32 {
@@ -122,18 +131,24 @@ fn process_limits() -> i32 {
     if child == 0 {
         raw::call(3, 57, ready_read as u64);
         raw::call(3, 57, done_write as u64);
-        if !check_limit(NICE, 20, 20) || limit(NICE, 0, 0) != 0 || fair::set_nice(6) != 0 || !send(ready_write) { return 63; }
+        if !check_limit(NICE, 20, 20) { return 71; }
+        if limit(NICE, 0, 0) != 0 { return 72; }
+        if fair::set_nice(6) != 0 { return 73; }
+        if !send(ready_write) { return 74; }
         return if receive(done_read) && check_limit(NICE, 0, 0) && fair::get_nice() == 14 { 0 } else { 64 };
     }
     if child < 0 { return 65; }
     raw::call(3, 57, ready_write as u64);
     raw::call(3, 57, done_read as u64);
-    if !receive(ready_read) { return 65; }
     let pid = child as u64;
+    if !receive(ready_read) {
+        raw::call(3, 57, done_write as u64);
+        let child_error = child_status(pid);
+        return if child_error >= 71 && child_error <= 74 { child_error } else { 75 };
+    }
     if !check_limit(NICE, 20, 20) || !check_limit(NICE, 0, 0, pid) ||
        limit(NICE, 0, 20, pid) != -1 || fair::set_nice(5, 0, pid) != -13 || !send(done_write) { return 66; }
-    var status: u32[1] = [0xffffffff];
-    return if raw::call(61, 260, pid, raw::address(bytes_of(status))) == child && status[0] == 0 { 0 } else { 67 };
+    return child_status(pid);
 }
 
 export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
