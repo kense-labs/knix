@@ -716,6 +716,24 @@ fn check_cpu_placement(knix: const u8[:], seed: const u8[:]) -> bool {
            check(knix, "run", fixture, 0, "", str("--uid\0", "0\0"), "realtime");
 }
 
+fn check_deadline_inheritance(knix: const u8[:], seed: const u8[:]) -> bool {
+    let fixture = beside(seed, "deadline-pi-x86-64.elf");
+    let grants = str("--rlimit-rtprio\0", "40\0", "--sched-deadline\0");
+    let modes = ["thread", "requeue", "p-order", "p-boost", "p-requeue"];
+    for mode in modes {
+        if !check(knix, "run", fixture, 0, "", grants, mode) { return false; }
+    }
+    return true;
+}
+
+fn check_guest_identity(knix: const u8[:], seed: const u8[:]) -> bool {
+    let fixture = beside(seed, "identity-x86-64.elf");
+    let custom = str("--uid\0", "4242\0", "--gid\0", "702\0");
+    let root = str("--uid\0", "0\0", "--gid\0", "0\0");
+    return check(knix, "run", fixture, 0, "", "", "") && check(knix, "run", fixture, 0, "", custom, "custom") &&
+           check(knix, "run", fixture, 0, "", root, "root");
+}
+
 fn main() {
     let argv = args();
     if argv.len != 8 {
@@ -798,6 +816,7 @@ fn main() {
        !check_pi_requeue(knix, argv[2]) ||
        !check_scheduling(knix, argv[2]) ||
        !check_cpu_placement(knix, argv[2]) ||
+       !check_deadline_inheritance(knix, argv[2]) || !check_guest_identity(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
