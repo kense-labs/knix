@@ -4,6 +4,7 @@ import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
+import platform.linux_ptrace;
 import platform.native;
 import shim.elf64;
 import shim.linux_x86_64.syscall;
@@ -14,6 +15,7 @@ let WAIT: u64 = 0;
 let WAKE: u64 = 1;
 let REQUEUE: u64 = 3;
 let CMP_REQUEUE: u64 = 4;
+let WAKE_OP: u64 = 5;
 let WAIT_BITSET: u64 = 9;
 let WAKE_BITSET: u64 = 10;
 let PRIVATE: u64 = 128;
@@ -30,12 +32,6 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_e
     let pid = group.entries[slot].kernel_id;
     let read = fn[pid: i32](address: u64, bytes: u8[:]) -> i64 { return knix_memory::read(pid, address, bytes); };
     let now = fn() -> i64 { return knix_platform::knix_monotonic_ms(); };
-    return dispatch_with_reader(group, slot, memory, frame, deadline, read, now);
-}
-
-fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: i64,
-                                    memory: const knix_execution::GuestMemory&, frame: const u64[:],
-                                    deadline: i64, read: Read, now: Clock) -> i64, bool {
     let locate = fn(address: u64, private: bool) -> knix_execution::FutexLocation {
         return knix_execution::FutexLocation { key: knix_execution::FutexKey { address, private } };
     };
@@ -46,18 +42,28 @@ fn dispatch_with_reader<Read, Clock>(group: knix_execution::ThreadGroup&, slot: 
                      destination: knix_execution::FutexLocation, limit: i64) -> i64 {
         return knix_execution::requeue_futex(threads, source, destination, limit);
     };
-    return dispatch_with_keys(group, slot, memory, frame, deadline, read, now, locate, wake, requeue);
+    let update = fn[pid: i32](address: u64, operation: knix_execution::FutexWordUpdate) -> u32, i64 {
+        // The native controller stops guest threads while accessing their private mappings.
+        // PTRACE reads the naturally aligned host word even in a write-only mapping.
+        let word, status = knix_ptrace::peek_word(pid, address & ~7);
+        if status != 0 { return 0, knix_abi::ERR_FAULT; }
+        let previous = ((word >> ((address & 4) * 8)) & 0xffffffff) as u32;
+        let next = knix_execution::updated_futex_word(operation, previous);
+        return previous, if write_word(pid, address, next) { 0 } else { knix_abi::ERR_FAULT };
+    };
+    return dispatch_with_keys(group, slot, memory, frame, deadline, read, now, locate, wake, requeue, update);
 }
 
-fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue>(group: knix_execution::ThreadGroup&, slot: i64,
+fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue, Update>(group: knix_execution::ThreadGroup&, slot: i64,
                        memory: const knix_execution::GuestMemory&, frame: const u64[:], deadline: i64,
-                       read: Read, now: Clock, locate: Locate, wake: Wake, requeue: Requeue) -> i64, bool {
+                       read: Read, now: Clock, locate: Locate, wake: Wake, requeue: Requeue, update: Update) -> i64, bool {
     let flags = frame[2] & 0xffffffff;
     let command = flags & ~(PRIVATE | REALTIME);
     let moving = command == REQUEUE || command == CMP_REQUEUE;
     let waiting = command == WAIT || command == WAIT_BITSET;
     let waking = command == WAKE || command == WAKE_BITSET;
-    if !moving && !waiting && !waking {
+    let updating = command == WAKE_OP;
+    if !moving && !waiting && !waking && !updating {
         return knix_abi::ERR_NOSYS, false;
     }
     let wall = (flags & REALTIME) != 0;
@@ -68,17 +74,38 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue>(group: knix_execution:
     if moving && (value > 2147483647 || move_limit > 2147483647) { return knix_abi::ERR_INVAL, false; }
     let address = frame[1];
     let private = (flags & PRIVATE) != 0;
-    let address_error = check_key(memory, address, !private || waiting);
+    let address_error = check_key(memory, address, !updating && (!private || waiting));
     if address_error < 0 { return address_error, false; }
     let location = locate(address, private);
 
+    if updating {
+        if !private && !shared_key_accessible(memory, address, location) { return knix_abi::ERR_FAULT, false; }
+        let target = frame[5];
+        let target_error = check_key(memory, target, false);
+        if target_error < 0 { return target_error, false; }
+        let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_WRITE) >= 4;
+        if !private && !writable { return knix_abi::ERR_FAULT, false; }
+        let encoded = (frame[6] & 0xffffffff) as u32;
+        let operation, status = decode_word_update(encoded);
+        if status < 0 { return status, false; }
+        if !writable { return knix_abi::ERR_FAULT, false; }
+        let destination = locate(target, private);
+        let previous, updated = update(target, operation);
+        if updated < 0 { return updated, false; }
+        let comparison = wake_comparison(encoded, previous);
+        if comparison < 0 { return comparison, false; }
+        let first = wake(group, location.key, 0xffffffff, wake_op_limit(value));
+        let second = if comparison == 0 { 0 } else { wake(group, destination.key, 0xffffffff, wake_op_limit(move_limit as u32)) };
+        return first + second, false;
+    }
+
     if moving {
-        if !private && !requeue_mapping(memory, address, location) { return knix_abi::ERR_FAULT, false; }
+        if !private && !shared_key_accessible(memory, address, location) { return knix_abi::ERR_FAULT, false; }
         let target = frame[5];
         let target_error = check_key(memory, target, !private);
         if target_error < 0 { return target_error, false; }
         let destination = locate(target, private);
-        if !private && !requeue_mapping(memory, target, destination) { return knix_abi::ERR_FAULT, false; }
+        if !private && !shared_key_accessible(memory, target, destination) { return knix_abi::ERR_FAULT, false; }
         if command == CMP_REQUEUE {
             let expected = (frame[6] & 0xffffffff) as u32;
             let compared = compare_word(memory, address, expected, read);
@@ -121,10 +148,44 @@ fn check_key(memory: const knix_execution::GuestMemory&, address: u64, mapped: b
     return 0;
 }
 
-fn requeue_mapping(memory: const knix_execution::GuestMemory&, address: u64, location: knix_execution::FutexLocation) -> bool {
+fn shared_key_accessible(memory: const knix_execution::GuestMemory&, address: u64, location: knix_execution::FutexLocation) -> bool {
     // Shared backing keys can be resolved through read-only mappings.
-    return location.key.backing != 0 ||
-           knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) >= 4;
+    let guest = knix_execution::GuestAddress { address };
+    return knix_execution::accessible(memory, guest, knix_execution::CAN_WRITE) >= 4 ||
+           (location.key.backing != 0 && knix_execution::accessible(memory, guest, knix_execution::CAN_READ) >= 4);
+}
+
+fn signed_operand(encoded: u32) -> i32 {
+    let field = (encoded & 0xfff) as i32;
+    return if field >= 2048 { field - 4096 } else { field };
+}
+
+fn decode_word_update(encoded: u32) -> knix_execution::FutexWordUpdate, i64 {
+    let operations: knix_execution::FutexOperation[5] = [.Set, .Add, .Or, .AndNot, .Xor];
+    let index = (encoded >> 28) & 7;
+    if index >= operations.len { return knix_execution::FutexWordUpdate {}, knix_abi::ERR_NOSYS; }
+    let operand = signed_operand(encoded >> 12) as! u32;
+    let value = if (encoded & 0x80000000) != 0 { (1 as u32) << (operand & 31) } else { operand };
+    return knix_execution::FutexWordUpdate { operations[index], value }, 0;
+}
+
+fn wake_comparison(encoded: u32, previous: u32) -> i64 {
+    let actual = previous as! i32;
+    let expected = signed_operand(encoded);
+    let compare = (encoded >> 24) & 15;
+    if compare == 0 { return if actual == expected { 1 } else { 0 }; }
+    if compare == 1 { return if actual != expected { 1 } else { 0 }; }
+    if compare == 2 { return if actual < expected { 1 } else { 0 }; }
+    if compare == 3 { return if actual <= expected { 1 } else { 0 }; }
+    if compare == 4 { return if actual > expected { 1 } else { 0 }; }
+    if compare == 5 { return if actual >= expected { 1 } else { 0 }; }
+    return knix_abi::ERR_NOSYS;
+}
+
+fn wake_op_limit(requested: u32) -> i64 {
+    let count = requested as! i32;
+    // Linux applies this limit after waking each match.
+    return if count > 0 { count } else { 1 };
 }
 
 fn compare_word<Read>(memory: const knix_execution::GuestMemory&, address: u64, expected: u32, read: Read) -> i64 {

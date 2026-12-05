@@ -194,8 +194,11 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     defer delete_file(futex_file);
     let requeue_file = str(path, "/requeue.bin");
     defer delete_file(requeue_file);
+    let wake_op_file = str(path, "/wake-op.bin");
+    defer delete_file(wake_op_file);
     if !check(knix, "run", beside(fixture, "shared-futex-x86-64.elf"), 0, "", grant, "workspace") { return false; }
     if !check(knix, "run", beside(fixture, "futex-requeue-x86-64.elf"), 0, "", grant, "workspace") { return false; }
+    if !check(knix, "run", beside(fixture, "futex-wake-op-x86-64.elf"), 0, "", grant, "/work/wake-op.bin") { return false; }
     return true;
 }
 
@@ -747,6 +750,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "clone-pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "pidfd-getfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "futex-requeue-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "futex-wake-op-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

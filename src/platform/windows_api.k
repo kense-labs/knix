@@ -90,6 +90,8 @@ struct TokenSid {
     data: u8[80] = [0; 80],
 }
 
+extern fn knix_windows_compare_exchange_word(address: u64, expected: u32, desired: u32) -> u32;
+
 extern "kernel32.dll" {
     fn last_error() -> u32 = "GetLastError";
     fn current_process() -> u64 = "GetCurrentProcess";

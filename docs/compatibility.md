@@ -439,6 +439,12 @@ cleanup can wake a guest using another alias. Priority inheritance is pending.
 [Linux futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)
 [Linux FUTEX_CMP_REQUEUE(2const)](https://man7.org/linux/man-pages/man2/FUTEX_CMP_REQUEUE.2const.html)
 
+`FUTEX_WAKE_OP` atomically updates a 32-bit futex word using the Linux
+set, add, OR, AND-NOT, or XOR operation. It wakes waiters on the first key and
+uses a signed comparison against the previous word to decide whether to wake
+waiters on the second. Both keys can refer to the same shared backing.
+[Linux FUTEX_WAKE_OP(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAKE_OP.2const.html)
+
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack
 carries the supplied arguments and environment and an `AT_EXECFN` entry

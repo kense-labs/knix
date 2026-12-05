@@ -592,8 +592,18 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                              destination: knix_execution::FutexLocation, limit: i64) -> i64 {
                 return guest::requeue_futex(registry, active, group, banks, source, destination, limit);
             };
+            let update = fn(address: u64, operation: knix_execution::FutexWordUpdate) -> u32, i64 {
+                var expected: u32 = 0;
+                while true {
+                    let desired = knix_execution::updated_futex_word(operation, expected);
+                    let observed = knix_win::knix_windows_compare_exchange_word(address, expected, desired);
+                    if observed == expected { break; }
+                    expected = observed;
+                }
+                return expected, 0;
+            };
             let response, waits = knix_futex::dispatch_with_keys(threads.group, slot, memory, frame[..], deadline, read,
-                fn() -> i64 { return knix_windows_threads::monotonic_ms(); }, locate, wake, requeue);
+                fn() -> i64 { return knix_windows_threads::monotonic_ms(); }, locate, wake, requeue, update);
             result = response;
             trap.parked = waits;
             if waits {

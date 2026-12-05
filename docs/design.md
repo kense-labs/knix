@@ -515,6 +515,13 @@ retains its deadline, bitset, and wait order, and holds the destination
 backing if the key refers to shared memory.
 [Linux futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)
 
+For `FUTEX_WAKE_OP`, the adapter validates both addresses and resolves their
+keys before changing memory. The Windows worker uses a native 32-bit atomic
+compare-exchange on the backing word. The K dispatcher evaluates the comparison
+against the observed value and selects waiters on each key before it resumes
+any guest execution.
+[Linux FUTEX_WAKE_OP(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAKE_OP.2const.html)
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

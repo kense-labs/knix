@@ -3,6 +3,7 @@ import platform.linux_kernel;
 namespace knix_ptrace;
 
 let TRACEME: u32 = 0;
+let PEEKDATA: u32 = 2;
 let CONT: u32 = 7;
 let GETREGS: u32 = 12;
 let SETREGS: u32 = 13;
@@ -35,6 +36,12 @@ fn call(operation: u32, pid: i32, address: u64, data: u64) -> i64 {
 // The typed callers keep request storage alive until the synchronous ptrace call returns.
 fn with_data(operation: u32, pid: i32, address: u64, data: const u8[:]) -> i64 {
     return call(operation, pid, address, knix_linux_kernel::buffer_address(data));
+}
+
+fn peek_word(pid: i32, address: u64) -> u64, i64 {
+    var result: u64[1] = [0];
+    let status = with_data(PEEKDATA, pid, address, bytes_of(result));
+    return result[0], status;
 }
 
 fn resume(pid: i32, operation: u32, delivery: u64) -> i32 {

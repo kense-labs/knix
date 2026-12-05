@@ -50,8 +50,10 @@ windows-inspect: windows-x64
 windows-x64 windows-user-mode:
 	mkdir -p build/$@
 	$(K) run scripts/windows_sse.k $(KFLAGS) > build/$@/knix-windows-sse.S
+	$(K) run scripts/windows_atomic.k $(KFLAGS) > build/$@/knix-windows-atomic.S
 	$(K) -o build/$@/knix.c --standalone $(KFLAGS) windows_user_mode.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 build/$@/knix.c build/$@/knix-windows-sse.S -lws2_32 -lbcrypt \
+	$(ZIG) cc -target x86_64-windows-gnu -O2 build/$@/knix.c build/$@/knix-windows-sse.S build/$@/knix-windows-atomic.S \
+		-lws2_32 -lbcrypt \
 		-o build/$@/knix.exe
 
 windows-admission-test: windows-user-mode
@@ -116,6 +118,8 @@ windows-admission-test: windows-user-mode
 		python3 tests/fixtures/build.py tests/fixtures/windows_pidfd_getfd.k build/windows-user-mode/pidfd-getfd-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_futex_requeue.k build/windows-user-mode/futex-requeue-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/windows_futex_wake_op.k build/windows-user-mode/futex-wake-op-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_faults.k build/windows-user-mode/guest-faults-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \

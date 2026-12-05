@@ -35,3 +35,8 @@ jobs:
           timeout 10s ./build/linux-pidfd-getfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_requeue.k build/linux-futex-requeue-x86-64.elf static
           timeout 10s ./build/linux-futex-requeue-x86-64.elf
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_wake_op.k build/linux-futex-wake-op-x86-64.elf static
+          timeout 10s ./build/linux-futex-wake-op-x86-64.elf
+          temp=$(mktemp -d)
+          trap 'rm -rf -- "$temp"' EXIT
+          timeout 10s ./build/linux-futex-wake-op-x86-64.elf "$temp/wake-op.bin"

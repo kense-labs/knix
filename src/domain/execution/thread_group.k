@@ -19,6 +19,22 @@ struct FutexLocation {
     lease: u64 = 0,
 }
 
+enum FutexOperation { Set, Add, Or, AndNot, Xor }
+
+struct FutexWordUpdate {
+    operation: FutexOperation = .Set,
+    operand: u32 = 0,
+}
+
+fn updated_futex_word(update: FutexWordUpdate, word: u32) -> u32 {
+    let operand = update.operand;
+    if update.operation == .Add { return (((word as u64) + operand) & 0xffffffff) as u32; }
+    if update.operation == .Or { return word | operand; }
+    if update.operation == .AndNot { return word & ~operand; }
+    if update.operation == .Xor { return word ^ operand; }
+    return operand;
+}
+
 struct FutexWait {
     key: FutexKey = FutexKey {},
     bitset: u32 = 0,
