@@ -147,7 +147,8 @@ fn thread_descriptor() -> i32 {
        call(knix_abi::SYS_PIDFD_SEND_SIGNAL, fd, 0, 0, abi::PIDFD_SIGNAL_PROCESS_GROUP) != knix_abi::ERR_SRCH ||
        call(knix_abi::SYS_PIDFD_SEND_SIGNAL, fd, SIGNAL) != 0 { return 182; }
     var value: u64 = 0;
-    if knix_pthread::pthread_join(thread, value) != 0 || value != 0 || poll(fd, 0) != 0x51 ||
+    // Joining observes the cleared TID before the kernel can publish pidfd readiness.
+    if knix_pthread::pthread_join(thread, value) != 0 || value != 0 || poll(fd, 1000) != 0x51 ||
        call(knix_abi::SYS_PIDFD_SEND_SIGNAL, fd, 0) != knix_abi::ERR_SRCH ||
        call(knix_abi::SYS_CLOSE, fd) != 0 { return 183; }
     return 0;
