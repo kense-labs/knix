@@ -482,8 +482,9 @@ are planned.
 `FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI` support private and shared
 condition queues. Requeue compares the source word, then acquires an idle
 mutex for the first waiter or queues the waiter behind the current owner.
-Migrated waits inherit lock priority and retain their absolute monotonic or
-realtime deadlines. A caught signal restarts a wait on the condition word.
+Once queued for the mutex, a waiter can lend its priority to the owner and
+retains its absolute monotonic or realtime deadline. A caught signal
+restarts a wait on the condition word.
 After migration, a caught signal returns `EAGAIN` while the waiter is still
 queued for the mutex.
 [Linux FUTEX_WAIT_REQUEUE_PI(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT_REQUEUE_PI.2const.html)
