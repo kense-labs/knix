@@ -31,6 +31,18 @@ fn poll(fd: u64, timeout: u64) -> i64 {
     return if result >= 0 { record[1] >> 16 } else { result };
 }
 
+fn wait_thread_reaped(fd: u64) -> bool {
+    let pause: u64[2] = [0, 1_000_000];
+    for _ in 1000 {
+        let events = poll(fd, 1);
+        if events == 0x51 { return true; }
+        // The pidfd may become readable before the thread is reaped.
+        if events == 0x41 { call(knix_abi::SYS_NANOSLEEP, addr(bytes_of(pause))); }
+        else if events != 0 { return false; }
+    }
+    return false;
+}
+
 fn waitid(which: u64, id: u64, options: u64, info: u32[32]&, usage: u64 = 0) -> i64 {
     return call(knix_abi::SYS_WAITID, which, id, addr(bytes_of(info)), options, usage);
 }
@@ -147,8 +159,7 @@ fn thread_descriptor() -> i32 {
        call(knix_abi::SYS_PIDFD_SEND_SIGNAL, fd, 0, 0, abi::PIDFD_SIGNAL_PROCESS_GROUP) != knix_abi::ERR_SRCH ||
        call(knix_abi::SYS_PIDFD_SEND_SIGNAL, fd, SIGNAL) != 0 { return 182; }
     var value: u64 = 0;
-    // Joining observes the cleared TID before the kernel can publish pidfd readiness.
-    if knix_pthread::pthread_join(thread, value) != 0 || value != 0 || poll(fd, 1000) != 0x51 ||
+    if knix_pthread::pthread_join(thread, value) != 0 || value != 0 || !wait_thread_reaped(fd) ||
        call(knix_abi::SYS_PIDFD_SEND_SIGNAL, fd, 0) != knix_abi::ERR_SRCH ||
        call(knix_abi::SYS_CLOSE, fd) != 0 { return 183; }
     return 0;
