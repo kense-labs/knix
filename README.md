@@ -65,7 +65,9 @@ waits on up to 128 32-bit futex words with a single absolute deadline and return
 the index of a woken word. The standalone `futex_wait`, `futex_wake` and
 `futex_requeue` calls share queues with the original futex operations. The
 scheduler propagates priority through contended PI locks, including across
-guest processes that share a futex. Other guest processes and threads can
+guest processes that share a futex. `FUTEX_WAIT_REQUEUE_PI` and
+`FUTEX_CMP_REQUEUE_PI` move condition waiters to a PI mutex while retaining
+their deadlines. Other guest processes and threads can
 run while pipe or terminal I/O waits.
 Guest programs can open a pseudoterminal through `/dev/ptmx` and its peer
 under `/dev/pts`, attach a controlling terminal, and select its foreground

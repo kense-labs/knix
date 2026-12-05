@@ -704,14 +704,14 @@ fn resume_orphans(session: Session&, process: Process&, banks: ParkedProcess[:],
 
 fn first_parked_futex(processes: const knix_execution::ProcessRegistry&, active: i64,
                        banks: const ParkedProcess[:], key: knix_execution::FutexKey,
-                       bitset: u32, minimum_order: u64 = 1) -> i64, knix_execution::FutexMatch {
+                       bitset: u32, minimum_order: u64 = 1, rank_queue: bool = false) -> i64, knix_execution::FutexMatch {
     var owner: i64 = -1;
     var selected = knix_execution::FutexMatch {};
     for slot in knix_execution::PROCESS_LIMIT {
         let entry = processes.entries[slot];
         if slot == active || entry.pid == 0 || entry.exited { continue; }
-        let waiter = knix_execution::first_futex_waiter(banks[slot].process.threads.group, key, bitset, minimum_order);
-        if waiter.thread >= 0 && (owner < 0 || waiter.order < selected.order) {
+        let waiter = knix_execution::first_futex_waiter(banks[slot].process.threads.group, key, bitset, minimum_order, rank_queue);
+        if knix_execution::earlier_futex_match(waiter, selected) {
             owner = slot;
             selected = waiter;
         }
@@ -721,10 +721,11 @@ fn first_parked_futex(processes: const knix_execution::ProcessRegistry&, active:
 
 fn first_guest_futex(processes: const knix_execution::ProcessRegistry&, active: i64,
                      group: const knix_execution::ThreadGroup&, banks: const ParkedProcess[:],
-                     key: knix_execution::FutexKey, bitset: u32, minimum_order: u64 = 1) -> i64, knix_execution::FutexMatch {
-    let local = knix_execution::first_futex_waiter(group, key, bitset, minimum_order);
-    let owner, remote = first_parked_futex(processes, active, banks, key, bitset, minimum_order);
-    if local.thread >= 0 && (remote.thread < 0 || local.order < remote.order) { return active, local; }
+                     key: knix_execution::FutexKey, bitset: u32, minimum_order: u64 = 1,
+                     rank_queue: bool = false) -> i64, knix_execution::FutexMatch {
+    let local = knix_execution::first_futex_waiter(group, key, bitset, minimum_order, rank_queue);
+    let owner, remote = first_parked_futex(processes, active, banks, key, bitset, minimum_order, rank_queue);
+    if knix_execution::earlier_futex_match(local, remote) { return active, local; }
     return owner, remote;
 }
 
@@ -794,6 +795,8 @@ fn reap_shared(session: Session&, group: const knix_execution::ThreadGroup&, ban
         for thread in threads {
             let index = shared::lease_index(session.backings, thread.wait.lease);
             if index >= 0 { retained[index] = true; }
+            let target = shared::lease_index(session.backings, thread.wait.pi_target.lease);
+            if target >= 0 { retained[target] = true; }
             for registration in thread.wait.vector {
                 let lease = shared::lease_index(session.backings, registration.location.lease);
                 if lease >= 0 { retained[lease] = true; }

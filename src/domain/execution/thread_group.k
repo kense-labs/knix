@@ -55,13 +55,30 @@ fn futex_vector_slot(storage: FutexVectorStorage&, slot: i64, slots: i64) -> Fut
     return storage.entries[first..first + FUTEX_VECTOR_LIMIT];
 }
 
+enum FutexWaitKind { Legacy, Wait, WaitVector, TimedLegacy, PriorityLock, PriorityCondition, RequeuedPriorityLock }
+
 struct FutexMatch {
     thread: i64 = -1,
     index: i64 = -1,
     order: u64 = 0,
+    priority: i32 = 0,
+    kind: FutexWaitKind = .Legacy,
+    target: FutexKey = FutexKey {},
 }
 
-enum FutexWaitKind { Legacy, Wait, WaitVector, TimedLegacy, PriorityLock }
+fn is_priority_lock(kind: FutexWaitKind) -> bool {
+    return kind == .PriorityLock || kind == .RequeuedPriorityLock;
+}
+
+fn is_priority_wait(kind: FutexWaitKind) -> bool {
+    return is_priority_lock(kind) || kind == .PriorityCondition;
+}
+
+fn earlier_futex_match(candidate: FutexMatch, selected: FutexMatch) -> bool {
+    if candidate.thread < 0 { return false; }
+    if selected.thread < 0 || candidate.priority > selected.priority { return true; }
+    return candidate.priority == selected.priority && candidate.order < selected.order;
+}
 
 struct FutexWait {
     key: FutexKey = FutexKey {},
@@ -73,8 +90,10 @@ struct FutexWait {
     woken_index: i64 = -1,
     realtime: bool = false,
     kind: FutexWaitKind = .Legacy,
+    queue_priority: i32 = 0,
     pi_owner: i32 = 0,
     pi_address: u64 = 0,
+    pi_target: FutexLocation = FutexLocation {},
 }
 
 struct GuestThread {
@@ -165,7 +184,8 @@ fn remove_thread(group: ThreadGroup&, slot: i64, status: i64) {
 fn park_futex(group: ThreadGroup&, slot: i64, key: FutexKey, bitset: u32, expires: i64, lease: u64 = 0,
               kind: FutexWaitKind = .Legacy, realtime: bool = false) {
     group.entries[slot].wait = FutexWait { key: key, bitset: bitset, expires: expires, order: group.next_wait,
-                                          lease: lease, realtime: realtime, kind: kind };
+                                          lease: lease, realtime: realtime, kind: kind,
+                                          queue_priority: group.entries[slot].realtime_priority };
     group.next_wait += 1;
 }
 
@@ -173,7 +193,8 @@ fn park_futex_vector(group: ThreadGroup&, slot: i64, storage: FutexRegistration[
                      keys: const FutexLocation[:], expires: i64, realtime: bool) {
     for key, index in keys { storage[index] = FutexRegistration { key }; }
     group.entries[slot].wait = FutexWait { bitset: 0xffffffff, expires: expires, order: group.next_wait,
-                                          vector: storage[..keys.len], realtime: realtime, kind: .WaitVector };
+                                          vector: storage[..keys.len], realtime: realtime, kind: .WaitVector,
+                                          queue_priority: group.entries[slot].realtime_priority };
     group.next_wait += keys.len as u64;
 }
 
@@ -214,20 +235,26 @@ fn expire_futex(group: ThreadGroup&, now: i64, status: i64, realtime_now: i64 = 
     }
 }
 
-fn first_futex_waiter(group: const ThreadGroup&, key: FutexKey, bitset: u32, minimum_order: u64 = 1) -> FutexMatch {
+fn first_futex_waiter(group: const ThreadGroup&, key: FutexKey, bitset: u32, minimum_order: u64 = 1,
+                      rank_queue: bool = false) -> FutexMatch {
     var selected = FutexMatch {};
     for slot in THREAD_LIMIT {
         let wait = group.entries[slot].wait;
-        if wait.order == 0 || wait.kind == .PriorityLock || (wait.bitset & bitset) == 0 ||
-           (selected.thread >= 0 && wait.order >= selected.order) { continue; }
+        if wait.order == 0 || (is_priority_wait(wait.kind) && !rank_queue) || (wait.bitset & bitset) == 0 { continue; }
+        let priority = if rank_queue { wait.queue_priority } else { 0 };
+        if selected.thread >= 0 && (priority < selected.priority ||
+           (priority == selected.priority && wait.order >= selected.order)) { continue; }
         if wait.vector.len == 0 {
-            if wait.order >= minimum_order && wait.key == key { selected = FutexMatch { slot, -1, wait.order }; }
+            if wait.order >= minimum_order && wait.key == key {
+                selected = FutexMatch { thread: slot, order: wait.order, priority: priority,
+                                        kind: wait.kind, target: wait.pi_target.key };
+            }
         } else {
             for entry, index in wait.vector {
                 let order = wait.order + (index as u64);
-                if selected.thread >= 0 && order >= selected.order { break; }
+                if selected.thread >= 0 && priority == selected.priority && order >= selected.order { break; }
                 if order >= minimum_order && !entry.woken && entry.location.key == key {
-                    selected = FutexMatch { slot, index, order };
+                    selected = FutexMatch { thread: slot, index: index, order: order, priority: priority, kind: wait.kind };
                     break;
                 }
             }

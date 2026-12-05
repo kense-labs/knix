@@ -17,7 +17,7 @@ fn snapshot_priority(group: const ThreadGroup&, entries: PriorityThread[:]) {
     for slot in THREAD_LIMIT {
         let entry: const GuestThread& = group.entries[slot];
         entries[slot] = PriorityThread { id: entry.id, base: entry.realtime_priority };
-        if entry.id != 0 && entry.wait.kind == .PriorityLock {
+        if entry.id != 0 && is_priority_lock(entry.wait.kind) {
             let task: PriorityThread& = entries[slot];
             task.owner = entry.wait.pi_owner;
             task.wait_key = entry.wait.key;
@@ -73,7 +73,7 @@ fn priority_waiter(entries: const PriorityThread[:], key: FutexKey) -> i64 {
 
 fn has_priority_waiter(group: const ThreadGroup&, key: FutexKey) -> bool {
     for entry in group.entries {
-        if entry.id != 0 && entry.wait.kind == .PriorityLock && entry.wait.key == key { return true; }
+        if entry.id != 0 && is_priority_wait(entry.wait.kind) && entry.wait.key == key { return true; }
     }
     return false;
 }
@@ -86,8 +86,24 @@ fn has_priority_dependants(group: const ThreadGroup&, owner: i32) -> bool {
 fn handoff_priority_wait(group: ThreadGroup&, key: FutexKey, successor: i32, status: i64 = 0) {
     for slot in THREAD_LIMIT {
         let entry: GuestThread& = group.entries[slot];
-        if entry.id == 0 || entry.wait.kind != .PriorityLock || entry.wait.key != key { continue; }
+        if entry.id == 0 || !is_priority_lock(entry.wait.kind) || entry.wait.key != key { continue; }
         if entry.id == successor || status < 0 { ready_futex(group, slot, status); }
         else { entry.wait.pi_owner = successor; }
     }
+}
+
+fn requeue_priority_wait(group: ThreadGroup&, slot: i64, owner: i32, order: u64) {
+    if owner == 0 {
+        ready_futex(group, slot, 0);
+        return;
+    }
+    let thread: GuestThread& = group.entries[slot];
+    let wait: FutexWait& = thread.wait;
+    wait.kind = .RequeuedPriorityLock;
+    wait.key = wait.pi_target.key;
+    wait.lease = wait.pi_target.lease;
+    wait.pi_target = FutexLocation {};
+    wait.pi_owner = owner;
+    wait.order = order;
+    wait.queue_priority = thread.realtime_priority;
 }

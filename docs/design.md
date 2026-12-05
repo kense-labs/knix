@@ -542,6 +542,13 @@ includes the parked guest processes. Removing a waiter or transferring the
 lock removes or redirects its contribution at the next selection. The futex
 adapter changes the guest word before waking the successor.
 
+A PI condition wait retains the backing identity of both the condition word
+and its intended mutex. Compare and requeue checks the condition word and
+the waiter’s target before updating ownership. If the mutex has an owner,
+the domain registers a lock dependency with a new queue position and the
+original deadline. If the mutex is idle, the adapter writes the new owner
+before completing the condition wait.
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

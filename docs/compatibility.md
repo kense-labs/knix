@@ -56,7 +56,9 @@ restart when a signal handler requests `SA_RESTART`. A caught signal
 interrupts a timed wait through the original `futex(2)` with `EINTR`.
 Private priority-inheritance mutexes support `FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`,
 `FUTEX_TRYLOCK_PI` and `FUTEX_UNLOCK_PI` with transfer on owner thread exit.
-Job control and PI condition requeue operations are planned.
+`FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI` move private condition
+waiters to a PI mutex with their original absolute deadlines. Job control
+is planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -472,9 +474,19 @@ priority along the lock dependency chain. Unlock transfers the word to the
 highest-priority waiter and preserves queue order among equal priorities.
 An exiting owner hands a contended lock to the next waiter with the owner-death
 bit set. Windows guests started with `--uid 0` can configure virtual
-`SCHED_RR` priorities from 1 to 99. PI condition requeue operations and
-the other real-time scheduling policies are planned.
+`SCHED_RR` priorities from 1 to 99. Other real-time scheduling policies
+are planned.
 [Linux priority-inheritance futexes](https://man7.org/linux/man-pages/man2/futex.2.html#DESCRIPTION)
+
+`FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI` support private and shared
+condition queues. Requeue compares the source word, then acquires an idle
+mutex for the first waiter or queues the waiter behind the current owner.
+Migrated waits inherit lock priority and retain their absolute monotonic or
+realtime deadlines. A caught signal restarts a wait on the condition word.
+After migration, a caught signal returns `EAGAIN` while the waiter is still
+queued for the mutex.
+[Linux FUTEX_WAIT_REQUEUE_PI(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT_REQUEUE_PI.2const.html)
+[Linux FUTEX_CMP_REQUEUE_PI(2const)](https://man7.org/linux/man-pages/man2/FUTEX_CMP_REQUEUE_PI.2const.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

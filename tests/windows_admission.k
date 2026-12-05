@@ -687,6 +687,15 @@ fn check_guest_stops(knix: const u8[:], input: const u8[:]) -> bool {
     return false;
 }
 
+fn check_pi_requeue(knix: const u8[:], seed: const u8[:]) -> bool {
+    let fixture = beside(seed, "futex-pi-requeue-x86-64.elf");
+    let modes = ["", "free", "clocks", "before", "after", "timeout", "shared", "partial", "owner", "idle"];
+    for mode in modes {
+        if !check(knix, "run", fixture, 0, "", "", mode) { return false; }
+    }
+    return true;
+}
+
 fn main() {
     let argv = args();
     if argv.len != 8 {
@@ -765,6 +774,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "shared") ||
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "dead-shared") ||
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", str("--uid\0", "0\0"), "chain") ||
+       !check_pi_requeue(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

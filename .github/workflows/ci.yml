@@ -66,3 +66,16 @@ jobs:
           timeout 10s ./build/linux-futex-pi.elf dead-shared
           timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf
           timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf owner
+      - name: Verify PI futex condition requeue and handoff
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_pi_requeue.k build/linux-futex-pi-requeue.elf static
+          timeout 10s ./build/linux-futex-pi-requeue.elf
+          timeout 15s ./build/knix run -- ./build/linux-futex-pi-requeue.elf
+          for mode in free clocks before after timeout owner; do
+            timeout 10s ./build/linux-futex-pi-requeue.elf "$mode"
+            timeout 15s ./build/knix run -- ./build/linux-futex-pi-requeue.elf "$mode"
+          done
+          for mode in shared partial idle; do
+            timeout 10s ./build/linux-futex-pi-requeue.elf "$mode"
+          done

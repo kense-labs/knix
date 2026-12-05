@@ -102,11 +102,8 @@ fn cleanup_thread<Wake>(group: knix_execution::ThreadGroup&, thread: knix_execut
 
 fn interrupt_futex(threads: Threads&, target: i64, number: i64, actions: const knix_execution::SignalActions&) {
     if threads.group.entries[target].wait.order == 0 { return; }
-    let restart = (actions.flags[number] & knix_execution::RESTART) != 0 &&
-                  threads.group.entries[target].wait.kind != .TimedLegacy;
-    let result = if threads.group.entries[target].wait.kind == .PriorityLock || restart {
-        knix_abi::RESTART_SYSCALL
-    } else { knix_abi::ERR_INTR };
+    let restart = (actions.flags[number] & knix_execution::RESTART) != 0;
+    let result = knix_futex::interrupted_wait(threads.group.entries[target].wait.kind, restart);
     knix_execution::ready_futex(threads.group, target, result);
 }
 
@@ -146,7 +143,7 @@ fn reply(group: knix_execution::ThreadGroup&, slot: i64, regs: u64[:]) {
     if !group.entries[slot].reply_pending { return; }
     let result = group.entries[slot].reply;
     group.entries[slot].reply_pending = false;
-    if result == knix_abi::RESTART_SYSCALL {
+    if result == knix_abi::RESTART_SYSCALL || result == knix_abi::RESTART_UNCONDITIONALLY {
         regs[knix_windows_gate::RIP] -= 2;
         regs[knix_windows_gate::RAX] = knix_futex::restart_call(group.entries[slot].reply_futex);
     } else {
