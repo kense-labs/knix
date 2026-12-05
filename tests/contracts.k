@@ -9,6 +9,7 @@ import knix_core.domain.execution.page_arena;
 import knix_core.domain.execution.process_group;
 import knix_core.domain.execution.scheduling;
 import knix_core.domain.execution.fair_scheduling;
+import knix_core.domain.execution.deadline_scheduling;
 import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.execution.futex_priority;
@@ -289,6 +290,7 @@ fn check_contracts() {
     check_futex_wake_order();
     check_scheduling();
     check_fair_scheduling();
+    check_deadline_scheduling();
     check_process_groups();
     check_vfork_ownership();
     check_signal_queue();
@@ -730,6 +732,44 @@ fn check_fair_scheduling() {
     let reset_fifo = knix_execution::SchedulingParameters { policy: .Fifo, priority: 40, reset_on_fork: true, nice: 5 };
     let fifo_child = knix_execution::child_scheduling(reset_fifo);
     assert(fifo_child.policy == .Other && fifo_child.priority == 0 && fifo_child.nice == 0 && !fifo_child.reset_on_fork);
+}
+
+fn check_deadline_scheduling() {
+    let ordinary, ordinary_valid = knix_execution::deadline_parameters(20_000, 50_000, 100_000, false);
+    let earlier, earlier_valid = knix_execution::deadline_parameters(70_000, 75_000, 100_000, true);
+    let implicit, implicit_valid = knix_execution::deadline_parameters(20_000, 100_000, 0, false);
+    let _, bad = knix_execution::deadline_parameters(1023, 100_000, 100_000, false);
+    assert(ordinary_valid && earlier_valid && implicit_valid && !bad && implicit.period_ns == 100_000);
+    assert(knix_execution::deadline_admitted(earlier, knix_execution::deadline_bandwidth(ordinary)));
+    assert(!knix_execution::deadline_admitted(earlier, knix_execution::deadline_bandwidth(earlier)));
+
+    var group = knix_execution::ThreadGroup {};
+    knix_execution::add_thread(group, 0, 0, 0);
+    knix_execution::add_thread(group, 1, 0, 0);
+    knix_execution::add_thread(group, 2, 0, 0);
+    group.entries[0].scheduling = knix_execution::SchedulingParameters { policy: .Deadline, deadline: earlier };
+    group.entries[1].scheduling = knix_execution::SchedulingParameters { policy: .Deadline, deadline: ordinary };
+    var mask: u64 = 7;
+    let first = knix_execution::choose_deadline_thread(group, mask, 0, -1);
+    assert(first.slot == 1 && first.deadline_ns == 50_000 && mask == 4);
+    assert(knix_execution::consume_deadline(group.entries[1].deadline_position, 70_000));
+    knix_execution::yield_deadline(group.entries[0].deadline_position);
+    mask = 7;
+    let blocked = knix_execution::choose_deadline_thread(group, mask, 99_999, 1);
+    assert(blocked.slot == -1 && blocked.release_ns == 100_000 && mask == 4);
+    mask = 7;
+    let next = knix_execution::choose_deadline_thread(group, mask, 100_000, -1);
+    assert(next.slot == 0 && next.deadline_ns == 175_000 && next.release_ns == 300_000);
+    mask = 6;
+    let paid = knix_execution::choose_deadline_thread(group, mask, 300_000, -1);
+    assert(paid.slot == 1 && paid.deadline_ns == 350_000 && group.entries[1].deadline_position.remaining_ns == 10_000);
+    let job: knix_execution::DeadlinePosition& = group.entries[1].deadline_position;
+    knix_execution::revise_deadline(job, earlier);
+    assert(job.remaining_ns == 10_000 && job.deadline_ns == 350_000 && job.release_ns == 400_000);
+    let smaller, valid = knix_execution::deadline_parameters(10_000, 20_000, 100_000, false);
+    assert(valid);
+    knix_execution::revise_deadline(job, smaller);
+    assert(job.remaining_ns == 0 && job.deadline_ns == 350_000 && job.release_ns == 430_000);
 }
 
 fn check_page_arena() {

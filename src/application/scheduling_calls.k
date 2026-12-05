@@ -1,5 +1,6 @@
 import application.cpu_placement;
 import domain.execution.address_space;
+import domain.execution.deadline_scheduling;
 import domain.execution.fair_scheduling;
 import domain.execution.page_arena;
 import domain.execution.resource_limits;
@@ -13,6 +14,12 @@ import shim.linux_x86_64.syscall;
 
 namespace knix_scheduling;
 namespace abi = knix_sched_abi;
+
+struct SchedulerAccess {
+    privileged: bool = false,
+    deadline_privileged: bool = false,
+    reserved_bandwidth: u64 = 0,
+}
 
 let PRIO_PROCESS: u32 = 0;
 let PRIO_PGRP: u32 = 1;
@@ -86,6 +93,7 @@ fn policy_number(policy: knix_execution::SchedulingPolicy) -> u64 {
     if policy == .Fifo { return abi::FIFO; }
     if policy == .RoundRobin { return abi::ROUND_ROBIN; }
     if policy == .Batch { return abi::BATCH; }
+    if policy == .Deadline { return abi::DEADLINE; }
     return if policy == .Idle { abi::IDLE } else { abi::OTHER };
 }
 
@@ -94,10 +102,11 @@ fn scheduling_policy(number: u64) -> knix_execution::SchedulingPolicy, bool {
     if number == abi::ROUND_ROBIN { return .RoundRobin, true; }
     if number == abi::BATCH { return .Batch, true; }
     if number == abi::IDLE { return .Idle, true; }
+    if number == abi::DEADLINE { return .Deadline, true; }
     return .Other, number == abi::OTHER;
 }
 
-fn change_parameters(thread: knix_execution::GuestThread&, requested: knix_execution::SchedulingParameters, privileged: bool,
+fn change_parameters(thread: knix_execution::GuestThread&, requested: knix_execution::SchedulingParameters, access: SchedulerAccess,
                      limits: const knix_limits::Limits&,
                      update: knix_execution::UtilizationUpdate = knix_execution::UtilizationUpdate {}) -> i64 {
     let policy = requested.policy;
@@ -105,7 +114,12 @@ fn change_parameters(thread: knix_execution::GuestThread&, requested: knix_execu
     let realtime = knix_execution::realtime_policy(policy);
     if priority > knix_execution::SCHEDULING_MAX_PRIORITY || realtime != (priority != 0) { return knix_abi::ERR_INVAL; }
     let current = thread.scheduling;
-    if !privileged && !knix_execution::permitted_schedule(current, requested, limits) { return knix_abi::ERR_PERM; }
+    if policy == .Deadline {
+        if requested.deadline.runtime_ns == 0 { return knix_abi::ERR_INVAL; }
+        if !access.privileged && !access.deadline_privileged { return knix_abi::ERR_PERM; }
+        if !knix_execution::deadline_admitted(requested.deadline, access.reserved_bandwidth) { return knix_abi::ERR_BUSY; }
+    }
+    if !access.privileged && !knix_execution::permitted_schedule(current, requested, limits) { return knix_abi::ERR_PERM; }
     let fair_changed = policy != current.policy || requested.nice != current.nice || requested.slice_ns != current.slice_ns;
     let changed = fair_changed || requested.priority != current.priority;
     let utilization, valid = knix_execution::update_utilization(current.utilization, policy, changed, update);
@@ -114,6 +128,11 @@ fn change_parameters(thread: knix_execution::GuestThread&, requested: knix_execu
     thread.scheduling.utilization = utilization;
     if policy != current.policy { thread.run_position.remaining_ns = knix_execution::REALTIME_QUANTUM_NS; }
     if fair_changed { thread.fair_position.remaining_ns = 0; }
+    if policy != current.policy {
+        thread.deadline_position = knix_execution::DeadlinePosition {};
+    } else if policy == .Deadline {
+        knix_execution::revise_deadline(thread.deadline_position, requested.deadline);
+    }
     return 0;
 }
 
@@ -121,7 +140,7 @@ fn write_interval<Write>(memory: const knix_execution::GuestMemory&, address: kn
                          parameters: knix_execution::SchedulingParameters, write: Write) -> i64 {
     let size = knix_linux_clock::TIME_BYTES;
     if knix_execution::accessible(memory, address, knix_execution::CAN_WRITE) < (size as u64) { return knix_abi::ERR_FAULT; }
-    let interval = if parameters.policy == .Fifo { 0 }
+    let interval = if parameters.policy == .Fifo || parameters.policy == .Deadline { 0 }
                    else if parameters.policy == .RoundRobin { knix_execution::REALTIME_QUANTUM_NS }
                    else { knix_execution::fair_slice(parameters) };
     var time: u8[knix_linux_clock::TIME_BYTES] = [0; knix_linux_clock::TIME_BYTES];
@@ -132,19 +151,30 @@ fn write_interval<Write>(memory: const knix_execution::GuestMemory&, address: kn
 fn write_attributes<Write>(group: const knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
                            pointer: u64, length: u64, flags: u64, write: Write) -> i64 {
     let size = (length & 0xffffffff) as i64;
-    if pointer == 0 || (flags & 0xffffffff) != 0 || size < abi::ATTR_ORIGINAL_BYTES ||
+    let query = flags & 0xffffffff;
+    if pointer == 0 || query > abi::GETATTR_DL_DYNAMIC || size < abi::ATTR_ORIGINAL_BYTES ||
        size > (knix_execution::PAGE_SIZE as i64) { return knix_abi::ERR_INVAL; }
     if slot < 0 { return knix_abi::ERR_SRCH; }
     let address = knix_execution::GuestAddress { pointer };
     if !knix_execution::within(address, size as u64, 0, knix_execution::USER_END) { return knix_abi::ERR_FAULT; }
     let common = if size < abi::ATTR_BYTES { size } else { abi::ATTR_BYTES };
-    let current = group.entries[slot].scheduling;
+    let thread: const knix_execution::GuestThread& = group.entries[slot];
+    let current = thread.scheduling;
+    if query != 0 && current.policy != .Deadline { return knix_abi::ERR_INVAL; }
     let reset = if current.reset_on_fork { abi::ATTR_RESET_ON_FORK } else { 0 };
-    let realtime = knix_execution::realtime_policy(current.policy);
+    let realtime = knix_execution::realtime_policy(current.policy) || current.policy == .Deadline;
     let runtime = if realtime { 0 } else { knix_execution::fair_slice(current) as u64 };
     let nice = if realtime { 0 } else { current.nice };
-    let attr = abi::Attributes { policy_number(current.policy), reset, nice, current.priority as u32, runtime,
+    var attr = abi::Attributes { policy_number(current.policy), reset, nice, current.priority as u32, runtime,
                                 current.utilization.minimum, current.utilization.maximum };
+    if current.policy == .Deadline {
+        let dynamic = query == abi::GETATTR_DL_DYNAMIC;
+        attr.runtime = if dynamic && thread.deadline_position.remaining_ns <= 0 { 0 }
+                       else if dynamic { thread.deadline_position.remaining_ns as u64 } else { current.deadline.runtime_ns as u64 };
+        attr.deadline = if dynamic { thread.deadline_position.deadline_ns as u64 } else { current.deadline.deadline_ns as u64 };
+        attr.period = current.deadline.period_ns as u64;
+        if current.deadline.notify_overrun { attr.flags |= abi::ATTR_DL_OVERRUN; }
+    }
     var bytes: u8[knix_execution::PAGE_SIZE] = [0; knix_execution::PAGE_SIZE];
     if size > abi::ATTR_BYTES {
         let tail = pointer + (abi::ATTR_BYTES as u64);
@@ -191,14 +221,13 @@ fn read_attributes<Read, Write>(memory: const knix_execution::GuestMemory&, poin
 }
 
 fn set_attributes<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
-                                pointer: u64, flags: u64, privileged: bool, limits: const knix_limits::Limits&, read: Read, write: Write) -> i64 {
+                                pointer: u64, flags: u64, access: SchedulerAccess, limits: const knix_limits::Limits&, read: Read, write: Write) -> i64 {
     if pointer == 0 || (flags & 0xffffffff) != 0 { return knix_abi::ERR_INVAL; }
     let attr, status = read_attributes(memory, pointer, read, write);
     if status != 0 { return status; }
     if (attr.policy & 0x80000000) != 0 { return knix_abi::ERR_INVAL; }
     if slot < 0 { return knix_abi::ERR_SRCH; }
     if (attr.flags & ~abi::ATTR_KNOWN_FLAGS) != 0 { return knix_abi::ERR_INVAL; }
-    if (attr.flags & ~abi::ATTR_IMPLEMENTED_FLAGS) != 0 { return knix_abi::ERR_OPNOTSUPP; }
     let thread: knix_execution::GuestThread& = group.entries[slot];
     var requested = thread.scheduling;
     let keep_policy = (attr.flags & abi::ATTR_KEEP_POLICY) != 0;
@@ -210,17 +239,26 @@ fn set_attributes<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, m
         requested.policy = policy;
         requested.reset_on_fork = (attr.flags & abi::ATTR_RESET_ON_FORK) != 0;
     }
+    let implemented = abi::ATTR_IMPLEMENTED_FLAGS | (if requested.policy == .Deadline { abi::ATTR_DL_OVERRUN } else { 0 });
+    if (attr.flags & ~implemented) != 0 { return knix_abi::ERR_OPNOTSUPP; }
+    if requested.policy != .Deadline { requested.deadline = knix_execution::DeadlineParameters {}; }
+    else if !keep_params {
+        let parameters, valid = knix_execution::deadline_parameters(attr.runtime, attr.deadline, attr.period,
+                                                                     (attr.flags & abi::ATTR_DL_OVERRUN) != 0);
+        if !valid { return knix_abi::ERR_INVAL; }
+        requested.deadline = parameters;
+    }
     if !keep_params && (requested.policy == .Other || requested.policy == .Batch) {
         requested.nice = knix_execution::clamp_nice(attr.nice);
         requested.slice_ns = knix_execution::custom_fair_slice(attr.runtime);
     }
     let clamp = knix_execution::UtilizationUpdate { attr.utilization_minimum, attr.utilization_maximum,
         (attr.flags & abi::ATTR_UTIL_CLAMP_MIN) != 0, (attr.flags & abi::ATTR_UTIL_CLAMP_MAX) != 0 };
-    return change_parameters(thread, requested, privileged, limits, clamp);
+    return change_parameters(thread, requested, access, limits, clamp);
 }
 
 fn dispatch<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
-                         operation: u64, first: u64, second: u64, third: u64, fourth: u64, privileged: bool,
+                         operation: u64, first: u64, second: u64, third: u64, fourth: u64, access: SchedulerAccess,
                          limits: const knix_limits::Limits&, read: Read, write: Write) -> i64 {
     if knix_cpu_placement::accepts(operation) {
         return knix_cpu_placement::dispatch(memory, operation, slot, first, second, third, read, write);
@@ -233,7 +271,7 @@ fn dispatch<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory:
     }
     if (first & 0x80000000) != 0 { return knix_abi::ERR_INVAL; }
     if operation == knix_abi::SYS_SCHED_GETATTR { return write_attributes(group, slot, memory, second, third, fourth, write); }
-    if operation == knix_abi::SYS_SCHED_SETATTR { return set_attributes(group, slot, memory, second, third, privileged, limits, read, write); }
+    if operation == knix_abi::SYS_SCHED_SETATTR { return set_attributes(group, slot, memory, second, third, access, limits, read, write); }
     let change_policy = operation == knix_abi::SYS_SCHED_SETSCHEDULER;
     let setting = change_policy || operation == knix_abi::SYS_SCHED_SETPARAM;
     let argument = if change_policy { third } else { second };
@@ -265,5 +303,6 @@ fn dispatch<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory:
         requested.reset_on_fork = (second & abi::RESET_ON_FORK) != 0;
     }
     requested.priority = knix_elf::le32(data[..], 0) as! i32;
-    return change_parameters(thread, requested, privileged, limits);
+    requested.deadline = knix_execution::DeadlineParameters {};
+    return change_parameters(thread, requested, access, limits);
 }

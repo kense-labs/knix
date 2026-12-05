@@ -569,6 +569,14 @@ its threads share these values, and a new guest process inherits a copy.
 Permission checks use the target process's soft limits before changing thread
 attributes. The controller applies those changes to guest scheduling state.
 
+Deadline reservations belong to individual guest threads. The dispatcher sums
+live reservations across guest address spaces before applying an update.
+The deadline scheduler uses absolute deadlines to order runnable threads,
+charges each thread's execution against its reservation, and replenishes
+eligible budgets at period boundaries. A depleted thread is omitted from
+the ready set until replenishment. Windows uses instruction checkpoints and
+Linux uses trace stops to hand control back to the scheduler.
+
 For fair scheduling requests, the domain tracks virtual service and a virtual
 deadline per runnable thread. Nice values scale the rate at which virtual
 service accrues, and the requested slice sets the deadline. A runnable thread

@@ -1,8 +1,9 @@
 import domain.execution.resource_limits;
+import domain.execution.deadline_scheduling;
 
 namespace knix_execution;
 
-enum SchedulingPolicy { Other, Fifo, RoundRobin, Batch, Idle }
+enum SchedulingPolicy { Other, Fifo, RoundRobin, Batch, Idle, Deadline }
 
 let SCHEDULING_MAX_PRIORITY: u32 = 99;
 let GUEST_CPU: u32 = 0;
@@ -32,6 +33,7 @@ struct SchedulingParameters {
     utilization: UtilizationHints = UtilizationHints {},
     nice: i32 = 0,
     slice_ns: i64 = 0,
+    deadline: DeadlineParameters = DeadlineParameters {},
 }
 
 fn realtime_policy(policy: SchedulingPolicy) -> bool {
@@ -84,17 +86,22 @@ fn update_utilization(current: UtilizationHints, policy: SchedulingPolicy, chang
 fn child_scheduling(parent: SchedulingParameters) -> SchedulingParameters {
     var child = parent;
     if parent.reset_on_fork {
-        if realtime_policy(parent.policy) {
+        if realtime_policy(parent.policy) || parent.policy == .Deadline {
             child.policy = .Other;
             child.priority = 0;
             child.nice = 0;
         }
         if parent.nice < 0 { child.nice = 0; }
         child.slice_ns = 0;
+        child.deadline = DeadlineParameters {};
         child.reset_on_fork = false;
         child.utilization = UtilizationHints {};
     }
     return child;
+}
+
+fn scheduling_can_clone(parameters: SchedulingParameters) -> bool {
+    return parameters.policy != .Deadline || parameters.reset_on_fork;
 }
 
 struct RunQueue {

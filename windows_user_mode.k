@@ -21,7 +21,7 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] [--rlimit-nice N] [--rlimit-rtprio N] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};
@@ -207,6 +207,9 @@ fn main() {
             } else if argv[offset] == "--stdin" && !live && stdin_path.len == 0 && argv[offset + 1].len != 0 {
                 stdin_path = argv[offset + 1];
                 offset += 2;
+            } else if argv[offset] == "--sched-deadline" {
+                scheduling.deadline = true;
+                offset += 1;
             } else if knix_limit_calls::grant_option(scheduling, argv[offset], argv[offset + 1]) {
                 offset += 2;
             } else { break; }

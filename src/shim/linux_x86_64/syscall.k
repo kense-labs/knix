@@ -195,6 +195,7 @@ let ERR_AGAIN: i64 = -11;
 let ERR_NOMEM: i64 = -12;
 let ERR_ACCES: i64 = -13;
 let ERR_FAULT: i64 = -14;
+let ERR_BUSY: i64 = -16;
 let ERR_EXIST: i64 = -17;
 let ERR_XDEV: i64 = -18;
 let ERR_NODEV: i64 = -19;

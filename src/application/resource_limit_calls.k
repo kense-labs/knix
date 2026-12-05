@@ -8,10 +8,12 @@ import shim.linux_x86_64.syscall;
 namespace knix_limit_calls;
 
 let NICE_CEILING: u32 = 40;
+let DEADLINE_GRANT: u64 = (1 as u64) << 63;
 
 struct SchedulingGrant {
     nice: u32 = 0,
     realtime: u32 = 0,
+    deadline: bool = false,
 }
 
 fn grant_option(grant: SchedulingGrant&, option: const u8[:], text: const u8[:]) -> bool {
@@ -30,11 +32,13 @@ fn grant_option(grant: SchedulingGrant&, option: const u8[:], text: const u8[:])
 }
 
 fn pack_grant(grant: SchedulingGrant) -> u64 {
-    return ((grant.realtime as u64) << 32) | grant.nice;
+    let flags = if grant.deadline { DEADLINE_GRANT } else { 0 };
+    return flags | ((grant.realtime as u64) << 32) | grant.nice;
 }
 
 fn unpack_grant(word: u64) -> SchedulingGrant, bool {
-    let grant = SchedulingGrant { (word & 0xffffffff) as u32, (word >> 32) as u32 };
+    let grant = SchedulingGrant { (word & 0xffffffff) as u32, ((word & ~DEADLINE_GRANT) >> 32) as u32,
+                                  (word & DEADLINE_GRANT) != 0 };
     return grant, grant.nice <= NICE_CEILING && grant.realtime <= knix_execution::SCHEDULING_MAX_PRIORITY;
 }
 

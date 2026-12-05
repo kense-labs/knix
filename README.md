@@ -75,6 +75,10 @@ Windows and Linux guests can opt in to `SCHED_FIFO` and `SCHED_RR` with
 Guest programs activate these grants by setting the corresponding soft
 limits. Windows guests launched with `--uid 0` can also select priorities
 directly.
+`--sched-deadline` allows guest threads to reserve runtime with `SCHED_DEADLINE`.
+The K scheduler admits reservations against the virtual CPU and runs eligible
+threads in earliest-deadline order. It pauses a thread that exhausts its budget
+until that reservation's next period.
 Windows and Linux guests expose one virtual CPU through CPU affinity and
 `getcpu`. Guest threads can use `SCHED_OTHER`, `SCHED_BATCH`, or `SCHED_IDLE`.
 `getpriority` and `setpriority` expose nice values. `sched_getattr` and

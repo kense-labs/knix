@@ -12,6 +12,7 @@ let SIG_STOP: u64 = 19;
 let SIG_TSTP: u64 = 20;
 let SIG_TTIN: u64 = 21;
 let SIG_TTOU: u64 = 22;
+let SIG_XCPU: u64 = 24;
 let NO_CHILD_STOP: u64 = 1;
 let NO_CHILD_WAIT: u64 = 2;
 let BLOCK: u64 = 0;

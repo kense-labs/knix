@@ -6,7 +6,7 @@ import application.run;
 
 namespace knix_cli;
 
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--ro GUEST_PATH HOST_FILE]... [--rlimit-nice N] [--rlimit-rtprio N] -- ELF [ARG...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--ro GUEST_PATH HOST_FILE]... [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
 
 fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
     let argv = args();
@@ -24,6 +24,9 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
                 inputs.push(argv[i + 1]);
                 inputs.push(argv[i + 2]);
                 i += 3;
+            } else if argv[i] == "--sched-deadline" {
+                scheduling.deadline = true;
+                i += 1;
             } else if knix_limit_calls::grant_option(scheduling, argv[i], argv[i + 1]) { i += 2; }
             else { break; }
         }

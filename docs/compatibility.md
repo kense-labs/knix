@@ -543,6 +543,20 @@ in scope.
 [Linux sched_setattr(2)](https://man7.org/linux/man-pages/man2/sched_setattr.2.html)
 [Linux getpriority(2)](https://man7.org/linux/man-pages/man2/getpriority.2.html)
 
+`--sched-deadline` authorizes `SCHED_DEADLINE` on Windows and Linux. Windows
+guest UID 0 can also use the policy. `sched_setattr` accepts a runtime, a
+relative deadline, and a period. A zero period uses the relative deadline.
+Reservations share a 95% admission ceiling across the session's single
+virtual CPU. Runnable deadline threads with available budget take priority
+over FIFO and round-robin threads and run in absolute deadline order. A
+thread that exhausts its budget or calls `sched_yield` waits for the next
+period. `SCHED_FLAG_DL_OVERRUN` queues `SIGXCPU` on budget exhaustion.
+`SCHED_GETATTR_FLAG_DL_DYNAMIC` requests remaining budget and the absolute
+deadline. Creating a process or thread under deadline scheduling requires
+`SCHED_RESET_ON_FORK`, which gives the child an ordinary scheduling policy.
+`SCHED_FLAG_RECLAIM` is pending. The budget is enforced at execution checkpoints.
+[Linux deadline scheduling](https://docs.kernel.org/scheduler/sched-deadline.html)
+
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack
 carries the supplied arguments and environment and an `AT_EXECFN` entry

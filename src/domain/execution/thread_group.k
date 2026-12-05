@@ -1,6 +1,7 @@
 import domain.execution.clock_wait;
 import domain.execution.cpu_time;
 import domain.execution.fair_scheduling;
+import domain.execution.deadline_scheduling;
 import domain.execution.scheduling;
 import domain.execution.signal_mask;
 
@@ -114,6 +115,7 @@ struct GuestThread {
     scheduling: SchedulingParameters = SchedulingParameters {},
     run_position: RunPosition = RunPosition {},
     fair_position: FairPosition = FairPosition {},
+    deadline_position: DeadlinePosition = DeadlinePosition {},
 }
 
 struct ThreadGroup {
@@ -177,6 +179,45 @@ fn collect_fair_threads<Priority>(group: ThreadGroup&, mask: u64, priority: Prio
         observe_fair(thread.fair_position, floor_ns, ready);
         if ready { include_fair(cohort, thread.fair_position, thread.scheduling, floor_ns); }
     }
+}
+
+fn reserved_deadline_bandwidth(group: const ThreadGroup&, except: i64) -> u64 {
+    var total: u64 = 0;
+    for slot in THREAD_LIMIT {
+        let thread: const GuestThread& = group.entries[slot];
+        if slot != except && thread.id != 0 && thread.scheduling.policy == .Deadline {
+            total += deadline_bandwidth(thread.scheduling.deadline);
+        }
+    }
+    return total;
+}
+
+struct DeadlineChoice {
+    slot: i64 = -1,
+    deadline_ns: i64 = DEADLINE_CLOCK_LIMIT,
+    release_ns: i64 = DEADLINE_CLOCK_LIMIT,
+}
+
+fn choose_deadline_thread(group: ThreadGroup&, mask: u64&, now: i64, current: i64) -> DeadlineChoice {
+    var choice = DeadlineChoice {};
+    for offset in THREAD_LIMIT {
+        let slot = (group.cursor + offset) % THREAD_LIMIT;
+        let thread: GuestThread& = group.entries[slot];
+        if thread.id == 0 || thread.scheduling.policy != .Deadline { continue; }
+        let bit = (1 as u64) << slot;
+        let ready = (mask & bit) != 0;
+        mask &= ~bit;
+        let position: DeadlinePosition& = thread.deadline_position;
+        observe_deadline(position, thread.scheduling.deadline, now, ready);
+        if !ready { continue; }
+        if position.remaining_ns <= 0 {
+            if position.release_ns < choice.release_ns { choice.release_ns = position.release_ns; }
+        } else if position.deadline_ns < choice.deadline_ns || (position.deadline_ns == choice.deadline_ns && slot == current) {
+            choice.slot = slot;
+            choice.deadline_ns = position.deadline_ns;
+        }
+    }
+    return choice;
 }
 
 fn protect_fair_thread(group: const ThreadGroup&, slot: i64) -> FairProtection {
