@@ -49,8 +49,9 @@ call for either guest entry point.
 queries a thread in the same guest. On thread exit, the controller marks
 non-priority-inheritance locks whose virtual owner has died and wakes a waiter.
 The fixtures cover mutex recovery and exits during a pending lock or unlock.
-The scheduler runs one guest thread at a time. Job control, priority
-inheritance futexes and signal restart of timed futex waits are planned.
+The scheduler runs one guest thread at a time. `futex_waitv` accepts private
+32-bit futex words and absolute monotonic or realtime deadlines. Job control,
+priority inheritance futexes and signal restart of timed scalar waits are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -444,6 +445,13 @@ set, add, OR, AND-NOT, or XOR operation. It wakes waiters on the first key and
 uses a signed comparison against the previous word to decide whether to wake
 waiters on the second. Both keys can refer to the same shared backing.
 [Linux FUTEX_WAKE_OP(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAKE_OP.2const.html)
+
+`futex_waitv` waits on up to 128 32-bit words with private or shared keys
+and an optional absolute `CLOCK_MONOTONIC` or `CLOCK_REALTIME` deadline.
+Wake operations return the original index to the waiter, including after
+requeue. An interrupted wait returns `EINTR` or restarts at the same absolute
+deadline when the handler requests `SA_RESTART`.
+[Linux futex_waitv(2)](https://man7.org/linux/man-pages/man2/futex_waitv.2.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

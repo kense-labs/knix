@@ -1,6 +1,10 @@
 import os;
 
-fn main() {
+namespace knix_fixture_futex_abi;
+
+fn main() { emit_handler(); }
+
+fn emit_handler() {
     write_stdout("""
         .bss
         .balign 4

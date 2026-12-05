@@ -26,6 +26,7 @@ import platform.native;
 import shim.elf64;
 import shim.initial_stack;
 import shim.linux_aarch64.syscall;
+import shim.linux_clock;
 import shim.linux_x86_64.syscall;
 
 namespace knix_run;
@@ -151,6 +152,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var memory = knix_execution::GuestMemory { image: plan };
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
+    var futex_vectors = knix_execution::FutexVectorStorage {};
     var actions = knix_execution::SignalActions {};
     knix_execution::add_thread(threads, 0, pid, 0);
     knix_io::install_streams(table, grants);
@@ -166,7 +168,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_execution::finish_process(process, 124);
             break;
         }
-        knix_execution::expire_futex(threads, now, knix_abi::ERR_TIMEDOUT);
+        knix_execution::expire_futex(threads, now, knix_abi::ERR_TIMEDOUT, time_ns() / knix_linux_clock::NANOS_PER_MILLISECOND);
         let interrupted = knix_signals::wake_interrupted_waiters(threads, actions);
         if interrupted < 0 {
             report_backend("cannot inspect guest pending signals", interrupted);
@@ -185,7 +187,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         let thread = threads.entries[slot];
         let target = thread.kernel_id;
         if thread.reply_pending {
-            let reply = knix_linux_calls::reply(target, machine, thread.reply);
+            let restart = if thread.reply_waitv { knix_abi::SYS_FUTEX_WAITV } else { knix_abi::SYS_FUTEX };
+            let reply = knix_linux_calls::reply(target, machine, thread.reply, restart);
             if reply < 0 {
                 report_backend("cannot wake guest thread", reply);
                 knix_execution::finish_process(process, 125);
@@ -269,8 +272,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_robust::set_list(threads.entries[slot], frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_GET_ROBUST_LIST {
                 result = knix_robust::get_list(threads, slot, memory, frame[1], frame[2], frame[3]);
-            } else if frame[0] == knix_abi::SYS_FUTEX {
-                let response, waits = knix_futex::dispatch(threads, slot, memory, frame[..], deadline);
+            } else if frame[0] == knix_abi::SYS_FUTEX || frame[0] == knix_abi::SYS_FUTEX_WAITV {
+                let response, waits = knix_futex::dispatch(threads, slot, futex_vectors, memory, frame[..], deadline);
                 result = response;
                 parked = waits;
             } else if frame[0] == knix_abi::SYS_CLOCK_GETTIME {
@@ -290,7 +293,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_io::dispatch(target, memory, files, table, frame[..], buffer[..],
                                            output_left, deadline, machine);
             }
-            if (result == knix_abi::ERR_TIMEDOUT && frame[0] != knix_abi::SYS_FUTEX) ||
+            if (result == knix_abi::ERR_TIMEDOUT && frame[0] != knix_abi::SYS_FUTEX && frame[0] != knix_abi::SYS_FUTEX_WAITV) ||
                backend_status == knix_abi::ERR_TIMEDOUT {
                 report("guest timed out");
                 knix_execution::finish_process(process, 124);

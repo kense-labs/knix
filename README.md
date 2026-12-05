@@ -60,8 +60,10 @@ mappings survive `fork`.
 Futex waits and wakes can use different virtual addresses for the same
 word in shared memory. `FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE` move waiters
 while retaining their deadlines. `FUTEX_WAKE_OP` updates a futex word atomically
-and compares its previous value to decide which waiters to wake. Other guest
-processes and threads can run while pipe or terminal I/O waits.
+and compares its previous value to decide which waiters to wake. `futex_waitv`
+waits on up to 128 32-bit futex words with a single absolute deadline and returns
+the index of a woken word. Other guest processes and threads can run while pipe
+or terminal I/O waits.
 Guest programs can open a pseudoterminal through `/dev/ptmx` and its peer
 under `/dev/pts`, attach a controlling terminal, and select its foreground
 process group. Terminal input, output, and window size changes can wake

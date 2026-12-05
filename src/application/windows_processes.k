@@ -35,6 +35,7 @@ import domain.resources.pipes;
 import domain.resources.terminals;
 import platform.windows_api;
 import platform.windows_gate;
+import shim.linux_clock;
 import shim.linux_x86_64.process;
 import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
@@ -42,6 +43,8 @@ import shim.x86_64.code_map;
 namespace knix_windows_processes;
 namespace shared = knix_windows_shared_memory;
 namespace process_abi = knix_process_abi;
+
+let FUTEX_THREAD_SLOTS: i64 = knix_execution::PROCESS_LIMIT * knix_execution::THREAD_LIMIT;
 
 struct Session {
     workspace: knix_workspace_files::Mount = knix_workspace_files::Mount {},
@@ -59,6 +62,7 @@ struct Session {
     cpu_meter: knix_windows_cpu::Meter = knix_windows_cpu::Meter {},
     timer_wake: i64 = knix_timers::MAX_INTERVAL,
     timer_descriptors: knix_windows_timer_fds::Timers = knix_windows_timer_fds::Timers {},
+    futex_vectors: knix_execution::FutexVectorStorage = knix_execution::FutexVectorStorage {},
 }
 
 struct Process {
@@ -315,7 +319,8 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
                  pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
                  now: i64, wake: i64&) -> i64 {
     let group: knix_execution::ThreadGroup& = process.threads.group;
-    knix_execution::expire_futex(group, now, knix_abi::ERR_TIMEDOUT);
+    let wall = knix_windows_time::now(.Realtime) / knix_linux_clock::NANOS_PER_MILLISECOND;
+    knix_execution::expire_futex(group, now, knix_abi::ERR_TIMEDOUT, wall);
     var ready: bool[knix_execution::THREAD_LIMIT] = [false; knix_execution::THREAD_LIMIT];
     for i in knix_execution::THREAD_LIMIT {
         let entry = group.entries[i];
@@ -330,7 +335,12 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
             continue;
         }
         if entry.wait.order != 0 {
-            if entry.wait.expires >= 0 && entry.wait.expires < wake { wake = entry.wait.expires; }
+            if entry.wait.expires >= 0 {
+                let deadline = if entry.wait.realtime {
+                    now + min(entry.wait.expires - wall, knix_windows_time::ADJUSTABLE_CLOCK_RECHECK_MS)
+                } else { entry.wait.expires };
+                if deadline < wake { wake = deadline; }
+            }
             continue;
         }
         let request = process.waits[i];
@@ -631,30 +641,28 @@ fn resume_orphans(session: Session&, process: Process&, banks: ParkedProcess[:],
 
 fn first_parked_futex(processes: const knix_execution::ProcessRegistry&, active: i64,
                        banks: const ParkedProcess[:], key: knix_execution::FutexKey,
-                       bitset: u32, minimum_order: u64 = 1) -> i64, i64, u64 {
+                       bitset: u32, minimum_order: u64 = 1) -> i64, knix_execution::FutexMatch {
     var owner: i64 = -1;
-    var selected: i64 = -1;
-    var earliest: u64 = 0;
+    var selected = knix_execution::FutexMatch {};
     for slot in knix_execution::PROCESS_LIMIT {
         let entry = processes.entries[slot];
         if slot == active || entry.pid == 0 || entry.exited { continue; }
-        let waiter, order = knix_execution::first_futex_waiter(banks[slot].process.threads.group, key, bitset, minimum_order);
-        if waiter >= 0 && (owner < 0 || order < earliest) {
+        let waiter = knix_execution::first_futex_waiter(banks[slot].process.threads.group, key, bitset, minimum_order);
+        if waiter.thread >= 0 && (owner < 0 || waiter.order < selected.order) {
             owner = slot;
             selected = waiter;
-            earliest = order;
         }
     }
-    return owner, selected, earliest;
+    return owner, selected;
 }
 
 fn first_guest_futex(processes: const knix_execution::ProcessRegistry&, active: i64,
                      group: const knix_execution::ThreadGroup&, banks: const ParkedProcess[:],
-                     key: knix_execution::FutexKey, bitset: u32, minimum_order: u64 = 1) -> i64, i64, u64 {
-    let local, local_order = knix_execution::first_futex_waiter(group, key, bitset, minimum_order);
-    let owner, remote, remote_order = first_parked_futex(processes, active, banks, key, bitset, minimum_order);
-    if local >= 0 && (remote < 0 || local_order < remote_order) { return active, local, local_order; }
-    return owner, remote, remote_order;
+                     key: knix_execution::FutexKey, bitset: u32, minimum_order: u64 = 1) -> i64, knix_execution::FutexMatch {
+    let local = knix_execution::first_futex_waiter(group, key, bitset, minimum_order);
+    let owner, remote = first_parked_futex(processes, active, banks, key, bitset, minimum_order);
+    if local.thread >= 0 && (remote.thread < 0 || local.order < remote.order) { return active, local; }
+    return owner, remote;
 }
 
 fn wake_futex(processes: const knix_execution::ProcessRegistry&, active: i64,
@@ -662,10 +670,10 @@ fn wake_futex(processes: const knix_execution::ProcessRegistry&, active: i64,
               key: knix_execution::FutexKey, bitset: u32, limit: i64) -> i64 {
     var woken: i64 = 0;
     while woken < limit {
-        let owner, waiter, _ = first_guest_futex(processes, active, group, banks, key, bitset);
-        if waiter < 0 { break; }
+        let owner, waiter = first_guest_futex(processes, active, group, banks, key, bitset);
+        if waiter.thread < 0 { break; }
         let threads: knix_execution::ThreadGroup& = if owner == active { group } else { banks[owner].process.threads.group };
-        knix_execution::ready_futex(threads, waiter, 0);
+        knix_execution::wake_futex_match(threads, waiter);
         woken += 1;
     }
     return woken;
@@ -677,15 +685,27 @@ fn requeue_futex(processes: const knix_execution::ProcessRegistry&, active: i64,
     var moved: i64 = 0;
     var minimum_order: u64 = 1;
     while moved < limit {
-        let owner, waiter, order = first_guest_futex(processes, active, group, banks, source, 0xffffffff, minimum_order);
-        if waiter < 0 { break; }
+        let owner, waiter = first_guest_futex(processes, active, group, banks, source, 0xffffffff, minimum_order);
+        if waiter.thread < 0 { break; }
         let threads: knix_execution::ThreadGroup& = if owner == active { group } else { banks[owner].process.threads.group };
         knix_execution::move_futex(threads, waiter, destination);
         // A source alias may resolve to the same key as the destination.
-        minimum_order = order + 1;
+        minimum_order = waiter.order + 1;
         moved += 1;
     }
     return moved;
+}
+
+fn advance_futex_waits(session: const Session&, group: knix_execution::ThreadGroup&, banks: ParkedProcess[:]) {
+    let now = knix_windows_threads::monotonic_ms();
+    let wall = knix_windows_time::now(.Realtime) / knix_linux_clock::NANOS_PER_MILLISECOND;
+    knix_execution::expire_futex(group, now, knix_abi::ERR_TIMEDOUT, wall);
+    for slot in knix_execution::PROCESS_LIMIT {
+        let entry = session.processes.entries[slot];
+        if slot != session.active && entry.pid != 0 && !entry.exited {
+            knix_execution::expire_futex(banks[slot].process.threads.group, now, knix_abi::ERR_TIMEDOUT, wall);
+        }
+    }
 }
 
 fn reap_shared(session: Session&, group: const knix_execution::ThreadGroup&, banks: const ParkedProcess[:]) {
@@ -706,6 +726,10 @@ fn reap_shared(session: Session&, group: const knix_execution::ThreadGroup&, ban
         for thread in threads {
             let index = shared::lease_index(session.backings, thread.wait.lease);
             if index >= 0 { retained[index] = true; }
+            for registration in thread.wait.vector {
+                let lease = shared::lease_index(session.backings, registration.location.lease);
+                if lease >= 0 { retained[lease] = true; }
+            }
         }
     }
     for i in retained.len {
@@ -726,8 +750,8 @@ fn clear_shared_tids(session: Session&, process: const Process&, banks: ParkedPr
             continue;
         }
         let location = shared::futex_location(session.backings, address_space.memory, address, false, scope);
-        let owner, waiter, _ = first_parked_futex(session.processes, session.active, banks, location.key, 0xffffffff);
-        if owner >= 0 { knix_execution::ready_futex(banks[owner].process.threads.group, waiter, 0); }
+        let owner, waiter = first_parked_futex(session.processes, session.active, banks, location.key, 0xffffffff);
+        if owner >= 0 { knix_execution::wake_futex_match(banks[owner].process.threads.group, waiter); }
     }
     return true;
 }

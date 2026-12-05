@@ -7,6 +7,7 @@ import domain.execution.thread_group;
 import platform.linux_ptrace;
 import platform.native;
 import shim.elf64;
+import shim.linux_clock;
 import shim.linux_x86_64.syscall;
 
 namespace knix_futex;
@@ -20,6 +21,14 @@ let WAIT_BITSET: u64 = 9;
 let WAKE_BITSET: u64 = 10;
 let PRIVATE: u64 = 128;
 let REALTIME: u64 = 256;
+let VECTOR_SIZE32: u32 = 2;
+let VECTOR_ENTRY_BYTES: i64 = 24;
+
+struct WaitVectorEntry {
+    address: u64 = 0,
+    value: u32 = 0,
+    private: bool = false,
+}
 
 fn write_word(pid: i32, address: u64, word: u32) -> bool {
     var data: u8[4] = [0; 4];
@@ -27,7 +36,14 @@ fn write_word(pid: i32, address: u64, word: u32) -> bool {
     return knix_memory::write(pid, address, data[..]) == 4;
 }
 
-fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
+fn peek_word(pid: i32, address: u64) -> u32, i64 {
+    // The controller can read the naturally aligned host word in a write-only mapping.
+    let word, status = knix_ptrace::peek_word(pid, address & ~7);
+    return ((word >> ((address & 4) * 8)) & 0xffffffff) as u32, status;
+}
+
+fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, storage: knix_execution::FutexVectorStorage&,
+            memory: const knix_execution::GuestMemory&,
             frame: const u64[:], deadline: i64) -> i64, bool {
     let pid = group.entries[slot].kernel_id;
     let read = fn[pid: i32](address: u64, bytes: u8[:]) -> i64 { return knix_memory::read(pid, address, bytes); };
@@ -35,6 +51,11 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_e
     let locate = fn(address: u64, private: bool) -> knix_execution::FutexLocation {
         return knix_execution::FutexLocation { key: knix_execution::FutexKey { address, private } };
     };
+    if frame[0] == knix_abi::SYS_FUTEX_WAITV {
+        let read_word = fn[pid: i32](address: u64) -> u32, i64 { return peek_word(pid, address); };
+        return wait_vector(group, slot, storage, slot, knix_execution::THREAD_LIMIT, memory, frame, read, locate,
+                           read_word, fn(wall: bool) -> i64 { return if wall { time_ns() } else { clock_ns() }; });
+    }
     let wake = fn(threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, bitset: u32, limit: i64) -> i64 {
         return knix_execution::wake_futex(threads, key, bitset, limit);
     };
@@ -44,14 +65,71 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_e
     };
     let update = fn[pid: i32](address: u64, operation: knix_execution::FutexWordUpdate) -> u32, i64 {
         // The native controller stops guest threads while accessing their private mappings.
-        // PTRACE reads the naturally aligned host word even in a write-only mapping.
-        let word, status = knix_ptrace::peek_word(pid, address & ~7);
+        let previous, status = peek_word(pid, address);
         if status != 0 { return 0, knix_abi::ERR_FAULT; }
-        let previous = ((word >> ((address & 4) * 8)) & 0xffffffff) as u32;
         let next = knix_execution::updated_futex_word(operation, previous);
         return previous, if write_word(pid, address, next) { 0 } else { knix_abi::ERR_FAULT };
     };
     return dispatch_with_keys(group, slot, memory, frame, deadline, read, now, locate, wake, requeue, update);
+}
+
+fn wait_vector<Read, Locate, ReadWord, Clock>(group: knix_execution::ThreadGroup&, slot: i64,
+                                   storage: knix_execution::FutexVectorStorage&, storage_slot: i64, storage_slots: i64,
+                                   memory: const knix_execution::GuestMemory&, frame: const u64[:],
+                                   read: Read, locate: Locate, read_word: ReadWord, now: Clock) -> i64, bool {
+    let first = frame[1];
+    let count = (frame[2] & 0xffffffff) as i64;
+    let timeout = frame[4];
+    let clock = frame[5] & 0xffffffff;
+    if first == 0 || count == 0 || count > knix_execution::FUTEX_VECTOR_LIMIT || (frame[3] & 0xffffffff) != 0 {
+        return knix_abi::ERR_INVAL, false;
+    }
+    let wall = clock == knix_linux_clock::REALTIME;
+    var deadline_ns: i64 = -1;
+    if timeout != 0 {
+        if !wall && clock != knix_linux_clock::MONOTONIC { return knix_abi::ERR_INVAL, false; }
+        var record: u8[knix_linux_clock::TIME_BYTES] = [0; knix_linux_clock::TIME_BYTES];
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { timeout }, knix_execution::CAN_READ) < 16 ||
+           read(timeout, record[..]) != 16 { return knix_abi::ERR_FAULT, false; }
+        deadline_ns = knix_linux_clock::decode_duration(record[..]);
+        if deadline_ns < 0 { return knix_abi::ERR_INVAL, false; }
+    }
+    if !knix_execution::within(knix_execution::GuestAddress { first }, (count * VECTOR_ENTRY_BYTES) as u64,
+                              0, knix_execution::USER_END) { return knix_abi::ERR_FAULT, false; }
+    var entries: WaitVectorEntry[..knix_execution::FUTEX_VECTOR_LIMIT] = [];
+    for index in count {
+        let address = first + ((index * VECTOR_ENTRY_BYTES) as u64);
+        var bytes: u8[VECTOR_ENTRY_BYTES] = [0; VECTOR_ENTRY_BYTES];
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < 24 ||
+           read(address, bytes[..]) != 24 { return knix_abi::ERR_FAULT, false; }
+        let flags = knix_elf::le32(bytes[..], 16);
+        let value = knix_elf::le64(bytes[..], 0);
+        if (flags & ~(PRIVATE as u32)) != VECTOR_SIZE32 || knix_elf::le32(bytes[..], 20) != 0 || value > 0xffffffff {
+            return knix_abi::ERR_INVAL, false;
+        }
+        entries.push(WaitVectorEntry { knix_elf::le64(bytes[..], 8), value as u32, (flags & (PRIVATE as u32)) != 0 });
+    }
+    var keys: knix_execution::FutexLocation[..knix_execution::FUTEX_VECTOR_LIMIT] = [];
+    for entry in entries {
+        let status = check_key(memory, entry.address, false);
+        if status < 0 { return status, false; }
+        let location = locate(entry.address, entry.private);
+        if !entry.private && !shared_key_accessible(memory, entry.address, location) { return knix_abi::ERR_FAULT, false; }
+        keys.push(location);
+    }
+    for entry in entries {
+        let address = knix_execution::GuestAddress { entry.address };
+        if knix_execution::accessible(memory, address, knix_execution::CAN_READ) < 4 &&
+           knix_execution::accessible(memory, address, knix_execution::CAN_WRITE) < 4 { return knix_abi::ERR_FAULT, false; }
+        let actual, status = read_word(entry.address);
+        if status != 0 { return knix_abi::ERR_FAULT, false; }
+        if actual != entry.value { return knix_abi::ERR_AGAIN, false; }
+    }
+    if deadline_ns >= 0 && deadline_ns <= now(wall) { return knix_abi::ERR_TIMEDOUT, false; }
+    let expires = if deadline_ns >= 0 { knix_linux_clock::ceil_milliseconds(deadline_ns) } else { -1 };
+    let reserved = knix_execution::futex_vector_slot(storage, storage_slot, storage_slots);
+    knix_execution::park_futex_vector(group, slot, reserved, keys[..], expires, wall);
+    return 0, true;
 }
 
 fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue, Update>(group: knix_execution::ThreadGroup&, slot: i64,

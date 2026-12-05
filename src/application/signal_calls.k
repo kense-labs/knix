@@ -119,8 +119,8 @@ fn wake_interrupted_waiters(threads: knix_execution::ThreadGroup&,
 fn interrupt_wait(threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
                   slot: i64, number: i64) {
     var result = knix_abi::ERR_INTR;
-    if (actions.flags[number] & knix_execution::RESTART) != 0 &&
-       threads.entries[slot].wait.expires < 0 {
+    let wait = threads.entries[slot].wait;
+    if (actions.flags[number] & knix_execution::RESTART) != 0 && (wait.expires < 0 || wait.vector.len != 0) {
         result = knix_abi::RESTART_SYSCALL;
     }
     knix_execution::ready_futex(threads, slot, result);

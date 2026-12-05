@@ -251,7 +251,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         }
     } else if insn.flow == .Syscall {
         if threads.group.active > 1 {
-            knix_execution::expire_futex(threads.group, knix_windows_threads::monotonic_ms(), knix_abi::ERR_TIMEDOUT);
+            let wall = knix_windows_time::now(.Realtime) / knix_linux_clock::NANOS_PER_MILLISECOND;
+            knix_execution::expire_futex(threads.group, knix_windows_threads::monotonic_ms(), knix_abi::ERR_TIMEDOUT, wall);
         }
         let operation = regs[knix_windows_gate::RAX] & 0xffffffff;
         let arg0 = regs[knix_windows_gate::RDI];
@@ -567,7 +568,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = knix_robust::get_list_with_writer(threads.group, slot, memory, arg0, arg1, arg2, write);
         } else if operation == knix_abi::SYS_SCHED_YIELD {
             result = 0;
-        } else if operation == knix_abi::SYS_FUTEX {
+        } else if operation == knix_abi::SYS_FUTEX || operation == knix_abi::SYS_FUTEX_WAITV {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
             let read = fn[code_map: const knix_x64_code::CodeMap&](address: u64, bytes: u8[:]) -> i64 {
@@ -602,14 +603,35 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 }
                 return expected, 0;
             };
-            let response, waits = knix_futex::dispatch_with_keys(threads.group, slot, memory, frame[..], deadline, read,
-                fn() -> i64 { return knix_windows_threads::monotonic_ms(); }, locate, wake, requeue, update);
-            result = response;
-            trap.parked = waits;
-            if waits {
-                threads.group.entries[slot].wait.order = session.next_futex_order;
-                session.next_futex_order += 1;
-            } else if response > 0 { guest::reap_shared(session, threads.group, banks); }
+            if session.futex_vectors.entries.len != 0 { guest::advance_futex_waits(session, threads.group, banks); }
+            if operation == knix_abi::SYS_FUTEX_WAITV {
+                let index = active * knix_execution::THREAD_LIMIT + slot;
+                let read_word = fn[code_map: const knix_x64_code::CodeMap&](address: u64) -> u32, i64 {
+                    var bytes: u8[4] = [0; 4];
+                    knix_windows_code::read(code_map, address, bytes[..]);
+                    return knix_elf::le32(bytes[..], 0), 0;
+                };
+                let response, waits = knix_futex::wait_vector(threads.group, slot, session.futex_vectors, index,
+                    guest::FUTEX_THREAD_SLOTS, memory, frame[..], read, locate, read_word,
+                    fn(wall: bool) -> i64 {
+                        return if wall { knix_windows_time::now(.Realtime) } else { knix_windows_time::now(.Monotonic) };
+                    });
+                result = response;
+                trap.parked = waits;
+            } else {
+                let response, waits = knix_futex::dispatch_with_keys(threads.group, slot, memory, frame[..], deadline, read,
+                    fn() -> i64 { return knix_windows_threads::monotonic_ms(); }, locate, wake, requeue, update);
+                result = response;
+                trap.parked = waits;
+            }
+            if trap.parked {
+                let wait: knix_execution::FutexWait& = threads.group.entries[slot].wait;
+                wait.order = session.next_futex_order;
+                session.next_futex_order += if wait.vector.len == 0 { 1 } else { wait.vector.len as u64 };
+            } else if result > 0 {
+                if session.futex_vectors.entries.len != 0 { guest::advance_futex_waits(session, threads.group, banks); }
+                guest::reap_shared(session, threads.group, banks);
+            }
         } else if operation == knix_abi::SYS_FORK || operation == knix_abi::SYS_VFORK ||
                   operation == knix_abi::SYS_CLONE || operation == knix_abi::SYS_CLONE3 {
             let frame: u64[6] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8]];

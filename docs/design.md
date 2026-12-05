@@ -522,6 +522,14 @@ against the observed value and selects waiters on each key before it resumes
 any guest execution.
 [Linux FUTEX_WAKE_OP(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAKE_OP.2const.html)
 
+For `futex_waitv`, the adapter validates every record and compares each guest
+word before parking the thread. The execution session owns the registrations.
+They keep their original indices when a process is parked or a key is moved.
+A wake marks matching registrations until the syscall finishes, so one
+operation can count several matches. Completing the wait releases every
+registration, including those with a shared backing lease.
+[Linux futex_waitv(2)](https://man7.org/linux/man-pages/man2/futex_waitv.2.html)
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

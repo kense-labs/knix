@@ -40,3 +40,9 @@ jobs:
           temp=$(mktemp -d)
           trap 'rm -rf -- "$temp"' EXIT
           timeout 10s ./build/linux-futex-wake-op-x86-64.elf "$temp/wake-op.bin"
+      - name: Verify Linux vector futex waits
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_waitv.k build/linux-futex-waitv.elf static
+          timeout 10s ./build/linux-futex-waitv.elf
+          timeout 10s ./build/linux-futex-waitv.elf private
