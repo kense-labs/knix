@@ -291,6 +291,7 @@ fn check_contracts() {
     check_scheduling();
     check_fair_scheduling();
     check_deadline_scheduling();
+    check_deadline_reclaim();
     check_process_groups();
     check_vfork_ownership();
     check_signal_queue();
@@ -770,6 +771,54 @@ fn check_deadline_scheduling() {
     assert(valid);
     knix_execution::revise_deadline(job, smaller);
     assert(job.remaining_ns == 0 && job.deadline_ns == 350_000 && job.release_ns == 430_000);
+}
+
+fn check_deadline_reclaim() {
+    let claimant, claimant_valid = knix_execution::deadline_parameters(20_000, 100_000, 100_000, false, true);
+    let peer, peer_valid = knix_execution::deadline_parameters(40_000, 100_000, 100_000, false);
+    assert(claimant_valid && peer_valid);
+    var group = knix_execution::ThreadGroup {};
+    knix_execution::add_thread(group, 0, 0, 0);
+    knix_execution::add_thread(group, 1, 0, 0);
+    group.entries[0].scheduling = knix_execution::SchedulingParameters { policy: .Deadline, deadline: claimant };
+    group.entries[1].scheduling = knix_execution::SchedulingParameters { policy: .Deadline, deadline: peer };
+    let own = knix_execution::deadline_bandwidth(claimant);
+    let combined = own + knix_execution::deadline_bandwidth(peer);
+    var mask: u64 = 3;
+    let ready = knix_execution::choose_deadline_thread(group, mask, 0, -1);
+    assert(ready.active_bandwidth == combined);
+    assert(knix_execution::deadline_charge_rate(peer, combined) == knix_execution::DEADLINE_BANDWIDTH_LIMIT);
+    assert(!knix_execution::consume_deadline(group.entries[1].deadline_position, 14_000));
+    mask = 1;
+    let held = knix_execution::choose_deadline_thread(group, mask, 20_000, 0);
+    assert(held.active_bandwidth == combined && held.inactive_at_ns == 35_000);
+    mask = 1;
+    let released = knix_execution::choose_deadline_thread(group, mask, 35_000, 0);
+    assert(released.active_bandwidth == own && released.inactive_at_ns == knix_execution::DEADLINE_CLOCK_LIMIT);
+    mask = 3;
+    let awake = knix_execution::choose_deadline_thread(group, mask, 37_000, 0);
+    assert(awake.active_bandwidth == combined);
+
+    let rate = knix_execution::deadline_charge_rate(claimant, released.active_bandwidth);
+    var position = knix_execution::DeadlinePosition { remaining_ns: 20_000 };
+    let slice = knix_execution::deadline_slice(position, rate);
+    assert(slice >= 94_000 && slice <= 96_000);
+    for _ in 17 { assert(!knix_execution::consume_deadline(position, 1, rate)); }
+    assert(knix_execution::deadline_slice(position, rate) == slice - 17);
+    assert(!knix_execution::consume_deadline(position, slice - 18, rate));
+    assert(knix_execution::consume_deadline(position, 1, rate));
+    knix_execution::start_deadline(position, claimant, 0);
+    position.runnable = true;
+    assert(!knix_execution::consume_deadline(position, 1, rate));
+    knix_execution::block_deadline(position, claimant);
+    knix_execution::observe_deadline(position, claimant, 1, true);
+    assert(position.deadline_ns == 100_000 && position.charge_remainder > 0);
+
+    var debt = knix_execution::DeadlinePosition { remaining_ns: -4_000, deadline_ns: 100_000, runnable: true };
+    knix_execution::block_deadline(debt, peer);
+    assert(!debt.runnable && debt.inactive_at_ns == 110_000);
+    let tiny, valid = knix_execution::deadline_parameters(1024, 4_194_304_000, 0, false, true);
+    assert(valid && knix_execution::deadline_charge_rate(tiny, 0) > 0);
 }
 
 fn check_page_arena() {

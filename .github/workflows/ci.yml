@@ -118,6 +118,6 @@ jobs:
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/deadline_scheduling.k build/linux-deadline.elf static
           timeout 10s ./build/linux-deadline.elf
           timeout 15s ./build/knix run -- ./build/linux-deadline.elf
-          for case in release edf overrun; do
+          for case in release edf overrun bandwidth thread-reclaim; do
             timeout 15s ./build/knix run --sched-deadline -- ./build/linux-deadline.elf "$case"
           done

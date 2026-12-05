@@ -554,7 +554,12 @@ period. `SCHED_FLAG_DL_OVERRUN` queues `SIGXCPU` on budget exhaustion.
 `SCHED_GETATTR_FLAG_DL_DYNAMIC` requests remaining budget and the absolute
 deadline. Creating a process or thread under deadline scheduling requires
 `SCHED_RESET_ON_FORK`, which gives the child an ordinary scheduling policy.
-`SCHED_FLAG_RECLAIM` is pending. The budget is enforced at execution checkpoints.
+`SCHED_FLAG_RECLAIM` uses GRUB bandwidth accounting. A blocked deadline
+thread's reservation remains active until its zero-lag time and becomes
+active again on wakeup. Reclaiming threads spend their budget at a rate
+based on the virtual CPU's active reservations. Other deadline threads
+spend one unit of budget per unit of execution. The budget is enforced at
+execution checkpoints. Deadline priority inheritance across PI futexes is pending.
 [Linux deadline scheduling](https://docs.kernel.org/scheduler/sched-deadline.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.

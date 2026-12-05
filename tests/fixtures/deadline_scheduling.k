@@ -83,7 +83,7 @@ fn peer(state: u64) -> i32 {
     return 0;
 }
 
-fn edf(separate_process: bool) -> i32 {
+fn edf(separate_process: bool, reclaim: bool = false) -> i32 {
     var words: u32[5] = [0; 5];
     let mapping = if separate_process { raw::call(9, 222, 0, 4096, 3, 0x21, 0xffffffffffffffff) }
                   else { raw::address(bytes_of(words)) as i64 };
@@ -99,8 +99,9 @@ fn edf(separate_process: bool) -> i32 {
     let futex_flags = if separate_process { 0 } else { raw::PRIVATE };
     while fair::read(state + fair::READY) == 0 { raw::futex(state + fair::READY, futex_flags, 0); }
     let tid: u64 = fair::read(state + THR);
+    let flags = if reclaim { abi::ATTR_RECLAIM } else { 0 };
     if set_deadline(5 * MS, 20 * MS, 100 * MS, 0, tid) != 0 ||
-       set_deadline(40 * MS, 80 * MS, 100 * MS) != 0 { return 135; }
+       set_deadline(40 * MS, 80 * MS, 100 * MS, flags) != 0 { return 135; }
     if set_deadline(70 * MS, 80 * MS, 100 * MS, 0, tid) != -16 { return 136; }
     let preserved, result = get_deadline(tid);
     if result != 0 || preserved.runtime != 5 * MS { return 137; }
@@ -116,6 +117,35 @@ fn edf(separate_process: bool) -> i32 {
     }
     if set_deadline(90 * MS, 100 * MS, 100 * MS) != 0 { return 141; }
     return 0;
+}
+
+fn bandwidth() -> i32 {
+    var words: u32[4] = [0; 4];
+    let address = raw::address(bytes_of(words));
+    var counts: u32[2] = [0, 0];
+    for trial in 2 {
+        let flags = if trial == 0 { 0 } else { abi::ATTR_RECLAIM };
+        if set_deadline(8 * MS, 100 * MS, 0, flags) != 0 { return 161; }
+        let attr, result = get_deadline();
+        if result != 0 || attr.flags != flags { return 162; }
+        let start = fair::milliseconds();
+        if start < 0 { return 163; }
+        counts[trial] = fair::work(address, start + 450);
+        if fair::set_attributes(abi::OTHER, 0, 0) != 0 { return 164; }
+    }
+    let control: u64 = counts[0];
+    let reclaimed: u64 = counts[1];
+    if control == 0 || reclaimed < 3 * control { return 165; }
+    return 0;
+}
+
+fn reclaim_exec() -> i32 {
+    if set_deadline(8 * MS, 100 * MS, 0, abi::ATTR_RECLAIM) != 0 { return 166; }
+    let image = "/deadline-self\0";
+    let args: u64[3] = [raw::address(image), raw::address("verify-reclaim\0"), 0];
+    let env: u64[1] = [0];
+    raw::call(59, 221, raw::address(image), raw::address(bytes_of(args)), raw::address(bytes_of(env)));
+    return 167;
 }
 
 fn overrun() -> i32 {
@@ -135,6 +165,14 @@ export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     if argc == 1 { return denied(); }
     var mode: u8[1] = [0];
     knix_fixture_copy_memory(raw::address(mode[..]), argv[1], 1);
+    if mode[0] == 'b' { return bandwidth(); }
+    if mode[0] == 't' || mode[0] == 'g' { return edf(mode[0] == 'g', true); }
+    if mode[0] == 'x' { return reclaim_exec(); }
+    if mode[0] == 'v' {
+        let after, result = get_deadline();
+        return if result == 0 && after.policy == abi::DEADLINE && after.flags == abi::ATTR_RECLAIM &&
+                  after.runtime == 8 * MS && after.period == 100 * MS { 0 } else { 168 };
+    }
     if mode[0] == 'o' { return overrun(); }
     if mode[0] == 'e' || mode[0] == 'p' { return edf(mode[0] == 'p'); }
     return release_and_clone();

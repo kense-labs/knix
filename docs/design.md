@@ -577,6 +577,12 @@ eligible budgets at period boundaries. A depleted thread is omitted from
 the ready set until replenishment. Windows uses instruction checkpoints and
 Linux uses trace stops to hand control back to the scheduler.
 
+Deadline bandwidth reclaiming uses the active reservation total for the
+virtual CPU. The zero-lag time records when a blocked thread's bandwidth may
+be reclaimed. The dispatchers recompute the debit rate when a reservation
+becomes inactive or runnable again. Fractional charges carry across execution
+checkpoints.
+
 For fair scheduling requests, the domain tracks virtual service and a virtual
 deadline per runnable thread. Nice values scale the rate at which virtual
 service accrues, and the requested slice sets the deadline. A runnable thread

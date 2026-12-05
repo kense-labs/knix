@@ -173,6 +173,7 @@ fn write_attributes<Write>(group: const knix_execution::ThreadGroup&, slot: i64,
                        else if dynamic { thread.deadline_position.remaining_ns as u64 } else { current.deadline.runtime_ns as u64 };
         attr.deadline = if dynamic { thread.deadline_position.deadline_ns as u64 } else { current.deadline.deadline_ns as u64 };
         attr.period = current.deadline.period_ns as u64;
+        if current.deadline.reclaim { attr.flags |= abi::ATTR_RECLAIM; }
         if current.deadline.notify_overrun { attr.flags |= abi::ATTR_DL_OVERRUN; }
     }
     var bytes: u8[knix_execution::PAGE_SIZE] = [0; knix_execution::PAGE_SIZE];
@@ -239,12 +240,13 @@ fn set_attributes<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, m
         requested.policy = policy;
         requested.reset_on_fork = (attr.flags & abi::ATTR_RESET_ON_FORK) != 0;
     }
-    let implemented = abi::ATTR_IMPLEMENTED_FLAGS | (if requested.policy == .Deadline { abi::ATTR_DL_OVERRUN } else { 0 });
+    let implemented = abi::ATTR_IMPLEMENTED_FLAGS | (if requested.policy == .Deadline { abi::ATTR_DL_OVERRUN | abi::ATTR_RECLAIM } else { 0 });
     if (attr.flags & ~implemented) != 0 { return knix_abi::ERR_OPNOTSUPP; }
     if requested.policy != .Deadline { requested.deadline = knix_execution::DeadlineParameters {}; }
     else if !keep_params {
         let parameters, valid = knix_execution::deadline_parameters(attr.runtime, attr.deadline, attr.period,
-                                                                     (attr.flags & abi::ATTR_DL_OVERRUN) != 0);
+                                                                     (attr.flags & abi::ATTR_DL_OVERRUN) != 0,
+                                                                     (attr.flags & abi::ATTR_RECLAIM) != 0);
         if !valid { return knix_abi::ERR_INVAL; }
         requested.deadline = parameters;
     }

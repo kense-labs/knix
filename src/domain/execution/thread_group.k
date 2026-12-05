@@ -196,6 +196,8 @@ struct DeadlineChoice {
     slot: i64 = -1,
     deadline_ns: i64 = DEADLINE_CLOCK_LIMIT,
     release_ns: i64 = DEADLINE_CLOCK_LIMIT,
+    inactive_at_ns: i64 = DEADLINE_CLOCK_LIMIT,
+    active_bandwidth: u64 = 0,
 }
 
 fn choose_deadline_thread(group: ThreadGroup&, mask: u64&, now: i64, current: i64) -> DeadlineChoice {
@@ -209,6 +211,10 @@ fn choose_deadline_thread(group: ThreadGroup&, mask: u64&, now: i64, current: i6
         mask &= ~bit;
         let position: DeadlinePosition& = thread.deadline_position;
         observe_deadline(position, thread.scheduling.deadline, now, ready);
+        if ready || position.inactive_at_ns > now { choice.active_bandwidth += deadline_bandwidth(thread.scheduling.deadline); }
+        if !ready && position.inactive_at_ns > now && position.inactive_at_ns < choice.inactive_at_ns {
+            choice.inactive_at_ns = position.inactive_at_ns;
+        }
         if !ready { continue; }
         if position.remaining_ns <= 0 {
             if position.release_ns < choice.release_ns { choice.release_ns = position.release_ns; }
