@@ -2,6 +2,7 @@ import application.cpu_placement;
 import domain.execution.address_space;
 import domain.execution.fair_scheduling;
 import domain.execution.page_arena;
+import domain.execution.resource_limits;
 import domain.execution.scheduling;
 import domain.execution.thread_group;
 import shim.elf64;
@@ -41,7 +42,7 @@ fn matches_priority_group(scope: u32, target: u32, pgid: i32, uid: u32) -> bool 
 }
 
 fn access_nice(group: knix_execution::ThreadGroup&, scope: u32, target: u32, setting: bool,
-               argument: u64, privileged: bool, access: NiceAccess&) {
+               argument: u64, privileged: bool, nice_limit: u64, access: NiceAccess&) {
     let nice = knix_execution::clamp_nice((argument & 0xffffffff) as! i32);
     for slot in knix_execution::THREAD_LIMIT {
         let thread: knix_execution::GuestThread& = group.entries[slot];
@@ -49,7 +50,7 @@ fn access_nice(group: knix_execution::ThreadGroup&, scope: u32, target: u32, set
         let current = thread.scheduling.nice;
         if 20 - current > access.highest { access.highest = 20 - current; }
         if !setting || current == nice { continue; }
-        if !privileged && nice < current { access.denied = true; }
+        if !privileged && nice < current && !knix_execution::nice_within_limit(nice, nice_limit) { access.denied = true; }
         else {
             thread.scheduling.nice = nice;
             if thread.scheduling.policy == .Other || thread.scheduling.policy == .Batch {
@@ -97,15 +98,14 @@ fn scheduling_policy(number: u64) -> knix_execution::SchedulingPolicy, bool {
 }
 
 fn change_parameters(thread: knix_execution::GuestThread&, requested: knix_execution::SchedulingParameters, privileged: bool,
+                     limits: const knix_limits::Limits&,
                      update: knix_execution::UtilizationUpdate = knix_execution::UtilizationUpdate {}) -> i64 {
     let policy = requested.policy;
     let priority = requested.priority as! u32;
     let realtime = knix_execution::realtime_policy(policy);
     if priority > knix_execution::SCHEDULING_MAX_PRIORITY || realtime != (priority != 0) { return knix_abi::ERR_INVAL; }
     let current = thread.scheduling;
-    if !privileged && ((realtime && policy != current.policy) || requested.priority > current.priority ||
-                       requested.nice < current.nice || (current.policy == .Idle && policy != .Idle) ||
-                       (current.reset_on_fork && !requested.reset_on_fork)) { return knix_abi::ERR_PERM; }
+    if !privileged && !knix_execution::permitted_schedule(current, requested, limits) { return knix_abi::ERR_PERM; }
     let fair_changed = policy != current.policy || requested.nice != current.nice || requested.slice_ns != current.slice_ns;
     let changed = fair_changed || requested.priority != current.priority;
     let utilization, valid = knix_execution::update_utilization(current.utilization, policy, changed, update);
@@ -191,7 +191,7 @@ fn read_attributes<Read, Write>(memory: const knix_execution::GuestMemory&, poin
 }
 
 fn set_attributes<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
-                                pointer: u64, flags: u64, privileged: bool, read: Read, write: Write) -> i64 {
+                                pointer: u64, flags: u64, privileged: bool, limits: const knix_limits::Limits&, read: Read, write: Write) -> i64 {
     if pointer == 0 || (flags & 0xffffffff) != 0 { return knix_abi::ERR_INVAL; }
     let attr, status = read_attributes(memory, pointer, read, write);
     if status != 0 { return status; }
@@ -216,12 +216,12 @@ fn set_attributes<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, m
     }
     let clamp = knix_execution::UtilizationUpdate { attr.utilization_minimum, attr.utilization_maximum,
         (attr.flags & abi::ATTR_UTIL_CLAMP_MIN) != 0, (attr.flags & abi::ATTR_UTIL_CLAMP_MAX) != 0 };
-    return change_parameters(thread, requested, privileged, clamp);
+    return change_parameters(thread, requested, privileged, limits, clamp);
 }
 
 fn dispatch<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
                          operation: u64, first: u64, second: u64, third: u64, fourth: u64, privileged: bool,
-                         read: Read, write: Write) -> i64 {
+                         limits: const knix_limits::Limits&, read: Read, write: Write) -> i64 {
     if knix_cpu_placement::accepts(operation) {
         return knix_cpu_placement::dispatch(memory, operation, slot, first, second, third, read, write);
     }
@@ -233,7 +233,7 @@ fn dispatch<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory:
     }
     if (first & 0x80000000) != 0 { return knix_abi::ERR_INVAL; }
     if operation == knix_abi::SYS_SCHED_GETATTR { return write_attributes(group, slot, memory, second, third, fourth, write); }
-    if operation == knix_abi::SYS_SCHED_SETATTR { return set_attributes(group, slot, memory, second, third, privileged, read, write); }
+    if operation == knix_abi::SYS_SCHED_SETATTR { return set_attributes(group, slot, memory, second, third, privileged, limits, read, write); }
     let change_policy = operation == knix_abi::SYS_SCHED_SETSCHEDULER;
     let setting = change_policy || operation == knix_abi::SYS_SCHED_SETPARAM;
     let argument = if change_policy { third } else { second };
@@ -265,5 +265,5 @@ fn dispatch<Read, Write>(group: knix_execution::ThreadGroup&, slot: i64, memory:
         requested.reset_on_fork = (second & abi::RESET_ON_FORK) != 0;
     }
     requested.priority = knix_elf::le32(data[..], 0) as! i32;
-    return change_parameters(thread, requested, privileged);
+    return change_parameters(thread, requested, privileged, limits);
 }

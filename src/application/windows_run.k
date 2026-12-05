@@ -7,6 +7,7 @@ import application.scheduling_calls;
 import application.page_requests;
 import application.random_calls;
 import application.robust_futex;
+import application.resource_limit_calls;
 import application.thread_calls;
 import application.windows_address_spaces;
 import application.windows_child_waits;
@@ -518,7 +519,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             } else {
                 result = write_guest_stream(memory, code_map, output, used, description.resource as u64, arg1, arg2);
             }
-        } else if knix_windows_limits::accepts(operation) {
+        } else if knix_limit_calls::accepts(operation) {
             let target = if operation == knix_abi::SYS_PRLIMIT64 {
                 guest::process_slot(session, process, banks, (arg0 & 0xffffffff) as! i32)
             } else { session.active };
@@ -636,7 +637,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 if entry.pid == 0 || entry.exited || !knix_scheduling::matches_priority_group(scope, target, entry.pgid, uid) { continue; }
                 let group: knix_execution::ThreadGroup& =
                     if index == session.active { threads.group } else { banks[index].process.threads.group };
-                knix_scheduling::access_nice(group, scope, target, setting, arg2, uid == 0, access);
+                knix_scheduling::access_nice(group, scope, target, setting, arg2, uid == 0, entry.limits.nice.soft, access);
             }
             result = knix_scheduling::nice_result(scope, setting, access);
             session.fair_enabled = session.fair_enabled || access.changed;
@@ -649,6 +650,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             let target: knix_execution::ThreadGroup& =
                 if owner < 0 || owner == session.active { threads.group } else { banks[owner].process.threads.group };
             let selected = if tid == 0 || !needs_tid { slot } else { knix_execution::thread_slot(target, arg0 & 0xffffffff) };
+            let limits: const knix_limits::Limits& = session.processes.entries[if owner >= 0 { owner } else { session.active }].limits;
             let read = fn[code_map: const knix_x64_code::CodeMap&](address: u64, data: u8[:]) -> i64 {
                 knix_windows_code::read(code_map, address, data);
                 return data.len;
@@ -658,7 +660,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 return data.len;
             };
             result = knix_scheduling::dispatch(target, selected, memory, operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
-                                               session.workspace.identity.uid == 0, read, write);
+                                               session.workspace.identity.uid == 0, limits, read, write);
             if result == 0 && selected >= 0 {
                 let parameters = target.entries[selected].scheduling;
                 if parameters.priority > 0 { session.realtime_scheduling = true; }
@@ -914,9 +916,6 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
     var vectors = slice_pool<knix_windows_io::WriteSpan> {};
     var requests = knix_windows_io::IoRequests {};
     defer knix_windows_address_spaces::discard(session.spaces);
-    knix_execution::start_group(session.processes, knix_limits::Limits {
-        open_files: knix_limits::Limit { knix_resources::FD_LIMIT as u64, knix_resources::FD_LIMIT as u64 },
-    });
     if session.terminal.master >= 0 {
         let init: knix_execution::ProcessEntry& = session.processes.entries[0];
         init.controlling_terminal = session.terminal.index;
@@ -1133,7 +1132,8 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
 
 fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: knix_resources::VirtualFiles&,
            input: const u8[:], input_granted: bool, terminal: knix_terminal_transport::Handles,
-           workspace: knix_workspace_transport::Events, identity: knix_policy::Identity, reply: u64[:]) {
+           workspace: knix_workspace_transport::Events, identity: knix_policy::Identity,
+           scheduling: knix_limit_calls::SchedulingGrant, reply: u64[:]) {
     let live = terminal.mutex != 0;
     var first_code = knix_x64_code::CodeMap {};
     var environment: u8[>..] = [];
@@ -1152,6 +1152,9 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
     defer knix_win::unmap_view(output);
 
     var session = guest::Session {};
+    var limits = knix_limits::Limits { open_files: knix_limits::Limit { knix_resources::FD_LIMIT as u64, knix_resources::FD_LIMIT as u64 } };
+    knix_limit_calls::initialize_scheduling(limits, scheduling);
+    knix_execution::start_group(session.processes, limits);
     session.workspace.identity = identity;
     defer shared::close(session.backings);
     if writable {

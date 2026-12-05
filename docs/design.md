@@ -563,6 +563,12 @@ guest thread at a time. The CPU placement adapter intersects guest affinity
 requests with that topology. The scheduling adapter translates legacy and
 versioned Linux records into the same thread parameters.
 
+The launch policy supplies hard ceilings for increasing ordinary and real-time
+priorities. Each guest process holds the mutable soft and hard limits. All
+its threads share these values, and a new guest process inherits a copy.
+Permission checks use the target process's soft limits before changing thread
+attributes. The controller applies those changes to guest scheduling state.
+
 For fair scheduling requests, the domain tracks virtual service and a virtual
 deadline per runnable thread. Nice values scale the rate at which virtual
 service accrues, and the requested slice sets the deadline. A runnable thread

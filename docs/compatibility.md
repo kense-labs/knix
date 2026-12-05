@@ -491,9 +491,10 @@ queued for the mutex.
 [Linux FUTEX_WAIT_REQUEUE_PI(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT_REQUEUE_PI.2const.html)
 [Linux FUTEX_CMP_REQUEUE_PI(2const)](https://man7.org/linux/man-pages/man2/FUTEX_CMP_REQUEUE_PI.2const.html)
 
-Windows guests launched with `--uid 0` can select `SCHED_FIFO` and `SCHED_RR`
-with priorities from 1 to 99. The scheduler checks priority at system calls,
-blocked-operation deadlines and instruction checkpoints. FIFO threads keep
+Windows and Linux guests can select `SCHED_FIFO` and `SCHED_RR` with priorities
+from 1 to 99. Windows guests launched with `--uid 0` have access to the full
+priority range. Other guests use the target process's soft `RLIMIT_RTPRIO`.
+The scheduler checks priority at system calls and execution checkpoints. FIFO threads keep
 their position among equal priorities until they block, yield or change
 priority. Round-robin threads rotate at a 100 ms guest execution interval
 and retain the unused part of their slice when preempted.
@@ -505,6 +506,15 @@ zero. It also resets negative nice values and custom time slices in children
 using ordinary scheduling. `execve` preserves the calling thread's parameters.
 [Linux sched(7)](https://man7.org/linux/man-pages/man7/sched.7.html)
 [Linux sched_rr_get_interval(2)](https://man7.org/linux/man-pages/man2/sched_rr_get_interval.2.html)
+
+Both runners expose `RLIMIT_NICE` and `RLIMIT_RTPRIO` through `getrlimit`,
+`setrlimit`, and `prlimit64`. `--rlimit-nice N` and `--rlimit-rtprio N` give
+the guest initial hard limits of at most 40 and 99 respectively. The soft
+limits start at zero, and a guest may raise them up to the current hard
+limits. A nice soft limit of `N` permits a nice value down to `20 - N`, and
+a real-time soft limit bounds promotions. A Windows guest child inherits
+the limits on fork. Threads in a guest process share the limits.
+[Linux getrlimit(2)](https://man7.org/linux/man-pages/man2/getrlimit.2.html)
 
 Futex wakes and requeues select real-time waiters by their priority at
 enqueue time and keep queue order among waiters of equal priority.

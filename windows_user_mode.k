@@ -2,6 +2,7 @@ import knix_core from "./src";
 import knix_core.application.file_snapshots;
 import knix_core.application.inspect;
 import knix_core.application.program_image;
+import knix_core.application.resource_limit_calls;
 import knix_core.application.windows_admission;
 import knix_core.application.windows_exec;
 import knix_core.application.windows_run;
@@ -20,7 +21,7 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] [--rlimit-nice N] [--rlimit-rtprio N] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};
@@ -29,9 +30,10 @@ fn worker() -> i64 {
     var terminal = knix_terminal_transport::Handles {};
     var workspace = knix_workspace_transport::Events {};
     var identity: u64 = 0;
+    var scheduling: u64 = 0;
     if !knix_windows_admission::worker_read_input(knix_execution::MAX_IMAGE_BYTES, knix_stack::MAX_ARG_BYTES,
                                                    knix_file_snapshots::MAX_PACKET_BYTES, executable.image, packed, snapshots,
-                                                   terminal, workspace, identity) { return 125; }
+                                                   terminal, workspace, identity, scheduling) { return 125; }
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     if packed.len == 0 { knix_windows_image::inspect_static_image(executable.image[..], reply[..]); }
     else {
@@ -41,7 +43,10 @@ fn worker() -> i64 {
         let start = if input_size >= 0 { knix_file_snapshots::RECORD_BYTES } else { 0 };
         let end = if input_size >= 0 { start + input_size } else { 0 };
         let guest = knix_policy::Identity { knix_workspace_transport::owner(identity), knix_workspace_transport::group(identity) };
-        knix_windows_run::execute(executable, packed[..], files, snapshots[start..end], input_size >= 0, terminal, workspace, guest, reply[..]);
+        let grant, valid = knix_limit_calls::unpack_grant(scheduling);
+        if !valid { return 125; }
+        knix_windows_run::execute(executable, packed[..], files, snapshots[start..end], input_size >= 0,
+                                  terminal, workspace, guest, grant, reply[..]);
     }
     return if knix_windows_admission::worker_reply(reply[..]) { 0 } else { 125 };
 }
@@ -91,7 +96,7 @@ fn relay_output(output: const u8[:]) -> const u8[:] {
 }
 
 fn run(argv: u8[:][:], inputs: u8[:][:], stdin_path: const u8[:], live: bool,
-       workspace: const u8[:], identity: knix_policy::Identity) -> i64 {
+       workspace: const u8[:], identity: knix_policy::Identity, scheduling: knix_limit_calls::SchedulingGrant) -> i64 {
     var image: u8[>..] = [];
     if !knix_windows_admission::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         write_stderr("knix: cannot read ELF image\n");
@@ -130,7 +135,7 @@ fn run(argv: u8[:][:], inputs: u8[:][:], stdin_path: const u8[:], live: bool,
     var output: u8[>..] = [];
     let owners = knix_workspace_transport::owners(identity.uid, identity.gid);
     let status, step = knix_windows_admission::run(image[..], packed[..], snapshots[..], reply[..], output, ADMISSION_TIMEOUT_MS,
-                                                  live, workspace, owners);
+                                                  live, workspace, owners, knix_limit_calls::pack_grant(scheduling));
     if status != 0 {
         write_stderr(str("knix: ", step, " failed (error ", status, ")\n"));
         return 125;
@@ -181,6 +186,7 @@ fn main() {
         var live = false;
         var workspace: const u8[:] = "";
         var identity = knix_policy::Identity {};
+        var scheduling = knix_limit_calls::SchedulingGrant {};
         while offset + 1 < argv.len {
             if argv[offset] == "--ro" && offset + 2 < argv.len {
                 inputs.push(argv[offset + 1]);
@@ -201,10 +207,12 @@ fn main() {
             } else if argv[offset] == "--stdin" && !live && stdin_path.len == 0 && argv[offset + 1].len != 0 {
                 stdin_path = argv[offset + 1];
                 offset += 2;
+            } else if knix_limit_calls::grant_option(scheduling, argv[offset], argv[offset + 1]) {
+                offset += 2;
             } else { break; }
         }
         if offset + 1 < argv.len && argv[offset] == "--" {
-            exit(run(argv[offset + 1..], inputs[..], stdin_path, live, workspace, identity));
+            exit(run(argv[offset + 1..], inputs[..], stdin_path, live, workspace, identity, scheduling));
         }
     }
     if argv.len == 3 && (argv[1] == "admit" || argv[1] == "inspect") { exit(inspect_or_admit(argv[2], argv[1] == "inspect")); }

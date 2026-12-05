@@ -14,6 +14,8 @@ fn resource(number: u64) -> knix_limits::Resource, bool {
     if id == 3 { return .Stack, true; }
     if id == 4 { return .Core, true; }
     if id == 7 { return .OpenFiles, true; }
+    if id == 13 { return .Nice, true; }
+    if id == 14 { return .RealtimePriority, true; }
     return .FileSize, false;
 }
 

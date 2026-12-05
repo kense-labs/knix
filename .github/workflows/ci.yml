@@ -103,3 +103,12 @@ jobs:
           timeout 15s ./build/knix run -- ./build/linux-fair-scheduling.elf
           timeout 15s ./build/knix run -- ./build/linux-fair-scheduling.elf reset
           timeout 15s ./build/knix run -- ./build/linux-fair-scheduling.elf weighted
+      - name: Verify priority resource limits and real-time thread ordering
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/scheduling_limits.k build/linux-scheduling-limits.elf static
+          timeout 10s ./build/linux-scheduling-limits.elf
+          timeout 15s ./build/knix run -- ./build/linux-scheduling-limits.elf
+          timeout 15s ./build/knix run --rlimit-nice 20 --rlimit-rtprio 40 -- ./build/linux-scheduling-limits.elf granted
+          timeout 15s ./build/knix run --rlimit-rtprio 40 -- ./build/linux-scheduling-limits.elf fifo
+          timeout 15s ./build/knix run --rlimit-rtprio 40 -- ./build/linux-scheduling-limits.elf rr

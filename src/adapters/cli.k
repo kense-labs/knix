@@ -1,11 +1,12 @@
 import std;
 import os;
 import application.inspect;
+import application.resource_limit_calls;
 import application.run;
 
 namespace knix_cli;
 
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--ro GUEST_PATH HOST_FILE]... [--rlimit-nice N] [--rlimit-rtprio N] -- ELF [ARG...]\n";
 
 fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
     let argv = args();
@@ -17,13 +18,17 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
     if argv.len >= 4 && argv[1] == "run" {
         var i = 2;
         var inputs: u8[:][>..] = [];
-        while i + 2 < argv.len && argv[i] == "--ro" {
-            inputs.push(argv[i + 1]);
-            inputs.push(argv[i + 2]);
-            i += 3;
+        var scheduling = knix_limit_calls::SchedulingGrant {};
+        while i + 1 < argv.len {
+            if argv[i] == "--ro" && i + 2 < argv.len {
+                inputs.push(argv[i + 1]);
+                inputs.push(argv[i + 2]);
+                i += 3;
+            } else if knix_limit_calls::grant_option(scheduling, argv[i], argv[i + 1]) { i += 2; }
+            else { break; }
         }
         if i + 1 < argv.len && argv[i] == "--" {
-            return run(argv[i + 1..], inputs[..]);
+            return run(argv[i + 1..], inputs[..], scheduling);
         }
     }
     write_stderr(USAGE);
@@ -31,14 +36,14 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
 }
 
 fn main_cli<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
-    let run = fn[machine: i32, read: Read, fork: Fork](argv: u8[:][:], inputs: u8[:][:]) -> i64 {
-        return knix_run::run_with_standard_streams(argv, inputs, machine, read, fork);
+    let run = fn[machine: i32, read: Read, fork: Fork](argv: u8[:][:], inputs: u8[:][:], scheduling: knix_limit_calls::SchedulingGrant) -> i64 {
+        return knix_run::run_with_standard_streams(argv, inputs, machine, scheduling, read, fork);
     };
     return dispatch(read, run);
 }
 
 fn inspect_cli<Read>(read: Read) -> i64 {
-    let run = fn(_argv: u8[:][:], _inputs: u8[:][:]) -> i64 {
+    let run = fn(_argv: u8[:][:], _inputs: u8[:][:], _scheduling: knix_limit_calls::SchedulingGrant) -> i64 {
         return knix_run::unavailable();
     };
     return dispatch(read, run);

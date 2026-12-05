@@ -69,8 +69,12 @@ guest processes that share a futex. `FUTEX_WAIT_REQUEUE_PI` and
 `FUTEX_CMP_REQUEUE_PI` move condition waiters to a PI mutex while retaining
 their deadlines. Other guest processes and threads can
 run while pipe or terminal I/O waits.
-Windows guests launched with `--uid 0` can select `SCHED_FIFO` or `SCHED_RR`
-for guest threads and query the time slice with `sched_rr_get_interval`.
+Windows and Linux guests can opt in to `SCHED_FIFO` and `SCHED_RR` with
+`--rlimit-rtprio N` and query the time slice with `sched_rr_get_interval`.
+`--rlimit-nice N` grants an upper bound for raising ordinary thread priority.
+Guest programs activate these grants by setting the corresponding soft
+limits. Windows guests launched with `--uid 0` can also select priorities
+directly.
 Windows and Linux guests expose one virtual CPU through CPU affinity and
 `getcpu`. Guest threads can use `SCHED_OTHER`, `SCHED_BATCH`, or `SCHED_IDLE`.
 `getpriority` and `setpriority` expose nice values. `sched_getattr` and

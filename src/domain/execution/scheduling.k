@@ -1,3 +1,5 @@
+import domain.execution.resource_limits;
+
 namespace knix_execution;
 
 enum SchedulingPolicy { Other, Fifo, RoundRobin, Batch, Idle }
@@ -34,6 +36,21 @@ struct SchedulingParameters {
 
 fn realtime_policy(policy: SchedulingPolicy) -> bool {
     return policy == .Fifo || policy == .RoundRobin;
+}
+
+fn nice_within_limit(nice: i32, limit: u64) -> bool {
+    return (20 - nice) as u64 <= limit;
+}
+
+fn permitted_schedule(current: SchedulingParameters, requested: SchedulingParameters, limits: const knix_limits::Limits&) -> bool {
+    if requested.nice < current.nice && !nice_within_limit(requested.nice, limits.nice.soft) { return false; }
+    if realtime_policy(requested.policy) {
+        let limit = limits.realtime.soft;
+        if requested.policy != current.policy && limit == 0 { return false; }
+        if requested.priority > current.priority && (requested.priority as u64) > limit { return false; }
+    }
+    if current.policy == .Idle && requested.policy != .Idle && !nice_within_limit(current.nice, limits.nice.soft) { return false; }
+    return !current.reset_on_fork || requested.reset_on_fork;
 }
 
 fn weighted_scheduling(parameters: SchedulingParameters) -> bool {
