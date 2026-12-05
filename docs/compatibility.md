@@ -59,10 +59,9 @@ Private priority-inheritance mutexes support `FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`,
 `FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI` move private condition
 waiters to a PI mutex with their original absolute deadlines. Job control
 is planned.
-Linux guests run under `SCHED_OTHER`. They can query priority ranges and
-the ordinary 10 ms guest scheduling interval with `sched_rr_get_interval`.
-The CPU placement and scheduling attribute calls below also apply to the
-Linux backends.
+Linux guests start under `SCHED_OTHER` and can select `SCHED_BATCH` or
+`SCHED_IDLE`. The CPU placement and fair scheduling calls below apply to
+the Linux backends.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -499,10 +498,11 @@ their position among equal priorities until they block, yield or change
 priority. Round-robin threads rotate at a 100 ms guest execution interval
 and retain the unused part of their slice when preempted.
 `sched_rr_get_interval` reports this interval for round-robin threads, zero
-for FIFO and 10 ms for ordinary scheduling. Fork and thread creation inherit
-policy and priority unless
-`SCHED_RESET_ON_FORK` is set. `execve` preserves the calling thread's
-scheduling parameters.
+for FIFO and the configured slice for ordinary scheduling, which defaults
+to 10 ms. Fork and thread creation inherit scheduling parameters.
+`SCHED_RESET_ON_FORK` returns real-time children to `SCHED_OTHER` with nice
+zero. It also resets negative nice values and custom time slices in children
+using ordinary scheduling. `execve` preserves the calling thread's parameters.
 [Linux sched(7)](https://man7.org/linux/man-pages/man7/sched.7.html)
 [Linux sched_rr_get_interval(2)](https://man7.org/linux/man-pages/man2/sched_rr_get_interval.2.html)
 
@@ -522,9 +522,16 @@ The getter reports the copied structure size and zeros trailing bytes in
 larger buffers. The setter supports `SCHED_FLAG_KEEP_POLICY`,
 `SCHED_FLAG_KEEP_PARAMS` and utilization clamp hints in the 0 to 1024 range.
 Each hint can be reset to its policy default with `-1`. The hints have
-guest-thread scope and follow scheduling attribute inheritance. Custom nice
-values and custom fair time slices are pending.
+guest-thread scope and follow scheduling attribute inheritance. For
+`SCHED_OTHER` and `SCHED_BATCH`, the setting includes a nice value and a
+requested time slice between 100 µs and 100 ms. A zero runtime requests the
+default interval. `SCHED_IDLE` uses a lower weight independently of nice.
+`getpriority` and `setpriority` work on threads, process groups, and users
+within the guest session. The Linux runner presents a single process group and
+guest identity. The raw getter returns `20 - nice` for the highest priority
+in scope.
 [Linux sched_setattr(2)](https://man7.org/linux/man-pages/man2/sched_setattr.2.html)
+[Linux getpriority(2)](https://man7.org/linux/man-pages/man2/getpriority.2.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

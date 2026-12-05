@@ -23,6 +23,7 @@ import application.windows_timers;
 import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.cpu_time;
+import domain.execution.fair_scheduling;
 import domain.execution.futex_priority;
 import domain.execution.page_arena;
 import domain.execution.process_group;
@@ -55,6 +56,8 @@ struct Session {
     realtime_scheduling: bool = false,
     realtime_queue: knix_execution::RunQueue = knix_execution::RunQueue {},
     realtime_check_at: i64 = 0,
+    fair_enabled: bool = false,
+    fair_floor: i64 = 0,
     priority_locks: bool = false,
     table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {},
     deadline: i64 = 0,
@@ -322,11 +325,11 @@ fn resume_readiness(process: Process&, memory: const knix_execution::GuestMemory
     return result;
 }
 
-fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: const knix_windows_io::IoRequest[:],
+fn ready_threads(process: Process&, session: const Session&, pid: i32, entries: const knix_windows_io::IoRequest[:],
                  descriptors: const i64[:],
                  pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
                  now: i64, wall: i64, wake: i64&, ranks: const knix_execution::PriorityThread[:],
-                 queue: knix_execution::RunQueue&) -> i64 {
+                 queue: knix_execution::RunQueue&) -> u64 {
     let group: knix_execution::ThreadGroup& = process.threads.group;
     var ready: bool[knix_execution::THREAD_LIMIT] = [false; knix_execution::THREAD_LIMIT];
     for i in knix_execution::THREAD_LIMIT {
@@ -386,13 +389,14 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
             ready[i] = knix_windows_signals::interrupting(signals, process.shared_signals, process.actions) != 0;
         }
     }
-    if session.realtime_scheduling {
-        for index in knix_execution::THREAD_LIMIT {
+    var mask: u64 = 0;
+    for index in knix_execution::THREAD_LIMIT {
+        if ready[index] { mask |= (1 as u64) << index; }
+        if session.realtime_scheduling {
             knix_execution::observe_runnable(queue, group.entries[index].run_position, ranks[index].effective, ready[index]);
         }
     }
-    return knix_execution::choose_ready_thread(group, fn[ready: const bool[:]](index: i64) -> bool { return ready[index]; },
-        fn[ranks: const knix_execution::PriorityThread[:]](slot: i64) -> i32 { return ranks[slot].effective; });
+    return mask;
 }
 
 fn snapshot_priorities(processes: const knix_execution::ProcessRegistry&, active: i64,
@@ -511,6 +515,8 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
         var highest: i32 = -1;
         var ticket: i64 = 0;
         var queue = session.realtime_queue;
+        var ready_masks: u64[knix_execution::PROCESS_LIMIT] = [0; knix_execution::PROCESS_LIMIT];
+        var cohort = knix_execution::FairCohort {};
         for offset in knix_execution::PROCESS_LIMIT {
             let candidate = (first + offset) % knix_execution::PROCESS_LIMIT;
             let entry = session.processes.entries[candidate];
@@ -522,30 +528,47 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
             }
             let guest: Process& = if candidate == session.active { process } else { banks[candidate].process };
             if entry.stopped {
-                if session.realtime_scheduling {
+                if session.realtime_scheduling || session.fair_enabled {
                     for index in knix_execution::THREAD_LIMIT {
-                        knix_execution::remove_runnable(guest.threads.group.entries[index].run_position);
+                        let blocked: knix_execution::GuestThread& = guest.threads.group.entries[index];
+                        knix_execution::remove_runnable(blocked.run_position);
+                        knix_execution::observe_fair(blocked.fair_position, session.fair_floor, false);
                     }
                 }
                 continue;
             }
             let start = candidate * knix_execution::THREAD_LIMIT;
-            let priority = ranks[start..start + knix_execution::THREAD_LIMIT];
-            let thread = if candidate == session.active {
-                ready_thread(guest, session, entry.pid, requests.entries[..], session.table.entries[..],
-                             pipes, terminals, now, wall, wake, priority, queue)
+            let ranked = ranks[start..start + knix_execution::THREAD_LIMIT];
+            let priority = fn[ranked: const knix_execution::PriorityThread[:]](slot: i64) -> i32 { return ranked[slot].effective; };
+            let mask = if candidate == session.active {
+                ready_threads(guest, session, entry.pid, requests.entries[..], session.table.entries[..],
+                              pipes, terminals, now, wall, wake, ranked, queue)
             } else {
-                ready_thread(guest, session, entry.pid, banks[candidate].io_entries[..],
-                             banks[candidate].descriptors.entries[..], pipes, terminals, now, wall, wake, priority, queue)
+                ready_threads(guest, session, entry.pid, banks[candidate].io_entries[..],
+                              banks[candidate].descriptors.entries[..], pipes, terminals, now, wall, wake, ranked, queue)
             };
+            if session.fair_enabled {
+                ready_masks[candidate] = mask;
+                knix_execution::collect_fair_threads(guest.threads.group, mask, priority, session.fair_floor, cohort);
+            }
+            let thread = knix_execution::choose_ready_thread(guest.threads.group,
+                fn[mask: u64](slot: i64) -> bool { return (mask & ((1 as u64) << slot)) != 0; }, priority);
             if thread < 0 { continue; }
-            let rank = priority[thread].effective;
+            let rank = ranked[thread].effective;
             let order = guest.threads.group.entries[thread].run_position.ticket;
             if knix_execution::runs_before(rank, order, highest, ticket) {
                 highest = rank;
                 ticket = order;
                 selected = candidate;
                 selected_thread = thread;
+            }
+        }
+        if cohort.total_weight > 0 {
+            let eligibility = knix_execution::fair_eligible_until(cohort, session.fair_floor);
+            session.fair_floor = cohort.minimum_ns;
+            if highest == 0 {
+                let target, slot = select_fair_process(session.active, process, banks, ready_masks[..], first, eligibility);
+                if target >= 0 { selected = target; selected_thread = slot; }
             }
         }
         session.realtime_queue = queue;
@@ -564,6 +587,28 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
         } else if knix_win::wait(gate.thread, timeout) != 258 { return -1, -1, -1; }
     }
     return -1, -1, -1;
+}
+
+fn select_fair_process(active: i64, process: const Process&, banks: const ParkedProcess[:], masks: const u64[:],
+                       first: i64, eligibility: i64) -> i64, i64 {
+    let current = (masks[active] & ((1 as u64) << process.slot)) != 0;
+    let protected = if current { knix_execution::protect_fair_thread(process.threads.group, process.slot) }
+                    else { knix_execution::FairProtection {} };
+    var selected = if protected.deadline_ns != 0 { active } else { -1 };
+    var thread = process.slot;
+    var deadline = knix_execution::FAIR_TIME_LIMIT;
+    for offset in knix_execution::PROCESS_LIMIT {
+        let candidate = (first + offset) % knix_execution::PROCESS_LIMIT;
+        if masks[candidate] == 0 { continue; }
+        let group: const knix_execution::ThreadGroup& =
+            if candidate == active { process.threads.group } else { banks[candidate].process.threads.group };
+        let slot, score = knix_execution::choose_fair_thread(group, eligibility, protected);
+        if slot < 0 || score >= deadline { continue; }
+        selected = candidate;
+        thread = slot;
+        deadline = score;
+    }
+    return selected, thread;
 }
 
 fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: knix_windows_io::IoRequests&,

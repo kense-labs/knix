@@ -45,6 +45,8 @@ let CALLS = [
     Syscall { 135, knix_abi::SYS_RT_SIGPROCMASK },
     Syscall { 136, knix_abi::SYS_RT_SIGPENDING },
     Syscall { 139, knix_abi::SYS_RT_SIGRETURN },
+    Syscall { 140, knix_abi::SYS_SETPRIORITY },
+    Syscall { 141, knix_abi::SYS_GETPRIORITY },
     Syscall { 168, knix_abi::SYS_GETCPU },
     Syscall { 172, knix_abi::SYS_GETPID },
     Syscall { 178, knix_abi::SYS_GETTID },

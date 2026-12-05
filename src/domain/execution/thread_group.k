@@ -1,5 +1,6 @@
 import domain.execution.clock_wait;
 import domain.execution.cpu_time;
+import domain.execution.fair_scheduling;
 import domain.execution.scheduling;
 import domain.execution.signal_mask;
 
@@ -112,6 +113,7 @@ struct GuestThread {
     reply_futex: FutexWaitKind = .Legacy,
     scheduling: SchedulingParameters = SchedulingParameters {},
     run_position: RunPosition = RunPosition {},
+    fair_position: FairPosition = FairPosition {},
 }
 
 struct ThreadGroup {
@@ -166,6 +168,41 @@ fn choose_ready_thread<Ready, Priority>(group: const ThreadGroup&, ready: Ready,
         ticket = order;
     }
     return selected;
+}
+
+fn collect_fair_threads<Priority>(group: ThreadGroup&, mask: u64, priority: Priority, floor_ns: i64, cohort: FairCohort&) {
+    for slot in THREAD_LIMIT {
+        let thread: GuestThread& = group.entries[slot];
+        let ready = (mask & ((1 as u64) << slot)) != 0 && priority(slot) == 0;
+        observe_fair(thread.fair_position, floor_ns, ready);
+        if ready { include_fair(cohort, thread.fair_position, thread.scheduling, floor_ns); }
+    }
+}
+
+fn protect_fair_thread(group: const ThreadGroup&, slot: i64) -> FairProtection {
+    if slot < 0 { return FairProtection {}; }
+    let thread: const GuestThread& = group.entries[slot];
+    let running = thread.fair_position;
+    if !running.runnable || running.remaining_ns == 0 { return FairProtection {}; }
+    return FairProtection { thread.scheduling.policy, running.deadline_ns };
+}
+
+fn choose_fair_thread(group: const ThreadGroup&, eligible_until: i64, protected: FairProtection) -> i64, i64 {
+    var selected: i64 = -1;
+    var deadline = FAIR_TIME_LIMIT;
+    for offset in THREAD_LIMIT {
+        let slot = (group.cursor + offset) % THREAD_LIMIT;
+        let thread: const GuestThread& = group.entries[slot];
+        let position = thread.fair_position;
+        let preempts_idle = protected.deadline_ns != 0 && protected.policy == .Idle && thread.scheduling.policy != .Idle;
+        if !position.runnable || (position.service_ns > eligible_until && !preempts_idle) ||
+           !can_preempt_fair(position, thread.scheduling, protected) { continue; }
+        let next = fair_deadline(position, thread.scheduling);
+        if next >= deadline { continue; }
+        selected = slot;
+        deadline = next;
+    }
+    return selected, deadline;
 }
 
 fn advance_thread_cursor(group: ThreadGroup&, slot: i64) {

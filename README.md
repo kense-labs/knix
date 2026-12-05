@@ -72,8 +72,11 @@ run while pipe or terminal I/O waits.
 Windows guests launched with `--uid 0` can select `SCHED_FIFO` or `SCHED_RR`
 for guest threads and query the time slice with `sched_rr_get_interval`.
 Windows and Linux guests expose one virtual CPU through CPU affinity and
-`getcpu`. Supported scheduling policies can be queried and configured with
-`sched_getattr` and `sched_setattr`.
+`getcpu`. Guest threads can use `SCHED_OTHER`, `SCHED_BATCH`, or `SCHED_IDLE`.
+`getpriority` and `setpriority` expose nice values. `sched_getattr` and
+`sched_setattr` also expose the requested time slice for `SCHED_OTHER` and
+`SCHED_BATCH`. The guest scheduler uses these settings to allocate time on the
+virtual CPU.
 Guest programs can open a pseudoterminal through `/dev/ptmx` and its peer
 under `/dev/pts`, attach a controlling terminal, and select its foreground
 process group. Terminal input, output, and window size changes can wake

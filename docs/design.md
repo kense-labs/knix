@@ -563,6 +563,15 @@ guest thread at a time. The CPU placement adapter intersects guest affinity
 requests with that topology. The scheduling adapter translates legacy and
 versioned Linux records into the same thread parameters.
 
+For fair scheduling requests, the domain tracks virtual service and a virtual
+deadline per runnable thread. Nice values scale the rate at which virtual
+service accrues, and the requested slice sets the deadline. A runnable thread
+eligible by its virtual service competes by deadline. A batch or idle thread
+waking from a wait leaves an ordinary thread's active slice in place. A normal
+or batch thread can preempt an idle thread. On Linux the controller samples the
+tracee's CPU runtime when the host exposes it. On Windows the dispatcher
+accounts elapsed time between resumes and instruction checkpoints.
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

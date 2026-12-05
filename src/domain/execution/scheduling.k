@@ -1,6 +1,6 @@
 namespace knix_execution;
 
-enum SchedulingPolicy { Other, Fifo, RoundRobin }
+enum SchedulingPolicy { Other, Fifo, RoundRobin, Batch, Idle }
 
 let SCHEDULING_MAX_PRIORITY: u32 = 99;
 let GUEST_CPU: u32 = 0;
@@ -28,11 +28,22 @@ struct SchedulingParameters {
     priority: i32 = 0,
     reset_on_fork: bool = false,
     utilization: UtilizationHints = UtilizationHints {},
+    nice: i32 = 0,
+    slice_ns: i64 = 0,
+}
+
+fn realtime_policy(policy: SchedulingPolicy) -> bool {
+    return policy == .Fifo || policy == .RoundRobin;
+}
+
+fn weighted_scheduling(parameters: SchedulingParameters) -> bool {
+    return parameters.policy == .Batch || parameters.policy == .Idle ||
+           parameters.nice != 0 || parameters.slice_ns != 0;
 }
 
 fn update_utilization(current: UtilizationHints, policy: SchedulingPolicy, changed: bool,
                       request: UtilizationUpdate) -> UtilizationHints, bool {
-    let default_minimum = if policy == .Other { 0 } else { UTILIZATION_SCALE };
+    let default_minimum = if realtime_policy(policy) { UTILIZATION_SCALE } else { 0 };
     var next = current;
     if !request.set_minimum && !request.set_maximum {
         if changed && !next.minimum_explicit { next.minimum = default_minimum; }
@@ -54,7 +65,19 @@ fn update_utilization(current: UtilizationHints, policy: SchedulingPolicy, chang
 }
 
 fn child_scheduling(parent: SchedulingParameters) -> SchedulingParameters {
-    return if parent.reset_on_fork { SchedulingParameters {} } else { parent };
+    var child = parent;
+    if parent.reset_on_fork {
+        if realtime_policy(parent.policy) {
+            child.policy = .Other;
+            child.priority = 0;
+            child.nice = 0;
+        }
+        if parent.nice < 0 { child.nice = 0; }
+        child.slice_ns = 0;
+        child.reset_on_fork = false;
+        child.utilization = UtilizationHints {};
+    }
+    return child;
 }
 
 struct RunQueue {

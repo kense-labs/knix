@@ -37,6 +37,7 @@ import application.windows_timers;
 import application.windows_workspace_files;
 import application.windows_shared_memory;
 import domain.execution.address_space;
+import domain.execution.fair_scheduling;
 import domain.execution.futex_priority;
 import domain.execution.page_arena;
 import domain.execution.process_group;
@@ -371,6 +372,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 let executing_cpu = threads.group.entries[slot].cpu;
                 let executing_policy = threads.group.entries[slot].scheduling;
                 let executing_position = threads.group.entries[slot].run_position;
+                let executing_fair_position = threads.group.entries[slot].fair_position;
                 guest::reap_thread_pidfds(table, threads.group, pid);
                 knix_execution::reassign_child_threads(session.processes, pid, 0, pid);
                 guest::refresh_event_polls(session, process, banks[..], pipes, terminals);
@@ -381,6 +383,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 threads.group.entries[slot].cpu = executing_cpu;
                 threads.group.entries[slot].scheduling = executing_policy;
                 threads.group.entries[slot].run_position = executing_position;
+                threads.group.entries[slot].fair_position = executing_fair_position;
                 threads.group.cursor = 1;
                 process.waits = [knix_windows_child_waits::Request {}; knix_execution::THREAD_LIMIT];
                 quantum_end = knix_windows_threads::monotonic_ms() + knix_windows_threads::QUANTUM_MS;
@@ -619,7 +622,24 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             session.switch_at = 0;
             let position: knix_execution::RunPosition& = threads.group.entries[slot].run_position;
             if position.ticket != 0 { knix_execution::append_runnable(session.realtime_queue, position); }
+            if session.fair_enabled && (threads.group.active > 1 || knix_execution::has_other_process(session.processes, session.active)) {
+                knix_execution::yield_fair(threads.group.entries[slot].fair_position);
+            }
             result = 0;
+        } else if knix_scheduling::priority_call(operation) {
+            let setting = operation == knix_abi::SYS_SETPRIORITY;
+            let uid = session.workspace.identity.uid;
+            let scope, target = knix_scheduling::priority_target(arg0, arg1, threads.group.entries[slot].id, caller.pgid, uid);
+            var access = knix_scheduling::NiceAccess {};
+            for index in knix_execution::PROCESS_LIMIT {
+                let entry = session.processes.entries[index];
+                if entry.pid == 0 || entry.exited || !knix_scheduling::matches_priority_group(scope, target, entry.pgid, uid) { continue; }
+                let group: knix_execution::ThreadGroup& =
+                    if index == session.active { threads.group } else { banks[index].process.threads.group };
+                knix_scheduling::access_nice(group, scope, target, setting, arg2, uid == 0, access);
+            }
+            result = knix_scheduling::nice_result(scope, setting, access);
+            session.fair_enabled = session.fair_enabled || access.changed;
         } else if knix_scheduling::accepts(operation) {
             let tid = (arg0 & 0xffffffff) as! i32;
             let needs_tid = knix_scheduling::takes_tid(operation);
@@ -639,7 +659,11 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             };
             result = knix_scheduling::dispatch(target, selected, memory, operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                                session.workspace.identity.uid == 0, read, write);
-            if result == 0 && selected >= 0 && target.entries[selected].scheduling.priority > 0 { session.realtime_scheduling = true; }
+            if result == 0 && selected >= 0 {
+                let parameters = target.entries[selected].scheduling;
+                if parameters.priority > 0 { session.realtime_scheduling = true; }
+                if knix_execution::weighted_scheduling(parameters) { session.fair_enabled = true; }
+            }
         } else if futex_call {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
@@ -909,12 +933,19 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         if event == 258 { return if knix_win::wait(gate.thread, 0) == 0 { -1 } else { 124 }; }
         if event != 0 { return -1; }
         if now >= deadline { return 124; }
-        var slice_expired = false;
+        var realtime_expired = false;
+        var fair_expired = false;
         if resumed_at != 0 {
-            let position: knix_execution::RunPosition& = process.threads.group.entries[process.slot].run_position;
+            let running: knix_execution::GuestThread& = process.threads.group.entries[process.slot];
             let elapsed = max(0, knix_windows_time::now(.Monotonic) - resumed_at);
-            slice_expired = knix_execution::consume_round_robin(position, elapsed);
-            if slice_expired && position.ticket != 0 { knix_execution::append_runnable(session.realtime_queue, position); }
+            if running.scheduling.policy == .RoundRobin {
+                realtime_expired = knix_execution::consume_round_robin(running.run_position, elapsed);
+                if realtime_expired && running.run_position.ticket != 0 {
+                    knix_execution::append_runnable(session.realtime_queue, running.run_position);
+                }
+            } else if running.fair_position.runnable {
+                fair_expired = knix_execution::consume_fair(running.fair_position, running.scheduling, elapsed);
+            }
         }
         var trap = guest::Trap {};
         if !read_trap(gate, trap) { return -1; }
@@ -939,12 +970,18 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
             terminate(trap, knix_execution::SIG_KILL as u32, true);
             exited = true;
         }
-        if trap.parked { knix_execution::remove_runnable(process.threads.group.entries[process.slot].run_position); }
+        if trap.parked {
+            let blocked: knix_execution::GuestThread& = process.threads.group.entries[process.slot];
+            knix_execution::remove_runnable(blocked.run_position);
+            knix_execution::observe_fair(blocked.fair_position, session.fair_floor, false);
+        }
         var rotate = now >= session.switch_at && knix_execution::has_other_process(session.processes, session.active);
-        let check_realtime = session.realtime_scheduling && (trap.syscall || slice_expired || timers_fired || serviced ||
+        let check_realtime = session.realtime_scheduling && (trap.syscall || realtime_expired || timers_fired || serviced ||
                                                              now >= session.realtime_check_at);
+        let check_fair = session.fair_enabled && (trap.syscall || fair_expired || timers_fired || serviced ||
+                                                 now >= session.realtime_check_at);
         var schedule = rotate || trap.parked || trap.departed || entry.stopped ||
-                       check_realtime ||
+                       check_realtime || check_fair ||
                        (process.threads.group.active > 1 && (trap.syscall || now >= process.quantum_end));
         // This trap belongs to the last task that ran on the gate thread.
         var uncharged = !trap.departed;
@@ -1015,7 +1052,9 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                 let completed = guest::complete_wait(trap, process, session, requests, code_map, pipes, terminals, banks[..]);
                 guest::refresh_event_polls(session, process, banks[..], pipes, terminals);
                 if !completed {
-                    knix_execution::remove_runnable(process.threads.group.entries[slot].run_position);
+                    let blocked: knix_execution::GuestThread& = process.threads.group.entries[slot];
+                    knix_execution::remove_runnable(blocked.run_position);
+                    knix_execution::observe_fair(blocked.fair_position, session.fair_floor, false);
                     continue;
                 }
                 if session.processes.entries[session.active].stopped { rotate = true; continue; }
@@ -1052,7 +1091,9 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         }
         let remaining = deadline - knix_windows_threads::monotonic_ms();
         if remaining <= 0 { return 124; }
-        resumed_at = if process.threads.group.entries[process.slot].scheduling.policy == .RoundRobin {
+        let running: knix_execution::GuestThread& = process.threads.group.entries[process.slot];
+        if running.fair_position.runnable { knix_execution::start_fair(running.fair_position, running.scheduling); }
+        resumed_at = if running.scheduling.policy == .RoundRobin || running.fair_position.runnable {
             knix_windows_time::now(.Monotonic)
         } else { 0 };
         event = resume_guest(gate, trap, guest::native_timeout(knix_windows_threads::monotonic_ms(), deadline));

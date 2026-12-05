@@ -1,4 +1,8 @@
+import std;
+import os;
+import platform.host_file;
 import platform.linux_audit;
+import platform.linux_file;
 import platform.linux_host_signal;
 import platform.linux_kernel;
 import platform.linux_ptrace;
@@ -94,10 +98,10 @@ fn block_child_notifications() -> bool {
            (previous[0] & SIGCHLD_MASK) == 0;
 }
 
-fn wait(pid: i32, deadline: i64, status: i32&) -> i32 {
+fn wait(pid: i32, deadline: i64, status: i32&, slice_end_ns: i64 = 0) -> i32 {
     // Block SIGCHLD before the first check so an intervening stop stays observable.
     let blocked_here = block_child_notifications();
-    let result = wait_until(pid, deadline, status, blocked_here);
+    let result = wait_until(pid, deadline, status, blocked_here, slice_end_ns);
     if blocked_here {
         let mask: u64[1] = [SIGCHLD_MASK];
         let address = knix_linux_kernel::buffer_address(bytes_of(mask));
@@ -116,8 +120,8 @@ fn observe(pid: i32, blocking: i32, status: i32&) -> i32 {
     return observed;
 }
 
-fn pause(notifications: bool) -> i64 {
-    let interval: i64[2] = [0, WAIT_PAUSE_NS];
+fn pause(notifications: bool, duration_ns: i64) -> i64 {
+    let interval: i64[2] = [0, duration_ns];
     let duration = knix_linux_kernel::buffer_address(bytes_of(interval));
     if !notifications { return knix_linux_kernel::invoke(knix_linux_kernel::number(35, 101), duration); }
 
@@ -127,7 +131,7 @@ fn pause(notifications: bool) -> i64 {
                                      knix_linux_host_signal::MASK_BYTES);
 }
 
-fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: bool) -> i32 {
+fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: bool, slice_end_ns: i64) -> i32 {
     var mode = notifications;
     var observed = observe(pid, 0, status);
     while observed != pid {
@@ -135,8 +139,14 @@ fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: bool) -> i32
         let now = knix_platform::knix_monotonic_ms();
         if now < 0 { return now as i32; }
         if now >= deadline { return ERR_TIMEDOUT; }
+        var duration = WAIT_PAUSE_NS;
+        if slice_end_ns != 0 {
+            let left = slice_end_ns - clock_ns();
+            if left <= 0 { return ERR_TIMEDOUT; }
+            if left < duration { duration = left; }
+        }
         // Recheck periodically if Linux delivers SIGCHLD to another host thread.
-        let waited = pause(mode);
+        let waited = pause(mode, duration);
         if waited < 0 && waited != ERR_AGAIN && waited != ERR_INTR { mode = false; }
         observed = observe(pid, 0, status);
     }
@@ -186,21 +196,53 @@ fn exit_status(status: i32, frame: u64[:]) -> i32 {
     return 2;
 }
 
+fn open_task_runtime(pid: i32) -> i32 {
+    var path: u8[..32] = [];
+    format(path, "/proc/");
+    format(path, pid);
+    format(path, "/schedstat");
+    path.push(0);
+    return knix_linux_file::open(path[..], knix_linux_kernel::CLOSE_ON_EXEC);
+}
+
+fn task_runtime(fd: i32) -> i64 {
+    if fd < 0 { return -1; }
+    var data: u8[32] = [0; 32];
+    let count = knix_linux_file::read_at(fd, data[..], 0);
+    if count < 2 { return -1; }
+    var value: i64 = 0;
+    for index in count {
+        let byte = data[index];
+        if byte == ' ' && index > 0 { return value; }
+        if byte < '0' || byte > '9' { break; }
+        let digit: i64 = byte - '0';
+        if value > (0x7fffffffffffffff - digit) / 10 { break; }
+        value = value * 10 + digit;
+    }
+    return -1;
+}
+
+fn close_task_runtime(fd: i32) {
+    if fd >= 0 { knix_host_file::close(fd); }
+}
+
 fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quantum_ms: i32,
-        arm64: bool) -> i32 {
+        arm64: bool, slice_ns: i64 = 0) -> i32 {
     if group <= 0 || pid <= 0 || frame.len != 7 || delivery < 0 ||
        delivery > knix_linux_signal::SIGNALS || quantum_ms < 0 { return ERR_INVAL; }
     let now = knix_platform::knix_monotonic_ms();
     if now < 0 { return now as i32; }
     if now >= deadline { return ERR_TIMEDOUT; }
     let operation = if arm64 { knix_ptrace::SYSCALL } else { knix_ptrace::SYSEMU };
+    let slice_end_ns = if slice_ns > 0 { clock_ns() + slice_ns } else { 0 };
     let resumed = knix_ptrace::resume(pid, operation, delivery as u64);
     if resumed < 0 { return resumed; }
 
     var status: i32 = 0;
     let stop_at = if quantum_ms > 0 && quantum_ms < deadline - now { now + quantum_ms } else { deadline };
-    var result = wait(pid, stop_at, status);
-    if result == ERR_TIMEDOUT && stop_at < deadline {
+    var result = wait(pid, stop_at, status, slice_end_ns);
+    if result == ERR_TIMEDOUT && (stop_at < deadline ||
+       (slice_end_ns != 0 && knix_platform::knix_monotonic_ms() < deadline)) {
         let interrupted = knix_linux_signal::send(group, pid, knix_linux_signal::STOP);
         if interrupted < 0 && interrupted != ERR_SRCH { return interrupted; }
         result = wait(pid, deadline, status);

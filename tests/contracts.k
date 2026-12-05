@@ -8,6 +8,7 @@ import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
 import knix_core.domain.execution.process_group;
 import knix_core.domain.execution.scheduling;
+import knix_core.domain.execution.fair_scheduling;
 import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.execution.futex_priority;
@@ -287,6 +288,7 @@ fn check_contracts() {
     check_futex_priorities();
     check_futex_wake_order();
     check_scheduling();
+    check_fair_scheduling();
     check_process_groups();
     check_vfork_ownership();
     check_signal_queue();
@@ -674,6 +676,60 @@ fn check_scheduling() {
     knix_execution::observe_runnable(queue, first, 40, true);
     assert(first.remaining_ns == slice / 2 && knix_execution::runs_before(40, peer.ticket, 40, first.ticket));
     assert(knix_execution::consume_round_robin(first, slice / 2) && first.remaining_ns == slice);
+}
+
+fn check_fair_scheduling() {
+    var group = knix_execution::ThreadGroup {};
+    assert(knix_execution::add_thread(group, 0, 0, 0) == 1);
+    assert(knix_execution::add_thread(group, 1, 0, 0) == 2);
+    let normal = knix_execution::SchedulingParameters { slice_ns: 3_000_000 };
+    let batch = knix_execution::SchedulingParameters { policy: .Batch, nice: 5, slice_ns: 3_000_000 };
+    let idle = knix_execution::SchedulingParameters { policy: .Idle };
+    group.entries[0].scheduling = normal;
+    group.entries[1].scheduling = batch;
+    var floor: i64 = 0;
+    var slices: i64[2] = [0, 0];
+    let priority = fn(slot: i64) -> i32 { return 0; };
+    for _ in 96 {
+        var cohort = knix_execution::FairCohort {};
+        knix_execution::collect_fair_threads(group, 3, priority, floor, cohort);
+        let eligibility = knix_execution::fair_eligible_until(cohort, floor);
+        floor = cohort.minimum_ns;
+        let slot, _ = knix_execution::choose_fair_thread(group, eligibility, knix_execution::FairProtection {});
+        assert(slot == 0 || slot == 1);
+        let entry: knix_execution::GuestThread& = group.entries[slot];
+        knix_execution::start_fair(entry.fair_position, entry.scheduling);
+        assert(knix_execution::consume_fair(entry.fair_position, entry.scheduling, 3_000_000));
+        slices[slot] += 1;
+    }
+    assert(slices[1] >= 22 && slices[1] <= 26);
+    let position: knix_execution::FairPosition& = group.entries[1].fair_position;
+    knix_execution::observe_fair(position, floor, false);
+    knix_execution::observe_fair(position, position.service_ns + 3_000_000, true);
+    assert(position.runnable && position.service_ns > floor && position.remaining_ns == 0);
+    let regular_slice = knix_execution::FairProtection { .Other, position.service_ns + 80_000_000 };
+    let idle_slice = knix_execution::FairProtection { .Idle, position.service_ns + 80_000_000 };
+    assert(!knix_execution::can_preempt_fair(position, batch, regular_slice));
+    assert(knix_execution::can_preempt_fair(position, normal, regular_slice));
+    assert(knix_execution::can_preempt_fair(position, batch, idle_slice));
+    assert(knix_execution::fair_weight(idle) < knix_execution::fair_weight(batch));
+    assert(knix_execution::custom_fair_slice(1) == 100_000 && knix_execution::custom_fair_slice(9_000_000_000) == 100_000_000);
+
+    group.entries[0].fair_position = knix_execution::FairPosition { runnable: true };
+    group.entries[1].fair_position = knix_execution::FairPosition { runnable: true };
+    group.entries[1].scheduling = knix_execution::SchedulingParameters { slice_ns: 500_000 };
+    let next, deadline = knix_execution::choose_fair_thread(group, 0, knix_execution::FairProtection {});
+    assert(next == 1 && deadline == 500_000);
+    knix_execution::start_fair(group.entries[next].fair_position, group.entries[next].scheduling);
+    assert(!knix_execution::consume_fair(group.entries[next].fair_position, group.entries[next].scheduling, 499_999));
+    assert(knix_execution::consume_fair(group.entries[next].fair_position, group.entries[next].scheduling, 1));
+
+    let reset_batch = knix_execution::SchedulingParameters { policy: .Batch, nice: 5, reset_on_fork: true, slice_ns: 3_000_000 };
+    let batch_child = knix_execution::child_scheduling(reset_batch);
+    assert(batch_child.policy == .Batch && batch_child.nice == 5 && batch_child.slice_ns == 0 && !batch_child.reset_on_fork);
+    let reset_fifo = knix_execution::SchedulingParameters { policy: .Fifo, priority: 40, reset_on_fork: true, nice: 5 };
+    let fifo_child = knix_execution::child_scheduling(reset_fifo);
+    assert(fifo_child.policy == .Other && fifo_child.priority == 0 && fifo_child.nice == 0 && !fifo_child.reset_on_fork);
 }
 
 fn check_page_arena() {

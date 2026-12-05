@@ -95,3 +95,11 @@ jobs:
           timeout 15s ./build/knix run -- ./build/linux-cpu-placement.elf guest-placement
           timeout 15s ./build/knix run -- ./build/linux-cpu-placement.elf
           timeout 15s ./build/knix run -- ./build/linux-cpu-placement.elf utilization
+      - name: Verify guest nice values, fair policies, and CPU shares
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/fair_scheduling.k build/linux-fair-scheduling.elf static
+          timeout 10s ./build/linux-fair-scheduling.elf native
+          timeout 15s ./build/knix run -- ./build/linux-fair-scheduling.elf
+          timeout 15s ./build/knix run -- ./build/linux-fair-scheduling.elf reset
+          timeout 15s ./build/knix run -- ./build/linux-fair-scheduling.elf weighted

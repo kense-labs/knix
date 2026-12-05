@@ -13,12 +13,15 @@ import application.scheduling_calls;
 import application.signal_calls;
 import application.thread_calls;
 import domain.execution.address_space;
+import domain.execution.fair_scheduling;
 import domain.execution.guest_process;
 import domain.execution.page_arena;
+import domain.execution.scheduling;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.execution.futex_priority;
 import domain.policy.grants;
+import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
 import platform.linux_startup;
@@ -158,6 +161,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
     var futex_vectors = knix_execution::FutexVectorStorage {};
     var actions = knix_execution::SignalActions {};
+    var fair_enabled = false;
+    var fair_floor: i64 = 0;
+    var previous_slot: i64 = -1;
     knix_execution::add_thread(threads, 0, pid, 0);
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
@@ -182,8 +188,25 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         knix_execution::snapshot_priority(threads, priorities[..]);
         knix_execution::inherit_priorities(priorities[..]);
         let ranked = priorities[..];
-        let slot = knix_execution::choose_ready_thread(threads, fn(slot: i64) -> bool { return true; },
-            fn[ranked: const knix_execution::PriorityThread[:]](slot: i64) -> i32 { return ranked[slot].effective; });
+        let priority = fn[ranked: const knix_execution::PriorityThread[:]](slot: i64) -> i32 { return ranked[slot].effective; };
+        var slot = knix_execution::choose_ready_thread(threads, fn(slot: i64) -> bool { return true; }, priority);
+        if fair_enabled {
+            var mask: u64 = 0;
+            for index in knix_execution::THREAD_LIMIT {
+                if threads.entries[index].id != 0 && threads.entries[index].wait.order == 0 { mask |= (1 as u64) << index; }
+            }
+            var cohort = knix_execution::FairCohort {};
+            knix_execution::collect_fair_threads(threads, mask, priority, fair_floor, cohort);
+            if cohort.total_weight > 0 {
+                let eligibility = knix_execution::fair_eligible_until(cohort, fair_floor);
+                fair_floor = cohort.minimum_ns;
+                if slot >= 0 && priority(slot) == 0 {
+                    let protected = knix_execution::protect_fair_thread(threads, previous_slot);
+                    let candidate, _ = knix_execution::choose_fair_thread(threads, eligibility, protected);
+                    slot = if candidate >= 0 { candidate } else { previous_slot };
+                }
+            }
+        }
         if slot < 0 {
             if threads.active == 0 {
                 knix_execution::finish_process(process, threads.last_status);
@@ -205,11 +228,26 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             }
             threads.entries[slot].reply_pending = false;
         }
-        var quantum: i32 = 0;
-        if threads.active > 1 { quantum = knix_execution::NORMAL_QUANTUM_MS as i32; }
+        previous_slot = slot;
+        let position: knix_execution::FairPosition& = threads.entries[slot].fair_position;
+        let schedulable = fair_enabled && position.runnable;
+        if schedulable { knix_execution::start_fair(position, thread.scheduling); }
+        let competing = threads.active > 1;
+        let slice = if competing && schedulable { position.remaining_ns } else { 0 };
+        let quantum = if competing && !schedulable { knix_execution::NORMAL_QUANTUM_MS as i32 } else { 0 };
         if thread.delivery != 0 { knix_execution::deliver_signal(actions, thread.delivery); }
+        let meter = if schedulable { knix_linux_trace::open_task_runtime(target) } else { -1 };
+        let cpu_start = knix_linux_trace::task_runtime(meter);
+        let wall_start = if schedulable { clock_ns() } else { 0 };
         let event = knix_linux_trace::next(pid, target, deadline, frame[..], thread.delivery, quantum,
-                                           machine == knix_elf::AARCH64);
+                                           machine == knix_elf::AARCH64, slice);
+        if schedulable {
+            let wall_elapsed = max(0, clock_ns() - wall_start);
+            let cpu_end = knix_linux_trace::task_runtime(meter);
+            knix_linux_trace::close_task_runtime(meter);
+            let elapsed = if cpu_start >= 0 && cpu_end >= cpu_start && cpu_end > 0 { cpu_end - cpu_start } else { wall_elapsed };
+            knix_execution::consume_fair(position, thread.scheduling, elapsed);
+        }
         threads.entries[slot].delivery = 0;
         if event == 1 && machine == knix_elf::AARCH64 {
             knix_arm64::decode(frame[..]);
@@ -272,7 +310,17 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             } else if frame[0] == knix_abi::SYS_GETPID {
                 result = 1;
             } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
+                if schedulable && competing { knix_execution::yield_fair(position); }
                 result = 0;
+            } else if knix_scheduling::priority_call(frame[0]) {
+                let setting = frame[0] == knix_abi::SYS_SETPRIORITY;
+                let scope, target = knix_scheduling::priority_target(frame[1], frame[2], thread.id, 1, knix_policy::GUEST_UID);
+                var access = knix_scheduling::NiceAccess {};
+                if knix_scheduling::matches_priority_group(scope, target, 1, knix_policy::GUEST_UID) {
+                    knix_scheduling::access_nice(threads, scope, target, setting, frame[3], false, access);
+                }
+                result = knix_scheduling::nice_result(scope, setting, access);
+                fair_enabled = fair_enabled || access.changed;
             } else if knix_scheduling::accepts(frame[0]) {
                 let tid = frame[1] & 0xffffffff;
                 let selected = if tid == 0 || !knix_scheduling::takes_tid(frame[0]) { slot }
@@ -281,6 +329,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let write = fn[target: i32](address: u64, data: const u8[:]) -> i64 { return knix_memory::write(target, address, data); };
                 result = knix_scheduling::dispatch(threads, selected, memory, frame[0], frame[1], frame[2], frame[3], frame[4],
                                                    false, read, write);
+                if result == 0 && selected >= 0 && knix_execution::weighted_scheduling(threads.entries[selected].scheduling) {
+                    fair_enabled = true;
+                }
             } else if frame[0] == knix_abi::SYS_GETTID {
                 result = thread.id;
             } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS {
