@@ -113,7 +113,7 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, storage: knix_execut
             return write_word(pid, address, desired);
         };
         let first = fn(threads: const knix_execution::ThreadGroup&, key: knix_execution::FutexKey) -> knix_execution::FutexMatch {
-            return knix_execution::first_futex_waiter(threads, key, 0xffffffff, 1, true);
+            return knix_execution::first_futex_waiter(threads, key, 0xffffffff, knix_execution::FutexMatch {}, true);
         };
         let handoff = fn(threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, successor: i32) {
             knix_execution::handoff_priority_wait(threads, key, successor);

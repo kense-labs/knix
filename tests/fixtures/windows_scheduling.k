@@ -15,6 +15,7 @@ let HIGH: u64 = 4;
 let RELEASE: u64 = 8;
 let START_MS: u64 = 12;
 let RESULT_MS: u64 = 16;
+let DESTINATION: u64 = 20;
 
 extern fn knix_fixture_copy_memory(target: u64, source: u64, length: u64);
 
@@ -157,6 +158,34 @@ fn exec_policy() -> i32 {
     return 227;
 }
 
+fn start_waiter(words: u64, rank: u32, mark: u32, count: i64) -> i64 {
+    let futex = words + RELEASE;
+    let child = raw::call(56, 220, 17);
+    if child == 0 {
+        let waited = raw::futex(futex, 0, 0);
+        record(words + PEER, mark);
+        raw::call(231, 94, if waited == 0 { 0 } else { 230 });
+        return -1;
+    }
+    if child < 0 || set_priority(rank, child as u64) != 0 || raw::futex(futex, raw::REQUEUE, 0, 3, futex) != count { return -1; }
+    return child;
+}
+
+fn futex_priority(words: u64) -> i32 {
+    if set_policy(FIFO, 10) != 0 { return 231; }
+    let low = start_waiter(words, 20, 1, 1);
+    let high = start_waiter(words, 60, 2, 2);
+    let middle = start_waiter(words, 40, 3, 3);
+    if low < 0 || high < 0 || middle < 0 { return 232; }
+    let source = words + RELEASE;
+    let target = words + DESTINATION;
+    if raw::futex(source, raw::WAKE, 1) != 1 || read(words + PEER) != 2 { return 233; }
+    if raw::futex(source, raw::REQUEUE, 0, 1, target) != 1 ||
+       raw::futex(target, raw::WAKE, 1) != 1 || read(words + PEER) != 3 { return 234; }
+    if raw::futex(source, raw::WAKE, 1) != 1 || read(words + PEER) != 1 { return 235; }
+    return if wait_child(high) && wait_child(middle) && wait_child(low) { 0 } else { 236 };
+}
+
 export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     if argc == 1 { return abi(); }
     var mode: u8[1] = [0];
@@ -170,5 +199,6 @@ export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     if mode[0] == 'x' { return if policy() == 0x40000001 && priority() == 40 && interval() == 0 { 0 } else { 228 }; }
     let mapping = raw::call(9, 222, 0, 4096, 3, 0x21, 0xffffffffffffffff);
     if mapping < 0 { return 229; }
+    if mode[0] == 'p' { return futex_priority(mapping as u64); }
     return if mode[0] == 'f' { fifo(mapping as u64) } else { round_robin(mapping as u64) };
 }

@@ -285,6 +285,7 @@ fn check_vfork_ownership() {
 fn check_contracts() {
     check_threads();
     check_futex_priorities();
+    check_futex_wake_order();
     check_scheduling();
     check_process_groups();
     check_vfork_ownership();
@@ -631,6 +632,23 @@ fn check_futex_priorities() {
     entries[4].base = 20;
     knix_execution::inherit_priorities(entries[..]);
     assert(knix_execution::priority_waiter(entries[..], first) == 4);
+}
+
+fn check_futex_wake_order() {
+    var group = knix_execution::ThreadGroup {};
+    let source = knix_execution::FutexKey { address: 0x1000 };
+    let target = knix_execution::FutexKey { address: 0x2000 };
+    let priorities: i32[3] = [20, 60, 40];
+    for priority, slot in priorities {
+        knix_execution::add_thread(group, slot, 0, 0);
+        group.entries[slot].scheduling = knix_execution::SchedulingParameters { .Fifo, priority };
+        knix_execution::park_futex(group, slot, source, 0xffffffff, -1);
+    }
+    assert(knix_execution::requeue_futex(group, source, knix_execution::FutexLocation { source }, 3) == 3);
+    assert(knix_execution::wake_futex(group, source, 0xffffffff, 1) == 1 && group.entries[1].reply_pending);
+    assert(knix_execution::requeue_futex(group, source, knix_execution::FutexLocation { target }, 1) == 1);
+    assert(knix_execution::wake_futex(group, target, 0xffffffff, 1) == 1 && group.entries[2].reply_pending);
+    assert(knix_execution::wake_futex(group, source, 0xffffffff, 1) == 1 && group.entries[0].reply_pending);
 }
 
 fn check_scheduling() {

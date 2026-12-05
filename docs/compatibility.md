@@ -493,15 +493,20 @@ queued for the mutex.
 Windows guests launched with `--uid 0` can select `SCHED_FIFO` and `SCHED_RR`
 with priorities from 1 to 99. The scheduler checks priority at system calls,
 blocked-operation deadlines and instruction checkpoints. FIFO threads keep
-their position among equal priorities until they block or yield. Round-robin
-threads rotate at a 100 ms guest execution interval and retain the unused
-part of their slice when preempted. `sched_rr_get_interval` reports this
-interval for round-robin threads, zero for FIFO and 10 ms for ordinary
-scheduling. Fork and thread creation inherit policy and priority unless
+their position among equal priorities until they block, yield or change
+priority. Round-robin threads rotate at a 100 ms guest execution interval
+and retain the unused part of their slice when preempted.
+`sched_rr_get_interval` reports this interval for round-robin threads, zero
+for FIFO and 10 ms for ordinary scheduling. Fork and thread creation inherit
+policy and priority unless
 `SCHED_RESET_ON_FORK` is set. `execve` preserves the calling thread's
 scheduling parameters.
 [Linux sched(7)](https://man7.org/linux/man-pages/man7/sched.7.html)
 [Linux sched_rr_get_interval(2)](https://man7.org/linux/man-pages/man2/sched_rr_get_interval.2.html)
+
+Futex wakes and requeues select real-time waiters by their priority at
+enqueue time and keep queue order among waiters of equal priority.
+[Linux futex queue implementation](https://codebrowser.dev/linux/linux/kernel/futex/core.c.html#891)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

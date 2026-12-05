@@ -704,6 +704,7 @@ fn check_scheduling(knix: const u8[:], seed: const u8[:]) -> bool {
            check(knix, "run", fixture, 0, "", root, "fifo") &&
            check(knix, "run", fixture, 0, "", root, "round-robin") &&
            check(knix, "run", fixture, 0, "", root, "clone") &&
+           check(knix, "run", fixture, 0, "", root, "priority-wake") &&
            check(knix, "run", fixture, 0, "", str(root, "--ro\0/sched-self\0", fixture, "\0"), "exec");
 }
 

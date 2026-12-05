@@ -700,7 +700,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 };
                 let first = fn[registry: const knix_execution::ProcessRegistry&, active: i64, banks: const guest::ParkedProcess[:]]
                               (group: const knix_execution::ThreadGroup&, key: knix_execution::FutexKey) -> knix_execution::FutexMatch {
-                    let owner, found = guest::first_guest_futex(registry, active, group, banks, key, 0xffffffff, 1, true);
+                    let owner, found = guest::first_guest_futex(registry, active, group, banks, key, 0xffffffff,
+                                                               knix_execution::FutexMatch {}, true);
                     var result = found;
                     if result.thread >= 0 { result.thread += owner * knix_execution::THREAD_LIMIT; }
                     return result;
