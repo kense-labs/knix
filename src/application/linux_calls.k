@@ -27,7 +27,7 @@ fn run(pid: i32, machine: u16, operation: u64, args: const u64[:], deadline: i64
 
 fn reply(pid: i32, machine: u16, value: i64, restart_call: u64 = knix_abi::SYS_FUTEX) -> i32 {
     let arm64 = machine == knix_elf::AARCH64;
-    let restart = if arm64 && value == knix_abi::RESTART_SYSCALL {
+    let restart = if arm64 && (value == knix_abi::RESTART_SYSCALL || value == knix_abi::RESTART_UNCONDITIONALLY) {
         syscall_number(machine, restart_call) as i32
     } else { -1 };
     return knix_linux_syscall::reply(pid, arm64, value, restart);

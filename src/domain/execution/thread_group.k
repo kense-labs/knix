@@ -61,7 +61,7 @@ struct FutexMatch {
     order: u64 = 0,
 }
 
-enum FutexWaitKind { Legacy, Wait, WaitVector, TimedLegacy }
+enum FutexWaitKind { Legacy, Wait, WaitVector, TimedLegacy, PriorityLock }
 
 struct FutexWait {
     key: FutexKey = FutexKey {},
@@ -73,6 +73,8 @@ struct FutexWait {
     woken_index: i64 = -1,
     realtime: bool = false,
     kind: FutexWaitKind = .Legacy,
+    pi_owner: i32 = 0,
+    pi_address: u64 = 0,
 }
 
 struct GuestThread {
@@ -88,6 +90,7 @@ struct GuestThread {
     clock_wait: ClockWait = ClockWait {},
     signal_wait: SignalWait = SignalWait {},
     reply_futex: FutexWaitKind = .Legacy,
+    realtime_priority: i32 = 0,
 }
 
 struct ThreadGroup {
@@ -120,14 +123,29 @@ fn next_thread(group: ThreadGroup&) -> i64 {
 }
 
 fn next_ready_thread<Ready>(group: ThreadGroup&, ready: Ready) -> i64 {
+    let entries = group.entries[..];
+    let selected = choose_ready_thread(group, ready,
+        fn[entries: const GuestThread[:]](slot: i64) -> i32 { return entries[slot].realtime_priority; });
+    if selected >= 0 { advance_thread_cursor(group, selected); }
+    return selected;
+}
+
+fn choose_ready_thread<Ready, Priority>(group: const ThreadGroup&, ready: Ready, priority: Priority) -> i64 {
+    var selected: i64 = -1;
+    var highest: i32 = -1;
     for offset in THREAD_LIMIT {
         let slot = (group.cursor + offset) % THREAD_LIMIT;
-        if group.entries[slot].id != 0 && group.entries[slot].wait.order == 0 && ready(slot) {
-            group.cursor = (slot + 1) % THREAD_LIMIT;
-            return slot;
-        }
+        if group.entries[slot].id == 0 || group.entries[slot].wait.order != 0 || !ready(slot) { continue; }
+        let rank = priority(slot);
+        if rank <= highest { continue; }
+        selected = slot;
+        highest = rank;
     }
-    return -1;
+    return selected;
+}
+
+fn advance_thread_cursor(group: ThreadGroup&, slot: i64) {
+    group.cursor = (slot + 1) % THREAD_LIMIT;
 }
 
 fn thread_slot(group: const ThreadGroup&, id: u64) -> i64 {
@@ -200,7 +218,8 @@ fn first_futex_waiter(group: const ThreadGroup&, key: FutexKey, bitset: u32, min
     var selected = FutexMatch {};
     for slot in THREAD_LIMIT {
         let wait = group.entries[slot].wait;
-        if wait.order == 0 || (wait.bitset & bitset) == 0 || (selected.thread >= 0 && wait.order >= selected.order) { continue; }
+        if wait.order == 0 || wait.kind == .PriorityLock || (wait.bitset & bitset) == 0 ||
+           (selected.thread >= 0 && wait.order >= selected.order) { continue; }
         if wait.vector.len == 0 {
             if wait.order >= minimum_order && wait.key == key { selected = FutexMatch { slot, -1, wait.order }; }
         } else {

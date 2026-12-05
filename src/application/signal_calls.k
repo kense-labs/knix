@@ -120,7 +120,8 @@ fn interrupt_wait(threads: knix_execution::ThreadGroup&, actions: const knix_exe
                   slot: i64, number: i64) {
     var result = knix_abi::ERR_INTR;
     let wait = threads.entries[slot].wait;
-    if (actions.flags[number] & knix_execution::RESTART) != 0 && wait.kind != .TimedLegacy {
+    if wait.kind == .PriorityLock { result = knix_abi::RESTART_UNCONDITIONALLY; }
+    else if (actions.flags[number] & knix_execution::RESTART) != 0 && wait.kind != .TimedLegacy {
         result = knix_abi::RESTART_SYSCALL;
     }
     knix_execution::ready_futex(threads, slot, result);

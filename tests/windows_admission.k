@@ -760,6 +760,11 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "flags") ||
        !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "legacy") ||
        !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "absolute") ||
+       !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "owner") ||
+       !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "shared") ||
+       !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "dead-shared") ||
+       !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", str("--uid\0", "0\0"), "chain") ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

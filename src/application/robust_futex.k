@@ -78,19 +78,19 @@ fn cleanup_with_waker<Read, Write, Wake>(group: knix_execution::ThreadGroup&, th
         let node = next & ~PI_TAG;
         if node == head { break; }
         let has_link = read_field(memory, node, link[..], read);
-        if node != (pending & ~PI_TAG) && (next & PI_TAG) == 0 &&
-           !release_owner(group, thread, memory, node, offset, false, read, write, wake) { return; }
+        if node != (pending & ~PI_TAG) &&
+           !release_owner(group, thread, memory, node, offset, false, (next & PI_TAG) != 0, read, write, wake) { return; }
         if !has_link { return; }
         next = knix_elf::le64(link[..], 0);
     }
-    if pending != 0 && (pending & PI_TAG) == 0 {
-        release_owner(group, thread, memory, pending, offset, true, read, write, wake);
+    if pending != 0 {
+        release_owner(group, thread, memory, pending & ~PI_TAG, offset, true, (pending & PI_TAG) != 0, read, write, wake);
     }
 }
 
 fn release_owner<Read, Write, Wake>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
                               memory: const knix_execution::GuestMemory&, node: u64, offset: i64,
-                              pending: bool, read: Read, write: Write, wake: Wake) -> bool {
+                              pending: bool, priority: bool, read: Read, write: Write, wake: Wake) -> bool {
     var address = node;
     if offset < 0 {
         let distance = (-(offset + 1)) as u64 + 1;
@@ -107,14 +107,14 @@ fn release_owner<Read, Write, Wake>(group: knix_execution::ThreadGroup&, thread:
     if (address & 3) != 0 || !read_field(memory, address, bytes[..], read) { return false; }
     let value = knix_elf::le32(bytes[..], 0);
     let owner = value & OWNER_MASK;
-    if pending && owner == 0 {
+    if pending && owner == 0 && !priority {
         wake(group, address);
     } else if owner == (thread.id as u32) {
         // Cleanup runs with every guest thread stopped, so the word cannot change before the write.
         let updated = (value & WAITERS) | OWNER_DIED;
         if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < 4 ||
            !write(address, updated) { return false; }
-        if (value & WAITERS) != 0 { wake(group, address); }
+        if (value & WAITERS) != 0 && !priority { wake(group, address); }
     }
     return true;
 }

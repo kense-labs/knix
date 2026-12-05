@@ -63,8 +63,10 @@ while retaining their deadlines. `FUTEX_WAKE_OP` updates a futex word atomically
 and compares its previous value to decide which waiters to wake. `futex_waitv`
 waits on up to 128 32-bit futex words with a single absolute deadline and returns
 the index of a woken word. The standalone `futex_wait`, `futex_wake` and
-`futex_requeue` calls share queues with the original futex operations. Other
-guest processes and threads can run while pipe or terminal I/O waits.
+`futex_requeue` calls share queues with the original futex operations. The
+scheduler propagates priority through contended PI locks, including across
+guest processes that share a futex. Other guest processes and threads can
+run while pipe or terminal I/O waits.
 Guest programs can open a pseudoterminal through `/dev/ptmx` and its peer
 under `/dev/pts`, attach a controlling terminal, and select its foreground
 process group. Terminal input, output, and window size changes can wake

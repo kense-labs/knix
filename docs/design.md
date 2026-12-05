@@ -535,6 +535,13 @@ the flags and 32-bit input fields, then resolves the backing keys before
 changing a queue. Both wait formats share the absolute clock decoder. A
 parked thread records which syscall to replay after a restartable signal.
 
+PI locks record the owner thread ID on each blocked waiter. The guest scheduler
+computes effective priorities from the live wait dependencies before selecting
+a runnable thread. Linux uses its single guest thread group and Windows
+includes the parked guest processes. Removing a waiter or transferring the
+lock removes or redirects its contribution at the next selection. The futex
+adapter changes the guest word before waking the successor.
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

@@ -3,6 +3,7 @@ import os;
 import slice_pool;
 import application.file_calls;
 import application.futex;
+import application.scheduling_calls;
 import application.page_requests;
 import application.random_calls;
 import application.robust_futex;
@@ -36,6 +37,7 @@ import application.windows_timers;
 import application.windows_workspace_files;
 import application.windows_shared_memory;
 import domain.execution.address_space;
+import domain.execution.futex_priority;
 import domain.execution.page_arena;
 import domain.execution.process_group;
 import domain.execution.resource_limits;
@@ -197,6 +199,44 @@ fn thread_exit_waker(session: const guest::Session&, memory: const knix_executio
     };
 }
 
+fn cleanup_priority_locks(session: const guest::Session&, memory: const knix_execution::GuestMemory&,
+                          group: knix_execution::ThreadGroup&, banks: guest::ParkedProcess[:], owner: i32) {
+    if !session.priority_locks { return; }
+    let registry: const knix_execution::ProcessRegistry& = session.processes;
+    let backings: const shared::Backings& = session.backings;
+    let active = session.active;
+    var tasks: knix_execution::PriorityThread[guest::FUTEX_THREAD_SLOTS] =
+        [knix_execution::PriorityThread {}; guest::FUTEX_THREAD_SLOTS];
+    guest::snapshot_priorities(registry, active, group, banks, tasks[..]);
+    let address_of = fn[backings: const shared::Backings&, memory: const knix_execution::GuestMemory&]
+                       (task: knix_execution::PriorityThread) -> u64 {
+        if task.wait_key.backing == 0 {
+            return if knix_threads::writable(memory, task.address, 4) { task.address } else { 0 };
+        }
+        let index = shared::lease_index(backings, task.lease);
+        if index < 0 { return 0; }
+        let lease = backings.leases[index];
+        let word = task.wait_key.address - 1;
+        if !lease.writable || word < lease.offset { return 0; }
+        let relative = word - lease.offset;
+        if relative >= lease.pages * shared::PAGE { return 0; }
+        return shared::view_byte(backings, lease, relative / shared::PAGE, relative % shared::PAGE);
+    };
+    let word = fn(address: u64) -> u32, i64 {
+        var bytes: u8[4] = [0; 4];
+        knix_win::read_native_bytes(bytes[0], address, 4);
+        return knix_elf::le32(bytes[..], 0), 0;
+    };
+    let replace = fn(address: u64, expected: u32, desired: u32) -> bool {
+        return knix_win::knix_windows_compare_exchange_word(address, expected, desired) == expected;
+    };
+    let finish = fn[registry: const knix_execution::ProcessRegistry&, active: i64, banks: guest::ParkedProcess[:]]
+                   (threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, successor: i32, status: i64) {
+        guest::handoff_priority(registry, active, threads, banks, key, successor, status);
+    };
+    knix_futex::release_priority_owner(group, owner, tasks[..], address_of, word, replace, finish);
+}
+
 fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::Mappings&,
                trap: guest::Trap&, process: guest::Process&, session: guest::Session&, code_map: knix_x64_code::CodeMap&,
                files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64, pipes: knix_pipes::Pipes&, terminals: knix_terminals::Terminals&,
@@ -277,8 +317,11 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
             let wake = thread_exit_waker(session, memory, banks);
             charge_cpu(gate, session, threads.group, slot);
-            let tid = threads.group.entries[slot].id;
-            knix_windows_threads::exit_thread(threads, slot, memory, code_map, status, wake);
+            let thread = threads.group.entries[slot];
+            let tid = thread.id;
+            knix_windows_threads::cleanup_thread(threads.group, thread, memory, code_map, wake);
+            cleanup_priority_locks(session, memory, threads.group, banks, tid);
+            knix_execution::remove_thread(threads.group, slot, status);
             guest::thread_departed(session, threads.group, pid, tid);
             trap.departed = true;
             if threads.group.active == 0 { return terminate(trap, status as u32); }
@@ -325,6 +368,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                    !knix_windows_code::enable_time_slicing(code_map) { return .Failure; }
                 charge_cpu(gate, session, threads.group, slot);
                 let executing_cpu = threads.group.entries[slot].cpu;
+                let executing_priority = threads.group.entries[slot].realtime_priority;
                 guest::reap_thread_pidfds(table, threads.group, pid);
                 knix_execution::reassign_child_threads(session.processes, pid, 0, pid);
                 guest::refresh_event_polls(session, process, banks[..], pipes, terminals);
@@ -333,6 +377,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 slot = 0;
                 knix_execution::add_thread(threads.group, slot, 0, 0);
                 threads.group.entries[slot].cpu = executing_cpu;
+                threads.group.entries[slot].realtime_priority = executing_priority;
                 threads.group.cursor = 1;
                 process.waits = [knix_windows_child_waits::Request {}; knix_execution::THREAD_LIMIT];
                 quantum_end = knix_windows_threads::monotonic_ms() + knix_windows_threads::QUANTUM_MS;
@@ -568,7 +613,27 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             };
             result = knix_robust::get_list_with_writer(threads.group, slot, memory, arg0, arg1, arg2, write);
         } else if operation == knix_abi::SYS_SCHED_YIELD {
+            session.switch_at = 0;
             result = 0;
+        } else if knix_scheduling::accepts(operation) {
+            let tid = (arg0 & 0xffffffff) as! i32;
+            let owner = if tid > 0 && !knix_scheduling::priority_range(operation) {
+                guest::thread_owner(session, process, banks, tid)
+            } else { session.active };
+            let target: knix_execution::ThreadGroup& =
+                if owner < 0 || owner == session.active { threads.group } else { banks[owner].process.threads.group };
+            let selected = if tid == 0 { slot } else { knix_execution::thread_slot(target, arg0 & 0xffffffff) };
+            let read = fn[code_map: const knix_x64_code::CodeMap&](address: u64, data: u8[:]) -> i64 {
+                knix_windows_code::read(code_map, address, data);
+                return data.len;
+            };
+            let write = fn(address: u64, data: const u8[:]) -> i64 {
+                knix_win::copy_native_bytes(address, data[0], data.len as u64);
+                return data.len;
+            };
+            result = knix_scheduling::dispatch(target, selected, memory, operation, arg0, arg1, arg2,
+                                               session.workspace.identity.uid == 0, read, write);
+            if result == 0 && selected >= 0 && target.entries[selected].realtime_priority > 0 { session.realtime_scheduling = true; }
         } else if futex_call {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
@@ -587,11 +652,13 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             let wake = fn[registry: const knix_execution::ProcessRegistry&, active: i64,
                            banks: guest::ParkedProcess[:]](group: knix_execution::ThreadGroup&, key: knix_execution::FutexKey,
                                                           bitset: u32, limit: i64) -> i64 {
+                if limit > 0 && guest::priority_waiting(registry, active, group, banks, key) { return knix_abi::ERR_INVAL; }
                 return guest::wake_futex(registry, active, group, banks, key, bitset, limit);
             };
             let requeue = fn[registry: const knix_execution::ProcessRegistry&, active: i64, banks: guest::ParkedProcess[:]]
                             (group: knix_execution::ThreadGroup&, source: knix_execution::FutexKey,
                              destination: knix_execution::FutexLocation, limit: i64) -> i64 {
+                if limit > 0 && guest::priority_waiting(registry, active, group, banks, source) { return knix_abi::ERR_INVAL; }
                 return guest::requeue_futex(registry, active, group, banks, source, destination, limit);
             };
             let update = fn(address: u64, operation: knix_execution::FutexWordUpdate) -> u32, i64 {
@@ -605,18 +672,40 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 return expected, 0;
             };
             guest::advance_futex_waits(session, threads.group, banks);
+            let read_word = fn[code_map: const knix_x64_code::CodeMap&](address: u64) -> u32, i64 {
+                var bytes: u8[4] = [0; 4];
+                knix_windows_code::read(code_map, address, bytes[..]);
+                return knix_elf::le32(bytes[..], 0), 0;
+            };
+            let clock = fn(wall: bool) -> i64 {
+                return if wall { knix_windows_time::now(.Realtime) } else { knix_windows_time::now(.Monotonic) };
+            };
             if operation != knix_abi::SYS_FUTEX {
                 let index = active * knix_execution::THREAD_LIMIT + slot;
-                let read_word = fn[code_map: const knix_x64_code::CodeMap&](address: u64) -> u32, i64 {
-                    var bytes: u8[4] = [0; 4];
-                    knix_windows_code::read(code_map, address, bytes[..]);
-                    return knix_elf::le32(bytes[..], 0), 0;
-                };
                 let response, waits = knix_futex::dispatch_futex2(threads.group, slot, session.futex_vectors, index,
-                    guest::FUTEX_THREAD_SLOTS, memory, frame[..], read, locate, read_word,
-                    fn(wall: bool) -> i64 {
-                        return if wall { knix_windows_time::now(.Realtime) } else { knix_windows_time::now(.Monotonic) };
-                    }, wake, requeue);
+                    guest::FUTEX_THREAD_SLOTS, memory, frame[..], read, locate, read_word, clock, wake, requeue);
+                result = response;
+                trap.parked = waits;
+            } else if knix_futex::priority_command(arg1) {
+                var ranks: knix_execution::PriorityThread[guest::FUTEX_THREAD_SLOTS] =
+                    [knix_execution::PriorityThread {}; guest::FUTEX_THREAD_SLOTS];
+                guest::snapshot_priorities(registry, active, threads.group, banks, ranks[..]);
+                let replace = fn(address: u64, expected: u32, desired: u32) -> bool {
+                    return knix_win::knix_windows_compare_exchange_word(address, expected, desired) == expected;
+                };
+                let has_ordinary = fn[registry: const knix_execution::ProcessRegistry&, active: i64,
+                                      banks: const guest::ParkedProcess[:]]
+                                     (group: const knix_execution::ThreadGroup&, key: knix_execution::FutexKey) -> bool {
+                    let _, found = guest::first_guest_futex(registry, active, group, banks, key, 0xffffffff);
+                    return found.thread >= 0;
+                };
+                let handoff = fn[registry: const knix_execution::ProcessRegistry&, active: i64, banks: guest::ParkedProcess[:]]
+                                (group: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, successor: i32) {
+                    guest::handoff_priority(registry, active, group, banks, key, successor);
+                };
+                let response, waits = knix_futex::dispatch_priority(threads.group, slot, memory, frame[..], ranks[..],
+                    read, locate, read_word, replace, clock, has_ordinary, handoff);
+                if waits { session.priority_locks = true; }
                 result = response;
                 trap.parked = waits;
             } else {
@@ -666,6 +755,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                         }
                         result = knix_windows_threads::create(threads, child, request, regs, flags, ip + 2,
                                                                 context, state, signals.blocked);
+                        threads.group.entries[child].realtime_priority = threads.group.entries[slot].realtime_priority;
                         session.processes.next_id = threads.group.next_id;
                     }
                 }
@@ -825,6 +915,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         }
         var rotate = now >= session.switch_at && knix_execution::has_other_process(session.processes, session.active);
         var schedule = rotate || trap.parked || trap.departed || entry.stopped ||
+                       (trap.syscall && session.realtime_scheduling) ||
                        (process.threads.group.active > 1 && (trap.syscall || now >= process.quantum_end));
         // This trap belongs to the last task that ran on the gate thread.
         var uncharged = !trap.departed;
@@ -844,6 +935,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                 for thread in process.threads.group.entries {
                     if thread.id != 0 {
                         knix_windows_threads::cleanup_thread(process.threads.group, thread, memory, code_map, wake, clear_tid);
+                        cleanup_priority_locks(session, memory, process.threads.group, banks[..], thread.id);
                     }
                 }
                 if session.active == 0 {

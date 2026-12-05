@@ -2,6 +2,7 @@ import os;
 import application.clock_calls;
 import application.guest_memory;
 import domain.execution.address_space;
+import domain.execution.futex_priority;
 import domain.execution.page_arena;
 import domain.execution.thread_group;
 import platform.linux_ptrace;
@@ -17,12 +18,19 @@ let WAKE: u64 = 1;
 let REQUEUE: u64 = 3;
 let CMP_REQUEUE: u64 = 4;
 let WAKE_OP: u64 = 5;
+let LOCK_PI: u64 = 6;
+let UNLOCK_PI: u64 = 7;
+let TRYLOCK_PI: u64 = 8;
 let WAIT_BITSET: u64 = 9;
 let WAKE_BITSET: u64 = 10;
+let LOCK_PI2: u64 = 13;
 let PRIVATE: u64 = 128;
 let REALTIME: u64 = 256;
 let FUTEX2_SIZE32: u64 = 2;
 let WAIT_ENTRY_BYTES: i64 = 24;
+let PI_TID: u32 = 0x3fffffff;
+let PI_OWNER_DIED: u32 = 0x40000000;
+let PI_WAITERS: u32 = 0x80000000;
 
 struct WaitEntry {
     address: u64 = 0,
@@ -39,6 +47,11 @@ fn restart_call(kind: knix_execution::FutexWaitKind) -> u64 {
     if kind == .Wait { return knix_abi::SYS_FUTEX_WAIT; }
     if kind == .WaitVector { return knix_abi::SYS_FUTEX_WAITV; }
     return knix_abi::SYS_FUTEX;
+}
+
+fn priority_command(flags: u64) -> bool {
+    let command = (flags & 0xffffffff) & ~(PRIVATE | REALTIME);
+    return command == LOCK_PI || command == UNLOCK_PI || command == TRYLOCK_PI || command == LOCK_PI2;
 }
 
 fn write_word(pid: i32, address: u64, word: u32) -> bool {
@@ -63,10 +76,12 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, storage: knix_execut
         return knix_execution::FutexLocation { key: knix_execution::FutexKey { address, private } };
     };
     let wake = fn(threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, bitset: u32, limit: i64) -> i64 {
+        if limit > 0 && knix_execution::has_priority_waiter(threads, key) { return knix_abi::ERR_INVAL; }
         return knix_execution::wake_futex(threads, key, bitset, limit);
     };
     let requeue = fn(threads: knix_execution::ThreadGroup&, source: knix_execution::FutexKey,
                      destination: knix_execution::FutexLocation, limit: i64) -> i64 {
+        if limit > 0 && knix_execution::has_priority_waiter(threads, source) { return knix_abi::ERR_INVAL; }
         return knix_execution::requeue_futex(threads, source, destination, limit);
     };
     if frame[0] != knix_abi::SYS_FUTEX {
@@ -74,6 +89,25 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, storage: knix_execut
         return dispatch_futex2(group, slot, storage, slot, knix_execution::THREAD_LIMIT, memory, frame, read, locate,
                                read_word, fn(wall: bool) -> i64 { return if wall { time_ns() } else { clock_ns() }; },
                                wake, requeue);
+    }
+    if priority_command(frame[2]) {
+        var tasks: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
+            [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
+        knix_execution::snapshot_priority(group, tasks[..]);
+        let word = fn[pid: i32](address: u64) -> u32, i64 { return peek_word(pid, address); };
+        let replace = fn[pid: i32](address: u64, expected: u32, desired: u32) -> bool {
+            // No guest thread runs while the controller writes the futex word.
+            return write_word(pid, address, desired);
+        };
+        let has_ordinary = fn(threads: const knix_execution::ThreadGroup&, key: knix_execution::FutexKey) -> bool {
+            return knix_execution::first_futex_waiter(threads, key, 0xffffffff).thread >= 0;
+        };
+        let handoff = fn(threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, successor: i32) {
+            knix_execution::handoff_priority_wait(threads, key, successor);
+        };
+        return dispatch_priority(group, slot, memory, frame, tasks[..], read, locate, word, replace,
+                                 fn(wall: bool) -> i64 { return if wall { time_ns() } else { clock_ns() }; },
+                                 has_ordinary, handoff);
     }
     let update = fn[pid: i32](address: u64, operation: knix_execution::FutexWordUpdate) -> u32, i64 {
         // The native controller stops guest threads while accessing their private mappings.
@@ -83,6 +117,118 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, storage: knix_execut
         return previous, if write_word(pid, address, next) { 0 } else { knix_abi::ERR_FAULT };
     };
     return dispatch_with_keys(group, slot, memory, frame, deadline, read, now, locate, wake, requeue, update);
+}
+
+fn dispatch_priority<Read, Locate, Word, Replace, Clock, HasOrdinary, Handoff>(
+                     group: knix_execution::ThreadGroup&, slot: i64, memory: const knix_execution::GuestMemory&,
+                     frame: const u64[:], tasks: knix_execution::PriorityThread[:], read: Read, locate: Locate,
+                     word: Word, replace: Replace, clock: Clock, has_ordinary: HasOrdinary, handoff: Handoff) -> i64, bool {
+    let flags = frame[2] & 0xffffffff;
+    let operation = flags & ~(PRIVATE | REALTIME);
+    if (flags & REALTIME) != 0 && operation != LOCK_PI2 { return knix_abi::ERR_NOSYS, false; }
+    let wall = operation == LOCK_PI || (flags & REALTIME) != 0;
+    var expires: i64 = -1;
+    if operation == LOCK_PI || operation == LOCK_PI2 {
+        let time, status = absolute_timeout(memory, frame[4], if wall { 0 } else { 1 }, read);
+        if status < 0 { return status, false; }
+        expires = time;
+    }
+    let address = frame[1];
+    let private = (flags & PRIVATE) != 0;
+    let location, status = resolve_futex_key(memory, address, private, locate);
+    if status < 0 { return status, false; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE) < 4 {
+        return knix_abi::ERR_FAULT, false;
+    }
+    let actual, read_status = word(address);
+    if read_status != 0 { return knix_abi::ERR_FAULT, false; }
+    let tid = group.entries[slot].id;
+    let owner = (actual & PI_TID) as i32;
+    if operation == UNLOCK_PI {
+        if owner != tid { return knix_abi::ERR_PERM, false; }
+        if has_ordinary(group, location.key) { return knix_abi::ERR_INVAL, false; }
+        knix_execution::inherit_priorities(tasks);
+        let waiter = knix_execution::priority_waiter(tasks, location.key);
+        if waiter < 0 {
+            return if replace(address, actual, 0) { 0 } else { knix_abi::ERR_AGAIN }, false;
+        }
+        if tasks[waiter].owner != tid { return knix_abi::ERR_INVAL, false; }
+        let successor = tasks[waiter].id;
+        if !replace(address, actual, PI_WAITERS | (successor as u32)) { return knix_abi::ERR_AGAIN, false; }
+        handoff(group, location.key, successor);
+        return 0, false;
+    }
+    if owner == tid { return knix_abi::ERR_DEADLK, false; }
+    if has_ordinary(group, location.key) { return knix_abi::ERR_INVAL, false; }
+    let waiter = knix_execution::priority_waiter(tasks, location.key);
+    if waiter >= 0 && (tasks[waiter].owner != owner || (actual & PI_WAITERS) == 0) { return knix_abi::ERR_INVAL, false; }
+    if owner == 0 {
+        let next = (actual & PI_OWNER_DIED) | (tid as u32);
+        return if replace(address, actual, next) { 0 } else { knix_abi::ERR_AGAIN }, false;
+    }
+    if (actual & PI_WAITERS) == 0 && !replace(address, actual, actual | PI_WAITERS) { return knix_abi::ERR_AGAIN, false; }
+    let owner_slot = knix_execution::priority_thread(tasks, owner);
+    if owner_slot < 0 { return knix_abi::ERR_SRCH, false; }
+    if operation == TRYLOCK_PI { return knix_abi::ERR_AGAIN, false; }
+    if knix_execution::priority_cycle(tasks, tid, owner_slot) { return knix_abi::ERR_DEADLK, false; }
+    if expires >= 0 && expires <= clock(wall) { return knix_abi::ERR_TIMEDOUT, false; }
+    let due = if expires < 0 { -1 } else { knix_linux_clock::ceil_milliseconds(expires) };
+    knix_execution::park_futex(group, slot, location.key, 0xffffffff, due, location.lease, .PriorityLock, wall);
+    group.entries[slot].wait.pi_owner = owner;
+    group.entries[slot].wait.pi_address = address;
+    return 0, true;
+}
+
+fn release_priority_owner<Address, Word, Replace, Finish>(group: knix_execution::ThreadGroup&,
+                          owner: i32, tasks: knix_execution::PriorityThread[:],
+                          address_of: Address, word: Word, replace: Replace, finish: Finish) {
+    for i in tasks.len {
+        if tasks[i].owner != owner { continue; }
+        knix_execution::inherit_priorities(tasks);
+        let key = tasks[i].wait_key;
+        let index = knix_execution::priority_waiter(tasks, key);
+        let next = tasks[index];
+        var status = knix_abi::ERR_FAULT;
+        let address = address_of(next);
+        if address != 0 {
+            let actual, read_status = word(address);
+            if read_status == 0 {
+                let tid = (actual & PI_TID) as i32;
+                status = knix_abi::ERR_INVAL;
+                if tid == owner || (tid == 0 && (actual & PI_OWNER_DIED) != 0) {
+                    let desired = PI_OWNER_DIED | PI_WAITERS | (next.id as u32);
+                    status = if replace(address, actual, desired) { 0 } else { knix_abi::ERR_AGAIN };
+                }
+            }
+        }
+        finish(group, key, next.id, status);
+        for j in tasks.len {
+            let task: knix_execution::PriorityThread& = tasks[j];
+            if task.wait_order == 0 || task.wait_key != key { continue; }
+            if task.id == next.id || status < 0 {
+                task.owner = 0;
+                task.wait_order = 0;
+            } else { task.owner = next.id; }
+        }
+    }
+}
+
+fn cleanup_priority(group: knix_execution::ThreadGroup&, owner: i32, memory: const knix_execution::GuestMemory&, pid: i32) {
+    if !knix_execution::has_priority_dependants(group, owner) { return; }
+    var tasks: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
+        [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
+    knix_execution::snapshot_priority(group, tasks[..]);
+    let address_of = fn[memory: const knix_execution::GuestMemory&](task: knix_execution::PriorityThread) -> u64 {
+        return if knix_execution::accessible(memory, knix_execution::GuestAddress { task.address }, knix_execution::CAN_WRITE) >= 4 {
+            task.address
+        } else { 0 };
+    };
+    let word = fn[pid: i32](address: u64) -> u32, i64 { return peek_word(pid, address); };
+    let replace = fn[pid: i32](address: u64, expected: u32, desired: u32) -> bool { return write_word(pid, address, desired); };
+    let finish = fn(threads: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, successor: i32, status: i64) {
+        knix_execution::handoff_priority_wait(threads, key, successor, status);
+    };
+    release_priority_owner(group, owner, tasks[..], address_of, word, replace, finish);
 }
 
 fn dispatch_futex2<Read, Locate, ReadWord, Clock, Wake, Requeue>(group: knix_execution::ThreadGroup&, slot: i64,
@@ -273,7 +419,9 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue, Update>(group: knix_ex
         let comparison = wake_comparison(encoded, previous);
         if comparison < 0 { return comparison, false; }
         let first = wake(group, location.key, 0xffffffff, nonzero_wake_limit(value));
+        if first < 0 { return first, false; }
         let second = if comparison == 0 { 0 } else { wake(group, destination.key, 0xffffffff, nonzero_wake_limit(move_limit as u32)) };
+        if second < 0 { return second, false; }
         return first + second, false;
     }
 
@@ -290,7 +438,9 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue, Update>(group: knix_ex
             if compared < 0 { return compared, false; }
         }
         let woken = wake(group, location.key, 0xffffffff, value);
-        return woken + requeue(group, location.key, destination, move_limit as i64), false;
+        if woken < 0 { return woken, false; }
+        let moved = requeue(group, location.key, destination, move_limit as i64);
+        return if moved < 0 { moved } else { woken + moved }, false;
     }
 
     var bitset: u32 = 0xffffffff;

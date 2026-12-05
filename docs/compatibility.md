@@ -54,7 +54,9 @@ The scheduler runs one guest thread at a time. `futex_waitv` and the standalone
 words. The new waits accept absolute monotonic or realtime deadlines and
 restart when a signal handler requests `SA_RESTART`. A caught signal
 interrupts a timed wait through the original `futex(2)` with `EINTR`.
-Job control and priority inheritance futexes are planned.
+Private priority-inheritance mutexes support `FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`,
+`FUTEX_TRYLOCK_PI` and `FUTEX_UNLOCK_PI` with transfer on owner thread exit.
+Job control and PI condition requeue operations are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -439,7 +441,7 @@ object and byte offset across guest address spaces, including distinct
 aliases of the same workspace page. `FUTEX_REQUEUE` and `FUTEX_CMP_REQUEUE`
 can wake waiters and move remaining waiters to a shared or address-space-local
 key. Requeued waiters retain their bitsets and deadlines. Robust owner-death
-cleanup can wake a guest using another alias. Priority inheritance is pending.
+cleanup can wake a guest using another alias.
 [Linux futex(2)](https://man7.org/linux/man-pages/man2/futex.2.html)
 [Linux FUTEX_CMP_REQUEUE(2const)](https://man7.org/linux/man-pages/man2/FUTEX_CMP_REQUEUE.2const.html)
 
@@ -463,6 +465,16 @@ leaves the queue unchanged. Requeue compares the source word and requires
 matching private flags in the two records. A migrated wait retains its
 original mask and deadline.
 [Linux futex syscall implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/66d64899eae85dc9b96c5433933787cdcd9b21e4/kernel/futex/syscalls.c)
+
+`FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`, `FUTEX_TRYLOCK_PI` and
+`FUTEX_UNLOCK_PI` support private and shared PI mutexes. A waiter lends its
+priority along the lock dependency chain. Unlock transfers the word to the
+highest-priority waiter and preserves queue order among equal priorities.
+An exiting owner hands a contended lock to the next waiter with the owner-death
+bit set. Windows guests started with `--uid 0` can configure virtual
+`SCHED_RR` priorities from 1 to 99. PI condition requeue operations and
+the other real-time scheduling policies are planned.
+[Linux priority-inheritance futexes](https://man7.org/linux/man-pages/man2/futex.2.html#DESCRIPTION)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

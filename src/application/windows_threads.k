@@ -100,17 +100,13 @@ fn cleanup_thread<Wake>(group: knix_execution::ThreadGroup&, thread: knix_execut
     }
 }
 
-fn exit_thread<Wake>(threads: Threads&, slot: i64, memory: const knix_execution::GuestMemory&,
-                    code: const knix_x64_code::CodeMap&, status: i64, wake: Wake) {
-    cleanup_thread(threads.group, threads.group.entries[slot], memory, code, wake);
-    knix_execution::remove_thread(threads.group, slot, status);
-}
-
 fn interrupt_futex(threads: Threads&, target: i64, number: i64, actions: const knix_execution::SignalActions&) {
     if threads.group.entries[target].wait.order == 0 { return; }
     let restart = (actions.flags[number] & knix_execution::RESTART) != 0 &&
                   threads.group.entries[target].wait.kind != .TimedLegacy;
-    let result = if restart { knix_abi::RESTART_SYSCALL } else { knix_abi::ERR_INTR };
+    let result = if threads.group.entries[target].wait.kind == .PriorityLock || restart {
+        knix_abi::RESTART_SYSCALL
+    } else { knix_abi::ERR_INTR };
     knix_execution::ready_futex(threads.group, target, result);
 }
 

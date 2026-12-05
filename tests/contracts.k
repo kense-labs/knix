@@ -9,6 +9,7 @@ import knix_core.domain.execution.page_arena;
 import knix_core.domain.execution.process_group;
 import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
+import knix_core.domain.execution.futex_priority;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.execution.timer_descriptors;
@@ -282,6 +283,7 @@ fn check_vfork_ownership() {
 
 fn check_contracts() {
     check_threads();
+    check_futex_priorities();
     check_process_groups();
     check_vfork_ownership();
     check_signal_queue();
@@ -604,6 +606,29 @@ fn check_threads() {
     knix_execution::remove_thread(group, 1, 0);
     knix_execution::remove_thread(group, 2, 17);
     assert(group.active == 0 && group.last_status == 17);
+}
+
+fn check_futex_priorities() {
+    let first = knix_execution::FutexKey { address: 0x4000, process_private: true };
+    let second = knix_execution::FutexKey { address: 0x8000, process_private: true };
+    var entries: knix_execution::PriorityThread[5] = [
+        knix_execution::PriorityThread { id: 10 },
+        knix_execution::PriorityThread { id: 11, owner: 10, base: 20, wait_key: first, wait_order: 3 },
+        knix_execution::PriorityThread { id: 12, owner: 11, base: 60, wait_key: second, wait_order: 7 },
+        knix_execution::PriorityThread { id: 13, base: 40 },
+        knix_execution::PriorityThread { id: 14, owner: 10, base: 50, wait_key: first, wait_order: 1 },
+    ];
+    assert(knix_execution::priority_cycle(entries[..], 10, 2));
+    assert(!knix_execution::priority_cycle(entries[..], 13, 2));
+    knix_execution::inherit_priorities(entries[..]);
+    assert(entries[0].effective == 60 && entries[1].effective == 60 && entries[3].effective == 40);
+    assert(knix_execution::priority_waiter(entries[..], first) == 1);
+    entries[2] = knix_execution::PriorityThread {};
+    knix_execution::inherit_priorities(entries[..]);
+    assert(entries[0].effective == 50 && entries[1].effective == 20);
+    entries[4].base = 20;
+    knix_execution::inherit_priorities(entries[..]);
+    assert(knix_execution::priority_waiter(entries[..], first) == 4);
 }
 
 fn check_page_arena() {

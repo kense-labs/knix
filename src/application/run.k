@@ -9,6 +9,7 @@ import application.page_calls;
 import application.program_image;
 import application.random_calls;
 import application.robust_futex;
+import application.scheduling_calls;
 import application.signal_calls;
 import application.thread_calls;
 import domain.execution.address_space;
@@ -16,6 +17,7 @@ import domain.execution.guest_process;
 import domain.execution.page_arena;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
+import domain.execution.futex_priority;
 import domain.policy.grants;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
@@ -152,6 +154,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var memory = knix_execution::GuestMemory { image: plan };
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
+    var priorities: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
+        [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
     var futex_vectors = knix_execution::FutexVectorStorage {};
     var actions = knix_execution::SignalActions {};
     knix_execution::add_thread(threads, 0, pid, 0);
@@ -175,7 +179,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_execution::finish_process(process, 125);
             break;
         }
-        let slot = knix_execution::next_thread(threads);
+        knix_execution::snapshot_priority(threads, priorities[..]);
+        knix_execution::inherit_priorities(priorities[..]);
+        let ranked = priorities[..];
+        let slot = knix_execution::choose_ready_thread(threads, fn(slot: i64) -> bool { return true; },
+            fn[ranked: const knix_execution::PriorityThread[:]](slot: i64) -> i32 { return ranked[slot].effective; });
         if slot < 0 {
             if threads.active == 0 {
                 knix_execution::finish_process(process, threads.last_status);
@@ -184,6 +192,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             sleep_ms(1);
             continue;
         }
+        knix_execution::advance_thread_cursor(threads, slot);
         let thread = threads.entries[slot];
         let target = thread.kernel_id;
         if thread.reply_pending {
@@ -227,6 +236,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         } else if frame[0] == knix_abi::SYS_EXIT {
             let code = knix_abi::exit_status(frame[1]);
             if threads.active > 1 { knix_robust::cleanup(threads, thread, memory); }
+            knix_futex::cleanup_priority(threads, thread.id, memory, target);
             knix_threads::clear_on_exit(threads, thread, memory);
             if threads.active > 1 {
                 let status = knix_linux_calls::exit_thread(target, machine, code as i32, deadline);
@@ -263,6 +273,12 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = 1;
             } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
                 result = 0;
+            } else if knix_scheduling::accepts(frame[0]) {
+                let tid = frame[1] & 0xffffffff;
+                let selected = if tid == 0 { slot } else { knix_execution::thread_slot(threads, tid) };
+                let read = fn[target: i32](address: u64, data: u8[:]) -> i64 { return knix_memory::read(target, address, data); };
+                let write = fn[target: i32](address: u64, data: const u8[:]) -> i64 { return knix_memory::write(target, address, data); };
+                result = knix_scheduling::dispatch(threads, selected, memory, frame[0], frame[1], frame[2], frame[3], false, read, write);
             } else if frame[0] == knix_abi::SYS_GETTID {
                 result = thread.id;
             } else if frame[0] == knix_abi::SYS_SET_TID_ADDRESS {

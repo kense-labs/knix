@@ -56,3 +56,13 @@ jobs:
             timeout 15s ./build/knix run -- ./build/linux-futex2.elf "$mode"
           done
           timeout 15s ./build/knix run -- ./build/linux-futex2.elf flags
+      - name: Verify PI futex lock handoff and owner exit
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_pi.k build/linux-futex-pi.elf static
+          timeout 10s ./build/linux-futex-pi.elf
+          timeout 10s ./build/linux-futex-pi.elf owner
+          timeout 10s ./build/linux-futex-pi.elf shared
+          timeout 10s ./build/linux-futex-pi.elf dead-shared
+          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf
+          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf owner
