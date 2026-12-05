@@ -287,6 +287,7 @@ fn check_vfork_ownership() {
 fn check_contracts() {
     check_threads();
     check_futex_priorities();
+    check_deadline_inheritance();
     check_futex_wake_order();
     check_scheduling();
     check_fair_scheduling();
@@ -637,6 +638,59 @@ fn check_futex_priorities() {
     entries[4].base = 20;
     knix_execution::inherit_priorities(entries[..]);
     assert(knix_execution::priority_waiter(entries[..], first) == 4);
+}
+
+fn check_deadline_inheritance() {
+    var group = knix_execution::ThreadGroup {};
+    var ranks: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
+        [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
+    for slot in 5 { knix_execution::add_thread(group, slot, 0, 0); }
+    let first = knix_execution::FutexKey { address: 0x4000, process_private: true };
+    let second = knix_execution::FutexKey { address: 0x8000, process_private: true };
+    let fast = knix_execution::DeadlineParameters { 2_000, 30_000, 100_000, true, true };
+    let slow = knix_execution::DeadlineParameters { 3_000, 80_000, 100_000 };
+    let now: i64 = 1_000_000;
+    group.entries[1].scheduling = knix_execution::SchedulingParameters { .Fifo, 60 };
+    group.entries[2].scheduling = knix_execution::SchedulingParameters { policy: .Deadline, deadline: fast };
+    group.entries[3].scheduling = knix_execution::SchedulingParameters { policy: .Deadline, deadline: slow };
+    group.entries[4].scheduling = knix_execution::SchedulingParameters { .Fifo, 99 };
+    knix_execution::start_deadline(group.entries[2].deadline_position, fast, now);
+    knix_execution::start_deadline(group.entries[3].deadline_position, slow, now);
+    knix_execution::park_futex(group, 3, first, 0xffffffff, -1, 0, .PriorityLock);
+    knix_execution::park_futex(group, 1, first, 0xffffffff, -1, 0, .PriorityLock);
+    knix_execution::park_futex(group, 2, second, 0xffffffff, -1, 0, .PriorityLock);
+    group.entries[3].wait.pi_owner = group.entries[0].id;
+    group.entries[1].wait.pi_owner = group.entries[0].id;
+    group.entries[2].wait.pi_owner = group.entries[1].id;
+
+    knix_execution::snapshot_priority(group, ranks[..], now);
+    knix_execution::inherit_priorities(ranks[..]);
+    assert(ranks[0].deadline_source == 2 && ranks[1].deadline_source == 2);
+    assert(knix_execution::priority_waiter(ranks[..], first) == 1);
+    var mask: u64 = 0x11;
+    let choice = knix_execution::schedule_deadline_threads(group, mask, now, -1, ranks[..]);
+    assert(choice.slot == 0 && choice.deadline_ns == now + fast.deadline_ns && mask == 0x10);
+    assert(choice.active_bandwidth == 0);
+    assert(knix_execution::inherited_deadline_bandwidth(ranks[..]) == knix_execution::deadline_bandwidth(fast));
+    assert(!knix_execution::running_deadline_parameters(group.entries[0]).notify_overrun);
+    assert(knix_execution::consume_deadline(knix_execution::deadline_job(group.entries[0]), fast.runtime_ns + 500));
+
+    mask = 0x11;
+    let next = knix_execution::schedule_deadline_threads(group, mask, now + 3_000, -1, ranks[..]);
+    assert(next.slot == 0 && next.deadline_ns == now + fast.deadline_ns + fast.period_ns);
+    assert(knix_execution::deadline_job(group.entries[0]).remaining_ns == fast.runtime_ns - 500);
+    assert(group.entries[2].deadline_position.remaining_ns == fast.runtime_ns);
+
+    knix_execution::ready_futex(group, 2, -110);
+    knix_execution::snapshot_priority(group, ranks[..], now);
+    knix_execution::inherit_priorities(ranks[..]);
+    assert(knix_execution::priority_waiter(ranks[..], first) == 3 && ranks[1].deadline_source == -1);
+    knix_execution::handoff_priority_wait(group, first, group.entries[3].id);
+    knix_execution::snapshot_priority(group, ranks[..], now);
+    knix_execution::inherit_priorities(ranks[..]);
+    mask = 0x1d;
+    let released = knix_execution::schedule_deadline_threads(group, mask, now, -1, ranks[..]);
+    assert(released.slot == 2 && !knix_execution::has_deadline_job(group.entries[0]) && mask == 0x11);
 }
 
 fn check_futex_wake_order() {

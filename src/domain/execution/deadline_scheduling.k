@@ -42,6 +42,13 @@ struct DeadlinePosition {
     runnable: bool = false,
 }
 
+struct InheritedDeadline {
+    donor: i32 = 0,
+    donor_deadline_ns: i64 = 0,
+    parameters: DeadlineParameters = DeadlineParameters {},
+    position: DeadlinePosition = DeadlinePosition {},
+}
+
 fn start_deadline(position: DeadlinePosition&, parameters: DeadlineParameters, now: i64) {
     position.remaining_ns = parameters.runtime_ns;
     position.budget_ns = parameters.runtime_ns;
@@ -97,6 +104,35 @@ fn revise_deadline(position: DeadlinePosition&, parameters: DeadlineParameters) 
     }
     let release = position.deadline_ns + parameters.period_ns - parameters.deadline_ns;
     if release > position.release_ns { position.release_ns = release; }
+}
+
+fn observe_inherited_deadline(inherited: InheritedDeadline&, donor: i32, absolute: i64,
+                              parameters: DeadlineParameters, now: i64, ready: bool) {
+    let position: DeadlinePosition& = inherited.position;
+    if inherited.donor != donor || inherited.donor_deadline_ns != absolute {
+        inherited.donor = donor;
+        inherited.donor_deadline_ns = absolute;
+        position = DeadlinePosition {};
+        start_deadline(position, parameters, absolute - parameters.deadline_ns);
+    } else { revise_deadline(position, parameters); }
+    inherited.parameters = parameters;
+    if !ready || position.remaining_ns > 0 { return; }
+
+    // A lock owner advances its own job immediately so it can release the lock.
+    let debt = -position.remaining_ns;
+    let periods = debt / parameters.runtime_ns + 1;
+    if periods > (DEADLINE_CLOCK_LIMIT - position.deadline_ns) / parameters.period_ns {
+        start_deadline(position, parameters, now);
+        return;
+    }
+    position.deadline_ns += periods * parameters.period_ns;
+    if position.deadline_ns <= now {
+        start_deadline(position, parameters, now);
+        return;
+    }
+    position.release_ns = position.deadline_ns + parameters.period_ns - parameters.deadline_ns;
+    position.budget_ns = parameters.runtime_ns;
+    position.remaining_ns = parameters.runtime_ns - debt % parameters.runtime_ns;
 }
 
 fn observe_deadline(position: DeadlinePosition&, parameters: DeadlineParameters, now: i64, ready: bool) {

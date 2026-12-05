@@ -22,7 +22,7 @@ Linux 上，K 控制器检查宿主页大小，并通过 Linux 内核读取常�
 
 Windows 和 Linux 来宾可通过 `--rlimit-rtprio N` 获得 `SCHED_FIFO` 和 `SCHED_RR` 的优先级上限，并通过 `sched_rr_get_interval` 查询时间片。`--rlimit-nice N` 授权来宾提高普通线程优先级。来宾程序设置相应的软限额后即可使用这些授权。Windows 来宾也可使用 `--uid 0` 直接设置优先级。
 
-`--sched-deadline` 授权来宾线程使用 `SCHED_DEADLINE` 预留运行时间。K 调度器按单一虚拟 CPU 的配额接纳预留任务，优先运行截止时间最早且仍有预算的线程。线程用完预算后暂停，直到下一周期补充。设置 `SCHED_FLAG_RECLAIM` 的线程可使用闲置的截止时间带宽。Windows 和 Linux 来宾通过 CPU 亲和性接口和 `getcpu` 访问单一虚拟 CPU。来宾线程可以选择 `SCHED_OTHER`、`SCHED_BATCH` 或 `SCHED_IDLE`，也可通过 `getpriority` 和 `setpriority` 访问 nice 值。`sched_getattr` 和 `sched_setattr` 还支持查询和设置 `SCHED_OTHER` 与 `SCHED_BATCH` 的请求时间片。
+`--sched-deadline` 授权来宾线程使用 `SCHED_DEADLINE` 预留运行时间。K 调度器按单一虚拟 CPU 的配额接纳预留任务，优先运行截止时间最早且仍有预算的线程。线程用完预算后暂停，直到下一周期补充。设置 `SCHED_FLAG_RECLAIM` 的线程可使用闲置的截止时间带宽。 截止时间线程等待 PI futex 时，会将优先级沿等待链传递给持锁线程。交锁时，多个截止时间等待者按绝对截止时间排序。Windows 和 Linux 来宾通过 CPU 亲和性接口和 `getcpu` 访问单一虚拟 CPU。来宾线程可以选择 `SCHED_OTHER`、`SCHED_BATCH` 或 `SCHED_IDLE`，也可通过 `getpriority` 和 `setpriority` 访问 nice 值。`sched_getattr` 和 `sched_setattr` 还支持查询和设置 `SCHED_OTHER` 与 `SCHED_BATCH` 的请求时间片。
 
 Ubuntu Bash 可通过 `ulimit` 查询或降低来宾进程的文件描述符、栈和文件大小限制。子进程继承这些限制。描述符限制控制后续分配，栈限制作用于下一次映像加载，文件大小限制约束可写工作区中的写入和截断。核心转储大小固定为零。
 

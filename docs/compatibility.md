@@ -559,8 +559,16 @@ thread's reservation remains active until its zero-lag time and becomes
 active again on wakeup. Reclaiming threads spend their budget at a rate
 based on the virtual CPU's active reservations. Other deadline threads
 spend one unit of budget per unit of execution. The budget is enforced at
-execution checkpoints. Deadline priority inheritance across PI futexes is pending.
+execution checkpoints. PI futexes propagate deadline priority through chains
+of blocked lock owners. The scheduler uses the earliest donated deadline that
+precedes the owner's own deadline. On handoff, deadline waiters precede FIFO
+and round-robin waiters and are ordered by absolute deadline. An owner running
+on an inherited reservation keeps a separate budget and can replenish it
+immediately to finish the critical section. A runnable owner also keeps the
+donor's bandwidth active for GRUB. Unlock, timeout, and owner exit recompute
+the donation from the remaining waits.
 [Linux deadline scheduling](https://docs.kernel.org/scheduler/sched-deadline.html)
+[Linux rt-mutex ordering](https://github.com/torvalds/linux/blob/v6.14/kernel/locking/rtmutex.c)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

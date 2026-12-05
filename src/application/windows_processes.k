@@ -398,7 +398,8 @@ fn ready_threads(process: Process&, session: const Session&, pid: i32, entries: 
     for index in knix_execution::THREAD_LIMIT {
         if ready[index] { mask |= (1 as u64) << index; }
         if session.realtime_scheduling {
-            knix_execution::observe_runnable(queue, group.entries[index].run_position, ranks[index].effective, ready[index]);
+            knix_execution::observe_runnable(queue, group.entries[index].run_position, ranks[index].effective,
+                                             ready[index] && ranks[index].deadline_source < 0);
         }
     }
     return mask;
@@ -406,7 +407,7 @@ fn ready_threads(process: Process&, session: const Session&, pid: i32, entries: 
 
 fn snapshot_priorities(processes: const knix_execution::ProcessRegistry&, active: i64,
                        group: const knix_execution::ThreadGroup&, banks: const ParkedProcess[:],
-                       ranks: knix_execution::PriorityThread[:]) {
+                       ranks: knix_execution::PriorityThread[:], now: i64) {
     for slot in knix_execution::PROCESS_LIMIT {
         let offset = slot * knix_execution::THREAD_LIMIT;
         let entries = ranks[offset..offset + knix_execution::THREAD_LIMIT];
@@ -416,7 +417,7 @@ fn snapshot_priorities(processes: const knix_execution::ProcessRegistry&, active
         } else {
             let threads: const knix_execution::ThreadGroup& =
                 if slot == active { group } else { banks[slot].process.threads.group };
-            knix_execution::snapshot_priority(threads, entries);
+            knix_execution::snapshot_priority(threads, entries, now);
         }
     }
 }
@@ -513,7 +514,8 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
         var wake = min(session.deadline, session.timer_wake);
         let wall = knix_windows_time::now(.Realtime) / knix_linux_clock::NANOS_PER_MILLISECOND;
         expire_futex_waits(session, process.threads.group, banks, now, wall);
-        snapshot_priorities(session.processes, session.active, process.threads.group, banks, ranks[..]);
+        let now_ns = if session.deadline_enabled { knix_windows_time::now(.Monotonic) } else { 0 };
+        snapshot_priorities(session.processes, session.active, process.threads.group, banks, ranks[..], now_ns);
         knix_execution::inherit_priorities(ranks[..]);
         var selected: i64 = -1;
         var selected_thread: i64 = -1;
@@ -525,7 +527,6 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
         var active_bandwidth: u64 = 0;
         var inactive_at = knix_execution::DEADLINE_CLOCK_LIMIT;
         var reclaim_check = knix_execution::DEADLINE_CLOCK_LIMIT;
-        let now_ns = if session.deadline_enabled { knix_windows_time::now(.Monotonic) } else { 0 };
         var ready_masks: u64[knix_execution::PROCESS_LIMIT] = [0; knix_execution::PROCESS_LIMIT];
         var cohort = knix_execution::FairCohort {};
         for offset in knix_execution::PROCESS_LIMIT {
@@ -559,7 +560,7 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
             }
             if session.deadline_enabled {
                 let current = if candidate == session.active { process.slot } else { -1 };
-                let choice = knix_execution::choose_deadline_thread(guest.threads.group, mask, now_ns, current);
+                let choice = knix_execution::schedule_deadline_threads(guest.threads.group, mask, now_ns, current, ranks[..], start);
                 active_bandwidth += choice.active_bandwidth;
                 inactive_at = min(inactive_at, choice.inactive_at_ns);
                 if choice.release_ns != knix_execution::DEADLINE_CLOCK_LIMIT {
@@ -601,7 +602,8 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
             selected_thread = deadline_choice.slot;
             let group: const knix_execution::ThreadGroup& =
                 if selected == session.active { process.threads.group } else { banks[selected].process.threads.group };
-            if group.entries[selected_thread].scheduling.deadline.reclaim { reclaim_check = inactive_at; }
+            if knix_execution::running_deadline_parameters(group.entries[selected_thread]).reclaim { reclaim_check = inactive_at; }
+            active_bandwidth += knix_execution::inherited_deadline_bandwidth(ranks[..]);
         }
         session.realtime_queue = queue;
         session.realtime_check_at = wake;

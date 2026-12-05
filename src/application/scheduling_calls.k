@@ -19,6 +19,7 @@ struct SchedulerAccess {
     privileged: bool = false,
     deadline_privileged: bool = false,
     reserved_bandwidth: u64 = 0,
+    now_ns: i64 = 0,
 }
 
 let PRIO_PROCESS: u32 = 0;
@@ -130,6 +131,9 @@ fn change_parameters(thread: knix_execution::GuestThread&, requested: knix_execu
     if fair_changed { thread.fair_position.remaining_ns = 0; }
     if policy != current.policy {
         thread.deadline_position = knix_execution::DeadlinePosition {};
+        if policy == .Deadline && knix_execution::is_priority_wait(thread.wait.kind) {
+            knix_execution::start_deadline(thread.deadline_position, requested.deadline, access.now_ns);
+        }
     } else if policy == .Deadline {
         knix_execution::revise_deadline(thread.deadline_position, requested.deadline);
     }

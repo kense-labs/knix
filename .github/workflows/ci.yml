@@ -121,3 +121,7 @@ jobs:
           for case in release edf overrun bandwidth thread-reclaim; do
             timeout 15s ./build/knix run --sched-deadline -- ./build/linux-deadline.elf "$case"
           done
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/deadline_pi.k build/linux-deadline-pi.elf static
+          for case in thread requeue; do
+            timeout 15s ./build/knix run --sched-deadline -- ./build/linux-deadline-pi.elf "$case"
+          done

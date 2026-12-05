@@ -116,6 +116,24 @@ struct GuestThread {
     run_position: RunPosition = RunPosition {},
     fair_position: FairPosition = FairPosition {},
     deadline_position: DeadlinePosition = DeadlinePosition {},
+    inherited_deadline: InheritedDeadline = InheritedDeadline {},
+}
+
+fn has_deadline_job(thread: const GuestThread&) -> bool {
+    return thread.scheduling.policy == .Deadline || thread.inherited_deadline.donor != 0;
+}
+
+fn deadline_job(thread: GuestThread&) -> DeadlinePosition& {
+    return if thread.inherited_deadline.donor != 0 { thread.inherited_deadline.position } else { thread.deadline_position };
+}
+
+fn running_deadline_parameters(thread: const GuestThread&) -> DeadlineParameters {
+    if thread.inherited_deadline.donor != 0 {
+        var parameters = thread.inherited_deadline.parameters;
+        parameters.notify_overrun = false;
+        return parameters;
+    }
+    return thread.scheduling.deadline;
 }
 
 struct ThreadGroup {
@@ -200,7 +218,14 @@ struct DeadlineChoice {
     active_bandwidth: u64 = 0,
 }
 
-fn choose_deadline_thread(group: ThreadGroup&, mask: u64&, now: i64, current: i64) -> DeadlineChoice {
+fn offer_deadline(choice: DeadlineChoice&, slot: i64, absolute: i64, current: i64) {
+    if absolute < choice.deadline_ns || (absolute == choice.deadline_ns && slot == current) {
+        choice.slot = slot;
+        choice.deadline_ns = absolute;
+    }
+}
+
+fn choose_deadline_thread(group: ThreadGroup&, mask: u64&, now: i64, current: i64, inherited: u64 = 0) -> DeadlineChoice {
     var choice = DeadlineChoice {};
     for offset in THREAD_LIMIT {
         let slot = (group.cursor + offset) % THREAD_LIMIT;
@@ -215,13 +240,10 @@ fn choose_deadline_thread(group: ThreadGroup&, mask: u64&, now: i64, current: i6
         if !ready && position.inactive_at_ns > now && position.inactive_at_ns < choice.inactive_at_ns {
             choice.inactive_at_ns = position.inactive_at_ns;
         }
-        if !ready { continue; }
+        if !ready || (inherited & bit) != 0 { continue; }
         if position.remaining_ns <= 0 {
             if position.release_ns < choice.release_ns { choice.release_ns = position.release_ns; }
-        } else if position.deadline_ns < choice.deadline_ns || (position.deadline_ns == choice.deadline_ns && slot == current) {
-            choice.slot = slot;
-            choice.deadline_ns = position.deadline_ns;
-        }
+        } else { offer_deadline(choice, slot, position.deadline_ns, current); }
     }
     return choice;
 }
@@ -270,11 +292,15 @@ fn remove_thread(group: ThreadGroup&, slot: i64, status: i64) {
     group.last_status = status;
 }
 
+fn futex_queue_priority(scheduling: SchedulingParameters) -> i32 {
+    return if scheduling.policy == .Deadline { (SCHEDULING_MAX_PRIORITY as i32) + 1 } else { scheduling.priority };
+}
+
 fn park_futex(group: ThreadGroup&, slot: i64, key: FutexKey, bitset: u32, expires: i64, lease: u64 = 0,
               kind: FutexWaitKind = .Legacy, realtime: bool = false) {
     group.entries[slot].wait = FutexWait { key: key, bitset: bitset, expires: expires, order: group.next_wait,
                                           lease: lease, realtime: realtime, kind: kind,
-                                          queue_priority: group.entries[slot].scheduling.priority };
+                                          queue_priority: futex_queue_priority(group.entries[slot].scheduling) };
     group.next_wait += 1;
 }
 
@@ -283,7 +309,7 @@ fn park_futex_vector(group: ThreadGroup&, slot: i64, storage: FutexRegistration[
     for key, index in keys { storage[index] = FutexRegistration { key }; }
     group.entries[slot].wait = FutexWait { bitset: 0xffffffff, expires: expires, order: group.next_wait,
                                           vector: storage[..keys.len], realtime: realtime, kind: .WaitVector,
-                                          queue_priority: group.entries[slot].scheduling.priority };
+                                          queue_priority: futex_queue_priority(group.entries[slot].scheduling) };
     group.next_wait += keys.len as u64;
 }
 

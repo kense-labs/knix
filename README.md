@@ -79,7 +79,9 @@ directly.
 The K scheduler admits reservations against the virtual CPU and runs eligible
 threads in earliest-deadline order. It pauses a thread that exhausts its budget
 until that reservation's next period. Threads that set `SCHED_FLAG_RECLAIM`
-can use idle deadline bandwidth.
+can use idle deadline bandwidth. A deadline thread waiting on a PI futex lends
+its priority to the lock owner, including through nested waits. Contending
+deadline waiters acquire the lock in absolute deadline order.
 Windows and Linux guests expose one virtual CPU through CPU affinity and
 `getcpu`. Guest threads can use `SCHED_OTHER`, `SCHED_BATCH`, or `SCHED_IDLE`.
 `getpriority` and `setpriority` expose nice values. `sched_getattr` and

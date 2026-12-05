@@ -106,7 +106,7 @@ fn dispatch(group: knix_execution::ThreadGroup&, slot: i64, storage: knix_execut
     if priority_command(frame[2]) {
         var tasks: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
             [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
-        knix_execution::snapshot_priority(group, tasks[..]);
+        knix_execution::snapshot_priority(group, tasks[..], clock_ns());
         let word = fn[pid: i32](address: u64) -> u32, i64 { return peek_word(pid, address); };
         let replace = fn[pid: i32](address: u64, expected: u32, desired: u32) -> bool {
             // No guest thread runs while the controller writes the futex word.
@@ -332,7 +332,7 @@ fn cleanup_priority(group: knix_execution::ThreadGroup&, owner: i32, memory: con
     if !knix_execution::has_priority_dependants(group, owner) { return; }
     var tasks: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
         [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
-    knix_execution::snapshot_priority(group, tasks[..]);
+    knix_execution::snapshot_priority(group, tasks[..], clock_ns());
     let address_of = fn[memory: const knix_execution::GuestMemory&](task: knix_execution::PriorityThread) -> u64 {
         return if knix_execution::accessible(memory, knix_execution::GuestAddress { task.address }, knix_execution::CAN_WRITE) >= 4 {
             task.address

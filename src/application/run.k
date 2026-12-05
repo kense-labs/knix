@@ -195,7 +195,8 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_execution::finish_process(process, 125);
             break;
         }
-        knix_execution::snapshot_priority(threads, priorities[..]);
+        let now_ns = if deadline_enabled { clock_ns() } else { 0 };
+        knix_execution::snapshot_priority(threads, priorities[..], now_ns);
         knix_execution::inherit_priorities(priorities[..]);
         let ranked = priorities[..];
         let priority = fn[ranked: const knix_execution::PriorityThread[:]](slot: i64) -> i32 { return ranked[slot].effective; };
@@ -206,12 +207,15 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let ready = entry.id != 0 && entry.wait.order == 0;
                 if ready { mask |= (1 as u64) << index; }
                 if realtime_enabled {
-                    knix_execution::observe_runnable(realtime_queue, entry.run_position, priority(index), ready && entry.scheduling.policy != .Deadline);
+                    knix_execution::observe_runnable(realtime_queue, entry.run_position, priority(index), ready && ranked[index].deadline_source < 0);
                 }
             }
         }
-        let reserved = if deadline_enabled { knix_execution::choose_deadline_thread(threads, mask, clock_ns(), previous_slot) }
-                       else { knix_execution::DeadlineChoice {} };
+        var reserved = knix_execution::DeadlineChoice {};
+        if deadline_enabled {
+            reserved = knix_execution::schedule_deadline_threads(threads, mask, now_ns, previous_slot, priorities[..]);
+            reserved.active_bandwidth += knix_execution::inherited_deadline_bandwidth(priorities[..]);
+        }
         var slot = reserved.slot;
         if slot < 0 {
             slot = knix_execution::choose_ready_thread(threads, fn[mask: u64, deadline_enabled: bool](slot: i64) -> bool {
@@ -257,11 +261,12 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         previous_slot = slot;
         let position: knix_execution::FairPosition& = threads.entries[slot].fair_position;
         let realtime: knix_execution::RunPosition& = threads.entries[slot].run_position;
-        let job: knix_execution::DeadlinePosition& = threads.entries[slot].deadline_position;
+        let job: knix_execution::DeadlinePosition& = knix_execution::deadline_job(threads.entries[slot]);
         let schedulable = fair_enabled && position.runnable;
         let round_robin = thread.scheduling.policy == .RoundRobin;
-        let deadline_task = thread.scheduling.policy == .Deadline;
-        let charge_rate = knix_execution::deadline_charge_rate(thread.scheduling.deadline, reserved.active_bandwidth);
+        let deadline_task = knix_execution::has_deadline_job(thread);
+        let reservation = knix_execution::running_deadline_parameters(thread);
+        let charge_rate = knix_execution::deadline_charge_rate(reservation, reserved.active_bandwidth);
         let metered = schedulable || round_robin || deadline_task;
         if schedulable { knix_execution::start_fair(position, thread.scheduling); }
         let competing = threads.active > 1;
@@ -273,7 +278,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         let meter = if metered { knix_linux_trace::open_task_runtime(target) } else { -1 };
         let cpu_start = knix_linux_trace::task_runtime(meter);
         let wall_start = if metered { clock_ns() } else { 0 };
-        let next_check = if deadline_task && thread.scheduling.deadline.reclaim { min(reserved.release_ns, reserved.inactive_at_ns) }
+        let next_check = if deadline_task && reservation.reclaim { min(reserved.release_ns, reserved.inactive_at_ns) }
                          else { reserved.release_ns };
         if next_check != knix_execution::DEADLINE_CLOCK_LIMIT {
             let until_check = max(1, next_check - clock_ns());
@@ -287,7 +292,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_linux_trace::close_task_runtime(meter);
             let elapsed = if cpu_start >= 0 && cpu_end >= cpu_start && cpu_end > 0 { cpu_end - cpu_start } else { wall_elapsed };
             if deadline_task {
-                if knix_execution::consume_deadline(job, elapsed, charge_rate) && thread.scheduling.deadline.notify_overrun {
+                if knix_execution::consume_deadline(job, elapsed, charge_rate) && reservation.notify_overrun {
                     knix_linux_signal::send(pid, 0, knix_execution::SIG_XCPU as i32);
                 }
             } else if round_robin {
@@ -387,7 +392,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let reserved_bandwidth = if deadline_enabled && frame[0] == knix_abi::SYS_SCHED_SETATTR {
                     knix_execution::reserved_deadline_bandwidth(threads, selected)
                 } else { 0 };
-                let access = knix_scheduling::SchedulerAccess { false, scheduling.deadline, reserved_bandwidth };
+                let access = knix_scheduling::SchedulerAccess { false, scheduling.deadline, reserved_bandwidth, clock_ns() };
                 result = knix_scheduling::dispatch(threads, selected, memory, frame[0], frame[1], frame[2], frame[3], frame[4],
                                                    access, limits, read, write);
                 if result == 0 && selected >= 0 {
@@ -428,7 +433,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             }
             if parked {
                 knix_execution::remove_runnable(realtime);
-                if deadline_task { knix_execution::block_deadline(job, thread.scheduling.deadline); }
+                if thread.scheduling.policy == .Deadline {
+                    knix_execution::block_deadline(threads.entries[slot].deadline_position, thread.scheduling.deadline);
+                }
             }
             if (result == knix_abi::ERR_TIMEDOUT && !knix_futex::is_futex_call(frame[0])) ||
                backend_status == knix_abi::ERR_TIMEDOUT {
