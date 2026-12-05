@@ -1,5 +1,6 @@
 import domain.execution.clock_wait;
 import domain.execution.cpu_time;
+import domain.execution.scheduling;
 import domain.execution.signal_mask;
 
 namespace knix_execution;
@@ -109,7 +110,8 @@ struct GuestThread {
     clock_wait: ClockWait = ClockWait {},
     signal_wait: SignalWait = SignalWait {},
     reply_futex: FutexWaitKind = .Legacy,
-    realtime_priority: i32 = 0,
+    scheduling: SchedulingParameters = SchedulingParameters {},
+    run_position: RunPosition = RunPosition {},
 }
 
 struct ThreadGroup {
@@ -144,7 +146,7 @@ fn next_thread(group: ThreadGroup&) -> i64 {
 fn next_ready_thread<Ready>(group: ThreadGroup&, ready: Ready) -> i64 {
     let entries = group.entries[..];
     let selected = choose_ready_thread(group, ready,
-        fn[entries: const GuestThread[:]](slot: i64) -> i32 { return entries[slot].realtime_priority; });
+        fn[entries: const GuestThread[:]](slot: i64) -> i32 { return entries[slot].scheduling.priority; });
     if selected >= 0 { advance_thread_cursor(group, selected); }
     return selected;
 }
@@ -152,13 +154,16 @@ fn next_ready_thread<Ready>(group: ThreadGroup&, ready: Ready) -> i64 {
 fn choose_ready_thread<Ready, Priority>(group: const ThreadGroup&, ready: Ready, priority: Priority) -> i64 {
     var selected: i64 = -1;
     var highest: i32 = -1;
+    var ticket: i64 = 0;
     for offset in THREAD_LIMIT {
         let slot = (group.cursor + offset) % THREAD_LIMIT;
         if group.entries[slot].id == 0 || group.entries[slot].wait.order != 0 || !ready(slot) { continue; }
         let rank = priority(slot);
-        if rank <= highest { continue; }
+        let order = group.entries[slot].run_position.ticket;
+        if !runs_before(rank, order, highest, ticket) { continue; }
         selected = slot;
         highest = rank;
+        ticket = order;
     }
     return selected;
 }
@@ -185,7 +190,7 @@ fn park_futex(group: ThreadGroup&, slot: i64, key: FutexKey, bitset: u32, expire
               kind: FutexWaitKind = .Legacy, realtime: bool = false) {
     group.entries[slot].wait = FutexWait { key: key, bitset: bitset, expires: expires, order: group.next_wait,
                                           lease: lease, realtime: realtime, kind: kind,
-                                          queue_priority: group.entries[slot].realtime_priority };
+                                          queue_priority: group.entries[slot].scheduling.priority };
     group.next_wait += 1;
 }
 
@@ -194,7 +199,7 @@ fn park_futex_vector(group: ThreadGroup&, slot: i64, storage: FutexRegistration[
     for key, index in keys { storage[index] = FutexRegistration { key }; }
     group.entries[slot].wait = FutexWait { bitset: 0xffffffff, expires: expires, order: group.next_wait,
                                           vector: storage[..keys.len], realtime: realtime, kind: .WaitVector,
-                                          queue_priority: group.entries[slot].realtime_priority };
+                                          queue_priority: group.entries[slot].scheduling.priority };
     group.next_wait += keys.len as u64;
 }
 

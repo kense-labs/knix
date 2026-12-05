@@ -549,6 +549,15 @@ mutex has an owner, the domain registers a lock dependency with a new queue
 position and the original deadline. If the mutex is idle, the adapter writes
 the new owner before completing the condition wait.
 
+Thread scheduling stores the policy and static priority independently of the
+ready queue position. On Windows, a session-wide sequence orders ready
+threads of equal effective priority across guest address spaces. A block
+removes the ready position, a wake or yield appends the thread at its
+priority, and higher-priority preemption preserves its position. The
+dispatcher tracks the remaining round-robin interval across guest resumes
+and checkpoints. Slice expiration and earlier wait deadlines both trigger
+selection.
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

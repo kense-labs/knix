@@ -1,0 +1,63 @@
+namespace knix_execution;
+
+enum SchedulingPolicy { Other, Fifo, RoundRobin }
+
+let SCHEDULING_MAX_PRIORITY: u32 = 99;
+let NORMAL_QUANTUM_MS: i64 = 10;
+let REALTIME_QUANTUM_NS: i64 = 100_000_000;
+
+struct SchedulingParameters {
+    policy: SchedulingPolicy = .Other,
+    priority: i32 = 0,
+    reset_on_fork: bool = false,
+}
+
+fn child_scheduling(parent: SchedulingParameters) -> SchedulingParameters {
+    return if parent.reset_on_fork { SchedulingParameters {} } else { parent };
+}
+
+struct RunQueue {
+    front: i64 = 0,
+    tail: i64 = 0,
+}
+
+struct RunPosition {
+    ticket: i64 = 0,
+    priority: i32 = 0,
+    remaining_ns: i64 = REALTIME_QUANTUM_NS,
+}
+
+fn remove_runnable(position: RunPosition&) {
+    position.ticket = 0;
+    position.priority = 0;
+}
+
+fn append_runnable(queue: RunQueue&, position: RunPosition&) {
+    queue.tail += 1;
+    position.ticket = queue.tail;
+}
+
+fn observe_runnable(queue: RunQueue&, position: RunPosition&, priority: i32, runnable: bool) {
+    if !runnable || priority == 0 { remove_runnable(position); }
+    else if priority != position.priority {
+        if position.ticket != 0 && priority < position.priority {
+            queue.front -= 1;
+            position.ticket = queue.front;
+        } else { append_runnable(queue, position); }
+        position.priority = priority;
+    }
+}
+
+fn runs_before(priority: i32, ticket: i64, selected_priority: i32, selected_ticket: i64) -> bool {
+    return priority > selected_priority ||
+           (priority > 0 && priority == selected_priority && ticket < selected_ticket);
+}
+
+fn consume_round_robin(position: RunPosition&, elapsed_ns: i64) -> bool {
+    if elapsed_ns < position.remaining_ns {
+        position.remaining_ns -= elapsed_ns;
+        return false;
+    }
+    position.remaining_ns = REALTIME_QUANTUM_NS;
+    return true;
+}

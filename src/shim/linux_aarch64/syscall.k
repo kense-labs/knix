@@ -34,6 +34,7 @@ let CALLS = [
     Syscall { 124, knix_abi::SYS_SCHED_YIELD },
     Syscall { 125, knix_abi::SYS_SCHED_GET_PRIORITY_MAX },
     Syscall { 126, knix_abi::SYS_SCHED_GET_PRIORITY_MIN },
+    Syscall { 127, knix_abi::SYS_SCHED_RR_GET_INTERVAL },
     Syscall { 129, knix_abi::SYS_KILL },
     Syscall { 130, knix_abi::SYS_TKILL },
     Syscall { 131, knix_abi::SYS_TGKILL },

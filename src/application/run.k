@@ -206,7 +206,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             threads.entries[slot].reply_pending = false;
         }
         var quantum: i32 = 0;
-        if threads.active > 1 { quantum = 10; }
+        if threads.active > 1 { quantum = knix_execution::NORMAL_QUANTUM_MS as i32; }
         if thread.delivery != 0 { knix_execution::deliver_signal(actions, thread.delivery); }
         let event = knix_linux_trace::next(pid, target, deadline, frame[..], thread.delivery, quantum,
                                            machine == knix_elf::AARCH64);

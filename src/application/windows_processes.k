@@ -26,6 +26,7 @@ import domain.execution.cpu_time;
 import domain.execution.futex_priority;
 import domain.execution.page_arena;
 import domain.execution.process_group;
+import domain.execution.scheduling;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.execution.timers;
@@ -52,6 +53,8 @@ struct Session {
     backings: shared::Backings = shared::Backings {},
     next_futex_order: u64 = 1,
     realtime_scheduling: bool = false,
+    realtime_queue: knix_execution::RunQueue = knix_execution::RunQueue {},
+    realtime_check_at: i64 = 0,
     priority_locks: bool = false,
     table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {},
     deadline: i64 = 0,
@@ -247,7 +250,8 @@ fn fork_process(trap: const Trap&, process: const Process&, session: Session&, b
     bank.process.threads.group.next_id = pid;
     let clear = if (request.flags & knix_threads::CHILD_CLEAR) != 0 { request.child_tid } else { 0 };
     knix_execution::add_thread(bank.process.threads.group, 0, 0, clear);
-    bank.process.threads.group.entries[0].realtime_priority = process.threads.group.entries[process.slot].realtime_priority;
+    bank.process.threads.group.entries[0].scheduling =
+        knix_execution::child_scheduling(process.threads.group.entries[process.slot].scheduling);
     let child_thread: knix_windows_threads::SavedThread& = bank.process.threads.saved[0];
     knix_windows_threads::save(child_thread, trap.registers[..], trap.flags, trap.context, process.state, signal_state);
     if request.stack_pointer != 0 { child_thread.state.stack_pointer = request.stack_pointer; }
@@ -321,8 +325,9 @@ fn resume_readiness(process: Process&, memory: const knix_execution::GuestMemory
 fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: const knix_windows_io::IoRequest[:],
                  descriptors: const i64[:],
                  pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
-                 now: i64, wall: i64, wake: i64&, ranks: const knix_execution::PriorityThread[:]) -> i64 {
-    let group: const knix_execution::ThreadGroup& = process.threads.group;
+                 now: i64, wall: i64, wake: i64&, ranks: const knix_execution::PriorityThread[:],
+                 queue: knix_execution::RunQueue&) -> i64 {
+    let group: knix_execution::ThreadGroup& = process.threads.group;
     var ready: bool[knix_execution::THREAD_LIMIT] = [false; knix_execution::THREAD_LIMIT];
     for i in knix_execution::THREAD_LIMIT {
         let entry = group.entries[i];
@@ -379,6 +384,11 @@ fn ready_thread(process: Process&, session: const Session&, pid: i32, entries: c
         }
         if !ready[i] {
             ready[i] = knix_windows_signals::interrupting(signals, process.shared_signals, process.actions) != 0;
+        }
+    }
+    if session.realtime_scheduling {
+        for index in knix_execution::THREAD_LIMIT {
+            knix_execution::observe_runnable(queue, group.entries[index].run_position, ranks[index].effective, ready[index]);
         }
     }
     return knix_execution::choose_ready_thread(group, fn[ready: const bool[:]](index: i64) -> bool { return ready[index]; },
@@ -499,29 +509,47 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
         var selected: i64 = -1;
         var selected_thread: i64 = -1;
         var highest: i32 = -1;
+        var ticket: i64 = 0;
+        var queue = session.realtime_queue;
         for offset in knix_execution::PROCESS_LIMIT {
             let candidate = (first + offset) % knix_execution::PROCESS_LIMIT;
             let entry = session.processes.entries[candidate];
             if entry.pid == 0 || entry.exited { continue; }
             if entry.kill_pending {
                 let slot = if candidate == session.active { process.slot } else { banks[candidate].process.slot };
+                session.realtime_queue = queue;
                 return candidate, slot, 0;
             }
-            if entry.stopped { continue; }
+            let guest: Process& = if candidate == session.active { process } else { banks[candidate].process };
+            if entry.stopped {
+                if session.realtime_scheduling {
+                    for index in knix_execution::THREAD_LIMIT {
+                        knix_execution::remove_runnable(guest.threads.group.entries[index].run_position);
+                    }
+                }
+                continue;
+            }
             let start = candidate * knix_execution::THREAD_LIMIT;
             let priority = ranks[start..start + knix_execution::THREAD_LIMIT];
             let thread = if candidate == session.active {
-                ready_thread(process, session, entry.pid, requests.entries[..], session.table.entries[..], pipes, terminals, now, wall, wake, priority)
+                ready_thread(guest, session, entry.pid, requests.entries[..], session.table.entries[..],
+                             pipes, terminals, now, wall, wake, priority, queue)
             } else {
-                ready_thread(banks[candidate].process, session, entry.pid, banks[candidate].io_entries[..],
-                             banks[candidate].descriptors.entries[..], pipes, terminals, now, wall, wake, priority)
+                ready_thread(guest, session, entry.pid, banks[candidate].io_entries[..],
+                             banks[candidate].descriptors.entries[..], pipes, terminals, now, wall, wake, priority, queue)
             };
-            if thread >= 0 && priority[thread].effective > highest {
-                highest = priority[thread].effective;
+            if thread < 0 { continue; }
+            let rank = priority[thread].effective;
+            let order = guest.threads.group.entries[thread].run_position.ticket;
+            if knix_execution::runs_before(rank, order, highest, ticket) {
+                highest = rank;
+                ticket = order;
                 selected = candidate;
                 selected_thread = thread;
             }
         }
+        session.realtime_queue = queue;
+        session.realtime_check_at = wake;
         if selected >= 0 {
             let threads: knix_execution::ThreadGroup& =
                 if selected == session.active { process.threads.group } else { banks[selected].process.threads.group };

@@ -69,6 +69,8 @@ guest processes that share a futex. `FUTEX_WAIT_REQUEUE_PI` and
 `FUTEX_CMP_REQUEUE_PI` move condition waiters to a PI mutex while retaining
 their deadlines. Other guest processes and threads can
 run while pipe or terminal I/O waits.
+Windows guests launched with `--uid 0` can select `SCHED_FIFO` or `SCHED_RR`
+for guest threads and query the time slice with `sched_rr_get_interval`.
 Guest programs can open a pseudoterminal through `/dev/ptmx` and its peer
 under `/dev/pts`, attach a controlling terminal, and select its foreground
 process group. Terminal input, output, and window size changes can wake

@@ -59,6 +59,8 @@ Private priority-inheritance mutexes support `FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`,
 `FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI` move private condition
 waiters to a PI mutex with their original absolute deadlines. Job control
 is planned.
+Linux guests run under `SCHED_OTHER`. They can query priority ranges and
+the ordinary 10 ms guest scheduling interval with `sched_rr_get_interval`.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -474,9 +476,7 @@ two records. A migrated wait retains its original mask and deadline.
 priority along the lock dependency chain. Unlock transfers the word to the
 highest-priority waiter and preserves queue order among equal priorities.
 An exiting owner hands a contended lock to the next waiter with the owner-death
-bit set. Windows guests started with `--uid 0` can configure virtual
-`SCHED_RR` priorities from 1 to 99. Other real-time scheduling policies
-are planned.
+bit set.
 [Linux priority-inheritance futexes](https://man7.org/linux/man-pages/man2/futex.2.html#DESCRIPTION)
 
 `FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI` support private and shared
@@ -489,6 +489,19 @@ After migration, a caught signal returns `EAGAIN` while the waiter is still
 queued for the mutex.
 [Linux FUTEX_WAIT_REQUEUE_PI(2const)](https://man7.org/linux/man-pages/man2/FUTEX_WAIT_REQUEUE_PI.2const.html)
 [Linux FUTEX_CMP_REQUEUE_PI(2const)](https://man7.org/linux/man-pages/man2/FUTEX_CMP_REQUEUE_PI.2const.html)
+
+Windows guests launched with `--uid 0` can select `SCHED_FIFO` and `SCHED_RR`
+with priorities from 1 to 99. The scheduler checks priority at system calls,
+blocked-operation deadlines and instruction checkpoints. FIFO threads keep
+their position among equal priorities until they block or yield. Round-robin
+threads rotate at a 100 ms guest execution interval and retain the unused
+part of their slice when preempted. `sched_rr_get_interval` reports this
+interval for round-robin threads, zero for FIFO and 10 ms for ordinary
+scheduling. Fork and thread creation inherit policy and priority unless
+`SCHED_RESET_ON_FORK` is set. `execve` preserves the calling thread's
+scheduling parameters.
+[Linux sched(7)](https://man7.org/linux/man-pages/man7/sched.7.html)
+[Linux sched_rr_get_interval(2)](https://man7.org/linux/man-pages/man2/sched_rr_get_interval.2.html)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

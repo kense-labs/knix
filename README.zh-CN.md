@@ -20,6 +20,8 @@ Linux 上，K 控制器检查宿主页大小，并通过 Linux 内核读取常�
 
 来宾可通过 `FUTEX_REQUEUE` 和 `FUTEX_CMP_REQUEUE` 将等待者迁移到另一个 futex，并保留原有的超时和位掩码。`FUTEX_WAKE_OP` 原子更新 futex 字，并根据更新前的值决定唤醒哪些等待者。`futex_waitv` 可用同一个绝对截止时间等待至多 128 个 32 位 futex 字，返回被唤醒项的索引。独立的 `futex_wait`、`futex_wake` 和 `futex_requeue` 与原有 futex 操作共用等待队列。调度器沿有竞争的 PI 锁传递优先级，也支持来宾进程通过共享 futex 继承优先级。`FUTEX_WAIT_REQUEUE_PI` 和 `FUTEX_CMP_REQUEUE_PI` 将条件等待者迁移到 PI 互斥锁，并保留原有的截止时间。
 
+Windows 来宾使用 `--uid 0` 启动后，可为来宾线程选择 `SCHED_FIFO` 或 `SCHED_RR`，并通过 `sched_rr_get_interval` 查询时间片。
+
 Ubuntu Bash 可通过 `ulimit` 查询或降低来宾进程的文件描述符、栈和文件大小限制。子进程继承这些限制。描述符限制控制后续分配，栈限制作用于下一次映像加载，文件大小限制约束可写工作区中的写入和截断。核心转储大小固定为零。
 
 Ubuntu Bash 的 `times` 和 `time` 使用来宾 CPU 用量统计。来宾可查询整个进程、调用线程及已回收子进程的 CPU 时间。GNU `sleep` 只暂停调用线程，其他来宾任务仍可运行。GNU `timeout` 通过来宾定时器和信号执行期限，支持小数秒。来宾程序可用 `sigwaitinfo` 和 `sigtimedwait` 同步取出指定的待处理信号，也可用 `sigqueue` 向其他来宾进程发送带值的信号。

@@ -17,7 +17,7 @@ import shim.x86_64.code_map;
 
 namespace knix_windows_threads;
 
-let QUANTUM_MS: i64 = 10;
+let QUANTUM_MS: i64 = knix_execution::NORMAL_QUANTUM_MS;
 
 struct SavedThread {
     registers: u64[knix_windows_gate::REGISTER_WORDS] = [0; knix_windows_gate::REGISTER_WORDS],

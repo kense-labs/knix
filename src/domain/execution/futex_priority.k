@@ -16,7 +16,7 @@ struct PriorityThread {
 fn snapshot_priority(group: const ThreadGroup&, entries: PriorityThread[:]) {
     for slot in THREAD_LIMIT {
         let entry: const GuestThread& = group.entries[slot];
-        entries[slot] = PriorityThread { id: entry.id, base: entry.realtime_priority };
+        entries[slot] = PriorityThread { id: entry.id, base: entry.scheduling.priority };
         if entry.id != 0 && is_priority_lock(entry.wait.kind) {
             let task: PriorityThread& = entries[slot];
             task.owner = entry.wait.pi_owner;
@@ -105,5 +105,5 @@ fn requeue_priority_wait(group: ThreadGroup&, slot: i64, owner: i32, order: u64)
     wait.pi_target = FutexLocation {};
     wait.pi_owner = owner;
     wait.order = order;
-    wait.queue_priority = thread.realtime_priority;
+    wait.queue_priority = thread.scheduling.priority;
 }

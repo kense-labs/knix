@@ -116,7 +116,9 @@ fn clone(group: knix_execution::ThreadGroup&, slot: i64, request: CloneRequest, 
     if status < 0 { return 0, status; }
     if native < 0 { return native, 0; }
 
-    return publish_clone(group, location, caller, native as i32, request);
+    let id, published = publish_clone(group, location, caller, native as i32, request);
+    if published == 0 { group.entries[location].scheduling = knix_execution::child_scheduling(group.entries[slot].scheduling); }
+    return id, published;
 }
 
 fn validate_clone(memory: const knix_execution::GuestMemory&, request: CloneRequest) -> i64 {

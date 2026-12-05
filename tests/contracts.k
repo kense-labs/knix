@@ -7,6 +7,7 @@ import knix_core.domain.execution.cpu_time;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
 import knix_core.domain.execution.process_group;
+import knix_core.domain.execution.scheduling;
 import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
 import knix_core.domain.execution.futex_priority;
@@ -284,6 +285,7 @@ fn check_vfork_ownership() {
 fn check_contracts() {
     check_threads();
     check_futex_priorities();
+    check_scheduling();
     check_process_groups();
     check_vfork_ownership();
     check_signal_queue();
@@ -629,6 +631,31 @@ fn check_futex_priorities() {
     entries[4].base = 20;
     knix_execution::inherit_priorities(entries[..]);
     assert(knix_execution::priority_waiter(entries[..], first) == 4);
+}
+
+fn check_scheduling() {
+    var queue = knix_execution::RunQueue {};
+    var first = knix_execution::RunPosition {};
+    var peer = knix_execution::RunPosition {};
+    knix_execution::observe_runnable(queue, first, 40, true);
+    knix_execution::observe_runnable(queue, peer, 40, true);
+    let position = first.ticket;
+    knix_execution::observe_runnable(queue, first, 40, true);
+    assert(first.ticket == position && knix_execution::runs_before(40, first.ticket, 40, peer.ticket));
+    knix_execution::append_runnable(queue, first);
+    assert(knix_execution::runs_before(40, peer.ticket, 40, first.ticket));
+    knix_execution::observe_runnable(queue, first, 0, false);
+    knix_execution::observe_runnable(queue, first, 60, true);
+    assert(knix_execution::runs_before(60, first.ticket, 40, peer.ticket));
+    knix_execution::observe_runnable(queue, first, 40, true);
+    assert(knix_execution::runs_before(40, first.ticket, 40, peer.ticket));
+
+    let slice = knix_execution::REALTIME_QUANTUM_NS;
+    assert(!knix_execution::consume_round_robin(first, slice / 2));
+    knix_execution::remove_runnable(first);
+    knix_execution::observe_runnable(queue, first, 40, true);
+    assert(first.remaining_ns == slice / 2 && knix_execution::runs_before(40, peer.ticket, 40, first.ticket));
+    assert(knix_execution::consume_round_robin(first, slice / 2) && first.remaining_ns == slice);
 }
 
 fn check_page_arena() {

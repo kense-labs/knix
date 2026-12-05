@@ -696,6 +696,17 @@ fn check_pi_requeue(knix: const u8[:], seed: const u8[:]) -> bool {
     return true;
 }
 
+fn check_scheduling(knix: const u8[:], seed: const u8[:]) -> bool {
+    let fixture = beside(seed, "scheduling-x86-64.elf");
+    let root = str("--uid\0", "0\0");
+    return check(knix, "run", fixture, 0, "", "", "") &&
+           check(knix, "run", fixture, 0, "", "", "denied") &&
+           check(knix, "run", fixture, 0, "", root, "fifo") &&
+           check(knix, "run", fixture, 0, "", root, "round-robin") &&
+           check(knix, "run", fixture, 0, "", root, "clone") &&
+           check(knix, "run", fixture, 0, "", str(root, "--ro\0/sched-self\0", fixture, "\0"), "exec");
+}
+
 fn main() {
     let argv = args();
     if argv.len != 8 {
@@ -776,6 +787,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", "", "dead-shared") ||
        !check(knix, "run", beside(argv[2], "futex-pi-x86-64.elf"), 0, "", str("--uid\0", "0\0"), "chain") ||
        !check_pi_requeue(knix, argv[2]) ||
+       !check_scheduling(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

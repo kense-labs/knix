@@ -79,3 +79,9 @@ jobs:
           for mode in shared partial idle; do
             timeout 10s ./build/linux-futex-pi-requeue.elf "$mode"
           done
+      - name: Verify scheduling ranges and interval against the Linux kernel
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_scheduling.k build/linux-scheduling.elf static
+          timeout 10s ./build/linux-scheduling.elf
+          timeout 15s ./build/knix run -- ./build/linux-scheduling.elf
