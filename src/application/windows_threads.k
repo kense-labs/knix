@@ -109,7 +109,7 @@ fn exit_thread<Wake>(threads: Threads&, slot: i64, memory: const knix_execution:
 fn interrupt_futex(threads: Threads&, target: i64, number: i64, actions: const knix_execution::SignalActions&) {
     if threads.group.entries[target].wait.order == 0 { return; }
     let restart = (actions.flags[number] & knix_execution::RESTART) != 0 &&
-                  (threads.group.entries[target].wait.kind != .Legacy || threads.saved[target].registers[knix_windows_gate::R10] == 0);
+                  threads.group.entries[target].wait.kind != .TimedLegacy;
     let result = if restart { knix_abi::RESTART_SYSCALL } else { knix_abi::ERR_INTR };
     knix_execution::ready_futex(threads.group, target, result);
 }

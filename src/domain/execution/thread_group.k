@@ -61,7 +61,7 @@ struct FutexMatch {
     order: u64 = 0,
 }
 
-enum FutexWaitKind { Legacy, Wait, WaitVector }
+enum FutexWaitKind { Legacy, Wait, WaitVector, TimedLegacy }
 
 struct FutexWait {
     key: FutexKey = FutexKey {},

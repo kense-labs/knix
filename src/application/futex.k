@@ -314,7 +314,8 @@ fn dispatch_with_keys<Read, Clock, Locate, Wake, Requeue, Update>(group: knix_ex
 
     // Only the controller resumes workers. The compare and park are therefore
     // ordered with every write or wake performed by another guest thread.
-    knix_execution::park_futex(group, slot, location.key, bitset, expires, location.lease);
+    let kind = if frame[4] == 0 { knix_execution::FutexWaitKind.Legacy } else { knix_execution::FutexWaitKind.TimedLegacy };
+    knix_execution::park_futex(group, slot, location.key, bitset, expires, location.lease, kind);
     return 0, true;
 }
 

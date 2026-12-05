@@ -52,8 +52,9 @@ The fixtures cover mutex recovery and exits during a pending lock or unlock.
 The scheduler runs one guest thread at a time. `futex_waitv` and the standalone
 `futex_wait`, `futex_wake` and `futex_requeue` calls support private 32-bit
 words. The new waits accept absolute monotonic or realtime deadlines and
-restart when a signal handler requests `SA_RESTART`. Job control, priority
-inheritance futexes and restart of timed waits through `futex(2)` are planned.
+restart when a signal handler requests `SA_RESTART`. A caught signal
+interrupts a timed wait through the original `futex(2)` with `EINTR`.
+Job control and priority inheritance futexes are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 

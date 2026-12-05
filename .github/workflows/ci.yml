@@ -51,7 +51,7 @@ jobs:
         run: |
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex2.k build/linux-futex2.elf static
           timeout 10s ./build/linux-futex2.elf
-          for mode in thread interrupt restart; do
+          for mode in thread interrupt restart legacy absolute; do
             timeout 10s ./build/linux-futex2.elf "$mode"
             timeout 15s ./build/knix run -- ./build/linux-futex2.elf "$mode"
           done

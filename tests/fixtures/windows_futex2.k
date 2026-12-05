@@ -17,6 +17,7 @@ struct SignalAction {
 }
 
 extern fn sigaction(signal: i32, action: const SignalAction&, previous: u64) -> i32;
+extern fn knix_fixture_copy_memory(target: u64, source: u64, length: u64);
 extern fn knix_fixture_futex_handler() -> u64;
 extern fn knix_fixture_futex_handled() -> i32;
 
@@ -89,21 +90,26 @@ fn across_processes(base: u64, waiter: Waiter) -> i32 {
               raw::futex(base + 8, raw::WAKE, 1) == 0 { 0 } else { 56 };
 }
 
-fn within_process(mode: i32) -> i32 {
+fn within_process(mode: i32, legacy: bool = false, absolute: bool = false) -> i32 {
     if mode != 0 {
-        let action = SignalAction { handler: knix_fixture_futex_handler(), flags: if mode == 2 { 0x10000000 } else { 0 } };
+        let action = SignalAction { handler: knix_fixture_futex_handler(), flags: if mode == 2 || legacy { 0x10000000 } else { 0 } };
         if sigaction(10, action, 0) != 0 { return 61; }
     }
     let base = pthread::knix_fixture_thread_state();
     let flags = futex2::PRIVATE_WORD;
-    var time: u64[2] = [0, 0];
+    // The legacy deadline exceeds the controller's launch budget.
+    var time: u64[2] = [8, 0];
     let deadline = raw::address(bytes_of(time));
-    if raw::call(228, 113, 1, deadline) != 0 { return 62; }
-    time[0] += 2;
+    if !legacy || absolute {
+        if raw::call(228, 113, 1, deadline) != 0 { return 62; }
+        time[0] += if absolute { 8 } else { 2 };
+    }
     pthread::knix_fixture_write_word(base + futex2::MODE, mode as u32);
     var thread: u64 = 0;
     if !pthread::create(thread, base) { return 63; }
-    let response = futex2::wait(base, 0, futex2::MASK, flags, deadline);
+    let operation = raw::PRIVATE | (if absolute { 9 } else { 0 });
+    let response = if legacy { raw::call(202, 98, base, operation, 0, deadline, 0, futex2::MASK) }
+                   else { futex2::wait(base, 0, futex2::MASK, flags, deadline) };
     var worker: u64 = 0;
     if pthread::pthread_join(thread, worker) != 0 || worker != 0 { return (64 + worker) as i32; }
     if response != (if mode == 1 { -4 } else { 0 }) { return 70; }
@@ -114,11 +120,14 @@ fn within_process(mode: i32) -> i32 {
 
 export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     if argc > 1 {
-        let mode = pthread::knix_fixture_read_word(argv[1]) & 255;
+        var argument: u8[1] = [0];
+        knix_fixture_copy_memory(raw::address(argument[..]), argv[1], 1);
+        let mode = argument[0];
         if mode == 'f' {
             let base = pthread::knix_fixture_thread_state();
             return if futex2::requeue(base, base + futex2::TARGET, futex2::PRIVATE_WORD, raw::SIZE32) == -22 { 0 } else { 43 };
         }
+        if mode == 'l' || mode == 'a' { return within_process(1, true, mode == 'a'); }
         return within_process(if mode == 'r' { 2 } else if mode == 'i' { 1 } else { 0 });
     }
     let page = raw::call(9, 222, 0, 4096, 3, 0x21, 0xffffffffffffffff);
