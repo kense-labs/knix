@@ -46,3 +46,13 @@ jobs:
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_waitv.k build/linux-futex-waitv.elf static
           timeout 10s ./build/linux-futex-waitv.elf
           timeout 10s ./build/linux-futex-waitv.elf private
+      - name: Verify scalar futex2 calls against the Linux kernel
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex2.k build/linux-futex2.elf static
+          timeout 10s ./build/linux-futex2.elf
+          for mode in thread interrupt restart; do
+            timeout 10s ./build/linux-futex2.elf "$mode"
+            timeout 15s ./build/knix run -- ./build/linux-futex2.elf "$mode"
+          done
+          timeout 15s ./build/knix run -- ./build/linux-futex2.elf flags

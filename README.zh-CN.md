@@ -18,7 +18,7 @@ Linux 上，K 控制器检查宿主页大小，并通过 Linux 内核读取常�
 
 `vfork` 子进程与父进程共享地址空间，调用线程在子进程退出或成功执行 `execve` 前暂停。来宾可通过 `execve` 将当前映像替换为已授权的 ELF。工作进程先清理来宾会话，再通过本地 IPC 发送回复。代理校验并转发来宾输出。解释器和只读来宾文件使用同一张快照表。使用 `--rw HOST_DIRECTORY` 可把宿主目录作为可写工作区挂载到 `/work`。宿主句柄由代理持有，文件与目录变更在授权范围内执行。每个进程有自己的工作目录，相对路径可跨快照目录、`/dev` 和 `/work` 解析。子进程继承工作目录，`execve` 保留该目录。来宾提供 `/dev/null`、`/dev/zero`、`/dev/full`、`/dev/random` 和 `/dev/urandom`。NTFS 工作区支持持久化 Linux 符号链接和硬链接。来宾在自己的命名空间解析符号链接，硬链接的多个名字共享文件内容与元数据。Linux 程序可用 `statx` 查询文件元数据，并用 `faccessat2` 检查访问权限。`statfs` 和 `fstatfs` 可查询 `/work` 的容量及只读快照的文件系统信息。Ubuntu `df` 可读取 `/proc/self/mountinfo` 并报告工作区容量和使用率。在 NTFS 工作区中，`chmod` 和 `chown` 将来宾权限与所有者信息保存在文件或目录上。新建条目应用进程的 umask，并在父目录设置了 setgid 时继承其组。代理同时执行来宾权限检查和 Windows 访问控制。来宾程序可通过 `utimensat` 更新工作区文件的访问和修改时间。在 NTFS 上，显式设置的来宾访问时间可跨启动保存，实际读取按 Linux 的 relatime 规则更新。Ubuntu `touch -r` 可在来宾内复制两种时间。NTFS 工作区支持持久化 Linux `user.*` 扩展属性，来宾 root 还可访问 `trusted.*`。同一文件的硬链接共享这些属性，属性可跨启动保存。工作区文件支持私有和共享数据映射。共享映射的别名及派生来宾使用同一份缓存页，可通过 `msync` 和代理写回机制将修改持久化到宿主。来宾指令直接在宿主 CPU 上执行，可执行映射须来自已授权快照中通过校验的 ELF 代码段。[Windows 执行设计](docs/design.md#windows-user-mode-execution-target)
 
-来宾可通过 `FUTEX_REQUEUE` 和 `FUTEX_CMP_REQUEUE` 将等待者迁移到另一个 futex，并保留原有的超时和位掩码。`FUTEX_WAKE_OP` 原子更新 futex 字，并根据更新前的值决定唤醒哪些等待者。`futex_waitv` 可用同一个绝对截止时间等待至多 128 个 32 位 futex 字，返回被唤醒项的索引。
+来宾可通过 `FUTEX_REQUEUE` 和 `FUTEX_CMP_REQUEUE` 将等待者迁移到另一个 futex，并保留原有的超时和位掩码。`FUTEX_WAKE_OP` 原子更新 futex 字，并根据更新前的值决定唤醒哪些等待者。`futex_waitv` 可用同一个绝对截止时间等待至多 128 个 32 位 futex 字，返回被唤醒项的索引。独立的 `futex_wait`、`futex_wake` 和 `futex_requeue` 与原有 futex 操作共用等待队列。
 
 Ubuntu Bash 可通过 `ulimit` 查询或降低来宾进程的文件描述符、栈和文件大小限制。子进程继承这些限制。描述符限制控制后续分配，栈限制作用于下一次映像加载，文件大小限制约束可写工作区中的写入和截断。核心转储大小固定为零。
 

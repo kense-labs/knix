@@ -61,6 +61,8 @@ struct FutexMatch {
     order: u64 = 0,
 }
 
+enum FutexWaitKind { Legacy, Wait, WaitVector }
+
 struct FutexWait {
     key: FutexKey = FutexKey {},
     bitset: u32 = 0,
@@ -70,6 +72,7 @@ struct FutexWait {
     vector: FutexRegistration[:] = default<FutexRegistration[:]>(),
     woken_index: i64 = -1,
     realtime: bool = false,
+    kind: FutexWaitKind = .Legacy,
 }
 
 struct GuestThread {
@@ -84,7 +87,7 @@ struct GuestThread {
     cpu: CpuTime = CpuTime {},
     clock_wait: ClockWait = ClockWait {},
     signal_wait: SignalWait = SignalWait {},
-    reply_waitv: bool = false,
+    reply_futex: FutexWaitKind = .Legacy,
 }
 
 struct ThreadGroup {
@@ -141,8 +144,10 @@ fn remove_thread(group: ThreadGroup&, slot: i64, status: i64) {
     group.last_status = status;
 }
 
-fn park_futex(group: ThreadGroup&, slot: i64, key: FutexKey, bitset: u32, expires: i64, lease: u64 = 0) {
-    group.entries[slot].wait = FutexWait { key, bitset, expires, group.next_wait, lease };
+fn park_futex(group: ThreadGroup&, slot: i64, key: FutexKey, bitset: u32, expires: i64, lease: u64 = 0,
+              kind: FutexWaitKind = .Legacy, realtime: bool = false) {
+    group.entries[slot].wait = FutexWait { key: key, bitset: bitset, expires: expires, order: group.next_wait,
+                                          lease: lease, realtime: realtime, kind: kind };
     group.next_wait += 1;
 }
 
@@ -150,14 +155,14 @@ fn park_futex_vector(group: ThreadGroup&, slot: i64, storage: FutexRegistration[
                      keys: const FutexLocation[:], expires: i64, realtime: bool) {
     for key, index in keys { storage[index] = FutexRegistration { key }; }
     group.entries[slot].wait = FutexWait { bitset: 0xffffffff, expires: expires, order: group.next_wait,
-                                          vector: storage[..keys.len], realtime: realtime };
+                                          vector: storage[..keys.len], realtime: realtime, kind: .WaitVector };
     group.next_wait += keys.len as u64;
 }
 
 fn ready_futex(group: ThreadGroup&, slot: i64, status: i64) {
     let thread: GuestThread& = group.entries[slot];
     let woken = thread.wait.woken_index;
-    thread.reply_waitv = thread.wait.vector.len != 0;
+    thread.reply_futex = thread.wait.kind;
     thread.wait = FutexWait {};
     thread.reply_pending = true;
     thread.reply = if woken >= 0 { woken } else { status };

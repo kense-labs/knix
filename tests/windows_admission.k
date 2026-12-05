@@ -753,6 +753,11 @@ fn main() {
        !check(knix, "run", beside(argv[2], "futex-wake-op-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "futex-waitv-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "futex-waitv-x86-64.elf"), 0, "", "", "private") ||
+       !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "thread") ||
+       !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "interrupt") ||
+       !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "restart") ||
+       !check(knix, "run", beside(argv[2], "futex2-x86-64.elf"), 0, "", "", "flags") ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||

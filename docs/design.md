@@ -530,6 +530,11 @@ operation can count several matches. Completing the wait releases every
 registration, including those with a shared backing lease.
 [Linux futex_waitv(2)](https://man7.org/linux/man-pages/man2/futex_waitv.2.html)
 
+The standalone futex calls use the same queue operations. The adapter checks
+the flags and 32-bit input fields, then resolves the backing keys before
+changing a queue. Both wait formats share the absolute clock decoder. A
+parked thread records which syscall to replay after a restartable signal.
+
 ## Platform qualification
 
 The transport controls guest entry, syscall stops, checked memory access,

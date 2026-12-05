@@ -45,6 +45,9 @@ let CALLS = [
     Syscall { 278, knix_abi::SYS_GETRANDOM },
     Syscall { 435, knix_abi::SYS_CLONE3 },
     Syscall { 449, knix_abi::SYS_FUTEX_WAITV },
+    Syscall { 454, knix_abi::SYS_FUTEX_WAKE },
+    Syscall { 455, knix_abi::SYS_FUTEX_WAIT },
+    Syscall { 456, knix_abi::SYS_FUTEX_REQUEUE },
 ];
 
 fn operation(number: u64) -> u64 {

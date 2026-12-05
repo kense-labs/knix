@@ -49,9 +49,11 @@ call for either guest entry point.
 queries a thread in the same guest. On thread exit, the controller marks
 non-priority-inheritance locks whose virtual owner has died and wakes a waiter.
 The fixtures cover mutex recovery and exits during a pending lock or unlock.
-The scheduler runs one guest thread at a time. `futex_waitv` accepts private
-32-bit futex words and absolute monotonic or realtime deadlines. Job control,
-priority inheritance futexes and signal restart of timed scalar waits are planned.
+The scheduler runs one guest thread at a time. `futex_waitv` and the standalone
+`futex_wait`, `futex_wake` and `futex_requeue` calls support private 32-bit
+words. The new waits accept absolute monotonic or realtime deadlines and
+restart when a signal handler requests `SA_RESTART`. Job control, priority
+inheritance futexes and restart of timed waits through `futex(2)` are planned.
 Platform-level compatibility and independent isolation review are separate
 release gates.
 
@@ -452,6 +454,14 @@ Wake operations return the original index to the waiter, including after
 requeue. An interrupted wait returns `EINTR` or restarts at the same absolute
 deadline when the handler requests `SA_RESTART`.
 [Linux futex_waitv(2)](https://man7.org/linux/man-pages/man2/futex_waitv.2.html)
+
+`futex_wait`, `futex_wake` and `futex_requeue` operate on the same 32-bit
+wait queues as `futex(2)` and `futex_waitv`. The single-word wait supports
+bitmasks, absolute deadlines and `SA_RESTART`. Waking with a count of zero
+leaves the queue unchanged. Requeue compares the source word and requires
+matching private flags in the two records. A migrated wait retains its
+original mask and deadline.
+[Linux futex syscall implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/66d64899eae85dc9b96c5433933787cdcd9b21e4/kernel/futex/syscalls.c)
 
 `execve` replaces the guest image with an ELF from a launch file grant.
 `PT_INTERP` also resolves through the launch snapshots. The new stack

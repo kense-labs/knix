@@ -187,7 +187,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         let thread = threads.entries[slot];
         let target = thread.kernel_id;
         if thread.reply_pending {
-            let restart = if thread.reply_waitv { knix_abi::SYS_FUTEX_WAITV } else { knix_abi::SYS_FUTEX };
+            let restart = knix_futex::restart_call(thread.reply_futex);
             let reply = knix_linux_calls::reply(target, machine, thread.reply, restart);
             if reply < 0 {
                 report_backend("cannot wake guest thread", reply);
@@ -272,7 +272,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_robust::set_list(threads.entries[slot], frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_GET_ROBUST_LIST {
                 result = knix_robust::get_list(threads, slot, memory, frame[1], frame[2], frame[3]);
-            } else if frame[0] == knix_abi::SYS_FUTEX || frame[0] == knix_abi::SYS_FUTEX_WAITV {
+            } else if knix_futex::is_futex_call(frame[0]) {
                 let response, waits = knix_futex::dispatch(threads, slot, futex_vectors, memory, frame[..], deadline);
                 result = response;
                 parked = waits;
@@ -293,7 +293,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_io::dispatch(target, memory, files, table, frame[..], buffer[..],
                                            output_left, deadline, machine);
             }
-            if (result == knix_abi::ERR_TIMEDOUT && frame[0] != knix_abi::SYS_FUTEX && frame[0] != knix_abi::SYS_FUTEX_WAITV) ||
+            if (result == knix_abi::ERR_TIMEDOUT && !knix_futex::is_futex_call(frame[0])) ||
                backend_status == knix_abi::ERR_TIMEDOUT {
                 report("guest timed out");
                 knix_execution::finish_process(process, 124);
