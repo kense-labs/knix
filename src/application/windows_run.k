@@ -3,6 +3,7 @@ import os;
 import slice_pool;
 import application.file_calls;
 import application.futex;
+import application.identity_calls;
 import application.scheduling_calls;
 import application.page_requests;
 import application.random_calls;
@@ -592,12 +593,12 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = session.processes.entries[session.active].parent;
         } else if operation == knix_abi::SYS_GETPGRP {
             result = session.processes.entries[session.active].pgid;
-        } else if operation == knix_abi::SYS_GETUID || operation == knix_abi::SYS_GETEUID {
-            result = session.workspace.identity.uid;
-        } else if operation == knix_abi::SYS_GETGID || operation == knix_abi::SYS_GETEGID {
-            result = session.workspace.identity.gid;
-        } else if operation == knix_abi::SYS_GETGROUPS {
-            result = if ((arg0 & 0xffffffff) as! i32) < 0 { knix_abi::ERR_INVAL } else { 0 };
+        } else if knix_identity_calls::accepts(operation) {
+            let write = fn(address: u64, data: const u8[:]) -> i64 {
+                knix_win::copy_native_bytes(address, data[0], data.len as u64);
+                return data.len;
+            };
+            result = knix_identity_calls::dispatch(session.workspace.identity, memory, operation, arg0, arg1, arg2, write);
         } else if operation == knix_abi::SYS_GETPGID || operation == knix_abi::SYS_GETSID {
             let target = guest::process_slot(session, process, banks, (arg0 & 0xffffffff) as! i32);
             if target < 0 { result = knix_abi::ERR_SRCH; }

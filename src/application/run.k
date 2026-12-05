@@ -3,6 +3,7 @@ import os;
 import application.futex;
 import application.guest_io;
 import application.guest_memory;
+import application.identity_calls;
 import application.linux_calls;
 import application.file_calls;
 import application.page_calls;
@@ -362,6 +363,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = arch_prctl(target, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_GETPID {
                 result = 1;
+            } else if knix_identity_calls::accepts(frame[0]) {
+                let write = fn[target: i32](address: u64, data: const u8[:]) -> i64 {
+                    return knix_memory::write(target, address, data);
+                };
+                result = knix_identity_calls::dispatch(knix_policy::Identity {}, memory, frame[0], frame[1], frame[2], frame[3], write);
             } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
                 if deadline_task { knix_execution::yield_deadline(job); }
                 if realtime.ticket != 0 { knix_execution::append_runnable(realtime_queue, realtime); }

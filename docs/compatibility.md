@@ -45,6 +45,9 @@ Arguments for process creation, PID selection, pidfds and cgroups are outside
 the thread profile. The Linux worker receives the same restricted host `clone`
 call for either guest entry point.
 
+On Linux, real, effective and saved user and group IDs report the virtual
+launch identity of UID and GID 1000. `getgroups` reports an empty list.
+
 `set_robust_list` registers the calling thread's list and `get_robust_list`
 queries a thread in the same guest. On thread exit, the controller marks
 non-priority-inheritance locks whose virtual owner has died and wakes a waiter.
@@ -235,8 +238,9 @@ owner. Open descriptors retain their access after a metadata change.
 New entries use the creating guest identity and the process umask, initially
 `0022`. Children inherit the mask and may change it independently. In a setgid
 directory, new entries inherit the directory's group and new subdirectories
-also inherit the setgid bit. Runtime credential changes, supplementary groups
-and guest extended-attribute syscalls remain pending.
+also inherit the setgid bit. `getresuid` and `getresgid` return the launch
+identity as the real, effective and saved IDs. `getgroups` reports an empty
+list. Runtime credential changes and supplementary group assignment are pending.
 
 The native Windows 11 suite runs the ownership fixture as guest root, file
 owner, group member and unrelated user. Ubuntu Coreutils `chown -h` and

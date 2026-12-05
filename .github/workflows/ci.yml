@@ -125,3 +125,8 @@ jobs:
           for case in thread requeue; do
             timeout 15s ./build/knix run --sched-deadline -- ./build/linux-deadline-pi.elf "$case"
           done
+      - name: Verify virtual guest identity queries
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/guest_identity.k build/linux-guest-identity.elf static
+          timeout 15s ./build/knix run -- ./build/linux-guest-identity.elf
