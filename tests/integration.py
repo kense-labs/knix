@@ -1928,7 +1928,10 @@ int main(void) {
         bin_path = Path(scratch) / "o12"
         c_path.write_text(src)
         subprocess.run([*CC, "-Wall", "-Wextra", "-Werror", "-O2", c_path, "-o", bin_path], check=True)
-        mounts = dynamic_host_mounts()
+        mounts = ["--ro-dir", "/usr", "/usr"]
+        for d in ("/lib", "/lib64", "/bin"):
+            if os.path.isdir(d):
+                mounts.extend(("--ro-dir", d, d))
         res = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
                      *mounts, "--", bin_path)
         assert res.returncode == 0 and res.stdout == b"wave o12 passed\n" and res.stderr == b"", res
