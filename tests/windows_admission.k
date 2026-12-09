@@ -760,7 +760,7 @@ fn main() {
        !check(knix, "admit", argv[3], 126) || !check(knix, "admit", argv[4], 126) ||
        !check(knix, "admit", knix, 126) || !check(knix, "--admission-worker", "", 125) ||
        !check_output(knix, argv[2], "hello from knix\n") ||
-       !check_output(knix, argv[2], "hello from knix\n", 42, "", "--mem-limit\0128\0--max-fds\0128\0--max-procs\012\0") ||
+       !check_output(knix, argv[2], "hello from knix\n", 42, "--mem-limit\0128\0--max-fds\0128\0--max-procs\012\0") ||
        !check_linking(knix, argv[4], argv[6], argv[3]) ||
        !check_output(knix, argv[5], "static ELF with TLS passed\n") ||
        !check_output(knix, beside(argv[2], "clocks-x86-64.elf"), "clock contracts passed\n", 42, "", "") ||
