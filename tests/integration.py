@@ -2054,19 +2054,18 @@ static void test_pty_basic(void) {
 }
 
 static void test_pty_job_control(void) {
-    int master = open("/dev/ptmx", O_RDWR | O_NOCTTY);
-    if (master < 0) fail(40);
-    int lck = 0;
-    if (ioctl(master, TIOCSPTLCK, &lck) != 0) fail(41);
-    int ptn = -1;
-    if (ioctl(master, TIOCGPTN, &ptn) != 0) fail(42);
-    char spath[32];
-    snprintf(spath, sizeof(spath), "/dev/pts/%d", ptn);
-
     pid_t sess = fork();
     if (sess < 0) fail(43);
     if (sess == 0) {
         if (setsid() != getpid()) _exit(44);
+        int master = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+        if (master < 0) _exit(40);
+        int lck = 0;
+        if (ioctl(master, TIOCSPTLCK, &lck) != 0) _exit(41);
+        int ptn = -1;
+        if (ioctl(master, TIOCGPTN, &ptn) != 0) _exit(42);
+        char spath[32];
+        snprintf(spath, sizeof(spath), "/dev/pts/%d", ptn);
         int slave = open(spath, O_RDWR);
         if (slave < 0) _exit(45);
         int ctty = open("/dev/tty", O_RDWR);
@@ -2116,13 +2115,15 @@ static void test_pty_job_control(void) {
         if (kill(-bg, SIGCONT) != 0) _exit(63);
         if (waitpid(bg, &st, 0) != bg || !WIFEXITED(st) || WEXITSTATUS(st) != 44) _exit(64);
 
-        if (tcsetpgrp(slave, getpgrp()) != 0) _exit(65);
+        errno = 0;
+        if (tcsetpgrp(slave, getpgrp()) != -1 || errno != EIO) _exit(65);
+        if (signal(SIGTTOU, SIG_IGN) == SIG_ERR) _exit(66);
+        if (tcsetpgrp(slave, getpgrp()) != 0) _exit(67);
         close(master);
-        if (!got_hup) _exit(66);
+        if (!got_hup) _exit(68);
         close(slave);
         _exit(0);
     }
-    close(master);
     int st = 0;
     if (waitpid(sess, &st, 0) != sess || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
         fail(WIFEXITED(st) ? WEXITSTATUS(st) : 69);

@@ -22,7 +22,7 @@ struct HostTty {
 }
 
 fn read_le32(data: const u8[:], off: i64) -> u32 {
-    return (data[off] as u32) | ((data[off + 1] as u32) << 8) |
+    return data[off] | ((data[off + 1] as u32) << 8) |
            ((data[off + 2] as u32) << 16) | ((data[off + 3] as u32) << 24);
 }
 

@@ -352,7 +352,7 @@ fn flush_host_tty(host: const knix_linux_tty::HostTty&, terminals: knix_terminal
     let storage = terminals.output[0..knix_terminals::CAPACITY];
     var buf: u8[4096] = [0; 4096];
     while tty.output.size > 0 && output_left > 0 {
-        let want = min(min(tty.output.size as u64, buf.len as u64), output_left) as i64;
+        let want = min(min(tty.output.size as u64, buf.len), output_left) as i64;
         if want <= 0 { break; }
         let got = knix_terminals::take(tty, storage, true, buf[..want]);
         if got <= 0 { break; }
