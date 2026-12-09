@@ -28,6 +28,9 @@ jobs:
           timeout 10s ./build/linux-eventfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_timerfd.k build/linux-timerfd-x86-64.elf static
           timeout 10s ./build/linux-timerfd-x86-64.elf
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_unix_sockets.k build/linux-unix-sockets-x86-64.elf static
+          timeout 10s ./build/linux-unix-sockets-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-unix-sockets-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_pidfd.k build/linux-pidfd-x86-64.elf static
           timeout 10s ./build/linux-pidfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_clone_pidfd.k build/linux-clone-pidfd-x86-64.elf static

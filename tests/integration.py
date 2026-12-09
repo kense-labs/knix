@@ -1421,6 +1421,148 @@ def check_multiprocess():
                 assert res.returncode == 0 and res.stdout == b"python subprocess passed\n" and res.stderr == b"", res
 
 
+def check_git_and_toolchains():
+    # 1. Linux POSIX file transfer / flock / chown / O_NOATIME checks
+    source = FIXTURES / "file_ops.c"
+    binary = FIXTURES / "file-ops"
+    source.write_text(
+        "#define _GNU_SOURCE\n"
+        "#include <errno.h>\n"
+        "#include <fcntl.h>\n"
+        "#include <stdio.h>\n"
+        "#include <string.h>\n"
+        "#include <sys/file.h>\n"
+        "#include <sys/sendfile.h>\n"
+        "#include <sys/stat.h>\n"
+        "#include <unistd.h>\n"
+        "#define CHECK(cond, code) do { if (!(cond)) { fprintf(stderr, \"fail %d (errno=%d)\\n\", (code), errno); return (code); } } while (0)\n"
+        "int main(void) {\n"
+        "    int in = open(\"/ro/src.txt\", O_RDONLY | O_NOATIME);\n"
+        "    CHECK(in >= 0, 1);\n"
+        "    int out = open(\"/work/sf.out\", O_CREAT | O_RDWR | O_TRUNC, 0644);\n"
+        "    CHECK(out >= 0, 2);\n"
+        "    CHECK(flock(out, LOCK_EX | LOCK_NB) == 0, 3);\n"
+        "    CHECK(flock(out, LOCK_UN) == 0, 4);\n"
+        "    CHECK(flock(out, 99) == -1 && errno == EINVAL, 5);\n"
+        "    CHECK(chown(\"/work/sf.out\", (uid_t)-1, (gid_t)-1) == 0, 6);\n"
+        "    CHECK(fchown(out, geteuid(), getegid()) == 0, 7);\n"
+        "    CHECK(lchown(\"/work/sf.out\", geteuid() + 1, (gid_t)-1) == -1 && errno == EPERM, 8);\n"
+        "    CHECK(chown(\"/ro/src.txt\", (uid_t)-1, (gid_t)-1) == -1 && errno == EROFS, 9);\n"
+        "    off_t off = 6;\n"
+        "    ssize_t n = sendfile(out, in, &off, 10);\n"
+        "    CHECK(n == 10 && off == 16, 10);\n"
+        "    char buf[32];\n"
+        "    memset(buf, 0, sizeof(buf));\n"
+        "    CHECK(pread(out, buf, sizeof(buf), 0) == 10 && memcmp(buf, \"knix-range\", 10) == 0, 11);\n"
+        "    int cfr = open(\"/work/cfr.out\", O_CREAT | O_RDWR | O_TRUNC, 0644);\n"
+        "    CHECK(cfr >= 0, 12);\n"
+        "    loff_t off_in = 0, off_out = 0;\n"
+        "    n = copy_file_range(in, &off_in, cfr, &off_out, 16, 0);\n"
+        "    CHECK(n == 16 && off_in == 16 && off_out == 16, 13);\n"
+        "    memset(buf, 0, sizeof(buf));\n"
+        "    CHECK(pread(cfr, buf, sizeof(buf), 0) == 16 && memcmp(buf, \"012345knix-range\", 16) == 0, 14);\n"
+        "    close(cfr); close(out); close(in);\n"
+        "    printf(\"file ops passed\\n\");\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    subprocess.run([*CC, "-O2", source, "-o", binary], check=True)
+    mounts = ["--ro-dir", "/usr", "/usr"]
+    for d in ("/lib", "/lib64", "/bin"):
+        if os.path.isdir(d):
+            mounts.extend(("--ro-dir", d, d))
+    with TemporaryDirectory(prefix="knix-fops-") as scratch:
+        base = Path(scratch)
+        ro_dir = base / "ro"
+        work_dir = base / "work"
+        ro_dir.mkdir()
+        work_dir.mkdir()
+        (ro_dir / "src.txt").write_bytes(b"012345knix-range-tail")
+        res = invoke(
+            "run", "--mem-limit", "128", "--max-fds", "64",
+            *mounts, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
+            "--", binary,
+        )
+        assert res.returncode == 0 and res.stdout == b"file ops passed\n" and res.stderr == b"", res
+        assert (work_dir / "sf.out").read_bytes() == b"knix-range"
+        assert (work_dir / "cfr.out").read_bytes() == b"012345knix-range"
+
+    # 2. Real unmodified /usr/bin/git end-to-end workflow + host git fsck verification!
+    sh_which = shutil.which("sh")
+    git_which = shutil.which("git")
+    if sh_which is not None and git_which is not None:
+        sh_exe = os.path.realpath(sh_which)
+        git_exe = os.path.realpath(git_which)
+        if sh_exe.startswith("/usr/") and git_exe.startswith("/usr/"):
+            with TemporaryDirectory(prefix="knix-git-") as scratch:
+                base = Path(scratch)
+                ro_dir = base / "ro"
+                work_dir = base / "work"
+                ro_dir.mkdir()
+                work_dir.mkdir()
+                (ro_dir / "seed.txt").write_text("seed\n")
+                script = (
+                    "set -e\n"
+                    "export HOME=/work PATH=/usr/bin:/bin GIT_PAGER=cat GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/work/.gitconfig\n"
+                    f"{git_exe} init -q -b main /work/repo\n"
+                    "cd /work/repo\n"
+                    f"{git_exe} config user.name Knix\n"
+                    f"{git_exe} config user.email knix@example.com\n"
+                    "printf 'alpha\\n' > hello.txt\n"
+                    f"{git_exe} add hello.txt\n"
+                    f"{git_exe} commit -q -m first\n"
+                    "printf 'beta\\n' >> hello.txt\n"
+                    f"{git_exe} add hello.txt\n"
+                    f"{git_exe} commit -q -m second\n"
+                    f"{git_exe} status --short\n"
+                    f"{git_exe} log --format=%s\n"
+                    f"{git_exe} diff HEAD~1 -- hello.txt\n"
+                )
+                res = invoke(
+                    "run", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "16",
+                    *mounts, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
+                    "--", sh_exe, "-c", script,
+                )
+                assert res.returncode == 0 and res.stderr == b"", res
+                assert res.stdout.startswith(b"second\nfirst\n") and b"+beta\n" in res.stdout, res
+                fsck = subprocess.run(
+                    [git_exe, "-C", str(work_dir / "repo"), "fsck", "--full", "--strict"],
+                    capture_output=True, timeout=10,
+                )
+                assert fsck.returncode == 0, fsck
+                hlog = subprocess.run(
+                    [git_exe, "-C", str(work_dir / "repo"), "log", "--format=%s"],
+                    capture_output=True, timeout=10,
+                )
+                assert hlog.returncode == 0 and hlog.stdout == b"second\nfirst\n", hlog
+
+    # 3. Real unmodified /usr/bin/gcc compiling C -> ELF .o inside Knix (vfork+execve cc1/as pipeline)
+    cc_which = shutil.which("gcc") or shutil.which("cc")
+    if sh_which is not None and cc_which is not None:
+        sh_exe = os.path.realpath(sh_which)
+        cc_exe = os.path.realpath(cc_which)
+        if sh_exe.startswith("/usr/") and cc_exe.startswith("/usr/"):
+            with TemporaryDirectory(prefix="knix-cc-") as scratch:
+                work_dir = Path(scratch) / "work"
+                (work_dir / "tmp").mkdir(parents=True)
+                (work_dir / "add.c").write_text("int knix_add(int a, int b) { return a * 6 + b; }\n")
+                res = invoke(
+                    "run", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "16",
+                    *mounts, "--rw", work_dir,
+                    "--", sh_exe, "-c",
+                    f"export PATH=/usr/bin:/bin TMPDIR=/work/tmp; {cc_exe} -O0 -c /work/add.c -o /work/add.o",
+                )
+                assert res.returncode == 0 and res.stderr == b"", res
+                obj = work_dir / "add.o"
+                assert obj.is_file() and obj.read_bytes()[:4] == b"\x7fELF"
+                driver_c = Path(scratch) / "driver.c"
+                driver_bin = Path(scratch) / "driver"
+                driver_c.write_text("extern int knix_add(int, int); int main(void) { return knix_add(6, 6); }\n")
+                subprocess.run([*CC, driver_c, obj, "-o", driver_bin], check=True)
+                ran = subprocess.run([driver_bin], capture_output=True, timeout=5)
+                assert ran.returncode == 42, ran
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -1605,4 +1747,5 @@ if __name__ == "__main__":
     check_python_and_runtime()
     check_unix_sockets()
     check_multiprocess()
+    check_git_and_toolchains()
     print("Linux ELF runner integration passed")

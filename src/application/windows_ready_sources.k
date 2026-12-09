@@ -5,6 +5,7 @@ import domain.resources.event_polls;
 import domain.resources.event_counters;
 import domain.resources.pipes;
 import domain.resources.terminals;
+import domain.resources.unix_sockets;
 import shim.linux_x86_64.readiness;
 import shim.linux_x86_64.workspace;
 
@@ -46,7 +47,8 @@ fn discard_unready(polls: knix_event_polls::EventPolls&, owners: knix_resources:
 }
 
 fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
-          terminals: const knix_terminals::Terminals&, polls: const knix_event_polls::EventPolls&,
+          terminals: const knix_terminals::Terminals&, sockets: const knix_unix_sockets::UnixSockets&,
+          polls: const knix_event_polls::EventPolls&,
           description: i64, selecting: bool = false, pending_signals: u64 = 0) -> u32 {
     let file = table.descriptions[description];
     if (file.status_flags & knix_workspace_abi::O_PATH) != 0 {
@@ -96,6 +98,14 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
                (if writable { knix_ready_abi::WRITABLE } else { 0 }) |
                (if closed || input_ended { knix_ready_abi::POLLHUP } else { 0 });
     }
+    if file.kind == .UnixSocket {
+        let r = knix_unix_sockets::socket_readiness(sockets, file.resource);
+        return (if r.readable { knix_ready_abi::READABLE } else { 0 }) |
+               (if r.writable { knix_ready_abi::WRITABLE } else { 0 }) |
+               (if r.rdhup { knix_ready_abi::POLLRDHUP } else { 0 }) |
+               (if r.hup { knix_ready_abi::POLLHUP } else { 0 }) |
+               (if r.err { knix_ready_abi::POLLERR } else { 0 });
+    }
     if file.kind == .Character && file.resource == knix_devices::RANDOM { return knix_ready_abi::READABLE; }
     if file.kind == .Input { return knix_ready_abi::READABLE | knix_ready_abi::POLLHUP; }
     if file.kind == .Stream { return knix_ready_abi::WRITABLE; }
@@ -103,7 +113,8 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
 }
 
 fn generations(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
-               terminals: const knix_terminals::Terminals&, polls: const knix_event_polls::EventPolls&,
+               terminals: const knix_terminals::Terminals&, sockets: const knix_unix_sockets::UnixSockets&,
+               polls: const knix_event_polls::EventPolls&,
                description: i64) -> u64, u64 {
     let file = table.descriptions[description];
     if file.kind == .EventPoll { return polls.notifications[description], 0; }
@@ -111,6 +122,7 @@ fn generations(table: const knix_resources::DescriptorTable&, pipes: const knix_
     if file.kind == .EventCounter { return file.event_counter.writes, file.event_counter.reads; }
     if file.kind == .PipeRead { return pipes.buffers[file.resource].writes, 0; }
     if file.kind == .PipeWrite { return 0, pipes.buffers[file.resource].space_reopened; }
+    if file.kind == .UnixSocket { return knix_unix_sockets::socket_generations(sockets, file.resource); }
     if file.kind == .TerminalMaster {
         return terminals.entries[file.resource].output.writes, terminals.entries[file.resource].input.space_reopened;
     }

@@ -5,6 +5,7 @@ import application.windows_devices;
 import application.windows_paths;
 import application.windows_io;
 import application.windows_metadata;
+import application.windows_sockets;
 import application.windows_terminals;
 import application.windows_workspace_files;
 import application.windows_xattrs;
@@ -16,6 +17,7 @@ import domain.resources.device_nodes;
 import domain.resources.pipes;
 import domain.resources.ro_mounts;
 import domain.resources.terminals;
+import domain.resources.unix_sockets;
 import domain.resources.virtual_files;
 import domain.resources.workspace;
 import platform.windows_api;
@@ -42,6 +44,7 @@ let F_GETPIPE_SZ: u64 = 1032;
 
 fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
            table: knix_resources::DescriptorTable&, terminals: knix_terminals::Terminals&,
+           sockets: const knix_unix_sockets::UnixSockets&,
            caller: knix_execution::ProcessEntry&, mount: workspace::Mount&, cwd: knix_resources::PathEntry,
            directory: u64, address: u64, argument: u64, mode: u64) -> i64 {
     var buffer: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
@@ -67,7 +70,17 @@ fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     }
     let flags = requested & ~knix_tty_abi::O_NOCTTY;
     if entry.kind == .WorkspaceDirectory {
-        return workspace::open_file(mount, table, entry.resource as u64, buffer[location.start..location.end], flags, mode);
+        let leaf = buffer[location.start..location.end];
+        if sockets.bound_pathname_count > 0 && leaf.len > 0 {
+            var canon: u8[>..] = [];
+            if knix_windows_sockets::canonical_workspace_path(mount, entry.resource as u64, leaf, canon) &&
+               knix_unix_sockets::find_bound_pathname(sockets, canon[..]) >= 0 {
+                if location.require_directory || (flags & require_directory) != 0 { return knix_abi::ERR_NOTDIR; }
+                if exclusive { return knix_abi::ERR_EXIST; }
+                return knix_abi::ERR_NXIO;
+            }
+        }
+        return workspace::open_file(mount, table, entry.resource as u64, leaf, flags, mode);
     }
     if !path_only {
         if entry.kind == .Character { return knix_windows_devices::open_node(table, entry.resource, flags); }
@@ -241,7 +254,8 @@ fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resource
         knix_resources::set_status_flags(table, fd, flags);
         return 0;
     }
-    if knix_resources::is_pipe(description.kind) || knix_resources::is_terminal(description.kind) {
+    if knix_resources::is_pipe(description.kind) || knix_resources::is_terminal(description.kind) ||
+       description.kind == .UnixSocket {
         if command == F_GETPIPE_SZ && knix_resources::is_pipe(description.kind) { return knix_pipes::CAPACITY; }
         if command == F_SETFL {
             if (argument & ~(knix_io::O_NONBLOCK | 3)) != 0 { return knix_abi::ERR_INVAL; }
@@ -380,6 +394,7 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
 
 fn change_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
              files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&, table: const knix_resources::DescriptorTable&,
+             sockets: knix_unix_sockets::UnixSockets&,
              cwd: knix_resources::PathEntry, operation: u64, directory: u64, address: u64,
              flags: u64, target_directory: u64 = 0, target_address: u64 = 0, mode: u64 = 0) -> i64 {
     var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
@@ -395,6 +410,14 @@ fn change_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_co
     if operation != knix_workspace_transport::RENAME {
         if !mounted { return knix_abi::ERR_ROFS; }
         if source_dot { return knix_abi::ERR_INVAL; }
+        if operation == knix_workspace_transport::UNLINK && flags == 0 && !source.require_directory &&
+           sockets.bound_pathname_count > 0 && relative.len > 0 && !workspace::is_ro_token(mount, token) {
+            var canon: u8[>..] = [];
+            if knix_windows_sockets::canonical_workspace_path(mount, token, relative, canon) &&
+               knix_unix_sockets::unlink_pathname(sockets, canon[..]) {
+                return 0;
+            }
+        }
         if operation == knix_workspace_transport::UNLINK && flags == 0 && source.require_directory {
             let stat = workspace::stat(mount, token, relative, true, true);
             return if stat.result < 0 { stat.result } else { knix_abi::ERR_ISDIR };
@@ -419,15 +442,16 @@ fn change_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_co
 
 fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
              input: const u8[:], table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&,
-             terminals: knix_terminals::Terminals&, caller: knix_execution::ProcessEntry&,
+             terminals: knix_terminals::Terminals&, sockets: knix_unix_sockets::UnixSockets&,
+             caller: knix_execution::ProcessEntry&,
              mount: workspace::Mount&, cwd: knix_resources::PathEntry&, mask: u32&, operation: u64,
              arg0: u64, arg1: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> i64 {
     if operation == knix_abi::SYS_OPEN {
-        return open_at(memory, code, files, table, terminals, caller, mount, cwd, knix_io::AT_FDCWD, arg0, arg1,
+        return open_at(memory, code, files, table, terminals, sockets, caller, mount, cwd, knix_io::AT_FDCWD, arg0, arg1,
                        arg2 & 0xfff & ~(mask as u64));
     }
     if operation == knix_abi::SYS_OPENAT {
-        return open_at(memory, code, files, table, terminals, caller, mount, cwd, arg0, arg1, arg2, arg3 & 0xfff & ~(mask as u64));
+        return open_at(memory, code, files, table, terminals, sockets, caller, mount, cwd, arg0, arg1, arg2, arg3 & 0xfff & ~(mask as u64));
     }
     if operation == knix_abi::SYS_UMASK {
         let previous = mask;
@@ -468,7 +492,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         return link_at(memory, code, files, mount, table, cwd, arg0, arg1, arg2, arg3, arg4 & 0xffffffff);
     }
     if knix_windows_file_status::accepts(operation) {
-        return knix_windows_file_status::dispatch(memory, code, files, table, terminals, mount, cwd, operation, arg0, arg1, arg2, arg3, arg4);
+        return knix_windows_file_status::dispatch(memory, code, files, table, terminals, sockets, mount, cwd, operation, arg0, arg1, arg2, arg3, arg4);
     }
     if knix_windows_xattr_calls::accepts(operation) {
         return knix_windows_xattr_calls::dispatch(memory, code, files, table, terminals, mount, cwd,
@@ -476,23 +500,23 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     }
     if operation == knix_abi::SYS_MKDIR || operation == knix_abi::SYS_MKDIRAT {
         let at = operation == knix_abi::SYS_MKDIRAT;
-        return change_at(memory, code, files, mount, table, cwd, knix_workspace_transport::MKDIR, if at { arg0 } else { knix_io::AT_FDCWD },
+        return change_at(memory, code, files, mount, table, sockets, cwd, knix_workspace_transport::MKDIR, if at { arg0 } else { knix_io::AT_FDCWD },
                          if at { arg1 } else { arg0 }, 0, mode: (if at { arg2 } else { arg1 }) & 0x3ff & ~(mask as u64));
     }
     if operation == knix_abi::SYS_UNLINK || operation == knix_abi::SYS_RMDIR || operation == knix_abi::SYS_UNLINKAT {
         let at = operation == knix_abi::SYS_UNLINKAT;
         let flags = if at { arg2 & 0xffffffff } else if operation == knix_abi::SYS_RMDIR { 0x200 } else { 0 };
         if (flags & ~0x200) != 0 { return knix_abi::ERR_INVAL; }
-        return change_at(memory, code, files, mount, table, cwd, knix_workspace_transport::UNLINK, if at { arg0 } else { knix_io::AT_FDCWD },
+        return change_at(memory, code, files, mount, table, sockets, cwd, knix_workspace_transport::UNLINK, if at { arg0 } else { knix_io::AT_FDCWD },
                          if at { arg1 } else { arg0 }, flags >> 9);
     }
     if operation == knix_abi::SYS_RENAME {
-        return change_at(memory, code, files, mount, table, cwd, knix_workspace_transport::RENAME, knix_io::AT_FDCWD, arg0, 0, knix_io::AT_FDCWD, arg1);
+        return change_at(memory, code, files, mount, table, sockets, cwd, knix_workspace_transport::RENAME, knix_io::AT_FDCWD, arg0, 0, knix_io::AT_FDCWD, arg1);
     }
     if operation == knix_abi::SYS_RENAMEAT || operation == knix_abi::SYS_RENAMEAT2 {
         let flags = if operation == knix_abi::SYS_RENAMEAT2 { arg4 & 0xffffffff } else { 0 };
         if flags > 1 { return knix_abi::ERR_INVAL; }
-        return change_at(memory, code, files, mount, table, cwd, knix_workspace_transport::RENAME, arg0, arg1, flags, arg2, arg3);
+        return change_at(memory, code, files, mount, table, sockets, cwd, knix_workspace_transport::RENAME, arg0, arg1, flags, arg2, arg3);
     }
     if operation == knix_abi::SYS_PIPE || operation == knix_abi::SYS_PIPE2 {
         let flags = if operation == knix_abi::SYS_PIPE2 { arg1 & 0xffffffff } else { 0 };
@@ -537,6 +561,13 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if !found { return knix_abi::ERR_BADF; }
     if operation == knix_abi::SYS_FCNTL { return descriptor_control(table, fd, description, arg1 & 0xffffffff, arg2); }
     if (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
+    if description.kind == .UnixSocket {
+        if operation == knix_abi::SYS_LSEEK || operation == knix_abi::SYS_PREAD64 || operation == knix_abi::SYS_PWRITE64 {
+            return knix_abi::ERR_SPIPE;
+        }
+        if operation == knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOTDIR; }
+        return knix_abi::ERR_INVAL;
+    }
     if description.kind == .PidFd {
         if operation == knix_abi::SYS_LSEEK { return if (arg2 & 0xffffffff) <= 4 { knix_abi::ERR_SPIPE } else { knix_abi::ERR_INVAL }; }
         if operation == knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOTDIR; }

@@ -1088,6 +1088,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     result = fion_res;
                 } else {
                     result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs, sockets,
+                                               pool.entries[proc_idx].identities[slot],
                                                frame[..], buffer[..], output_left, deadline, machine);
                 }
             } else {
@@ -1107,6 +1108,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     if wslot >= 0 { pool.entries[proc_idx].sock_wait[slot] = wslot; parked = true; }
                 } else {
                     result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs, sockets,
+                                               pool.entries[proc_idx].identities[slot],
                                                frame[..], buffer[..], output_left, deadline, machine);
                     if proc_idx == 0 && frame[0] != knix_abi::SYS_WRITE && frame[0] != knix_abi::SYS_WRITEV &&
                        frame[0] != knix_abi::SYS_FSTAT && frame[0] != knix_abi::SYS_FSTATFS {

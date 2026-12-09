@@ -183,6 +183,8 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
        !check(knix, "run", limits, 0, "", grant, "file") ||
        !check(knix, "run", limits, 0, "", limits_grant, "stack\0exec") ||
        !check(knix, "run", limits, 153, "", grant, "file\0size\0default\0signal") { return false; }
+    let unix_sockets = beside(fixture, "unix-sockets-x86-64.elf");
+    if !check(knix, "run", unix_sockets, 0, "", grant, "workspace") { return false; }
     let shared_program = beside(fixture, "workspace-shared-x86-64.elf");
     var shared_bytes: u8[>..] = [];
     if !check(knix, "run", shared_program, 0, "", grant, "") ||
@@ -865,6 +867,7 @@ fn main() {
        !check(knix, "run", beside(argv[2], "signalfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "eventfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "timerfd-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "unix-sockets-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "clone-pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "pidfd-getfd-x86-64.elf"), 0, "", "", "") ||

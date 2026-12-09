@@ -39,12 +39,25 @@ fn write_time(memory: const knix_execution::GuestMemory&, address: u64, ns: i64,
     return 0;
 }
 
+fn query_clock(id: u64) -> knix_execution::GuestClock, bool {
+    if id == abi::REALTIME || id == 5 { return .Realtime, true; }
+    if id == abi::BOOTTIME { return .Boottime, true; }
+    return .Monotonic, id == abi::MONOTONIC || id == 4 || id == 6;
+}
+
 fn clock_gettime(memory: const knix_execution::GuestMemory&, clock: u64, address: u64) -> i64 {
-    let source, valid = guest_clock(clock & 0xffffffff);
+    let source, valid = query_clock(clock & 0xffffffff);
     if !valid { return knix_abi::ERR_INVAL; }
     let time = now(source);
     if time < 0 { return knix_abi::ERR_INVAL; }
     return write_time(memory, address, time);
+}
+
+fn clock_getres(memory: const knix_execution::GuestMemory&, clock: u64, address: u64) -> i64 {
+    let _, valid = query_clock(clock & 0xffffffff);
+    if !valid { return knix_abi::ERR_INVAL; }
+    if address == 0 { return 0; }
+    return write_time(memory, address, 100);
 }
 
 fn gettimeofday(memory: const knix_execution::GuestMemory&, timeval: u64, timezone: u64) -> i64 {

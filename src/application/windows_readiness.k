@@ -9,6 +9,7 @@ import domain.resources.descriptor_table;
 import domain.resources.event_polls;
 import domain.resources.pipes;
 import domain.resources.terminals;
+import domain.resources.unix_sockets;
 import platform.windows_api;
 import shim.elf64;
 import shim.linux_clock;
@@ -63,6 +64,7 @@ fn accepts(operation: u64) -> bool {
 
 fn sample(request: const Request&, entries: const i64[:], table: const knix_resources::DescriptorTable&,
           pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
+          sockets: const knix_unix_sockets::UnixSockets&,
           polls: const knix_event_polls::EventPolls&, pending_signals: u64, report: Report&) {
     let select = request.kind == .Select;
     let words = knix_resources::FD_WORDS;
@@ -81,7 +83,7 @@ fn sample(request: const Request&, entries: const i64[:], table: const knix_reso
         }
         let description = if fd < entries.len { entries[fd] } else { -1 };
         let events = if description < 0 { knix_ready_abi::POLLNVAL }
-                     else { knix_windows_ready_sources::events(table, pipes, terminals, polls, description, select, pending_signals) };
+                     else { knix_windows_ready_sources::events(table, pipes, terminals, sockets, polls, description, select, pending_signals) };
         if events == 0 && description >= 0 && table.descriptions[description].kind == .EventPoll {
             knix_resources::bits_set(report.unready_polls, description);
         }
@@ -105,6 +107,7 @@ fn sample(request: const Request&, entries: const i64[:], table: const knix_reso
 
 fn ready(request: const Request&, entries: const i64[:], table: const knix_resources::DescriptorTable&,
          pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
+         sockets: const knix_unix_sockets::UnixSockets&,
          polls: const knix_event_polls::EventPolls&, pending_signals: u64, now: i64, wake: i64&) -> bool {
     if request.deadline >= 0 {
         if now >= request.deadline { return true; }
@@ -112,7 +115,7 @@ fn ready(request: const Request&, entries: const i64[:], table: const knix_resou
     }
     if request.kind == .EventPoll { return knix_windows_ready_sources::pending_event_poll(table, polls, request.event_poll, pending_signals); }
     var report = Report {};
-    sample(request, entries, table, pipes, terminals, polls, pending_signals, report);
+    sample(request, entries, table, pipes, terminals, sockets, polls, pending_signals, report);
     return report.count != 0;
 }
 
@@ -288,6 +291,7 @@ fn reply(request: const Request&, report: const Report&, memory: const knix_exec
 
 fn resolve(request: const Request&, memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
            pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
+           sockets: const knix_unix_sockets::UnixSockets&,
            polls: knix_event_polls::EventPolls&, pending_signals: u64, now: i64, interrupted: bool) -> i64 {
     if request.kind == .EventPoll {
         let result = knix_windows_event_polls::receive(polls, table, request.event_poll, request.count, memory,
@@ -297,7 +301,7 @@ fn resolve(request: const Request&, memory: const knix_execution::GuestMemory&, 
         return if request.deadline >= 0 && now >= request.deadline { 0 } else { WAIT };
     }
     var report = Report {};
-    sample(request, table.entries[..], table, pipes, terminals, polls, pending_signals, report);
+    sample(request, table.entries[..], table, pipes, terminals, sockets, polls, pending_signals, report);
     knix_windows_ready_sources::discard_unready(polls, report.unready_polls);
     let result = if report.count != 0 { report.count }
                  else if interrupted { knix_abi::ERR_INTR }

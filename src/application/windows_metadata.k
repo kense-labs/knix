@@ -2,6 +2,7 @@ import application.file_calls;
 import application.windows_code;
 import application.windows_mounts;
 import application.windows_paths;
+import application.windows_sockets;
 import application.windows_terminals;
 import application.windows_workspace_files;
 import domain.execution.address_space;
@@ -10,6 +11,7 @@ import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.file_metadata;
 import domain.resources.terminals;
+import domain.resources.unix_sockets;
 import domain.resources.virtual_files;
 import platform.windows_api;
 import platform.windows_workspace_transport;
@@ -200,17 +202,28 @@ fn virtual_filesystem(files: const knix_resources::VirtualFiles&, entry: knix_re
     if device == knix_windows_mounts::PTS_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::DEVPTS, flags: virtual_flags }; }
     if device == knix_windows_mounts::DEV_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::TMPFS, flags: virtual_flags }; }
     if entry.kind == .PidFd { return knix_statfs::Statistics { magic: knix_statfs::PIDFS }; }
+    if entry.kind == .UnixSocket { return knix_statfs::Statistics { magic: knix_statfs::SOCKFS }; }
     let magic = if knix_resources::is_anonymous(entry.kind) { knix_statfs::ANON_INODE_FS } else { knix_statfs::PIPEFS };
     return knix_statfs::Statistics { magic: magic };
 }
 
 fn filesystem_status(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
-                     terminals: const knix_terminals::Terminals&, mount: const workspace::Mount&,
+                     terminals: const knix_terminals::Terminals&, sockets: const knix_unix_sockets::UnixSockets&,
+                     mount: const workspace::Mount&,
                      location: paths::Location, path: const u8[:], by_path: bool, output: u64) -> i64 {
     let entry = location.entry;
     var stats = knix_statfs::Statistics {};
     if workspace::mounted(entry.kind) {
-        let volume, status = workspace::volume(mount, entry.resource as u64, path, by_path, location.require_directory);
+        var volume, status = workspace::volume(mount, entry.resource as u64, path, by_path, location.require_directory);
+        if status == knix_abi::ERR_NOENT && by_path && !location.require_directory && sockets.bound_pathname_count > 0 {
+            var canon: u8[>..] = [];
+            if knix_windows_sockets::canonical_workspace_path(mount, entry.resource as u64, path, canon) &&
+               knix_unix_sockets::find_bound_pathname(sockets, canon[..]) >= 0 {
+                let pvol, pst = workspace::volume(mount, entry.resource as u64, "", true, true);
+                volume = pvol;
+                status = pst;
+            }
+        }
         if status < 0 { return status; }
         let magic = if volume.kind == protocol::VOLUME_NTFS { knix_statfs::NTFS }
                     else if volume.kind == protocol::VOLUME_FAT { knix_statfs::MSDOS }
@@ -241,19 +254,46 @@ fn filesystem_status(memory: const knix_execution::GuestMemory&, files: const kn
 }
 
 fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
-           terminals: const knix_terminals::Terminals&, mount: const workspace::Mount&, query: Query,
+           terminals: const knix_terminals::Terminals&, sockets: const knix_unix_sockets::UnixSockets&,
+           mount: const workspace::Mount&, query: Query,
            location: paths::Location, path: const u8[:], by_path: bool) -> i64 {
     if query.operation == protocol::STAT_FILESYSTEM {
-        return filesystem_status(memory, files, terminals, mount, location, path, by_path, query.output);
+        return filesystem_status(memory, files, terminals, sockets, mount, location, path, by_path, query.output);
     }
     let entry = location.entry;
     var file = knix_resources::FileMetadata {};
     if workspace::mounted(entry.kind) {
         let native = workspace::query(mount, query.operation, entry.resource as u64, path, by_path,
                                       location.require_directory, query.argument, query.extra);
-        if native.result < 0 || query.operation != protocol::STAT { return native.result; }
-        file = workspace::file_metadata(native);
-        file.mount_id = knix_windows_mounts::WORK_ID + ((native.attributes >> 16) & 0xff);
+        if native.result == knix_abi::ERR_NOENT && by_path && !location.require_directory &&
+           sockets.bound_pathname_count > 0 {
+            var canon: u8[>..] = [];
+            if knix_windows_sockets::canonical_workspace_path(mount, entry.resource as u64, path, canon) {
+                let sid = knix_unix_sockets::find_bound_pathname(sockets, canon[..]);
+                if sid >= 0 {
+                    if query.operation == protocol::SET_MODE || query.operation == protocol::SET_TIMES ||
+                       query.operation == protocol::SET_OWNER { return 0; }
+                    file = knix_resources::FileMetadata {
+                        inode: knix_resources::inode(.UnixSocket, sid),
+                        mode: 0xc1ff,
+                        links: 1,
+                        uid: mount.identity.uid,
+                        gid: mount.identity.gid,
+                        block_size: 4096,
+                    };
+                    if query.operation == protocol::ACCESS {
+                        return if knix_resources::can_access(file, mount.identity.uid, mount.identity.gid, query.argument as u32) {
+                            0
+                        } else { knix_abi::ERR_ACCES };
+                    }
+                } else { return native.result; }
+            } else { return native.result; }
+        } else if native.result < 0 || query.operation != protocol::STAT {
+            return native.result;
+        } else {
+            file = workspace::file_metadata(native);
+            file.mount_id = knix_windows_mounts::WORK_ID + ((native.attributes >> 16) & 0xff);
+        }
     } else {
         if by_path && knix_resources::is_terminal(entry.kind) {
             let _, status = knix_windows_terminals::stat_device(terminals, entry.resource);
@@ -285,6 +325,7 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
 
 fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
              table: const knix_resources::DescriptorTable&, terminals: const knix_terminals::Terminals&,
+             sockets: const knix_unix_sockets::UnixSockets&,
              mount: const workspace::Mount&, cwd: knix_resources::PathEntry, operation: u64,
              a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 {
     let decoded, status = decode(operation, a, b, c, d, e);
@@ -311,7 +352,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         if query.descriptor && query.operation != protocol::STAT && query.operation != protocol::STAT_FILESYSTEM &&
            (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
         let entry = knix_resources::PathEntry { description.kind, description.resource };
-        return operate(memory, files, terminals, mount, query, paths::Location { entry: entry }, "", false);
+        return operate(memory, files, terminals, sockets, mount, query, paths::Location { entry: entry }, "", false);
     }
     var location = paths::Location { entry: cwd };
     if length != 0 || !empty {
@@ -321,5 +362,5 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         location = resolved;
     }
     defer workspace::close_directory(mount, location.owned);
-    return operate(memory, files, terminals, mount, query, location, path[location.start..location.end], true);
+    return operate(memory, files, terminals, sockets, mount, query, location, path[location.start..location.end], true);
 }

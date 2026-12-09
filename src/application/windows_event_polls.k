@@ -9,6 +9,7 @@ import domain.resources.event_polls;
 import domain.resources.device_nodes;
 import domain.resources.pipes;
 import domain.resources.terminals;
+import domain.resources.unix_sockets;
 import platform.windows_api;
 import shim.elf64;
 import shim.linux_stat;
@@ -102,25 +103,27 @@ fn control(polls: knix_event_polls::EventPolls&, table: const knix_resources::De
 }
 
 fn refresh(polls: knix_event_polls::EventPolls&, table: const knix_resources::DescriptorTable&,
-           pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&, signals: const SignalPoll[:]) {
+           pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
+           sockets: const knix_unix_sockets::UnixSockets&, signals: const SignalPoll[:]) {
     if polls.registrations.len == 0 { return; }
     knix_event_polls::purge(polls, table);
     var nested = false;
     for watch, index in polls.registrations {
         if watch.nested { nested = true; }
-        else { refresh_watch(polls, table, pipes, terminals, index, signals); }
+        else { refresh_watch(polls, table, pipes, terminals, sockets, index, signals); }
     }
     if !nested { return; }
     // Each pass propagates readiness through another event set in the bounded acyclic graph.
     for level in knix_event_polls::MAX_LINKS {
         for watch, index in polls.registrations {
-            if watch.nested { refresh_watch(polls, table, pipes, terminals, index, signals); }
+            if watch.nested { refresh_watch(polls, table, pipes, terminals, sockets, index, signals); }
         }
     }
 }
 
 fn refresh_watch(polls: knix_event_polls::EventPolls&, table: const knix_resources::DescriptorTable&,
-                 pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&, index: i64,
+                 pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
+                 sockets: const knix_unix_sockets::UnixSockets&, index: i64,
                  signals: const SignalPoll[:]) {
     let watch = polls.registrations[index];
     if !watch.enabled { return; }
@@ -136,8 +139,8 @@ fn refresh_watch(polls: knix_event_polls::EventPolls&, table: const knix_resourc
     }
     let events = if watch.nested {
         if knix_event_polls::pending(polls, watch.target) { knix_ready_abi::READABLE } else { 0 }
-    } else { knix_windows_ready_sources::events(table, pipes, terminals, polls, watch.target) };
-    let reads, writes = knix_windows_ready_sources::generations(table, pipes, terminals, polls, watch.target);
+    } else { knix_windows_ready_sources::events(table, pipes, terminals, sockets, polls, watch.target) };
+    let reads, writes = knix_windows_ready_sources::generations(table, pipes, terminals, sockets, polls, watch.target);
     if table.descriptions[watch.target].kind == .EventCounter {
         // eventfd wakeups carry the operation's poll key, then the waiter samples all ready bits.
         let wake = (if reads != watch.seen_reads { knix_ready_abi::POLLIN } else { 0 }) |
