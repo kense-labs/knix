@@ -325,6 +325,23 @@ fn close_task_runtime(fd: i32) {
     if fd >= 0 { knix_host_file::close(fd); }
 }
 
+fn read_thread_cpu_ns(host_pid: i32, tid: i32) -> u64 {
+    if host_pid <= 0 || tid <= 0 { return 0; }
+    var path: u8[..48] = [];
+    format(path, "/proc/");
+    format(path, host_pid);
+    format(path, "/task/");
+    format(path, tid);
+    format(path, "/schedstat");
+    path.push(0);
+    var fd = knix_linux_file::open(path[..], knix_linux_kernel::CLOSE_ON_EXEC);
+    if fd < 0 { fd = open_task_runtime(tid); }
+    if fd < 0 { return 0; }
+    let ns = task_runtime(fd);
+    close_task_runtime(fd);
+    return if ns > 0 { ns as u64 } else { 0 };
+}
+
 fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quantum_ms: i32,
         arm64: bool, slice_ns: i64 = 0, session_notifications: bool = false, now_ms: i64 = -1) -> i32 {
     if group <= 0 || pid <= 0 || frame.len != 7 || delivery < 0 ||

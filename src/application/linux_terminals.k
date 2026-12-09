@@ -3,6 +3,7 @@ import application.file_calls;
 import application.guest_memory;
 import application.linux_pipes;
 import application.linux_processes;
+import application.linux_timers;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
@@ -88,16 +89,17 @@ fn detach(registry: knix_execution::ProcessRegistry&, tty: knix_terminals::Termi
 
 fn deliver_event(registry: knix_execution::ProcessRegistry&, pool: const knix_linux_procs::ProcessPool&,
                  table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                 timer_rt: knix_linux_timers::TimerSignalRuntime&,
                  active_idx: i64, ev: TerminalEvent) {
     if ev.sid == 0 || ev.pgid <= 0 || ev.signals == 0 { return; }
     for number in 1..knix_execution::SIGNAL_COUNT + 1 {
         if (ev.signals & knix_execution::signal_bit(number as i32)) == 0 { continue; }
-        let item = knix_execution::PendingSignal { number: number as i32, code: 128, sender: 0, uid: 0 };
+        let item = knix_execution::PendingSignal { number: number as i32, code: 128, sender: 0, uid: 0, process_directed: true };
         for i in pool.entries.len {
             let entry = registry.entries[i];
             if entry.pid != 0 && !entry.exited && pool.entries[i].alive &&
                entry.sid == ev.sid && entry.pgid == ev.pgid {
-                knix_linux_procs::deliver_signal_to_proc(registry, pool, table, pipe_rt, i, -1, active_idx, item);
+                knix_linux_procs::deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, i, -1, active_idx, item);
             }
         }
     }
@@ -105,11 +107,11 @@ fn deliver_event(registry: knix_execution::ProcessRegistry&, pool: const knix_li
 
 fn drain_pipe_notices(registry: knix_execution::ProcessRegistry&, pool: const knix_linux_procs::ProcessPool&,
                       table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
-                      active_idx: i64) {
+                      timer_rt: knix_linux_timers::TimerSignalRuntime&, active_idx: i64) {
     var i: i64 = 0;
     while i < pipe_rt.tty_notices.len {
         let n = pipe_rt.tty_notices[i];
-        deliver_event(registry, pool, table, pipe_rt, active_idx, TerminalEvent { n.sid, n.pgid, n.signals });
+        deliver_event(registry, pool, table, pipe_rt, timer_rt, active_idx, TerminalEvent { n.sid, n.pgid, n.signals });
         i += 1;
     }
     pipe_rt.tty_notices.clear();
@@ -119,7 +121,8 @@ fn drain_pipe_notices(registry: knix_execution::ProcessRegistry&, pool: const kn
 // Returns 0 to proceed, ERR_IO/ERR_INTR to fail immediately, or RESTART_SYSCALL when stopped for restart.
 fn check_job_control(target_tid: i32, registry: knix_execution::ProcessRegistry&,
                      pool: const knix_linux_procs::ProcessPool&, table: const knix_resources::DescriptorTable&,
-                     pipe_rt: knix_linux_pipes::PipeRuntime&, terminals: const knix_terminals::Terminals&,
+                     pipe_rt: knix_linux_pipes::PipeRuntime&, timer_rt: knix_linux_timers::TimerSignalRuntime&,
+                     terminals: const knix_terminals::Terminals&,
                      proc_idx: i64, file: knix_resources::OpenFileDescription,
                      operation: u64, request: u64) -> i64 {
     if file.kind != .TerminalSlave || file.resource < 0 || file.resource >= knix_resources::FD_LIMIT { return 0; }
@@ -133,12 +136,12 @@ fn check_job_control(target_tid: i32, registry: knix_execution::ProcessRegistry&
         return if sig == knix_execution::SIG_TTIN { knix_abi::ERR_IO } else { 0 };
     }
     if knix_execution::orphaned(registry, proc_idx) { return knix_abi::ERR_IO; }
-    let item = knix_execution::PendingSignal { number: sig as i32, code: 128, sender: 0, uid: 0 };
+    let item = knix_execution::PendingSignal { number: sig as i32, code: 128, sender: 0, uid: 0, process_directed: true };
     for i in pool.entries.len {
         let entry = registry.entries[i];
         if entry.pid != 0 && !entry.exited && pool.entries[i].alive &&
            entry.sid == caller.sid && entry.pgid == caller.pgid {
-            knix_linux_procs::deliver_signal_to_proc(registry, pool, table, pipe_rt, i, -1, proc_idx, item);
+            knix_linux_procs::deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, i, -1, proc_idx, item);
         }
     }
     if handler == 0 { return RESTART_DIRECT; }
@@ -299,7 +302,8 @@ fn ioctl(pid: i32, memory: const knix_execution::GuestMemory&, terminals: knix_t
 
 fn reap_terminals(terminals: knix_terminals::Terminals&, table: const knix_resources::DescriptorTable&,
                   registry: knix_execution::ProcessRegistry&, pool: const knix_linux_procs::ProcessPool&,
-                  pipe_rt: knix_linux_pipes::PipeRuntime&, active_idx: i64, host_tty_idx: i64) {
+                  pipe_rt: knix_linux_pipes::PipeRuntime&, timer_rt: knix_linux_timers::TimerSignalRuntime&,
+                  active_idx: i64, host_tty_idx: i64) {
     for index in knix_resources::FD_LIMIT {
         if index == host_tty_idx { continue; }
         let tty: knix_terminals::Terminal& = terminals.entries[index];
@@ -309,7 +313,7 @@ fn reap_terminals(terminals: knix_terminals::Terminals&, table: const knix_resou
         if !tty.hung_up {
             let notice = detach(registry, tty, index);
             knix_terminals::hang_up(tty);
-            deliver_event(registry, pool, table, pipe_rt, active_idx, notice);
+            deliver_event(registry, pool, table, pipe_rt, timer_rt, active_idx, notice);
         }
         if !slave { terminals.entries[index] = knix_terminals::Terminal {}; }
     }
@@ -317,16 +321,16 @@ fn reap_terminals(terminals: knix_terminals::Terminals&, table: const knix_resou
 
 fn on_process_exit(terminals: knix_terminals::Terminals&, table: const knix_resources::DescriptorTable&,
                    registry: knix_execution::ProcessRegistry&, pool: const knix_linux_procs::ProcessPool&,
-                   pipe_rt: knix_linux_pipes::PipeRuntime&, exiting_vpid: i32, exiting_sid: i32,
-                   active_idx: i64, host_tty_idx: i64) {
+                   pipe_rt: knix_linux_pipes::PipeRuntime&, timer_rt: knix_linux_timers::TimerSignalRuntime&,
+                   exiting_vpid: i32, exiting_sid: i32, active_idx: i64, host_tty_idx: i64) {
     if exiting_vpid == exiting_sid {
         let ctrl = knix_terminals::controlling(terminals, exiting_vpid);
         if ctrl >= 0 {
             let notice = detach(registry, terminals.entries[ctrl], ctrl);
-            deliver_event(registry, pool, table, pipe_rt, active_idx, notice);
+            deliver_event(registry, pool, table, pipe_rt, timer_rt, active_idx, notice);
         }
     }
-    reap_terminals(terminals, table, registry, pool, pipe_rt, active_idx, host_tty_idx);
+    reap_terminals(terminals, table, registry, pool, pipe_rt, timer_rt, active_idx, host_tty_idx);
 }
 
 fn attach_host_tty(host: knix_linux_tty::HostTty&, terminals: knix_terminals::Terminals&,
@@ -365,6 +369,7 @@ fn flush_host_tty(host: const knix_linux_tty::HostTty&, terminals: knix_terminal
 fn service_host_tty(host: knix_linux_tty::HostTty&, terminals: knix_terminals::Terminals&,
                     registry: knix_execution::ProcessRegistry&, pool: const knix_linux_procs::ProcessPool&,
                     table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                    timer_rt: knix_linux_timers::TimerSignalRuntime&,
                     active_idx: i64, output_left: u64&, deadline: i64) {
     if !host.active { return; }
     flush_host_tty(host, terminals, output_left, deadline);
@@ -372,7 +377,7 @@ fn service_host_tty(host: knix_linux_tty::HostTty&, terminals: knix_terminals::T
     let ws, resized = knix_linux_tty::poll_winsize(host);
     if resized {
         tty.window = ws;
-        deliver_event(registry, pool, table, pipe_rt, active_idx, event(tty, 1 << 27));
+        deliver_event(registry, pool, table, pipe_rt, timer_rt, active_idx, event(tty, 1 << 27));
     }
     let input = terminals.input[0..knix_terminals::CAPACITY];
     let output = terminals.output[0..knix_terminals::CAPACITY];
@@ -388,7 +393,7 @@ fn service_host_tty(host: knix_linux_tty::HostTty&, terminals: knix_terminals::T
                 signals |= line_signal(ev);
             }
             if signals != 0 {
-                deliver_event(registry, pool, table, pipe_rt, active_idx, event(tty, signals));
+                deliver_event(registry, pool, table, pipe_rt, timer_rt, active_idx, event(tty, signals));
             }
             flush_host_tty(host, terminals, output_left, deadline);
         }

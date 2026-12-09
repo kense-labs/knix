@@ -77,6 +77,8 @@ struct ReadyWait {
     sets: u64[3 * knix_resources::FD_WORDS] = [0; 3 * knix_resources::FD_WORDS],
     set_bytes: i64 = 0,
     deadline: i64 = -1,
+    rem_addr: u64 = 0,
+    is_relative_sleep: bool = false,
     use_mask: bool = false,
     previous_mask: u64 = 0,
 }
@@ -1130,6 +1132,7 @@ fn submit_readiness(pid: i32, proc_idx: i64, thread_slot: i64, memory: const kni
         let clock_id = if is_clock { frame[1] & 0xffffffff } else { 1 };
         let flags = if is_clock { frame[2] & 0xffffffff } else { 0 };
         let req_addr = if is_clock { frame[3] } else { frame[1] };
+        let rem_addr = if is_clock { frame[4] } else { frame[2] };
         if (clock_id != 0 && clock_id != 1 && clock_id != 7) || (flags & ~1) != 0 {
             return knix_abi::ERR_INVAL, -1;
         }
@@ -1154,6 +1157,8 @@ fn submit_readiness(pid: i32, proc_idx: i64, thread_slot: i64, memory: const kni
         req.kind = .Poll;
         req.count = 0;
         req.deadline = wake_at;
+        req.rem_addr = if flags == 0 { rem_addr } else { 0 };
+        req.is_relative_sleep = flags == 0;
         rt.ready_waits[wslot] = req;
         rt.active_ready += 1;
         return 0, wslot;
@@ -1335,6 +1340,7 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
             let sig = knix_execution::interrupting_signal(actions, pending);
             if sig != 0 {
                 // shortcut: restores previous_mask immediately on EINTR; signals blocked in previous_mask stay masked.
+                write_sleep_rem(target, memory, rt.ready_waits[wslot], now);
                 restore_temp_mask(target, rt.ready_waits[wslot]);
                 rt.ready_waits[wslot] = ReadyWait {};
                 rt.active_ready -= 1;
@@ -1355,6 +1361,7 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
         if shared_is_pipe {
             interrupt_pipe(threads, actions, table, rt, shared_w, shared_t, pipe_slots, reply_restart, shared_sig);
         } else {
+            write_sleep_rem(threads.entries[shared_t].kernel_id, memory, rt.ready_waits[shared_w], now);
             restore_temp_mask(threads.entries[shared_t].kernel_id, rt.ready_waits[shared_w]);
             rt.ready_waits[shared_w] = ReadyWait {};
             rt.active_ready -= 1;
@@ -1365,6 +1372,17 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
         }
     }
     return 0;
+}
+
+fn write_sleep_rem(target: i32, memory: const knix_execution::GuestMemory&, req: const ReadyWait&, now: i64) {
+    if !req.is_relative_sleep || req.rem_addr == 0 { return; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { req.rem_addr }, knix_execution::CAN_WRITE) < 16 {
+        return;
+    }
+    let rem_ms = if req.deadline > now { req.deadline - now } else { 0 };
+    var raw: u8[16] = [0; 16];
+    knix_linux_clock::encode_time(raw[..], rem_ms * knix_linux_clock::NANOS_PER_MILLISECOND, false);
+    knix_memory::write(target, req.rem_addr, raw[..]);
 }
 
 fn interrupt_pipe(threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,

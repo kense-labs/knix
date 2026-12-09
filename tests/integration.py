@@ -2192,6 +2192,296 @@ int main(void) {
                 assert tty_py.returncode == 0 and b"KNIX_TTY_PY_OK\r\n" in tty_py.stdout, tty_py
 
 
+def check_wave_o14():
+    src = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
+#include <sys/times.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static void fail(int code) { _exit(code); }
+
+static volatile sig_atomic_t alrm_count = 0;
+static volatile int last_si_code = 0;
+static volatile int last_si_timerid = -1;
+static volatile int last_si_overrun = -1;
+static volatile uint64_t last_si_val = 0;
+static volatile sig_atomic_t xfsz_count = 0;
+
+static void on_alrm(int sig, siginfo_t *info, void *uctx) {
+    (void)sig; (void)uctx;
+    alrm_count++;
+    if (info) {
+        last_si_code = info->si_code;
+        last_si_timerid = info->si_timerid;
+        last_si_overrun = info->si_overrun;
+        last_si_val = (uint64_t)(uintptr_t)info->si_value.sival_ptr;
+    }
+}
+
+static void on_xfsz(int sig) { (void)sig; xfsz_count++; }
+
+static void burn_cpu(void) {
+    volatile uint64_t acc = 1;
+    for (uint64_t i = 0; i < 8000000ULL; i++) {
+        acc = acc * 6364136223846793005ULL + 1442695040888963407ULL;
+    }
+    if (acc == 0xdeadbeefULL) _exit(99);
+}
+
+static void test_posix_timers_and_suspend(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = on_alrm;
+    sa.sa_flags = SA_SIGINFO;
+    if (sigaction(SIGALRM, &sa, NULL) != 0) fail(1);
+
+    sigset_t mask, empty, pend;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGALRM);
+    sigemptyset(&empty);
+    if (sigprocmask(SIG_SETMASK, &mask, NULL) != 0) fail(2);
+
+    struct sigevent sev;
+    memset(&sev, 0, sizeof(sev));
+    sev.sigev_notify = SIGEV_SIGNAL;
+    sev.sigev_signo = SIGALRM;
+    sev.sigev_value.sival_ptr = (void *)(uintptr_t)0x123456789abcdef0ULL;
+    int t1 = -1, t2 = -1;
+    if (syscall(SYS_timer_create, CLOCK_MONOTONIC, &sev, &t1) != 0 || t1 < 0) fail(3);
+    if (syscall(SYS_timer_create, CLOCK_REALTIME, NULL, &t2) != 0 || t2 < 0) fail(4);
+
+    struct itimerspec its;
+    memset(&its, 0, sizeof(its));
+    its.it_value.tv_nsec = 15000000;
+    if (syscall(SYS_timer_settime, t1, 0, &its, NULL) != 0) fail(5);
+    struct itimerspec its2;
+    memset(&its2, 0, sizeof(its2));
+    its2.it_value.tv_nsec = 1;
+    if (syscall(SYS_timer_settime, t2, TIMER_ABSTIME, &its2, NULL) != 0) fail(6);
+
+    struct timespec sl = { .tv_sec = 0, .tv_nsec = 55000000 };
+    if (nanosleep(&sl, NULL) != 0) fail(7);
+    if (sigpending(&pend) != 0 || !sigismember(&pend, SIGALRM) || alrm_count != 0) fail(8);
+
+    if (sigsuspend(&empty) != -1 || errno != EINTR) fail(9);
+    if (alrm_count != 1 || last_si_code != SI_TIMER) fail(10);
+    if (sigpending(&pend) != 0 || !sigismember(&pend, SIGALRM)) fail(11);
+    if (sigsuspend(&empty) != -1 || errno != EINTR) fail(12);
+    if (alrm_count != 2 || last_si_code != SI_TIMER) fail(13);
+    if (sigpending(&pend) != 0 || sigismember(&pend, SIGALRM)) fail(14);
+
+    // Periodic timer overrun accumulation while blocked.
+    alrm_count = 0;
+    its.it_value.tv_nsec = 10000000;
+    its.it_interval.tv_nsec = 10000000;
+    if (syscall(SYS_timer_settime, t1, 0, &its, NULL) != 0) fail(15);
+    sl.tv_nsec = 85000000;
+    if (nanosleep(&sl, NULL) != 0) fail(16);
+    if (syscall(SYS_timer_getoverrun, t1) != 0) fail(17);
+    if (sigsuspend(&empty) != -1 || errno != EINTR || alrm_count != 1) fail(18);
+    if (last_si_timerid != t1 || last_si_val != 0x123456789abcdef0ULL || last_si_overrun < 4) fail(19);
+    if (syscall(SYS_timer_getoverrun, t1) != last_si_overrun) fail(20);
+
+    // Disarming clears pending signal; fork clears child's timers.
+    memset(&its, 0, sizeof(its));
+    if (syscall(SYS_timer_settime, t1, 0, &its, NULL) != 0) fail(21);
+    pid_t ch = fork();
+    if (ch < 0) fail(22);
+    if (ch == 0) {
+        struct itimerspec cur;
+        if (syscall(SYS_timer_gettime, t1, &cur) != -1 || errno != EINVAL) _exit(23);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(ch, &st, 0) != ch || !WIFEXITED(st) || WEXITSTATUS(st) != 0) fail(24);
+    if (syscall(SYS_timer_delete, t1) != 0 || syscall(SYS_timer_delete, t2) != 0) fail(25);
+    if (sigprocmask(SIG_SETMASK, &empty, NULL) != 0) fail(26);
+}
+
+static void test_itimer_and_sigtimedwait_and_queue(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = on_alrm;
+    sa.sa_flags = SA_SIGINFO;
+    if (sigaction(SIGALRM, &sa, NULL) != 0) fail(30);
+    alrm_count = 0;
+
+    struct itimerval itv;
+    memset(&itv, 0, sizeof(itv));
+    itv.it_value.tv_usec = 30000;
+    if (setitimer(ITIMER_REAL, &itv, NULL) != 0) fail(31);
+    struct itimerval cur;
+    if (getitimer(ITIMER_REAL, &cur) != 0 || cur.it_value.tv_usec == 0) fail(32);
+    struct timespec sl = { .tv_sec = 0, .tv_nsec = 400000000 };
+    struct timespec rem = { .tv_sec = 0, .tv_nsec = 0 };
+    if (nanosleep(&sl, &rem) != -1 || errno != EINTR) fail(33);
+    if (alrm_count != 1 || rem.tv_nsec == 0) fail(34);
+
+    // rt_sigqueueinfo + rt_sigtimedwait FIFO realtime payload + standard dedup.
+    int rt_sig = SIGRTMIN + 3;
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, rt_sig);
+    sigaddset(&set, SIGUSR1);
+    if (sigprocmask(SIG_BLOCK, &set, NULL) != 0) fail(35);
+
+    union sigval sv1 = { .sival_ptr = (void *)(uintptr_t)0x1111222233334444ULL };
+    union sigval sv2 = { .sival_ptr = (void *)(uintptr_t)0x5555666677778888ULL };
+    if (sigqueue(getpid(), rt_sig, sv1) != 0) fail(36);
+    if (sigqueue(getpid(), rt_sig, sv2) != 0) fail(37);
+    if (sigqueue(getpid(), SIGUSR1, sv1) != 0) fail(38);
+    if (sigqueue(getpid(), SIGUSR1, sv2) != 0) fail(39);
+
+    siginfo_t si;
+    struct timespec zero = { 0, 0 };
+    if (sigtimedwait(&set, &si, &zero) != SIGUSR1 || si.si_code != SI_QUEUE ||
+        (uint64_t)(uintptr_t)si.si_value.sival_ptr != 0x1111222233334444ULL) fail(40);
+    if (sigtimedwait(&set, &si, &zero) != rt_sig || si.si_code != SI_QUEUE ||
+        (uint64_t)(uintptr_t)si.si_value.sival_ptr != 0x1111222233334444ULL) fail(41);
+    if (sigtimedwait(&set, &si, &zero) != rt_sig || si.si_code != SI_QUEUE ||
+        (uint64_t)(uintptr_t)si.si_value.sival_ptr != 0x5555666677778888ULL) fail(42);
+    if (sigtimedwait(&set, &si, &zero) != -1 || errno != EAGAIN) fail(43);
+
+    sigset_t empty;
+    sigemptyset(&empty);
+    if (sigprocmask(SIG_SETMASK, &empty, NULL) != 0) fail(44);
+}
+
+static void test_cpu_time_and_rlimit_fsize_and_mounts(void) {
+    struct tms t1, t2;
+    clock_t c1 = times(&t1);
+    burn_cpu();
+    clock_t c2 = times(&t2);
+    if (c1 == (clock_t)-1 || c2 == (clock_t)-1 || c2 < c1) fail(50);
+
+    struct rusage ru;
+    memset(&ru, 0xff, sizeof(ru));
+    if (getrusage(RUSAGE_SELF, &ru) != 0) fail(51);
+    uint64_t self_us = (uint64_t)ru.ru_utime.tv_sec * 1000000ULL + (uint64_t)ru.ru_utime.tv_usec;
+    if (self_us == 0) fail(52);
+
+    pid_t ch = fork();
+    if (ch < 0) fail(53);
+    if (ch == 0) {
+        burn_cpu();
+        _exit(7);
+    }
+    int st = 0;
+    struct rusage cru;
+    memset(&cru, 0, sizeof(cru));
+    if (wait4(ch, &st, 0, &cru) != ch || !WIFEXITED(st) || WEXITSTATUS(st) != 7) fail(54);
+    uint64_t ch_us = (uint64_t)cru.ru_utime.tv_sec * 1000000ULL + (uint64_t)cru.ru_utime.tv_usec;
+    if (ch_us == 0) fail(55);
+    struct rusage collected;
+    if (getrusage(RUSAGE_CHILDREN, &collected) != 0 ||
+        memcmp(&collected, &cru, sizeof(cru)) != 0) fail(56);
+
+    // RLIMIT_FSIZE + SIGXFSZ on /work.
+    if (signal(SIGXFSZ, on_xfsz) == SIG_ERR) fail(57);
+    struct rlimit rl = { .rlim_cur = 10, .rlim_max = 100 };
+    if (setrlimit(RLIMIT_FSIZE, &rl) != 0) fail(58);
+    int fd = open("/work/fsize.bin", O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) fail(59);
+    const char *msg = "0123456789abcdef";
+    if (write(fd, msg, 16) != 10) fail(60);
+    errno = 0;
+    if (write(fd, "X", 1) != -1 || errno != EFBIG || xfsz_count != 1) fail(61);
+    errno = 0;
+    if (ftruncate(fd, 20) != -1 || errno != EFBIG || xfsz_count != 2) fail(62);
+    if (ftruncate(fd, 5) != 0) fail(63);
+    close(fd);
+
+    // utimes on x86-64.
+#ifdef __NR_utimes
+    struct timeval tvs[2] = { { 1700000000, 123000 }, { 1700000100, 456000 } };
+    if (syscall(SYS_utimes, "/work/fsize.bin", tvs) != 0) fail(64);
+    struct stat ust;
+    if (stat("/work/fsize.bin", &ust) != 0 || ust.st_mtime != 1700000100) fail(65);
+#endif
+
+    // /proc/self/mountinfo & /proc/mounts contain /work with matching st_dev.
+    struct stat wst;
+    if (stat("/work", &wst) != 0) fail(66);
+    int mfd = open("/proc/self/mountinfo", O_RDONLY);
+    if (mfd < 0) fail(67);
+    char mbuf[4096];
+    ssize_t mn = read(mfd, mbuf, sizeof(mbuf) - 1);
+    close(mfd);
+    if (mn <= 0) fail(68);
+    mbuf[mn] = '\0';
+    if (!strstr(mbuf, " /work ")) fail(69);
+    int pfd = open("/proc/mounts", O_RDONLY);
+    if (pfd < 0) fail(70);
+    mn = read(pfd, mbuf, sizeof(mbuf) - 1);
+    close(pfd);
+    if (mn <= 0) fail(71);
+    mbuf[mn] = '\0';
+    if (!strstr(mbuf, "workspace /work ")) fail(72);
+}
+
+int main(void) {
+    test_posix_timers_and_suspend();
+    test_itimer_and_sigtimedwait_and_queue();
+    test_cpu_time_and_rlimit_fsize_and_mounts();
+    puts("wave o14 passed");
+    return 0;
+}
+"""
+    mounts = ["--ro-dir", "/usr", "/usr"]
+    for d in ("/lib", "/lib64", "/bin"):
+        if os.path.isdir(d):
+            mounts.extend(("--ro-dir", d, d))
+
+    with TemporaryDirectory(prefix="knix-o14-") as scratch:
+        c_path = Path(scratch) / "o14.c"
+        bin_path = Path(scratch) / "o14"
+        work_dir = Path(scratch) / "work"
+        work_dir.mkdir()
+        c_path.write_text(src)
+        subprocess.run([*CC, "-Wall", "-Wextra", "-Werror", "-O2", c_path, "-o", bin_path], check=True)
+        res = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                     *mounts, "--rw", work_dir, "--", bin_path)
+        assert res.returncode == 0 and res.stdout == b"wave o14 passed\n" and res.stderr == b"", res
+
+        # Verify unmodified GNU timeout (uses timer_create + sigsuspend).
+        timeout_which = shutil.which("timeout")
+        sleep_which = shutil.which("sleep")
+        echo_which = shutil.which("echo")
+        if timeout_which and sleep_which and echo_which:
+            t_exe = os.path.realpath(timeout_which)
+            s_exe = os.path.realpath(sleep_which)
+            e_exe = os.path.realpath(echo_which)
+            if t_exe.startswith("/usr/") and s_exe.startswith("/usr/") and e_exe.startswith("/usr/"):
+                r_hit = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                               *mounts, "--", t_exe, "0.08s", s_exe, "5")
+                assert r_hit.returncode == 124, r_hit
+                r_ok = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                              *mounts, "--", t_exe, "2s", e_exe, "KNIX_TIMEOUT_OK")
+                assert r_ok.returncode == 0 and r_ok.stdout == b"KNIX_TIMEOUT_OK\n", r_ok
+
+        # Verify unmodified GNU df /work (reads /proc/self/mountinfo + statfs).
+        df_which = shutil.which("df")
+        if df_which:
+            df_exe = os.path.realpath(df_which)
+            if df_exe.startswith("/usr/"):
+                r_df = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                              *mounts, "--rw", work_dir, "--", df_exe, "/work")
+                assert r_df.returncode == 0 and b"/work" in r_df.stdout, r_df
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -2379,4 +2669,5 @@ if __name__ == "__main__":
     check_git_and_toolchains()
     check_wave_o12()
     check_wave_o13()
+    check_wave_o14()
     print("Linux ELF runner integration passed")

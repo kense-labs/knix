@@ -37,6 +37,22 @@ jobs:
           timeout 10s ./build/linux-clone-pidfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_pidfd_getfd.k build/linux-pidfd-getfd-x86-64.elf static
           timeout 10s ./build/linux-pidfd-getfd-x86-64.elf
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_timers.k build/linux-timers-x86-64.elf static
+          for mode in "" a "a b" "a b c" "a b c d" "a b c d e" "a b c d e f" "a b c d e f g" "a b c d e f g h" "a b c d e f g h i" "a b c d e f g h i j" "a b c d e f g h i j k" "a b c d e f g h i j k l" "a b c d e f g h i j k l m" "a b c d e f g h i j k l m n" "a b c d e f g h i j k l m n o"; do
+            if [ "$mode" = "a b c d e f" ]; then
+              rc=0
+              timeout 15s ./build/knix run -- ./build/linux-timers-x86-64.elf $mode || rc=$?
+              [ "$rc" -eq 137 ]
+            elif [ "$mode" = "a b c d e f g" ]; then
+              timeout 15s ./build/knix run --ro /timers ./build/linux-timers-x86-64.elf -- ./build/linux-timers-x86-64.elf $mode
+            elif [ "$mode" != "a b c d e f g h" ]; then
+              timeout 15s ./build/knix run -- ./build/linux-timers-x86-64.elf $mode
+            fi
+          done
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_cpu_time.k build/linux-cpu-time-x86-64.elf static
+          timeout 15s ./build/knix run -- ./build/linux-cpu-time-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-cpu-time-x86-64.elf a
+          timeout 15s ./build/knix run -- ./build/linux-cpu-time-x86-64.elf a b
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_requeue.k build/linux-futex-requeue-x86-64.elf static
           timeout 10s ./build/linux-futex-requeue-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_wake_op.k build/linux-futex-wake-op-x86-64.elf static

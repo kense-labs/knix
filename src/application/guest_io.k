@@ -58,6 +58,8 @@ root struct ProcessFs {
     stdin_data: u8[>..] = [],
     exe_path: u8[>..] = [],
     comm: u8[16] = [0; 16],
+    fsize_limit: u64 = 0xffffffffffffffff,
+    sigxfsz_hit: bool = false,
 }
 
 fn current_cwd(fs: const ProcessFs&) -> const u8[:] {
@@ -443,7 +445,13 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         return create_memfd(pid, memory, ro_mounts, table, frame[1], frame[2] & 0xffffffff, buffer);
     }
     if call == knix_abi::SYS_UTIMENSAT {
-        return utimens_at(pid, memory, files, ro_mounts, table, fs, frame[1], frame[2], frame[3], frame[4] & 0xffffffff, buffer);
+        return utimens_at(pid, memory, files, ro_mounts, table, fs, frame[1], frame[2], frame[3], frame[4] & 0xffffffff, buffer, false);
+    }
+    if call == knix_abi::SYS_UTIMES {
+        return utimens_at(pid, memory, files, ro_mounts, table, fs, AT_FDCWD, frame[1], frame[2], 0, buffer, true);
+    }
+    if call == knix_abi::SYS_FUTIMESAT {
+        return utimens_at(pid, memory, files, ro_mounts, table, fs, frame[1], frame[2], frame[3], 0, buffer, true);
     }
     if call == knix_abi::SYS_STATFS {
         let length = read_path(pid, memory, frame[1], buffer[..knix_resources::MAX_PATH]);
@@ -618,6 +626,13 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
            (length as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES {
             return knix_abi::ERR_FBIG;
         }
+        if (length as u64) > fs.fsize_limit {
+            var cur_st = knix_linux_ro_mounts::HostStat {};
+            if knix_ro_mount_io::refresh_stat(ro_mounts, slot, cur_st) == 0 && length > cur_st.size {
+                fs.sigxfsz_hit = true;
+                return knix_abi::ERR_FBIG;
+            }
+        }
         return knix_linux_ro_mounts::ftruncate_fd(ro_mounts.open_fds[slot], length) as i64;
     }
     if call == knix_abi::SYS_FCHMOD {
@@ -642,7 +657,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             return result;
         }
         if description.kind == .HostRoFile {
-            return write_host_file(pid, memory, ro_mounts, table, fd, description, frame[2], frame[3], 0, false, buffer);
+            return write_host_file(pid, memory, ro_mounts, table, fs, fd, description, frame[2], frame[3], 0, false, buffer);
         }
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], 0, buffer);
@@ -652,7 +667,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     }
     if call == knix_abi::SYS_PWRITE64 {
         if description.kind == .HostRoFile {
-            return write_host_file(pid, memory, ro_mounts, table, fd, description, frame[2], frame[3], frame[4], true, buffer);
+            return write_host_file(pid, memory, ro_mounts, table, fs, fd, description, frame[2], frame[3], frame[4], true, buffer);
         }
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], frame[4], buffer);
@@ -669,7 +684,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             return write_vectors(pid, memory, description.resource as i32, frame[2], frame[3], buffer, output_left, deadline);
         }
         if description.kind == .HostRoFile {
-            return write_host_vectors(pid, memory, ro_mounts, table, fd, frame[2], frame[3], buffer);
+            return write_host_vectors(pid, memory, ro_mounts, table, fs, fd, frame[2], frame[3], buffer);
         }
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], 0, buffer);
@@ -865,7 +880,7 @@ fn read_host_file(pid: i32, memory: const knix_execution::GuestMemory&, table: k
 }
 
 fn write_host_file(pid: i32, memory: const knix_execution::GuestMemory&, ro_mounts: const knix_ro_mount_io::HostMounts&,
-                   table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                   table: knix_resources::DescriptorTable&, fs: ProcessFs&, fd: knix_resources::GuestFd,
                    description: knix_resources::OpenFileDescription, buf_addr: u64, count_raw: u64,
                    explicit_offset: u64, use_explicit: bool, buffer: u8[:]) -> i64 {
     if (description.status_flags & 3) == 0 { return knix_abi::ERR_BADF; }
@@ -884,9 +899,14 @@ fn write_host_file(pid: i32, memory: const knix_execution::GuestMemory&, ro_moun
         offset = if st.size > 0 { st.size as u64 } else { 0 };
     }
     if count_raw == 0 { return 0; }
+    if offset >= fs.fsize_limit {
+        fs.sigxfsz_hit = true;
+        return knix_abi::ERR_FBIG;
+    }
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { buf_addr }, knix_execution::CAN_READ);
     if span == 0 { return knix_abi::ERR_FAULT; }
-    let want = min(min(count_raw, MAX_IO), span) as i64;
+    var want = min(min(count_raw, MAX_IO), span) as i64;
+    if (want as u64) > fs.fsize_limit - offset { want = (fs.fsize_limit - offset) as i64; }
     if ro_mounts.open_mounts[slot] == knix_ro_mount_io::MEMFD_MOUNT &&
        (offset >= knix_ro_mount_io::MEMFD_MAX_BYTES || (want as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES - offset) {
         return knix_abi::ERR_FBIG;
@@ -1530,7 +1550,7 @@ fn link_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
 
 fn truncate_path(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
                  ro_mounts: const knix_ro_mount_io::HostMounts&, table: const knix_resources::DescriptorTable&,
-                 fs: const ProcessFs&, path_addr: u64, length_raw: u64, buffer: u8[:]) -> i64 {
+                 fs: ProcessFs&, path_addr: u64, length_raw: u64, buffer: u8[:]) -> i64 {
     let length = length_raw as! i64;
     if length < 0 { return knix_abi::ERR_INVAL; }
     let path_len = read_path(pid, memory, path_addr, buffer[..knix_resources::MAX_PATH]);
@@ -1545,6 +1565,10 @@ fn truncate_path(pid: i32, memory: const knix_execution::GuestMemory&, files: co
                                             host_fd, mount_idx, st, resolved, 1, false, false, false, 0);
     if rc == 0 {
         defer knix_linux_ro_mounts::close_fd(host_fd);
+        if (length as u64) > fs.fsize_limit && length > st.size {
+            fs.sigxfsz_hit = true;
+            return knix_abi::ERR_FBIG;
+        }
         return knix_linux_ro_mounts::ftruncate_fd(host_fd, length) as i64;
     }
     if rc < 0 { return rc; }
@@ -1817,7 +1841,8 @@ fn create_memfd(pid: i32, memory: const knix_execution::GuestMemory&, ro_mounts:
 
 fn utimens_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
               ro_mounts: const knix_ro_mount_io::HostMounts&, table: const knix_resources::DescriptorTable&,
-              fs: const ProcessFs&, directory: u64, path_addr: u64, times_addr: u64, flags: u64, buffer: u8[:]) -> i64 {
+              fs: const ProcessFs&, directory: u64, path_addr: u64, times_addr: u64, flags: u64,
+              buffer: u8[:], microseconds: bool) -> i64 {
     if (flags & ~0x100) != 0 { return knix_abi::ERR_INVAL; }
     var times_buf: u8[32] = [0; 32];
     let has_times = times_addr != 0;
@@ -1826,6 +1851,13 @@ fn utimens_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const
             return knix_abi::ERR_FAULT;
         }
         if knix_memory::read(pid, times_addr, times_buf[..]) != 32 { return knix_abi::ERR_FAULT; }
+        if microseconds {
+            for k in 2 {
+                let usec = knix_elf::le64(times_buf[..], k * 16 + 8) as! i64;
+                if usec < 0 || usec >= 1_000_000 { return knix_abi::ERR_INVAL; }
+                knix_stat::put_field(times_buf[..], k * 16 + 8, (usec * 1000) as u64, 8);
+            }
+        }
     }
     if path_addr == 0 {
         if flags != 0 { return knix_abi::ERR_INVAL; }
@@ -2403,7 +2435,7 @@ fn write_vectors(pid: i32, memory: const knix_execution::GuestMemory&, fd: i32,
 }
 
 fn write_host_vectors(pid: i32, memory: const knix_execution::GuestMemory&, ro_mounts: const knix_ro_mount_io::HostMounts&,
-                      table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                      table: knix_resources::DescriptorTable&, fs: ProcessFs&, fd: knix_resources::GuestFd,
                       iov_addr: u64, iovcnt_raw: u64, buffer: u8[:]) -> i64 {
     let count = iovcnt_raw as! i64;
     if count < 0 || count > 1024 { return knix_abi::ERR_INVAL; }
@@ -2423,7 +2455,7 @@ fn write_host_vectors(pid: i32, memory: const knix_execution::GuestMemory&, ro_m
         if len == 0 { continue; }
         let desc, ok = knix_resources::describe(table, fd);
         if !ok { return if total == 0 { knix_abi::ERR_BADF } else { total }; }
-        let written = write_host_file(pid, memory, ro_mounts, table, fd, desc, base, len, 0, false, buffer);
+        let written = write_host_file(pid, memory, ro_mounts, table, fs, fd, desc, base, len, 0, false, buffer);
         if written < 0 { return if total == 0 { written } else { total }; }
         total += written;
         if (written as u64) < len { break; }

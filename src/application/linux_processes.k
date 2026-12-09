@@ -4,9 +4,11 @@ import application.file_calls;
 import application.guest_io;
 import application.guest_memory;
 import application.linux_pipes;
+import application.linux_timers;
 import application.ro_mount_io;
 import application.thread_calls;
 import domain.execution.address_space;
+import domain.execution.cpu_time;
 import domain.execution.page_arena;
 import domain.execution.process_group;
 import domain.execution.resource_limits;
@@ -23,6 +25,7 @@ import platform.linux_startup;
 import platform.linux_trace;
 import shim.elf64;
 import shim.initial_stack;
+import shim.linux_cpu_time;
 import shim.linux_stat;
 import shim.linux_x86_64.process;
 import shim.linux_x86_64.signal_frame;
@@ -99,6 +102,9 @@ struct LinuxProcess {
     vfork_child_slot: i64 = -1,
     vfork_child_pid: i32 = 0,
     previous_slot: i64 = -1,
+    exited_threads_cpu: knix_execution::CpuTime = knix_execution::CpuTime {},
+    children_cpu: knix_execution::CpuTime = knix_execution::CpuTime {},
+    final_cpu: knix_execution::CpuTime = knix_execution::CpuTime {},
 }
 
 root struct ProcessPool {
@@ -456,18 +462,42 @@ fn matches_child(entry: knix_execution::ProcessEntry, parent_pid: i32, sel: knix
     return false;
 }
 
-fn write_zero_rusage(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64) -> i64 {
+fn sample_thread_cpu(host_pid: i32, ktid: i32) -> knix_execution::CpuTime {
+    return knix_execution::CpuTime { user_ns: knix_linux_trace::read_thread_cpu_ns(host_pid, ktid), system_ns: 0 };
+}
+
+fn sample_process_cpu(proc: const LinuxProcess&) -> knix_execution::CpuTime {
+    var total = proc.exited_threads_cpu;
+    for t in proc.threads.entries {
+        if t.id != 0 && t.kernel_id > 0 {
+            total = knix_execution::sum_cpu(total, sample_thread_cpu(proc.host_pid, t.kernel_id));
+        }
+    }
+    return total;
+}
+
+fn snapshot_thread_cpu(proc: LinuxProcess&, ktid: i32) {
+    proc.exited_threads_cpu = knix_execution::sum_cpu(proc.exited_threads_cpu, sample_thread_cpu(proc.host_pid, ktid));
+}
+
+fn write_rusage_record(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64,
+                       cpu: knix_execution::CpuTime) -> i64 {
     if addr == 0 { return 0; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 144 {
         return knix_abi::ERR_FAULT;
     }
-    let zeros: u8[144] = [0; 144];
-    return if knix_memory::write(pid, addr, zeros[..]) == 144 { 0 } else { knix_abi::ERR_FAULT };
+    let words = knix_cpu_abi::rusage(cpu);
+    var raw: u8[144] = [0; 144];
+    for i in knix_cpu_abi::RUSAGE_WORDS {
+        knix_stat::put_field(raw[..], i * 8, words[i], 8);
+    }
+    return if knix_memory::write(pid, addr, raw[..]) == 144 { 0 } else { knix_abi::ERR_FAULT };
 }
 
 // Returns >= 0 on completion, -4096 if must wait, negative errno on error.
 fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix_execution::ProcessRegistry&,
-            table: knix_resources::DescriptorTable&, parent_idx: i64, caller_uid: u32, wait: const ChildWait&) -> i64 {
+            pool: ProcessPool&, table: knix_resources::DescriptorTable&, parent_idx: i64,
+            caller_uid: u32, wait: const ChildWait&) -> i64 {
     let parent_vpid = registry.entries[parent_idx].pid;
     let exited_opt = if wait.is_waitid { (wait.options & WEXITED) != 0 } else { true };
     let ready_idx, event, has_any = knix_execution::find_child(registry, parent_vpid, wait.selector,
@@ -488,6 +518,8 @@ fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix
         return -4096;
     }
     let child = registry.entries[ready_idx];
+    let child_usage = if event == .Exited { pool.entries[ready_idx].final_cpu }
+                      else { knix_execution::sum_cpu(sample_process_cpu(pool.entries[ready_idx]), pool.entries[ready_idx].children_cpu) };
     if wait.is_waitid {
         if wait.status_addr != 0 {
             if knix_execution::accessible(memory, knix_execution::GuestAddress { wait.status_addr }, knix_execution::CAN_WRITE) < 128 {
@@ -507,13 +539,15 @@ fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix
             knix_stat::put_field(info[..], 24, st_val, 4);
             if knix_memory::write(pid, wait.status_addr, info[..]) != 128 { return knix_abi::ERR_FAULT; }
         }
-        let rrc = write_zero_rusage(pid, memory, wait.rusage_addr);
-        if rrc < 0 { return rrc; }
         if (wait.options & WNOWAIT) == 0 {
-            if event == .Exited { knix_resources::set_pidfd_state(table, child.pid, .Reaped); }
+            if event == .Exited {
+                pool.entries[parent_idx].children_cpu = knix_execution::sum_cpu(pool.entries[parent_idx].children_cpu, child_usage);
+                knix_resources::set_pidfd_state(table, child.pid, .Reaped);
+            }
             knix_execution::collect_child(registry, ready_idx, event);
         }
-        return 0;
+        let rrc = write_rusage_record(pid, memory, wait.rusage_addr, child_usage);
+        return if rrc < 0 { rrc } else { 0 };
     }
     if wait.status_addr != 0 {
         if knix_execution::accessible(memory, knix_execution::GuestAddress { wait.status_addr }, knix_execution::CAN_WRITE) < 4 {
@@ -523,16 +557,18 @@ fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix
         knix_stat::put_field(wraw[..], 0, knix_execution::child_wait_status(child, event), 4);
         if knix_memory::write(pid, wait.status_addr, wraw[..]) != 4 { return knix_abi::ERR_FAULT; }
     }
-    let rrc = write_zero_rusage(pid, memory, wait.rusage_addr);
-    if rrc < 0 { return rrc; }
     let reaped = child.pid as i64;
-    if event == .Exited { knix_resources::set_pidfd_state(table, child.pid, .Reaped); }
+    if event == .Exited {
+        pool.entries[parent_idx].children_cpu = knix_execution::sum_cpu(pool.entries[parent_idx].children_cpu, child_usage);
+        knix_resources::set_pidfd_state(table, child.pid, .Reaped);
+    }
     knix_execution::collect_child(registry, ready_idx, event);
-    return reaped;
+    let rrc = write_rusage_record(pid, memory, wait.rusage_addr, child_usage);
+    return if rrc < 0 { rrc } else { reaped };
 }
 
 fn submit_wait(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix_execution::ProcessRegistry&,
-               table: knix_resources::DescriptorTable&, proc: LinuxProcess&, proc_idx: i64, tslot: i64,
+               pool: ProcessPool&, table: knix_resources::DescriptorTable&, proc_idx: i64, tslot: i64,
                call: u64, frame: const u64[:]) -> i64, bool {
     var w = ChildWait { active: true, syscall_op: call };
     if call == knix_abi::SYS_WAIT4 {
@@ -564,47 +600,49 @@ fn submit_wait(pid: i32, memory: const knix_execution::GuestMemory&, registry: k
         w.status_addr = frame[3];
         w.rusage_addr = frame[5];
     }
-    let res = try_reap(pid, memory, registry, table, proc_idx, proc.identities[tslot].user.real, w);
+    let res = try_reap(pid, memory, registry, pool, table, proc_idx, pool.entries[proc_idx].identities[tslot].user.real, w);
     if res == -4096 {
-        proc.child_wait[tslot] = w;
+        pool.entries[proc_idx].child_wait[tslot] = w;
         return 0, true;
     }
     return res, false;
 }
 
-fn wake_child_waiters(registry: knix_execution::ProcessRegistry&, table: knix_resources::DescriptorTable&,
-                      proc: LinuxProcess&, proc_idx: i64) -> i32 {
+fn wake_child_waiters(registry: knix_execution::ProcessRegistry&, pool: ProcessPool&,
+                      table: knix_resources::DescriptorTable&, proc_idx: i64) -> i32 {
     for tslot in knix_execution::THREAD_LIMIT {
-        if !proc.child_wait[tslot].active || proc.threads.entries[tslot].id == 0 { continue; }
-        let target = proc.threads.entries[tslot].kernel_id;
-        let res = try_reap(target, proc.memory, registry, table, proc_idx, proc.identities[tslot].user.real, proc.child_wait[tslot]);
+        if !pool.entries[proc_idx].child_wait[tslot].active || pool.entries[proc_idx].threads.entries[tslot].id == 0 { continue; }
+        let target = pool.entries[proc_idx].threads.entries[tslot].kernel_id;
+        let wait = pool.entries[proc_idx].child_wait[tslot];
+        let res = try_reap(target, pool.entries[proc_idx].memory, registry, pool, table, proc_idx,
+                           pool.entries[proc_idx].identities[tslot].user.real, wait);
         if res != -4096 {
-            proc.child_wait[tslot] = ChildWait {};
-            proc.threads.entries[tslot].reply = res;
-            proc.threads.entries[tslot].reply_pending = true;
-            proc.reply_restart[tslot] = 0;
+            pool.entries[proc_idx].child_wait[tslot] = ChildWait {};
+            pool.entries[proc_idx].threads.entries[tslot].reply = res;
+            pool.entries[proc_idx].threads.entries[tslot].reply_pending = true;
+            pool.entries[proc_idx].reply_restart[tslot] = 0;
             continue;
         }
         var pending: u64 = 0;
         let st = knix_linux_signal::pending(target, 0, pending);
         if st < 0 { return st; }
-        var sig = knix_execution::interrupting_signal(proc.actions, pending);
+        var sig = knix_execution::interrupting_signal(pool.entries[proc_idx].actions, pending);
         if sig == 0 {
             let sh = knix_linux_signal::pending(target, 1, pending);
             if sh < 0 { return sh; }
-            sig = knix_execution::interrupting_signal(proc.actions, pending);
+            sig = knix_execution::interrupting_signal(pool.entries[proc_idx].actions, pending);
         }
         if sig != 0 {
-            let op = proc.child_wait[tslot].syscall_op;
-            proc.child_wait[tslot] = ChildWait {};
-            if (proc.actions.flags[sig] & knix_execution::RESTART) != 0 {
-                proc.threads.entries[tslot].reply = knix_abi::RESTART_SYSCALL;
-                proc.reply_restart[tslot] = op;
+            let op = pool.entries[proc_idx].child_wait[tslot].syscall_op;
+            pool.entries[proc_idx].child_wait[tslot] = ChildWait {};
+            if (pool.entries[proc_idx].actions.flags[sig] & knix_execution::RESTART) != 0 {
+                pool.entries[proc_idx].threads.entries[tslot].reply = knix_abi::RESTART_SYSCALL;
+                pool.entries[proc_idx].reply_restart[tslot] = op;
             } else {
-                proc.threads.entries[tslot].reply = knix_abi::ERR_INTR;
-                proc.reply_restart[tslot] = 0;
+                pool.entries[proc_idx].threads.entries[tslot].reply = knix_abi::ERR_INTR;
+                pool.entries[proc_idx].reply_restart[tslot] = 0;
             }
-            proc.threads.entries[tslot].reply_pending = true;
+            pool.entries[proc_idx].threads.entries[tslot].reply_pending = true;
         }
     }
     return 0;
@@ -638,48 +676,48 @@ fn find_thread_owner(pool: const ProcessPool&, tid: i32) -> i64, i64 {
     return -1, -1;
 }
 
-fn deliver_ordinary(pool: const ProcessPool&, table: const knix_resources::DescriptorTable&,
-                    pipe_rt: knix_linux_pipes::PipeRuntime&,
-                    target_idx: i64, target_tslot: i64, use_live_table: bool,
-                    item: knix_execution::PendingSignal) {
-    let p: const LinuxProcess& = pool.entries[target_idx];
-    if pipe_rt.sigfds[target_idx].has_fd &&
-       knix_linux_pipes::sigfd_watches(table, p.bindings, use_live_table, item.number) {
-        let bit = knix_execution::signal_bit(item.number);
-        var blocked = false;
-        if target_tslot >= 0 {
-            let ktid = p.threads.entries[target_tslot].kernel_id;
-            var mask: u64 = 0;
-            if ktid > 0 && knix_ptrace::get_mask(ktid, mask) == 0 && (mask & bit) != 0 {
-                blocked = true;
-            }
-        } else {
-            var all_blocked = true;
-            var any_thread = false;
-            for t in p.threads.entries {
-                if t.id == 0 || t.kernel_id <= 0 { continue; }
-                any_thread = true;
-                var mask: u64 = 0;
-                if knix_ptrace::get_mask(t.kernel_id, mask) < 0 || (mask & bit) == 0 {
-                    all_blocked = false;
-                    break;
-                }
-            }
-            blocked = any_thread && all_blocked;
-        }
-        if blocked {
-            knix_linux_pipes::enqueue_sigfd(pipe_rt, target_idx, item);
-            return;
+fn signal_blocked_for(p: const LinuxProcess&, target_tslot: i64, number: i32) -> bool {
+    let bit = knix_execution::signal_bit(number);
+    if target_tslot >= 0 {
+        let ktid = p.threads.entries[target_tslot].kernel_id;
+        var mask: u64 = 0;
+        return ktid > 0 && knix_ptrace::get_mask(ktid, mask) == 0 && (mask & bit) != 0;
+    }
+    var all_blocked = true;
+    var any_thread = false;
+    for t in p.threads.entries {
+        if t.id == 0 || t.kernel_id <= 0 { continue; }
+        any_thread = true;
+        var mask: u64 = 0;
+        if knix_ptrace::get_mask(t.kernel_id, mask) < 0 || (mask & bit) == 0 {
+            all_blocked = false;
+            break;
         }
     }
-    if item.number == (knix_execution::SIG_CHILD as i32) && p.actions.handlers[17] <= 1 { return; }
-    if item.number == (knix_execution::SIG_CONT as i32) && p.actions.handlers[18] <= 1 { return; }
-    let host_tid = if target_tslot >= 0 { p.threads.entries[target_tslot].kernel_id } else { 0 };
-    knix_linux_signal::send(p.host_pid, host_tid, item.number);
+    return any_thread && all_blocked;
+}
+
+fn deliver_ordinary(pool: const ProcessPool&, table: const knix_resources::DescriptorTable&,
+                    pipe_rt: knix_linux_pipes::PipeRuntime&, timer_rt: knix_linux_timers::TimerSignalRuntime&,
+                    target_idx: i64, target_tslot: i64, use_live_table: bool,
+                    item: knix_execution::PendingSignal) -> bool {
+    let p: const LinuxProcess& = pool.entries[target_idx];
+    let blocked = signal_blocked_for(p, target_tslot, item.number);
+    if blocked && pipe_rt.sigfds[target_idx].has_fd &&
+       knix_linux_pipes::sigfd_watches(table, p.bindings, use_live_table, item.number) {
+        return knix_linux_pipes::enqueue_sigfd(pipe_rt, target_idx, item);
+    }
+    knix_linux_timers::ensure(timer_rt, target_idx);
+    if target_tslot >= 0 {
+        let tid = p.threads.entries[target_tslot].id;
+        return knix_linux_timers::enqueue_thread(timer_rt, target_idx, tid, p.actions, item, blocked);
+    }
+    return knix_linux_timers::enqueue_proc(timer_rt, target_idx, p.actions, item, blocked);
 }
 
 fn notify_parent_sigchld(registry: const knix_execution::ProcessRegistry&, pool: const ProcessPool&,
                          table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                         timer_rt: knix_linux_timers::TimerSignalRuntime&,
                          child_idx: i64, cld_code: u32, status_val: u32, child_uid: u32, active_idx: i64) {
     let parent_idx = knix_execution::process_slot(registry, registry.entries[child_idx].parent);
     if parent_idx < 0 || parent_idx >= pool.entries.len || !pool.entries[parent_idx].alive { return; }
@@ -693,52 +731,56 @@ fn notify_parent_sigchld(registry: const knix_execution::ProcessRegistry&, pool:
         sender: registry.entries[child_idx].pid,
         value: status_val,
         uid: child_uid,
+        process_directed: true,
     };
-    deliver_ordinary(pool, table, pipe_rt, parent_idx, -1, parent_idx == active_idx, item);
+    deliver_ordinary(pool, table, pipe_rt, timer_rt, parent_idx, -1, parent_idx == active_idx, item);
 }
 
 fn deliver_signal_to_proc(registry: knix_execution::ProcessRegistry&, pool: const ProcessPool&,
                           table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                          timer_rt: knix_linux_timers::TimerSignalRuntime&,
                           target_idx: i64, target_tslot: i64, active_idx: i64,
-                          item: knix_execution::PendingSignal) {
+                          item: knix_execution::PendingSignal) -> bool {
     let sig = item.number as u64;
-    if sig == 0 { return; }
+    if sig == 0 { return true; }
     if sig == knix_execution::SIG_KILL {
         registry.entries[target_idx].stopped = false;
         registry.entries[target_idx].kill_pending = true;
-        return;
+        return true;
     }
     if sig == knix_execution::SIG_STOP ||
        (knix_execution::terminal_stop(sig) && pool.entries[target_idx].actions.handlers[sig as i64] == 0) {
         if knix_execution::stop_process(registry.entries[target_idx], sig as u32) {
-            notify_parent_sigchld(registry, pool, table, pipe_rt, target_idx, CLD_STOPPED, sig as u32,
+            notify_parent_sigchld(registry, pool, table, pipe_rt, timer_rt, target_idx, CLD_STOPPED, sig as u32,
                                   pool.entries[target_idx].identities[0].user.real, active_idx);
         }
-        return;
+        return true;
     }
     if sig == knix_execution::SIG_CONT {
         if knix_execution::continue_process(registry.entries[target_idx]) {
-            notify_parent_sigchld(registry, pool, table, pipe_rt, target_idx, CLD_CONTINUED,
+            notify_parent_sigchld(registry, pool, table, pipe_rt, timer_rt, target_idx, CLD_CONTINUED,
                                   knix_execution::SIG_CONT as u32,
                                   pool.entries[target_idx].identities[0].user.real, active_idx);
         }
-        deliver_ordinary(pool, table, pipe_rt, target_idx, target_tslot, target_idx == active_idx, item);
-        return;
+        return deliver_ordinary(pool, table, pipe_rt, timer_rt, target_idx, target_tslot, target_idx == active_idx, item);
     }
-    deliver_ordinary(pool, table, pipe_rt, target_idx, target_tslot, target_idx == active_idx, item);
+    return deliver_ordinary(pool, table, pipe_rt, timer_rt, target_idx, target_tslot, target_idx == active_idx, item);
 }
 
 fn finish_child_process(registry: knix_execution::ProcessRegistry&, pool: ProcessPool&,
                         child_idx: i64, status: knix_execution::ProcessExit,
                         table: knix_resources::DescriptorTable&, ro_mounts: knix_ro_mount_io::HostMounts&,
-                        sockets: knix_unix_sockets::UnixSockets&, pipe_rt: knix_linux_pipes::PipeRuntime&) {
+                        sockets: knix_unix_sockets::UnixSockets&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                        timer_rt: knix_linux_timers::TimerSignalRuntime&) {
     let child: LinuxProcess& = pool.entries[child_idx];
     let child_vpid = registry.entries[child_idx].pid;
     let child_uid = child.identities[0].user.real;
+    child.final_cpu = knix_execution::sum_cpu(sample_process_cpu(child), child.children_cpu);
     close_all_fds(child, table, ro_mounts, sockets);
     stop_workers(child);
     child.alive = false;
     pipe_rt.sigfds[child_idx] = knix_linux_pipes::SignalFdBox {};
+    knix_linux_timers::reset_process(timer_rt, child_idx);
     let parent_vpid = registry.entries[child_idx].parent;
     knix_execution::exit_child(registry, child_idx, status);
     wake_vfork_parent(pool, child_idx);
@@ -753,18 +795,19 @@ fn finish_child_process(registry: knix_execution::ProcessRegistry&, pool: Proces
         registry.entries[child_idx] = knix_execution::ProcessEntry {};
     } else if parent_idx >= 0 && parent_idx < pool.entries.len && pool.entries[parent_idx].alive {
         let cld_code = if status.signaled { CLD_KILLED } else { CLD_EXITED };
-        notify_parent_sigchld(registry, pool, table, pipe_rt, child_idx, cld_code, status.value, child_uid, -1);
+        notify_parent_sigchld(registry, pool, table, pipe_rt, timer_rt, child_idx, cld_code, status.value, child_uid, -1);
     }
 }
 
 fn handle_kill(registry: knix_execution::ProcessRegistry&, pool: const ProcessPool&,
                table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+               timer_rt: knix_linux_timers::TimerSignalRuntime&,
                sender_idx: i64, caller_uid: u32, target_raw: u64, sig_raw: u64) -> i64 {
     let target = (target_raw & 0xffffffff) as! i32;
     let sig = sig_raw & 0xffffffff;
     if sig > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
     let caller = registry.entries[sender_idx];
-    let item = knix_execution::PendingSignal { number: sig as i32, code: 0, sender: caller.pid, uid: caller_uid };
+    let item = knix_execution::PendingSignal { number: sig as i32, code: 0, sender: caller.pid, uid: caller_uid, process_directed: true };
     var matched = false;
     for i in pool.entries.len {
         let entry = registry.entries[i];
@@ -776,7 +819,7 @@ fn handle_kill(registry: knix_execution::ProcessRegistry&, pool: const ProcessPo
         if !hit { continue; }
         matched = true;
         if sig != 0 {
-            deliver_signal_to_proc(registry, pool, table, pipe_rt, i, -1, sender_idx, item);
+            deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, i, -1, sender_idx, item);
         }
     }
     return if matched { 0 } else { knix_abi::ERR_SRCH };
@@ -784,6 +827,7 @@ fn handle_kill(registry: knix_execution::ProcessRegistry&, pool: const ProcessPo
 
 fn handle_tkill(registry: knix_execution::ProcessRegistry&, pool: const ProcessPool&,
                 table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                timer_rt: knix_linux_timers::TimerSignalRuntime&,
                 sender_idx: i64, caller_uid: u32, call: u64, frame: const u64[:]) -> i64 {
     var sig: u64 = 0;
     var t_idx: i64 = -1;
@@ -815,9 +859,38 @@ fn handle_tkill(registry: knix_execution::ProcessRegistry&, pool: const ProcessP
             sender: registry.entries[sender_idx].pid,
             uid: caller_uid,
         };
-        deliver_signal_to_proc(registry, pool, table, pipe_rt, t_idx, t_slot, sender_idx, item);
+        deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, t_idx, t_slot, sender_idx, item);
     }
     return 0;
+}
+
+fn handle_sigqueueinfo(pid: i32, memory: const knix_execution::GuestMemory&,
+                       registry: knix_execution::ProcessRegistry&, pool: const ProcessPool&,
+                       table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                       timer_rt: knix_linux_timers::TimerSignalRuntime&,
+                       sender_idx: i64, directed: bool, frame: const u64[:]) -> i64 {
+    let tgid = (frame[1] & 0xffffffff) as! i32;
+    let tid = if directed { (frame[2] & 0xffffffff) as! i32 } else { 0 };
+    let sig = (if directed { frame[3] } else { frame[2] }) & 0xffffffff;
+    let info_addr = if directed { frame[4] } else { frame[3] };
+    var item, rc = knix_linux_timers::read_queued_info(pid, memory, info_addr, sig, false);
+    if rc < 0 { return rc; }
+    if sig > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
+    if directed && (tgid <= 0 || tid <= 0) { return knix_abi::ERR_INVAL; }
+    let t_idx = knix_execution::process_slot(registry, tgid);
+    if t_idx < 0 || !pool.entries[t_idx].alive { return knix_abi::ERR_SRCH; }
+    var t_slot: i64 = -1;
+    if directed {
+        t_slot = knix_execution::thread_slot(pool.entries[t_idx].threads, tid as u64);
+        if t_slot < 0 { return knix_abi::ERR_SRCH; }
+    }
+    if t_idx != sender_idx && ((item.code as! i32) >= 0 || item.code == knix_execution::SI_TKILL) {
+        return knix_abi::ERR_PERM;
+    }
+    if sig == 0 { return 0; }
+    item.process_directed = !directed;
+    let ok = deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, t_idx, t_slot, sender_idx, item);
+    return if ok { 0 } else { knix_abi::ERR_AGAIN };
 }
 
 fn open_pidfd(table: knix_resources::DescriptorTable&, pid: i32, flags: u64,
@@ -871,6 +944,7 @@ fn pidfd_getfd(registry: const knix_execution::ProcessRegistry&, pool: const Pro
 fn pidfd_send_signal(pid: i32, memory: const knix_execution::GuestMemory&,
                      registry: knix_execution::ProcessRegistry&, pool: const ProcessPool&,
                      table: const knix_resources::DescriptorTable&, pipe_rt: knix_linux_pipes::PipeRuntime&,
+                     timer_rt: knix_linux_timers::TimerSignalRuntime&,
                      proc_idx: i64, tslot: i64, pidfd_raw: u64, sig_raw: u64, info_addr: u64, flags_raw: u64) -> i64 {
     let fd = (pidfd_raw & 0xffffffff) as! i32;
     let sig = sig_raw & 0xffffffff;
@@ -921,7 +995,7 @@ fn pidfd_send_signal(pid: i32, memory: const knix_execution::GuestMemory&,
             let entry = registry.entries[i];
             if entry.pid == 0 || entry.exited || !pool.entries[i].alive || entry.pgid != target { continue; }
             matched = true;
-            if sig != 0 { deliver_signal_to_proc(registry, pool, table, pipe_rt, i, -1, proc_idx, item); }
+            if sig != 0 { deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, i, -1, proc_idx, item); }
         }
         return if matched { 0 } else { knix_abi::ERR_SRCH };
     }
@@ -932,7 +1006,7 @@ fn pidfd_send_signal(pid: i32, memory: const knix_execution::GuestMemory&,
     if registry.entries[owner].exited { return 0; }
     if thread_directed && live_tslot < 0 { return 0; }
     if sig != 0 {
-        deliver_signal_to_proc(registry, pool, table, pipe_rt, owner, if thread_directed { live_tslot } else { -1 }, proc_idx, item);
+        deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, owner, if thread_directed { live_tslot } else { -1 }, proc_idx, item);
     }
     return 0;
 }

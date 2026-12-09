@@ -54,6 +54,13 @@ fn read_info(pid: i32, info: Info[1]&) -> i64 {
     return knix_ptrace::with_data(knix_ptrace::GETSIGINFO, pid, 0, bytes_of(info));
 }
 
+fn set_info(pid: i32, raw_info: const u8[:]) -> i32 {
+    if raw_info.len != 128 { return ERR_INVAL; }
+    var copy: u8[128] = [0; 128];
+    for i in 128 { copy[i] = raw_info[i]; }
+    return knix_ptrace::with_data(knix_ptrace::SETSIGINFO, pid, 0, copy[..]) as i32;
+}
+
 fn is_bootstrap_trap(pid: i32, arm64: bool) -> bool {
     var info: Info[1] = [Info {}];
     return read_info(pid, info) == 0 && bootstrap_trap(info[0], arm64);
