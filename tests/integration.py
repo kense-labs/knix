@@ -1888,10 +1888,10 @@ static void test_job_control(void) {
     int st = 0;
     if (waitpid(c1, &st, WUNTRACED) != c1 || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGSTOP) fail(84);
     if (waitpid(c1, &st, WUNTRACED | WNOHANG) != 0) fail(85);
-    if (write(go[1], "x", 1) != 1) fail(86);
+    if (kill(c1, SIGCONT) != 0) fail(86);
+    if (waitpid(c1, &st, WCONTINUED) != c1 || !WIFCONTINUED(st)) fail(87);
+    if (write(go[1], "x", 1) != 1) fail(88);
     close(go[1]);
-    if (kill(c1, SIGCONT) != 0) fail(87);
-    if (waitpid(c1, &st, WCONTINUED) != c1 || !WIFCONTINUED(st)) fail(88);
     if (waitpid(c1, &st, 0) != c1 || !WIFEXITED(st) || WEXITSTATUS(st) != 31) fail(89);
 
     int rdy2[2];
