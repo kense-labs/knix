@@ -1302,6 +1302,9 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
                    else if load_error == .Stack { FAILED_GUEST_STACK } else { FAILED_IMAGE_MAPPING };
         return -1;
     }
+    reply[3] = FAILED_GATE_RESOURCES;
+    if !knix_windows_sfi::open() { return -1; }
+    defer knix_windows_sfi::close();
     var gate = knix_windows_gate::Gate {};
     defer knix_windows_gate::close(gate);
     let gate_error = knix_windows_gate::open(gate);
@@ -1310,8 +1313,6 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
         return -1;
     }
     reply[3] = FAILED_GUEST_START;
-    if !knix_windows_sfi::open() { return -1; }
-    defer knix_windows_sfi::close();
     if session.terminal.master >= 0 && !knix_windows_code::enable_time_slicing(code_map) { return -1; }
     session.cpu_meter = knix_windows_cpu::sample(gate.thread);
     if !knix_windows_gate::install_sfi(gate, executable.program.transfer.value, executable.stack_pointer,
