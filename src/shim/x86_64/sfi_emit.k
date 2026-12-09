@@ -684,7 +684,7 @@ fn emit_tier1_instruction(out: u8[>..]&, traps: TrapSite[>..]&, cold: ColdWindow
     let mem = if dst_mem { insn.dst } else { insn.src };
     let other = if dst_mem { insn.src } else { insn.dst };
     if other.location == .Memory && op != .Increment && op != .Decrement { return false; }
-    if other.location == .Register && other.reg == knix_x64_user::RSP { return false; }
+    if other.location == .Register && op != .VectorMove && other.reg == knix_x64_user::RSP { return false; }
 
     let needs_rewrite = mem.reg == knix_x64_user::RSP || mem.rip_relative || mem.fs_relative;
     if !needs_rewrite {
@@ -700,7 +700,7 @@ fn emit_tier1_instruction(out: u8[>..]&, traps: TrapSite[>..]&, cold: ColdWindow
     }
 
     // Rewritten fast path for [rsp + ...], [rip + ...], fs:[...]!
-    let other_reg = if other.location == .Register { other.reg } else { -1 };
+    let other_reg = if other.location == .Register && op != .VectorMove { other.reg } else { -1 };
     let tmp = pick_scratch(other_reg, mem.reg, mem.index);
     emit_mov_rsp8_r64(out, OFF_SAVE_SCRATCH, tmp);
     emit_effective_address(out, tmp, mem, next_ip, flags_live);
@@ -847,11 +847,9 @@ fn translate_block(code_map: const knix_x64_code::CodeMap&, start_ip: u64, time_
             emit_mov_rsp8_r64(result.code, OFF_SAVE_SCRATCH, 11);
             emit_mov_r64_rsp8(result.code, 11, OFF_GUEST_RSP);
             emit_inline_window_check(result.code, cold, 11, 8, ip, true, true);
-            result.traps.push(TrapSite { result.code.len as u32, ip, 11 });
-            // Load return target into r10 temporarily? No: load into r11 after advancing guest_rsp!
             // Keep guest_rsp unchanged until load succeeds (for exact #PF!).
             emit_mov_rsp32_r64(result.code, OFF_SAVE_SCRATCH2, 10);
-            result.traps[result.traps.len - 1].host_offset = result.code.len as u32;
+            result.traps.push(TrapSite { result.code.len as u32, ip, 11, 10 });
             result.code.append([rex(true, true, false, true), 0x8b, modrm(0, 10, 11)]); // mov r10, [r11]
             emit_lea_base_disp(result.code, 11, 11, 8);
             emit_mov_rsp8_r64(result.code, OFF_GUEST_RSP, 11);

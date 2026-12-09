@@ -196,7 +196,7 @@ fn emit_sfi_gprs(bytes: u8[>..]&, load: bool) {
 }
 
 fn emit_sfi_xmms(bytes: u8[>..]&, load: bool) {
-    let op: u8 = if load { 0x28 } else { 0x29 }; // movaps (frame is 16-byte aligned, XMM at +416)
+    let op: u8 = if load { 0x10 } else { 0x11 }; // movups (zero penalty when aligned, safe regardless of alignment)
     for r in 16 {
         if r >= 8 { bytes.push(0x44); }
         let mrm: u8 = (0x84 | ((r & 7) << 3)) as u8;

@@ -23,6 +23,9 @@ let TABLE_BYTES: u64 = (knix_x64_sfi::CODE_TABLE_ENTRIES as u64) * 16;
 let DIR_SLOTS: i64 = 8192;
 let DIR_MASK: u64 = 8191;
 let DIR_LIMIT: i64 = 6000;
+let MAX_TRAPS: i64 = 65536;
+let TRAP_ENTRY_BYTES: u64 = 16;
+let TRAP_TABLE_BYTES: u64 = (MAX_TRAPS as u64) * TRAP_ENTRY_BYTES;
 let SLICE_QUANTUM: i64 = 4096;
 let FAST_FILE_SLOTS: i64 = 4;
 let MAX_FAST_IO: u64 = 65536;
@@ -63,11 +66,11 @@ var g_memory = knix_execution::GuestMemory {};
 var g_state = knix_windows_instructions::State {};
 var g_code = knix_x64_code::CodeMap {};
 
-var g_traps: knix_x64_sfi::TrapSite[>..] = [];
+var g_traps_base: u64 = 0;
+var g_traps_len: i64 = 0;
 var g_dir_guest: u64[DIR_SLOTS] = [0; DIR_SLOTS];
 var g_dir_host: u32[DIR_SLOTS] = [0; DIR_SLOTS];
 var g_dir_used: i64 = 0;
-var g_block = knix_x64_sfi::BlockResult {};
 
 fn read_u64(address: u64) -> u64 {
     var value: u64 = 0;
@@ -90,12 +93,18 @@ fn clear_table() {
     }
 }
 
+fn clear_dir() {
+    for i in DIR_SLOTS {
+        g_dir_guest[i] = 0;
+        g_dir_host[i] = 0;
+    }
+    g_dir_used = 0;
+}
+
 fn flush_cache() {
     g_cache_used = 0;
-    g_traps.clear();
-    g_dir_guest = [0; DIR_SLOTS];
-    g_dir_host = [0; DIR_SLOTS];
-    g_dir_used = 0;
+    g_traps_len = 0;
+    clear_dir();
     clear_table();
     g_cache_time_slicing = g_code.time_slicing;
     g_flush_pending = false;
@@ -105,16 +114,15 @@ fn open() -> bool {
     close();
     g_cache_base = knix_win::virtual_alloc(0, CACHE_BYTES, 0x2000, 1); // MEM_RESERVE, PAGE_NOACCESS
     g_table_base = knix_win::virtual_alloc(0, TABLE_BYTES, 0x3000, 4); // MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
-    if g_cache_base == 0 || g_table_base == 0 {
+    g_traps_base = knix_win::virtual_alloc(0, TRAP_TABLE_BYTES, 0x3000, 4); // MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
+    if g_cache_base == 0 || g_table_base == 0 || g_traps_base == 0 {
         close();
         return false;
     }
     g_cache_committed = 0;
     g_cache_used = 0;
-    g_traps.clear();
-    g_dir_guest = [0; DIR_SLOTS];
-    g_dir_host = [0; DIR_SLOTS];
-    g_dir_used = 0;
+    g_traps_len = 0;
+    clear_dir();
     g_flush_pending = false;
     g_cache_time_slicing = g_code.time_slicing;
     g_yielded = false;
@@ -135,9 +143,13 @@ fn close() {
         knix_win::virtual_free(g_table_base, 0, 0x8000);
         g_table_base = 0;
     }
+    if g_traps_base != 0 {
+        knix_win::virtual_free(g_traps_base, 0, 0x8000);
+        g_traps_base = 0;
+    }
     g_cache_committed = 0;
     g_cache_used = 0;
-    g_traps.clear();
+    g_traps_len = 0;
     g_dir_used = 0;
     clear_fast_files();
 }
@@ -275,30 +287,29 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
         return g_cache_base + (existing as u64);
     }
 
-    if knix_x64_code::pending_at(g_code, guest_ip) {
-        let prepared = knix_x64_code::prepare_block(g_code, guest_ip);
-        if prepared == 0 { return 0; }
-    }
+    // Deferred code preparation mutates g_code on the main thread to avoid cross-thread data-stack faults.
+    if knix_x64_code::pending_at(g_code, guest_ip) { return 0; }
 
     if g_dir_used >= DIR_LIMIT {
         flush_cache();
         patch = 0;
     }
 
-    knix_x64_sfi::translate_block(g_code, guest_ip, g_code.time_slicing, g_block, g_cache_used);
-    if !g_block.ok || g_block.code.len == 0 { return 0; }
-    let size = g_block.code.len as u64;
-    if size > CACHE_BYTES { return 0; }
+    var blk = knix_x64_sfi::BlockResult {};
+    knix_x64_sfi::translate_block(g_code, guest_ip, g_code.time_slicing, blk, g_cache_used);
+    if !blk.ok || blk.code.len == 0 { return 0; }
+    let size = blk.code.len as u64;
+    if size > CACHE_BYTES || blk.traps.len > MAX_TRAPS { return 0; }
 
-    if g_cache_used + size > CACHE_BYTES {
+    if g_cache_used + size > CACHE_BYTES || g_traps_len + blk.traps.len > MAX_TRAPS {
         flush_cache();
         patch = 0;
-        knix_x64_sfi::translate_block(g_code, guest_ip, g_code.time_slicing, g_block, 0);
-        if !g_block.ok || g_block.code.len == 0 { return 0; }
+        knix_x64_sfi::translate_block(g_code, guest_ip, g_code.time_slicing, blk, 0);
+        if !blk.ok || blk.code.len == 0 { return 0; }
     }
 
     let base_off = g_cache_used;
-    let needed = base_off + (g_block.code.len as u64);
+    let needed = base_off + (blk.code.len as u64);
     while g_cache_committed < needed {
         let chunk = min(COMMIT_CHUNK, CACHE_BYTES - g_cache_committed);
         if knix_win::virtual_alloc(g_cache_base + g_cache_committed, chunk, 0x1000, 4) == 0 {
@@ -310,17 +321,17 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
     }
 
     let write_addr = g_cache_base + base_off;
-    let write_len = g_block.code.len as u64;
+    let write_len = blk.code.len as u64;
     let page_start = write_addr & ~4095;
     let page_end = (write_addr + write_len + 4095) & ~4095;
     var old_prot: u32 = 0;
     if knix_win::virtual_protect(page_start, page_end - page_start, 4, old_prot) == 0 { return 0; }
-    knix_win::copy_native_bytes(write_addr, g_block.code[0], write_len);
+    knix_win::copy_native_bytes(write_addr, blk.code[0], write_len);
     // Patch any inter-block jumps inside this newly-compiled block whose targets are already compiled!
-    for p_idx in g_block.patch_offsets.len {
-        let target_off = dir_find(g_block.patch_targets[p_idx]);
+    for p_idx in blk.patch_offsets.len {
+        let target_off = dir_find(blk.patch_targets[p_idx]);
         if target_off >= 0 {
-            let site = base_off + (g_block.patch_offsets[p_idx] as u64);
+            let site = base_off + (blk.patch_offsets[p_idx] as u64);
             let rel = (target_off - ((site as i64) + 4)) as! u32;
             var rel_word: u64 = rel;
             knix_win::copy_native_words(g_cache_base + site, rel_word, 4);
@@ -331,10 +342,12 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
     knix_win::flush_instructions(knix_win::current_process(), write_addr, write_len);
 
     g_cache_used = (needed + 15) & ~15;
-    for trap in g_block.traps {
-        g_traps.push(knix_x64_sfi::TrapSite {
-            (base_off as u32) + trap.host_offset, trap.guest_ip, trap.spilled_reg, trap.spilled_reg2
-        });
+    for trap in blk.traps {
+        let host_off = (base_off as u32) + trap.host_offset;
+        let meta = (host_off as u64) | ((trap.spilled_reg as u64) << 32) | ((trap.spilled_reg2 as u64) << 40);
+        let entry: u64[2] = [meta, trap.guest_ip];
+        knix_win::copy_native_words(g_traps_base + (g_traps_len as u64) * TRAP_ENTRY_BYTES, entry[0], TRAP_ENTRY_BYTES);
+        g_traps_len += 1;
     }
     dir_insert(guest_ip, base_off as u32);
     if patch != 0 { patch_jump_site(patch - 1, base_off); }
@@ -343,10 +356,10 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
 
 fn find_trap_site(host_offset: u32) -> i64 {
     var low: i64 = 0;
-    var high = g_traps.len;
+    var high = g_traps_len;
     while low < high {
         let mid = low + (high - low) / 2;
-        let off = g_traps[mid].host_offset;
+        let off = (read_u64(g_traps_base + (mid as u64) * TRAP_ENTRY_BYTES) & 0xffffffff) as u32;
         if off == host_offset { return mid; }
         if off < host_offset { low = mid + 1; }
         else { high = mid; }
@@ -355,7 +368,7 @@ fn find_trap_site(host_offset: u32) -> i64 {
 }
 
 export raw fn knix_windows_sfi_veh(packet: u64) -> i32 {
-    if packet == 0 || g_cache_base == 0 { return 0; }
+    if packet == 0 || g_cache_base == 0 || g_traps_base == 0 { return 0; }
     var pointers: u64[2] = [0; 2];
     knix_win::read_native_words(pointers[0], packet, 16);
     let record = pointers[0];
@@ -368,19 +381,23 @@ export raw fn knix_windows_sfi_veh(packet: u64) -> i32 {
     if host_ip < g_cache_base || host_ip - g_cache_base >= g_cache_used { return 0; }
     let idx = find_trap_site((host_ip - g_cache_base) as u32);
     if idx < 0 { return 0; }
-    let site = g_traps[idx];
+    var entry: u64[2] = [0; 2];
+    knix_win::read_native_words(entry[0], g_traps_base + (idx as u64) * TRAP_ENTRY_BYTES, TRAP_ENTRY_BYTES);
+    let spilled_reg = ((entry[0] >> 32) & 255) as u8;
+    let spilled_reg2 = ((entry[0] >> 40) & 255) as u8;
+    let guest_ip = entry[1];
     let host_rsp = read_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + 4 * 8);
     if host_rsp == 0 { return 0; }
-    if site.spilled_reg != knix_x64_sfi::NO_SPILL {
+    if spilled_reg != knix_x64_sfi::NO_SPILL {
         let orig = read_u64(host_rsp + (knix_x64_sfi::OFF_SAVE_SCRATCH as u64));
-        write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + (site.spilled_reg as u64) * 8, orig);
+        write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + (spilled_reg as u64) * 8, orig);
     }
-    if site.spilled_reg2 != knix_x64_sfi::NO_SPILL {
+    if spilled_reg2 != knix_x64_sfi::NO_SPILL {
         let orig2 = read_u64(host_rsp + (knix_x64_sfi::OFF_SAVE_SCRATCH2 as u64));
-        write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + (site.spilled_reg2 as u64) * 8, orig2);
+        write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + (spilled_reg2 as u64) * 8, orig2);
     }
     write_u64(host_rsp + (knix_x64_sfi::OFF_EXIT_REASON as u64), knix_x64_sfi::EXIT_HW_FAULT);
-    write_u64(host_rsp + (knix_x64_sfi::OFF_EXIT_GUEST_IP as u64), site.guest_ip);
+    write_u64(host_rsp + (knix_x64_sfi::OFF_EXIT_GUEST_IP as u64), guest_ip);
     write_u64(host_rsp + (knix_x64_sfi::OFF_EXIT_TARGET as u64), code_word & 0xffffffff);
     write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + 16 * 8, g_exit_stub);
     return -1; // EXCEPTION_CONTINUE_EXECUTION
@@ -487,6 +504,7 @@ fn trap_code_for(guest_ip: u64, reason: u64, hw_code: u64) -> u32 {
 fn park_to_main(frame: u64, guest_ip: u64, trap_code: u32, is_yield: bool) -> bool {
     g_state.stack_pointer = read_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64));
     g_state.fs_base = read_u64(frame + (knix_x64_sfi::OFF_FS_BASE as u64));
+    write_u64(frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET + 16 * 8, guest_ip);
     g_yielded = is_yield;
     let packet: u64[3] = [frame, trap_code, guest_ip];
     knix_win::copy_native_words(g_mailbox, packet[0], 24);
@@ -521,13 +539,18 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
         } else if reason == knix_x64_sfi::EXIT_INDIRECT {
             let host = resolve_block(target, 0);
             if host != 0 { return host; }
-            // Restore guest RSP if `ret` popped an invalid return address.
-            let insn = knix_x64_code::instruction_at(g_code, guest_ip);
-            if insn.flow == .Return {
-                let sp = read_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64));
-                write_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64), sp - 8);
+            if knix_x64_code::pending_at(g_code, target) &&
+               knix_execution::accessible(g_memory, knix_execution::GuestAddress { target }, knix_execution::CAN_EXEC) != 0 {
+                if !park_to_main(frame, target, 0x80000003, false) { return 0; }
+            } else {
+                // Restore guest RSP if `ret` popped an invalid return address.
+                let insn = knix_x64_code::instruction_at(g_code, guest_ip);
+                if insn.flow == .Return {
+                    let sp = read_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64));
+                    write_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64), sp - 8);
+                }
+                if !park_to_main(frame, guest_ip, trap_code_for(guest_ip, reason, 0), false) { return 0; }
             }
-            if !park_to_main(frame, guest_ip, trap_code_for(guest_ip, reason, 0), false) { return 0; }
         } else if reason == knix_x64_sfi::EXIT_YIELD {
             write_u64(frame + (knix_x64_sfi::OFF_SLICE_BUDGET as u64), SLICE_QUANTUM as u64);
             if g_armed && knix_windows_threads::monotonic_ms() < g_until_ms {
