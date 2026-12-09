@@ -354,7 +354,7 @@ fn check_address_space_replacement(fixture: const u8[:]) -> bool {
     if knix_win::query_memory(start + page, info, info_size) != info_size ||
        info.state != knix_windows_space::MEM_RESERVE || info.allocation != start ||
        knix_win::query_memory(hidden, info, info_size) != info_size || info.protection != 1 ||
-       knix_win::query_memory(executable, info, info_size) != info_size || info.protection != 0x20 { return false; }
+       knix_win::query_memory(executable, info, info_size) != info_size || info.protection != 2 { return false; }
     if !knix_windows_pages::protect(hidden_page, knix_execution::CAN_READ) { return false; }
     var actual: u64 = 0;
     for address in [start, hidden, executable] {
