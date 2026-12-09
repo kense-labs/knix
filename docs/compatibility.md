@@ -244,9 +244,12 @@ owner. Open descriptors retain their access after a metadata change.
 New entries use the creating guest identity and the process umask, initially
 `0022`. Children inherit the mask and may change it independently. In a setgid
 directory, new entries inherit the directory's group and new subdirectories
-also inherit the setgid bit. `getresuid` and `getresgid` return the launch
-identity as the real, effective and saved IDs. `getgroups` reports an empty
-list. Runtime credential changes and supplementary group assignment are pending.
+also inherit the setgid bit. `getresuid`, `getresgid`, and `getgroups` report the active thread's virtual
+credentials and sorted supplementary group list. Runtime credential changes
+(`setuid`, `setgid`, `setreuid`, `setregid`, `setresuid`, `setresgid`,
+`setfsuid`, `setfsgid`) and `setgroups` update the calling thread's virtual
+credentials and synchronize filesystem identity and supplementary group
+membership with the Windows workspace broker.
 
 The native Windows 11 suite runs the ownership fixture as guest root, file
 owner, group member and unrelated user. Ubuntu Coreutils `chown -h` and

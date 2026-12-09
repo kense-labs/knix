@@ -82,9 +82,12 @@ struct Entry {
     access_time_fixed: bool = false,
 }
 
-struct Workspace {
+root struct Workspace {
     root: u64 = 0,
     identity: u64 = protocol::DEFAULT_OWNERS,
+    groups: u32[>..] = [],
+    pending_groups: u32[>..] = [],
+    pending_written: u64 = 0,
     scratch: u64 = 0,
     root_inode: u64 = 0,
     root_device: u64 = 0,
@@ -166,13 +169,27 @@ fn stat_handle(workspace: const Workspace&, handle: u64) -> protocol::Reply {
     return reply;
 }
 
-fn permitted(identity: u64, file: posix::Permissions, attributes: u64, access: u64) -> bool {
-    let user = protocol::owner(identity);
+fn in_group(workspace: const Workspace&, gid: u32) -> bool {
+    if protocol::group(workspace.identity) == gid { return true; }
+    var low: i64 = 0;
+    var high = workspace.groups.len;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let entry = workspace.groups[mid];
+        if entry == gid { return true; }
+        if entry < gid { low = mid + 1; }
+        else { high = mid; }
+    }
+    return false;
+}
+
+fn permitted(workspace: const Workspace&, file: posix::Permissions, attributes: u64, access: u64) -> bool {
+    let user = protocol::owner(workspace.identity);
     if user == 0 {
         return (access & 1) == 0 || (attributes & protocol::DIRECTORY) != 0 || (file.mode & 0x49) != 0;
     }
     let shift = if user == protocol::owner(file.owners) { 6 }
-                else if protocol::group(identity) == protocol::group(file.owners) { 3 } else { 0 };
+                else if in_group(workspace, protocol::group(file.owners)) { 3 } else { 0 };
     return ((file.mode >> shift) & access) == access;
 }
 
@@ -180,7 +197,7 @@ fn check_mode(workspace: const Workspace&, handle: u64, attributes: u64, access:
     if access == 0 { return 0; }
     let file, problem = posix::permissions(handle, attributes);
     if problem < 0 { return problem; }
-    return if permitted(workspace.identity, file, attributes, access) { 0 } else { protocol::DENIED };
+    return if permitted(workspace, file, attributes, access) { 0 } else { protocol::DENIED };
 }
 
 fn directory_permissions(handle: u64) -> posix::Permissions, i64 {
@@ -193,7 +210,7 @@ fn directory_permissions(handle: u64) -> posix::Permissions, i64 {
 fn check_directory_mode(workspace: const Workspace&, handle: u64, access: u64) -> i64 {
     let file, problem = directory_permissions(handle);
     if problem < 0 { return problem; }
-    return if permitted(workspace.identity, file, protocol::DIRECTORY, access) { 0 } else { protocol::DENIED };
+    return if permitted(workspace, file, protocol::DIRECTORY, access) { 0 } else { protocol::DENIED };
 }
 
 fn reopen_node(workspace: const Workspace&, handle: u64, file: protocol::Reply, access: u32) -> u64, i64 {
@@ -238,14 +255,13 @@ fn update_permissions(workspace: const Workspace&, handle: u64, request: protoco
     let current, problem = posix::read_permissions(handle, about.attributes, link[..]);
     if problem < 0 { return problem; }
     let user = protocol::owner(workspace.identity);
-    let group = protocol::group(workspace.identity);
     if user != 0 && user != protocol::owner(current.owners) { return protocol::NOT_PERMITTED; }
     var next = current;
     if request.operation == protocol::SET_OWNER {
         let uid = protocol::owner(request.offset);
         let gid = protocol::group(request.offset);
         if user != 0 && ((uid != protocol::UNCHANGED_ID && uid != user) ||
-           (gid != protocol::UNCHANGED_ID && gid != group && gid != protocol::group(current.owners))) {
+           (gid != protocol::UNCHANGED_ID && !in_group(workspace, gid) && gid != protocol::group(current.owners))) {
             return protocol::NOT_PERMITTED;
         }
         next.owners = protocol::owners(
@@ -259,7 +275,7 @@ fn update_permissions(workspace: const Workspace&, handle: u64, request: protoco
         if request.offset > posix::MODE_MASK { return protocol::INVALID_REQUEST; }
         if current.link_length != 0 { return protocol::OP_NOT_SUPPORTED; }
         next.mode = request.offset;
-        if user != 0 && group != protocol::group(current.owners) { next.mode &= ~(0x400 as u64); }
+        if user != 0 && !in_group(workspace, protocol::group(current.owners)) { next.mode &= ~(0x400 as u64); }
     }
     if direct { return error(posix::set_permissions(handle, next, link[..current.link_length])); }
     let target, failure = reopen_node(workspace, handle, about, posix::WRITE_EA);
@@ -286,7 +302,7 @@ fn set_node_times(workspace: const Workspace&, handle: u64, accessed: u64, modif
     let user = protocol::owner(workspace.identity);
     if user != 0 && user != protocol::owner(file.owners) {
         if accessed != protocol::TIME_NOW || modified != protocol::TIME_NOW { return protocol::NOT_PERMITTED, false; }
-        if !permitted(workspace.identity, file, about.attributes, 2) { return protocol::DENIED, false; }
+        if !permitted(workspace, file, about.attributes, 2) { return protocol::DENIED, false; }
     }
     let direct = (rights & posix::WRITE_ATTRIBUTES) != 0;
     var target = handle;
@@ -500,14 +516,14 @@ fn open_relative(workspace: const Workspace&, root: u64, path: const u8[:], acce
     if disposition != FILE_OPEN {
         let file, problem = directory_permissions(parent);
         if problem < 0 { return 0, problem, false; }
-        if !permitted(workspace.identity, file, protocol::DIRECTORY, 3) { return 0, protocol::DENIED, false; }
+        if !permitted(workspace, file, protocol::DIRECTORY, 3) { return 0, protocol::DENIED, false; }
         let inherit = (file.mode & 0x400) != 0;
         let own_group = protocol::group(workspace.identity);
         let gid = if inherit { protocol::group(file.owners) } else { own_group };
         let uid = protocol::owner(workspace.identity);
         creation = posix::Permissions { mode: mode, owners: protocol::owners(uid, gid) };
         if inherit && (options & DIRECTORY) != 0 { creation.mode |= 0x400; }
-        else if uid != 0 && gid != own_group { creation.mode &= ~(0x400 as u64); }
+        else if uid != 0 && !in_group(workspace, gid) { creation.mode &= ~(0x400 as u64); }
     }
     return open_component(workspace, parent, path[start..], access, disposition, options, creation, link_target);
 }
@@ -874,7 +890,7 @@ fn open_entry(workspace: Workspace&, root: u64, path: const u8[:], flags: u64, c
         let file, failure = posix::permissions(handle, reply.attributes);
         reply.result = if failure < 0 { failure }
                        else if file.link_length != 0 && !keep_link { protocol::REDIRECTED }
-                       else if permitted(workspace.identity, file, reply.attributes, access) { 0 }
+                       else if permitted(workspace, file, reply.attributes, access) { 0 }
                        else { protocol::DENIED };
         if file.link_length != 0 { reply.attributes |= protocol::SYMBOLIC_LINK; }
     }
@@ -927,7 +943,7 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
         for byte in path { if byte == 47 { return protocol::INVALID_REQUEST; } }
         let permissions, status = directory_permissions(root);
         if status < 0 { return status; }
-        if !permitted(workspace.identity, permissions, protocol::DIRECTORY, 3) { return protocol::DENIED; }
+        if !permitted(workspace, permissions, protocol::DIRECTORY, 3) { return protocol::DENIED; }
         source = permissions;
     }
     let access = if creating { 0 as u32 } else { DELETE };
@@ -962,7 +978,7 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
     defer { if end > 0 { knix_win::close_handle(parent); } }
     let destination, target_problem = directory_permissions(parent);
     if target_problem < 0 { return target_problem; }
-    if !permitted(workspace.identity, destination, protocol::DIRECTORY, 3) { return protocol::DENIED; }
+    if !permitted(workspace, destination, protocol::DIRECTORY, 3) { return protocol::DENIED; }
     let replace = (request.flags & protocol::RENAME_NOREPLACE) == 0;
     let sticky = sticky_owner_required(workspace.identity, destination);
     if replace && (sticky || stat.links > 1) {
@@ -1390,7 +1406,7 @@ fn hard_link(workspace: const Workspace&, request: protocol::Request, data: cons
     let user = protocol::owner(workspace.identity);
     if user != 0 && user != protocol::owner(permissions.owners) {
         let elevated = (permissions.mode & 0x800) != 0 || (permissions.mode & 0x408) == 0x408;
-        if elevated || permissions.link_length != 0 || !permitted(workspace.identity, permissions, file.attributes, 6) {
+        if elevated || permissions.link_length != 0 || !permitted(workspace, permissions, file.attributes, 6) {
             return protocol::NOT_PERMITTED;
         }
     }
@@ -1450,7 +1466,7 @@ fn file_xattr(workspace: const Workspace&, handle: u64, rights: u32,
         if writing && (file.attributes & protocol::DIRECTORY) != 0 && sticky_owner_required(workspace.identity, mode) {
             return protocol::NOT_PERMITTED;
         }
-        if !permitted(workspace.identity, mode, file.attributes, if writing { 2 } else { 4 }) { return protocol::DENIED; }
+        if !permitted(workspace, mode, file.attributes, if writing { 2 } else { 4 }) { return protocol::DENIED; }
     }
     var target = handle;
     let reopen = writing && (rights & posix::WRITE_EA) == 0;
@@ -1498,11 +1514,71 @@ fn truncate_path(workspace: Workspace&, root: u64, request: protocol::Request, p
     let mode, problem = posix::permissions(handle, file.attributes);
     if problem < 0 { return problem; }
     if mode.link_length != 0 { return protocol::REDIRECTED; }
-    if !permitted(workspace.identity, mode, file.attributes, 2) { return protocol::DENIED; }
+    if !permitted(workspace, mode, file.attributes, 2) { return protocol::DENIED; }
     return resize_file(workspace, handle, file, request.offset, request.extra);
 }
 
+fn set_credentials(workspace: Workspace&, request: protocol::Request) -> i64 {
+    if request.count != 0 || request.token != 0 || request.target != 0 || request.flags != 0 ||
+       request.path_length != 0 || request.extra != 0 { return protocol::INVALID_REQUEST; }
+    let uid = protocol::owner(request.offset);
+    let gid = protocol::group(request.offset);
+    if uid == protocol::UNCHANGED_ID || gid == protocol::UNCHANGED_ID { return protocol::INVALID_REQUEST; }
+    workspace.identity = request.offset;
+    return 0;
+}
+
+fn set_groups(workspace: Workspace&, request: protocol::Request, data: const u8[:]) -> i64 {
+    let total = request.flags;
+    let start = request.offset;
+    if request.token != 0 || request.target != 0 || request.path_length != 0 || request.extra != 0 ||
+       total > protocol::GROUP_LIMIT || (data.len % 4) != 0 { return protocol::INVALID_REQUEST; }
+    let count = (data.len / 4) as u64;
+    if total == 0 {
+        if start != 0 || count != 0 { return protocol::INVALID_REQUEST; }
+        workspace.groups.clear();
+        workspace.pending_groups.clear();
+        workspace.pending_written = 0;
+        return 0;
+    }
+    if count == 0 || start > total || count > total - start { return protocol::INVALID_REQUEST; }
+    if start == 0 {
+        workspace.pending_groups.clear();
+        workspace.pending_groups.resize(total as i64, 0);
+        workspace.pending_written = 0;
+    } else if (workspace.pending_groups.len as u64) != total || start != workspace.pending_written {
+        return protocol::INVALID_REQUEST;
+    }
+    var previous: u32 = if start > 0 { workspace.pending_groups[(start - 1) as i64] } else { 0 };
+    for i in count as i64 {
+        let base = i * 4;
+        let value: u32 = data[base] | ((data[base + 1] as u32) << 8) |
+                         ((data[base + 2] as u32) << 16) | ((data[base + 3] as u32) << 24);
+        if value == protocol::UNCHANGED_ID || ((start > 0 || i > 0) && value < previous) {
+            workspace.pending_groups.clear();
+            workspace.pending_written = 0;
+            return protocol::INVALID_REQUEST;
+        }
+        workspace.pending_groups[(start as i64) + i] = value;
+        previous = value;
+    }
+    workspace.pending_written = start + count;
+    if workspace.pending_written == total {
+        workspace.groups.clear();
+        workspace.groups.append(workspace.pending_groups[..]);
+        workspace.pending_groups.clear();
+        workspace.pending_written = 0;
+    }
+    return 0;
+}
+
 fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data: u8[:]) -> protocol::Reply {
+    if request.operation == protocol::SET_CREDENTIALS {
+        return protocol::Reply { result: set_credentials(workspace, request) };
+    }
+    if request.operation == protocol::SET_GROUPS {
+        return protocol::Reply { result: set_groups(workspace, request, data) };
+    }
     if protocol::xattr_operation(request.operation) {
         return protocol::Reply { result: xattr_request(workspace, request, data) };
     }

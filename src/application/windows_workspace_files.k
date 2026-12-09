@@ -5,6 +5,7 @@ import application.windows_io;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.execution.process_group;
+import domain.policy.credentials;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.file_metadata;
@@ -30,10 +31,71 @@ struct DirectoryHold {
 
 struct Mount {
     identity: knix_policy::Identity = knix_policy::Identity {},
+    synced_owners: u64 = 0xffffffffffffffff,
+    synced_group_generation: u64 = 0xffffffffffffffff,
     link: knix_workspace_transport::Link = knix_workspace_transport::Link {},
     tokens: u64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
     working_directories: DirectoryHold[knix_execution::PROCESS_LIMIT + 1] =
         [DirectoryHold {}; knix_execution::PROCESS_LIMIT + 1],
+}
+
+fn publish_credentials(mount: Mount&, credentials: knix_policy::Credentials) -> i64 {
+    let owners = protocol::owners(credentials.user.filesystem, credentials.group.filesystem);
+    if installed(mount) && mount.synced_owners != owners {
+        var request = protocol::request(protocol::SET_CREDENTIALS);
+        request.offset = owners;
+        let reply = command(mount.link, request);
+        if reply.result < 0 { return reply.result; }
+    }
+    mount.identity = knix_policy::Identity { credentials.user.filesystem, credentials.group.filesystem };
+    mount.synced_owners = owners;
+    return 0;
+}
+
+fn publish_groups(mount: Mount&, members: const u32[:], generation: u64 = 0xffffffffffffffff) -> i64 {
+    if !installed(mount) {
+        mount.synced_group_generation = generation;
+        return 0;
+    }
+    if generation != 0xffffffffffffffff && mount.synced_group_generation == generation { return 0; }
+    if members.len == 0 {
+        let reply = command(mount.link, protocol::request(protocol::SET_GROUPS));
+        if reply.result < 0 { return reply.result; }
+        mount.synced_group_generation = generation;
+        return 0;
+    }
+    var buffer: u8[protocol::IO_LIMIT] = [0; protocol::IO_LIMIT];
+    let chunk_limit = protocol::IO_LIMIT / 4;
+    var start: i64 = 0;
+    while start < members.len {
+        let count = min(members.len - start, chunk_limit);
+        for i in count {
+            let value = members[start + i];
+            let base = i * 4;
+            buffer[base] = (value & 255) as u8;
+            buffer[base + 1] = ((value >> 8) & 255) as u8;
+            buffer[base + 2] = ((value >> 16) & 255) as u8;
+            buffer[base + 3] = ((value >> 24) & 255) as u8;
+        }
+        var request = protocol::request(protocol::SET_GROUPS);
+        request.offset = start as u64;
+        request.flags = members.len as u64;
+        request.count = (count * 4) as u64;
+        let reply = command(mount.link, request, buffer[..count * 4]);
+        if reply.result < 0 {
+            mount.synced_group_generation = 0xffffffffffffffff;
+            return reply.result;
+        }
+        start += count;
+    }
+    mount.synced_group_generation = generation;
+    return 0;
+}
+
+fn sync_credentials(mount: Mount&, credentials: knix_policy::Credentials, members: const u32[:], generation: u64) -> i64 {
+    let status = publish_credentials(mount, credentials);
+    if status < 0 { return status; }
+    return publish_groups(mount, members, generation);
 }
 
 fn mounted(kind: knix_resources::ResourceKind) -> bool {

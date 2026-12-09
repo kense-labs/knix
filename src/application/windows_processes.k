@@ -1,4 +1,5 @@
 import slice_pool;
+import application.credential_store;
 import application.file_calls;
 import application.thread_calls;
 import application.windows_address_spaces;
@@ -32,6 +33,7 @@ import domain.execution.scheduling;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.execution.timers;
+import domain.policy.credentials;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.event_polls;
@@ -76,6 +78,7 @@ struct Session {
     cpu_meter: knix_windows_cpu::Meter = knix_windows_cpu::Meter {},
     timer_wake: i64 = knix_timers::MAX_INTERVAL,
     timer_descriptors: knix_windows_timer_fds::Timers = knix_windows_timer_fds::Timers {},
+    groups: knix_credential_store::GroupStore = knix_credential_store::GroupStore {},
     futex_vectors: knix_execution::FutexVectorStorage = knix_execution::FutexVectorStorage {},
 }
 
@@ -84,6 +87,8 @@ struct Process {
     mask: u32 = knix_policy::INITIAL_UMASK,
     state: knix_windows_instructions::State = knix_windows_instructions::State {},
     threads: knix_windows_threads::Threads = knix_windows_threads::Threads {},
+    credentials: knix_policy::Credentials[knix_execution::THREAD_LIMIT] =
+        [knix_policy::Credentials {}; knix_execution::THREAD_LIMIT],
     slot: i64 = 0,
     quantum_end: i64 = 0,
     signals: knix_execution::SignalState = knix_execution::SignalState {},
@@ -251,6 +256,8 @@ fn fork_process(trap: const Trap&, process: const Process&, session: Session&, b
     let pid = knix_execution::add_child(session.processes, session.active, child, child_space, caller, tid);
     let signal_state = knix_execution::SignalState { blocked: process.signals.blocked, stack: process.signals.stack };
     bank.process = Process { cwd: process.cwd, mask: process.mask, signals: signal_state, actions: process.actions };
+    bank.process.credentials[0] = process.credentials[process.slot];
+    knix_credential_store::retain_groups(session.groups, bank.process.credentials[0].supplementary);
     if process.cwd.kind == .WorkspaceDirectory {
         knix_workspace_files::hold_directory(session.workspace, process.cwd.resource as u64);
     }

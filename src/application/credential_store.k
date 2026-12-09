@@ -6,14 +6,20 @@ namespace knix_credential_store;
 struct GroupSet {
     members: u32[:] = default<u32[:]>(),
     references: i64 = 0,
+    generation: u64 = 0,
 }
 
 struct GroupStore {
     sets: GroupSet[257] = [GroupSet {}; 257],
+    next_generation: u64 = 1,
 }
 
 fn group_members(store: const GroupStore&, index: i64) -> const u32[:] {
     return if index < 0 { default<const u32[:]>() } else { store.sets[index].members };
+}
+
+fn group_generation(store: const GroupStore&, index: i64) -> u64 {
+    return if index < 0 { 0 } else { store.sets[index].generation };
 }
 
 fn new_group_set(store: GroupStore&, storage: slice_pool<u32>&, count: i64) -> i64 {
@@ -22,6 +28,8 @@ fn new_group_set(store: GroupStore&, storage: slice_pool<u32>&, count: i64) -> i
         if set.references != 0 { continue; }
         set.members = storage.alloc_slice(count);
         set.references = 1;
+        set.generation = store.next_generation;
+        store.next_generation += 1;
         return slot;
     }
     return -1;

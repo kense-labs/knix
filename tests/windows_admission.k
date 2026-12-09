@@ -141,7 +141,8 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     let group = str(grant, "--uid\0", "4243\0--gid\0", "700\0");
     let outside = str(grant, "--uid\0", "4243\0--gid\0", "702\0");
     if !check(knix, "run", ownership, 0, "", root, "") || !check(knix, "run", ownership, 0, "", owner, "") ||
-       !check(knix, "run", ownership, 0, "", group, "") || !check(knix, "run", ownership, 0, "", outside, "") { return false; }
+       !check(knix, "run", ownership, 0, "", group, "") || !check(knix, "run", ownership, 0, "", outside, "") ||
+       !check(knix, "run", ownership, 0, "", root, "runtime") { return false; }
     let symlinks = beside(fixture, "symlinks-x86-64.elf");
     let snapshot = str(path, "/link-snapshot.txt");
     if !write_file(snapshot, "guest snapshot") { return false; }
@@ -728,10 +729,13 @@ fn check_deadline_inheritance(knix: const u8[:], seed: const u8[:]) -> bool {
 
 fn check_guest_identity(knix: const u8[:], seed: const u8[:]) -> bool {
     let fixture = beside(seed, "identity-x86-64.elf");
+    let runtime = beside(seed, "runtime-credentials-x86-64.elf");
     let custom = str("--uid\0", "4242\0", "--gid\0", "702\0");
     let root = str("--uid\0", "0\0", "--gid\0", "0\0");
+    let runtime_root = str("--uid\0", "0\0", "--gid\0", "41\0");
     return check(knix, "run", fixture, 0, "", "", "") && check(knix, "run", fixture, 0, "", custom, "custom") &&
-           check(knix, "run", fixture, 0, "", root, "root");
+           check(knix, "run", fixture, 0, "", root, "root") &&
+           check(knix, "run", runtime, 0, "", runtime_root, "");
 }
 
 fn main() {

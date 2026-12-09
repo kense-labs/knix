@@ -92,12 +92,32 @@ fn nonowner(gid: u64) -> i32 {
     return 0;
 }
 
-export fn knix_fixture_main() -> i32 {
+fn runtime_credentials() -> i32 {
+    if call(knix_abi::SYS_SETRESGID, 702, 702, 0) != 0 || call(knix_abi::SYS_SETRESUID, 4243, 4243, 0) != 0 { return 82; }
+    if call(knix_abi::SYS_ACCESS, address(SAVED), 4) != knix_abi::ERR_ACCES || open(SAVED, 0) != knix_abi::ERR_ACCES { return 83; }
+    let groups: u32[2] = [700, 705];
+    if call(knix_abi::SYS_SETRESUID, 0, 0, 0) != 0 || call(knix_abi::SYS_SETGROUPS, 2, address(bytes_of(groups))) != 0 ||
+       call(knix_abi::SYS_SETRESUID, 4243, 4243, 0) != 0 { return 84; }
+    let fd = open(SAVED, 0);
+    if call(knix_abi::SYS_ACCESS, address(SAVED), 4) != 0 || fd < 0 || open(SAVED, 2) != knix_abi::ERR_ACCES { return 85; }
+    call(knix_abi::SYS_CLOSE, fd as! u64);
+    if call(knix_abi::SYS_SETRESUID, 0, 0, 0) != 0 || call(knix_abi::SYS_SETRESUID, 4242, 4242, 0) != 0 { return 86; }
+    if call(knix_abi::SYS_MKDIR, address(SUBDIR), 0x1ff) != 0 ||
+       call(knix_abi::SYS_CHOWN, address(SUBDIR), UNCHANGED, 705) != 0 ||
+       call(knix_abi::SYS_CHOWN, address(SUBDIR), UNCHANGED, 703) != knix_abi::ERR_PERM ||
+       call(knix_abi::SYS_RMDIR, address(SUBDIR)) != 0 { return 87; }
+    if call(knix_abi::SYS_SETRESUID, 0, 0, 0) != 0 || call(knix_abi::SYS_SETGROUPS, 0, 0) != 0 { return 88; }
+    if call(knix_abi::SYS_SETFSUID, 4243) != 0 || call(knix_abi::SYS_ACCESS, address(SAVED), 4) != knix_abi::ERR_ACCES ||
+       call(knix_abi::SYS_SETFSUID, 0) != 4243 || call(knix_abi::SYS_ACCESS, address(SAVED), 4) != 0 { return 89; }
+    return 0;
+}
+
+export fn knix_fixture_main(argc: i32) -> i32 {
     let uid = call(knix_abi::SYS_GETUID) as u64;
     let gid = call(knix_abi::SYS_GETGID) as u64;
     if getauxval(11) != uid || getauxval(12) != uid || getauxval(13) != gid || getauxval(14) != gid ||
        call(knix_abi::SYS_GETEUID) != (uid as i64) || call(knix_abi::SYS_GETEGID) != (gid as i64) { return 80; }
-    if uid == 0 && gid == 0 { return seed(); }
+    if uid == 0 && gid == 0 { return if argc > 1 { runtime_credentials() } else { seed() }; }
     if uid == 4242 && gid == 702 { return owner_groups(); }
     if uid == 4243 && (gid == 700 || gid == 702) { return nonowner(gid); }
     return 81;
