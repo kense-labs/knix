@@ -1,6 +1,7 @@
 namespace knix_linux_kernel;
 
 let ERR_NOSYS: i64 = -38;
+let INVALID_SYSCALL: u32 = 0xffffffff;
 let CLOSE_ON_EXEC: u64 = 0x80000;
 let X86_64: i32 = 62;
 let AARCH64: i32 = 183;
@@ -21,12 +22,12 @@ extern fn sigreturn_addr() -> u64 = "knix_linux_sigreturn_addr";
 fn number(x86_64: u32, aarch64: u32) -> u32 {
     let host = machine();
     if host == X86_64 { return x86_64; }
-    return if host == AARCH64 { aarch64 } else { 0 };
+    return if host == AARCH64 { aarch64 } else { INVALID_SYSCALL };
 }
 
 fn invoke(number: u32, first: u64, second: u64 = 0, third: u64 = 0,
           fourth: u64 = 0, fifth: u64 = 0, sixth: u64 = 0) -> i64 {
-    if number == 0 { return ERR_NOSYS; }
+    if number == INVALID_SYSCALL { return ERR_NOSYS; }
     return knix_linux_syscall(number, first, second, third, fourth, fifth, sixth);
 }
 

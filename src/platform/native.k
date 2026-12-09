@@ -6,7 +6,7 @@ import platform.portable_file;
 namespace knix_platform;
 
 fn knix_monotonic_ms() -> i64 {
-    if knix_linux_kernel::number(228, 113) == 0 { return knix_linux_kernel::ERR_NOSYS; }
+    if knix_linux_kernel::number(228, 113) == knix_linux_kernel::INVALID_SYSCALL { return knix_linux_kernel::ERR_NOSYS; }
     return clock_ns() / 1000000;
 }
 
