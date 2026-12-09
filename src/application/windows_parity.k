@@ -1,0 +1,666 @@
+import std;
+import application.file_calls;
+import application.windows_code;
+import application.windows_io;
+import application.windows_paths;
+import application.windows_shared_memory;
+import application.windows_workspace_files;
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.resources.descriptor_table;
+import domain.resources.device_nodes;
+import domain.resources.file_metadata;
+import domain.resources.pipes;
+import domain.resources.unix_sockets;
+import domain.resources.virtual_files;
+import platform.windows_admission;
+import platform.windows_api;
+import platform.windows_workspace_transport;
+import shim.elf64;
+import shim.linux_stat;
+import shim.linux_statfs;
+import shim.linux_x86_64.syscall;
+import shim.linux_x86_64.workspace;
+import shim.x86_64.code_map;
+
+namespace knix_windows_parity;
+
+let MEMFD_LIMIT: i64 = 32;
+let MEMFD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+let PAGE: u64 = knix_execution::PAGE_SIZE;
+let MAX_IO: u64 = 65536;
+
+let MFD_CLOEXEC: u64 = 1;
+let MFD_ALLOW_SEALING: u64 = 2;
+let MFD_NOEXEC_SEAL: u64 = 8;
+let MFD_EXEC: u64 = 16;
+
+let F_ADD_SEALS: u64 = 1033;
+let F_GET_SEALS: u64 = 1034;
+let F_SEAL_SEAL: u32 = 1;
+let F_SEAL_SHRINK: u32 = 2;
+let F_SEAL_GROW: u32 = 4;
+let F_SEAL_WRITE: u32 = 8;
+let F_SEAL_FUTURE_WRITE: u32 = 16;
+let F_SEAL_EXEC: u32 = 32;
+
+let FLOCK_LIMIT: i64 = 64;
+let LOCK_SH: u64 = 1;
+let LOCK_EX: u64 = 2;
+let LOCK_NB: u64 = 4;
+let LOCK_UN: u64 = 8;
+
+struct MemFdEntry {
+    active: bool = false,
+    seals: u32 = 0,
+    allow_sealing: bool = false,
+    size: u64 = 0,
+    capacity: u64 = 0,
+    buffer: u64 = 0,
+    shared_lease: u64 = 0,
+    shared_cap: u64 = 0,
+    inode: u64 = 0,
+}
+
+struct MemFds {
+    entries: MemFdEntry[MEMFD_LIMIT] = [MemFdEntry {}; MEMFD_LIMIT],
+    next_inode: u64 = 0x50000001,
+}
+
+struct FlockEntry {
+    active: bool = false,
+    kind: knix_resources::ResourceKind = .File,
+    file_key: u64 = 0,
+    desc_id: u64 = 0,
+    exclusive: bool = false,
+}
+
+// shortcut: blocking flock without LOCK_NB returns EAGAIN on contention; add flock wait queue if cross-process blocking flock is needed.
+struct FlockTable {
+    entries: FlockEntry[FLOCK_LIMIT] = [FlockEntry {}; FLOCK_LIMIT],
+}
+
+fn copy_uts_field(buf: u8[:], offset: i64, value: const u8[:]) {
+    let n = min(value.len, 64);
+    for i in n { buf[offset + i] = value[i]; }
+}
+
+fn write_uname(memory: const knix_execution::GuestMemory&, addr: u64) -> i64 {
+    if addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 390 {
+        return knix_abi::ERR_FAULT;
+    }
+    var buf: u8[390] = [0; 390];
+    copy_uts_field(buf[..], 0, "Linux");
+    copy_uts_field(buf[..], 65, "knix");
+    copy_uts_field(buf[..], 130, "6.6.0");
+    copy_uts_field(buf[..], 195, "#1 SMP");
+    copy_uts_field(buf[..], 260, "x86_64");
+    copy_uts_field(buf[..], 325, "(none)");
+    knix_win::copy_native_bytes(addr, buf[0], 390);
+    return 0;
+}
+
+fn write_sysinfo(memory: const knix_execution::GuestMemory&, addr: u64, arena_limit: u64,
+                 uptime_sec: u64, active_procs: i64) -> i64 {
+    if addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 112 {
+        return knix_abi::ERR_FAULT;
+    }
+    var buf: u8[112] = [0; 112];
+    knix_stat::put_field(buf[..], 0, uptime_sec, 8);
+    knix_stat::put_field(buf[..], 32, arena_limit, 8);
+    knix_stat::put_field(buf[..], 40, arena_limit / 2, 8);
+    knix_stat::put_field(buf[..], 80, max(1, active_procs) as u64, 2);
+    knix_stat::put_field(buf[..], 104, 1, 4);
+    knix_win::copy_native_bytes(addr, buf[0], 112);
+    return 0;
+}
+
+fn close_all_memfds(memfds: MemFds&) {
+    for i in MEMFD_LIMIT {
+        if memfds.entries[i].buffer != 0 {
+            knix_win::heap_free(knix_win::heap(), 0, memfds.entries[i].buffer);
+        }
+        memfds.entries[i] = MemFdEntry {};
+    }
+}
+
+fn memfd_base(entry: MemFdEntry, backings: const knix_windows_shared_memory::Backings&) -> u64 {
+    if entry.shared_lease != 0 {
+        let idx = knix_windows_shared_memory::lease_index(backings, entry.shared_lease);
+        if idx >= 0 { return backings.leases[idx].local_view; }
+        return 0;
+    }
+    return entry.buffer;
+}
+
+fn memfd_ensure_cap(entry: MemFdEntry&, backings: const knix_windows_shared_memory::Backings&,
+                    needed: u64) -> i64 {
+    if needed > MEMFD_MAX_BYTES { return knix_abi::ERR_FBIG; }
+    if entry.shared_lease != 0 {
+        return if needed <= entry.shared_cap { 0 } else { knix_abi::ERR_NOMEM };
+    }
+    if needed <= entry.capacity { return 0; }
+    var cap: u64 = if entry.capacity == 0 { PAGE } else { entry.capacity };
+    while cap < needed {
+        let next = cap * 2;
+        cap = if next > MEMFD_MAX_BYTES { MEMFD_MAX_BYTES } else { next };
+    }
+    let next_buf = knix_win::heap_alloc(knix_win::heap(), 8, cap);
+    if next_buf == 0 { return knix_abi::ERR_NOMEM; }
+    if entry.buffer != 0 {
+        if entry.size > 0 { knix_win::copy_native_range(next_buf, entry.buffer, entry.size); }
+        knix_win::heap_free(knix_win::heap(), 0, entry.buffer);
+    }
+    entry.buffer = next_buf;
+    entry.capacity = cap;
+    return 0;
+}
+
+fn zero_native(addr: u64, length: u64) {
+    var zeros: u8[4096] = [0; 4096];
+    var done: u64 = 0;
+    while done < length {
+        let chunk = min(length - done, 4096);
+        knix_win::copy_native_bytes(addr + done, zeros[0], chunk);
+        done += chunk;
+    }
+}
+
+fn create_memfd(memfds: MemFds&, memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                table: knix_resources::DescriptorTable&, name_addr: u64, flags: u64) -> i64 {
+    if name_addr == 0 { return knix_abi::ERR_FAULT; }
+    var name: u8[250] = [0; 250];
+    let nlen = knix_windows_paths::read_path(memory, code, name_addr, name[..]);
+    if nlen == knix_abi::ERR_NAMETOOLONG { return knix_abi::ERR_INVAL; }
+    if nlen < 0 { return nlen; }
+    if (flags & MFD_EXEC) != 0 { return knix_abi::ERR_PERM; }
+    if (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)) != 0 { return knix_abi::ERR_INVAL; }
+    var slot: i64 = -1;
+    for i in MEMFD_LIMIT {
+        if !memfds.entries[i].active { slot = i; break; }
+    }
+    if slot < 0 { return knix_abi::ERR_MFILE; }
+    let allow_sealing = (flags & (MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)) != 0;
+    let initial_seals: u32 = if (flags & MFD_NOEXEC_SEAL) != 0 { F_SEAL_EXEC }
+                             else if !allow_sealing { F_SEAL_SEAL } else { 0 };
+    let fd = knix_resources::open_resource(table, .MemFd, slot, (flags & MFD_CLOEXEC) != 0, 2);
+    if fd < 0 { return knix_io::fd_result(fd); }
+    let ino = memfds.next_inode;
+    memfds.next_inode += 1;
+    memfds.entries[slot] = MemFdEntry {
+        active: true,
+        seals: initial_seals,
+        allow_sealing: allow_sealing,
+        inode: ino,
+    };
+    return fd;
+}
+
+fn memfd_seals_fcntl(memfds: MemFds&, backings: knix_windows_shared_memory::Backings&,
+                     slot: i64, cmd: u64, arg: u64, has_writable_map: bool) -> i64 {
+    if slot < 0 || slot >= MEMFD_LIMIT || !memfds.entries[slot].active { return knix_abi::ERR_BADF; }
+    let entry: MemFdEntry& = memfds.entries[slot];
+    if cmd == F_GET_SEALS { return entry.seals; }
+    if cmd != F_ADD_SEALS { return knix_abi::ERR_INVAL; }
+    if (entry.seals & F_SEAL_SEAL) != 0 { return knix_abi::ERR_PERM; }
+    if (arg & ~0x3f) != 0 { return knix_abi::ERR_INVAL; }
+    let add = arg as u32;
+    if (add & F_SEAL_WRITE) != 0 {
+        if has_writable_map { return knix_abi::ERR_BUSY; }
+        if entry.shared_lease != 0 {
+            let idx = knix_windows_shared_memory::lease_index(backings, entry.shared_lease);
+            if idx >= 0 { backings.leases[idx].writable = false; }
+        }
+    }
+    entry.seals |= add;
+    return 0;
+}
+
+fn memfd_ensure_shared(memfds: MemFds&, backings: knix_windows_shared_memory::Backings&,
+                       slot: i64, min_end: u64, want_write: bool) -> i64 {
+    if slot < 0 || slot >= MEMFD_LIMIT || !memfds.entries[slot].active { return knix_abi::ERR_BADF; }
+    let entry: MemFdEntry& = memfds.entries[slot];
+    let sealed_write = (entry.seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) != 0;
+    if sealed_write && want_write { return knix_abi::ERR_PERM; }
+    let aligned_end = (max(max(entry.size, min_end), PAGE) + PAGE - 1) & ~(PAGE - 1);
+    if aligned_end > MEMFD_MAX_BYTES { return knix_abi::ERR_NOMEM; }
+    if entry.shared_lease == 0 {
+        let token = knix_windows_shared_memory::map_anonymous(backings, aligned_end, !sealed_write);
+        if token < 0 { return token; }
+        let idx = knix_windows_shared_memory::lease_index(backings, token as u64);
+        if idx < 0 { return knix_abi::ERR_NOMEM; }
+        if entry.buffer != 0 {
+            if entry.size > 0 {
+                knix_win::copy_native_range(backings.leases[idx].local_view, entry.buffer, entry.size);
+            }
+            knix_win::heap_free(knix_win::heap(), 0, entry.buffer);
+            entry.buffer = 0;
+            entry.capacity = 0;
+        }
+        entry.shared_lease = token as u64;
+        entry.shared_cap = aligned_end;
+        return token;
+    }
+    if aligned_end > entry.shared_cap { return knix_abi::ERR_NOMEM; }
+    return entry.shared_lease as i64;
+}
+
+fn memfd_read_slice(memfds: const MemFds&, backings: const knix_windows_shared_memory::Backings&,
+                    slot: i64, offset: u64, out: u8[:]) -> i64 {
+    if slot < 0 || slot >= MEMFD_LIMIT || !memfds.entries[slot].active { return knix_abi::ERR_BADF; }
+    let entry = memfds.entries[slot];
+    if offset >= entry.size || out.len == 0 { return 0; }
+    let avail = min(entry.size - offset, out.len as u64);
+    let base = memfd_base(entry, backings);
+    if base == 0 { return 0; }
+    knix_win::read_native_bytes(out[0], base + offset, avail);
+    return avail as i64;
+}
+
+fn memfd_write_slice(memfds: MemFds&, backings: const knix_windows_shared_memory::Backings&,
+                     slot: i64, offset: u64, data: const u8[:], file_limit: u64) -> i64 {
+    if slot < 0 || slot >= MEMFD_LIMIT || !memfds.entries[slot].active { return knix_abi::ERR_BADF; }
+    let entry: MemFdEntry& = memfds.entries[slot];
+    if (entry.seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) != 0 { return knix_abi::ERR_PERM; }
+    if data.len == 0 { return 0; }
+    if offset >= file_limit { return knix_workspace_files::FILE_LIMIT_HIT; }
+    var count = min(data.len as u64, file_limit - offset);
+    if offset >= MEMFD_MAX_BYTES || count > MEMFD_MAX_BYTES - offset { return knix_abi::ERR_FBIG; }
+    let end = offset + count;
+    if end > entry.size && (entry.seals & F_SEAL_GROW) != 0 { return knix_abi::ERR_PERM; }
+    let cap_rc = memfd_ensure_cap(entry, backings, end);
+    if cap_rc < 0 { return cap_rc; }
+    let base = memfd_base(entry, backings);
+    if base == 0 { return knix_abi::ERR_IO; }
+    if offset > entry.size { zero_native(base + entry.size, offset - entry.size); }
+    knix_win::copy_native_bytes(base + offset, data[0], count);
+    if end > entry.size { entry.size = end; }
+    return count as i64;
+}
+
+fn memfd_transfer(memfds: MemFds&, backings: const knix_windows_shared_memory::Backings&,
+                  memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                  table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                  description: knix_resources::OpenFileDescription, operation: u64,
+                  arg1: u64, arg2: u64, arg3: u64, file_limit: u64) -> i64 {
+    let slot = description.resource;
+    if slot < 0 || slot >= MEMFD_LIMIT || !memfds.entries[slot].active { return knix_abi::ERR_BADF; }
+    let writing = operation == knix_abi::SYS_WRITE || operation == knix_abi::SYS_PWRITE64 || operation == knix_abi::SYS_WRITEV;
+    let positioned = operation == knix_abi::SYS_PREAD64 || operation == knix_abi::SYS_PWRITE64;
+    let vectored = operation == knix_abi::SYS_WRITEV || operation == knix_abi::SYS_READV;
+    let acc = description.status_flags & knix_workspace_abi::O_ACCMODE;
+    if (writing && acc == 0) || (!writing && acc == 1) { return knix_abi::ERR_BADF; }
+    var offset = if positioned { arg3 }
+                 else if writing && (description.status_flags & knix_workspace_abi::O_APPEND) != 0 { memfds.entries[slot].size }
+                 else { description.offset };
+    if offset > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+    var buf: u8[65536] = [0; 65536];
+    if vectored {
+        var spans: knix_windows_io::WriteSpan[>..] = [];
+        let loaded = knix_windows_io::load_vectors(memory, code, arg1, arg2, spans);
+        if loaded < 0 { return loaded; }
+        var total: i64 = 0;
+        for span in spans {
+            if span.size == 0 { continue; }
+            let want = min(span.size, MAX_IO);
+            if writing {
+                let readable = knix_execution::accessible(memory, knix_execution::GuestAddress { span.address }, knix_execution::CAN_READ);
+                let take = min(want, readable);
+                if take == 0 { return if total == 0 { knix_abi::ERR_FAULT } else { total }; }
+                knix_windows_code::read(code, span.address, buf[..(take as i64)]);
+                let w = memfd_write_slice(memfds, backings, slot, offset, buf[..(take as i64)], file_limit);
+                if w < 0 { return if total == 0 { w } else { total }; }
+                offset += w as u64;
+                total += w;
+                if (w as u64) < span.size { break; }
+            } else {
+                let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { span.address }, knix_execution::CAN_WRITE);
+                let take = min(want, writable);
+                if take == 0 { return if total == 0 { knix_abi::ERR_FAULT } else { total }; }
+                let r = memfd_read_slice(memfds, backings, slot, offset, buf[..(take as i64)]);
+                if r <= 0 { break; }
+                knix_win::copy_native_bytes(span.address, buf[0], r as u64);
+                offset += r as u64;
+                total += r;
+                if (r as u64) < span.size { break; }
+            }
+        }
+        if total > 0 { knix_resources::seek(table, fd, offset); }
+        return total;
+    }
+    if arg2 == 0 { return 0; }
+    let want = min(arg2, MAX_IO);
+    if writing {
+        let readable = knix_execution::accessible(memory, knix_execution::GuestAddress { arg1 }, knix_execution::CAN_READ);
+        let take = min(want, readable);
+        if take == 0 { return knix_abi::ERR_FAULT; }
+        knix_windows_code::read(code, arg1, buf[..(take as i64)]);
+        let w = memfd_write_slice(memfds, backings, slot, offset, buf[..(take as i64)], file_limit);
+        if w > 0 && !positioned { knix_resources::seek(table, fd, offset + (w as u64)); }
+        return w;
+    }
+    let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { arg1 }, knix_execution::CAN_WRITE);
+    let take = min(want, writable);
+    if take == 0 { return knix_abi::ERR_FAULT; }
+    let r = memfd_read_slice(memfds, backings, slot, offset, buf[..(take as i64)]);
+    if r > 0 {
+        knix_win::copy_native_bytes(arg1, buf[0], r as u64);
+        if !positioned { knix_resources::seek(table, fd, offset + (r as u64)); }
+    }
+    return r;
+}
+
+fn memfd_control(memfds: MemFds&, backings: const knix_windows_shared_memory::Backings&,
+                 table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                 description: knix_resources::OpenFileDescription, operation: u64,
+                 arg1: u64, arg2: u64, file_limit: u64) -> i64 {
+    let slot = description.resource;
+    if slot < 0 || slot >= MEMFD_LIMIT || !memfds.entries[slot].active { return knix_abi::ERR_BADF; }
+    if operation == knix_abi::SYS_FSYNC || operation == knix_abi::SYS_FDATASYNC { return 0; }
+    if operation == knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOTDIR; }
+    if operation == knix_abi::SYS_LSEEK {
+        return knix_io::seek_file(table, fd, description.offset, memfds.entries[slot].size as i64, arg1, arg2 & 0xffffffff);
+    }
+    if operation == knix_abi::SYS_FTRUNCATE {
+        let len = arg1 as! i64;
+        if len < 0 { return knix_abi::ERR_INVAL; }
+        if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 0 { return knix_abi::ERR_INVAL; }
+        let entry: MemFdEntry& = memfds.entries[slot];
+        let new_size = len as u64;
+        if new_size > MEMFD_MAX_BYTES { return knix_abi::ERR_FBIG; }
+        if new_size > file_limit && new_size > entry.size { return knix_workspace_files::FILE_LIMIT_HIT; }
+        if (entry.seals & F_SEAL_WRITE) != 0 { return knix_abi::ERR_PERM; }
+        if new_size < entry.size && (entry.seals & F_SEAL_SHRINK) != 0 { return knix_abi::ERR_PERM; }
+        if new_size > entry.size && (entry.seals & F_SEAL_GROW) != 0 { return knix_abi::ERR_PERM; }
+        if new_size > entry.size {
+            let cap_rc = memfd_ensure_cap(entry, backings, new_size);
+            if cap_rc < 0 { return cap_rc; }
+            let base = memfd_base(entry, backings);
+            if base != 0 { zero_native(base + entry.size, new_size - entry.size); }
+        } else if new_size < entry.size {
+            let base = memfd_base(entry, backings);
+            if base != 0 { zero_native(base + new_size, entry.size - new_size); }
+        }
+        entry.size = new_size;
+        return 0;
+    }
+    return knix_abi::ERR_INVAL;
+}
+
+fn memfd_metadata(memfds: const MemFds&, slot: i64, uid: u32, gid: u32) -> knix_resources::FileMetadata {
+    if slot < 0 || slot >= MEMFD_LIMIT || !memfds.entries[slot].active { return knix_resources::FileMetadata {}; }
+    let e = memfds.entries[slot];
+    return knix_resources::FileMetadata {
+        device: 99,
+        inode: e.inode,
+        size: e.size,
+        blocks: (e.size + 511) / 512,
+        mode: 0x8180,
+        links: 1,
+        uid: uid,
+        gid: gid,
+        block_size: PAGE as u32,
+    };
+}
+
+fn memfd_statfs() -> knix_statfs::Statistics {
+    return knix_statfs::Statistics {
+        magic: knix_statfs::TMPFS,
+        block_size: PAGE,
+        name_limit: 255,
+        flags: knix_statfs::VALID | knix_statfs::NO_SUID | knix_statfs::NO_DEV | knix_statfs::NO_EXEC,
+    };
+}
+
+fn reap_memfds(memfds: MemFds&, table: const knix_resources::DescriptorTable&) {
+    for i in MEMFD_LIMIT {
+        if !memfds.entries[i].active { continue; }
+        var live = false;
+        for desc in table.descriptions {
+            if desc.references > 0 && desc.kind == .MemFd && desc.resource == i {
+                live = true;
+                break;
+            }
+        }
+        if !live {
+            if memfds.entries[i].buffer != 0 {
+                knix_win::heap_free(knix_win::heap(), 0, memfds.entries[i].buffer);
+            }
+            memfds.entries[i] = MemFdEntry {};
+        }
+    }
+}
+
+fn flock_apply(flocks: FlockTable&, table: const knix_resources::DescriptorTable&,
+               mount: const knix_workspace_files::Mount&, memfds: const MemFds&,
+               fd_arg: u64, op_raw: u64) -> i64 {
+    let fd = knix_resources::GuestFd { (fd_arg & 0xffffffff) as i64 };
+    let desc, found = knix_resources::describe(table, fd);
+    if !found || (desc.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
+    let op = op_raw & 0xffffffff;
+    let base = op & ~LOCK_NB;
+    if (op & ~(LOCK_SH | LOCK_EX | LOCK_NB | LOCK_UN)) != 0 ||
+       (base != LOCK_SH && base != LOCK_EX && base != LOCK_UN) {
+        return knix_abi::ERR_INVAL;
+    }
+    var file_key = desc.identity;
+    if knix_workspace_files::mounted(desc.kind) {
+        let st = knix_workspace_files::stat(mount, desc.resource as u64, "", false, false);
+        if st.result == 0 { file_key = st.inode; }
+    } else if desc.kind == .MemFd && desc.resource >= 0 && desc.resource < MEMFD_LIMIT {
+        file_key = memfds.entries[desc.resource].inode;
+    } else if desc.kind == .File {
+        file_key = desc.resource as u64;
+    }
+    if base == LOCK_UN {
+        for i in FLOCK_LIMIT {
+            if flocks.entries[i].active && flocks.entries[i].desc_id == desc.identity {
+                flocks.entries[i] = FlockEntry {};
+            }
+        }
+        return 0;
+    }
+    let want_excl = base == LOCK_EX;
+    for e in flocks.entries {
+        if !e.active || e.desc_id == desc.identity { continue; }
+        if e.kind == desc.kind && e.file_key == file_key && (want_excl || e.exclusive) {
+            return knix_abi::ERR_AGAIN;
+        }
+    }
+    var slot: i64 = -1;
+    for i in FLOCK_LIMIT {
+        if flocks.entries[i].active && flocks.entries[i].desc_id == desc.identity {
+            slot = i;
+            break;
+        }
+        if !flocks.entries[i].active && slot < 0 { slot = i; }
+    }
+    if slot < 0 { return -37; }
+    flocks.entries[slot] = FlockEntry {
+        active: true,
+        kind: desc.kind,
+        file_key: file_key,
+        desc_id: desc.identity,
+        exclusive: want_excl,
+    };
+    return 0;
+}
+
+fn reap_flocks(flocks: FlockTable&, table: const knix_resources::DescriptorTable&) {
+    for i in FLOCK_LIMIT {
+        if !flocks.entries[i].active { continue; }
+        let id = flocks.entries[i].desc_id;
+        var live = false;
+        for desc in table.descriptions {
+            if desc.references > 0 && desc.identity == id { live = true; break; }
+        }
+        if !live { flocks.entries[i] = FlockEntry {}; }
+    }
+}
+
+fn read_guest_off(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                  addr: u64, out: u64&) -> i64 {
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_READ) < 8 {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[8] = [0; 8];
+    knix_windows_code::read(code, addr, raw[..]);
+    let signed = knix_elf::le64(raw[..], 0) as! i64;
+    if signed < 0 { return knix_abi::ERR_INVAL; }
+    out = signed as u64;
+    return 0;
+}
+
+fn write_guest_off(memory: const knix_execution::GuestMemory&, addr: u64, value: u64) -> i64 {
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 8 {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[8] = [0; 8];
+    knix_stat::put_field(raw[..], 0, value, 8);
+    knix_win::copy_native_bytes(addr, raw[0], 8);
+    return 0;
+}
+
+fn copy_between_fds(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                    files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
+                    memfds: MemFds&, backings: const knix_windows_shared_memory::Backings&,
+                    table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&,
+                    sockets: knix_unix_sockets::UnixSockets&, output: u64, used: u64&,
+                    in_fd_raw: u64, in_off_ptr: u64, out_fd_raw: u64, out_off_ptr: u64,
+                    count_raw: u64, is_sendfile: bool, file_limit: u64) -> i64 {
+    let in_fd = knix_resources::GuestFd { (in_fd_raw & 0xffffffff) as i64 };
+    let out_fd = knix_resources::GuestFd { (out_fd_raw & 0xffffffff) as i64 };
+    let in_desc, in_ok = knix_resources::describe(table, in_fd);
+    let out_desc, out_ok = knix_resources::describe(table, out_fd);
+    if !in_ok || !out_ok { return knix_abi::ERR_BADF; }
+    if (in_desc.status_flags & knix_workspace_abi::O_PATH) != 0 ||
+       (out_desc.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
+    if (in_desc.status_flags & knix_workspace_abi::O_ACCMODE) == 1 { return knix_abi::ERR_BADF; }
+    if out_desc.kind != .Stream && out_desc.kind != .PipeWrite && out_desc.kind != .UnixSocket &&
+       (out_desc.status_flags & knix_workspace_abi::O_ACCMODE) == 0 {
+        return knix_abi::ERR_BADF;
+    }
+    if in_desc.kind != .File && in_desc.kind != .WorkspaceFile && in_desc.kind != .MemFd {
+        return knix_abi::ERR_INVAL;
+    }
+    if !is_sendfile {
+        if out_desc.kind != .WorkspaceFile && out_desc.kind != .MemFd { return knix_abi::ERR_INVAL; }
+    } else if out_desc.kind != .WorkspaceFile && out_desc.kind != .MemFd &&
+              out_desc.kind != .Stream && out_desc.kind != .Character &&
+              out_desc.kind != .PipeWrite && out_desc.kind != .UnixSocket {
+        return knix_abi::ERR_INVAL;
+    }
+    if out_desc.kind == .WorkspaceFile && knix_workspace_files::is_ro_token(mount, out_desc.resource as u64) {
+        return knix_abi::ERR_BADF;
+    }
+    var in_off = in_desc.offset;
+    if in_off_ptr != 0 {
+        let rc = read_guest_off(memory, code, in_off_ptr, in_off);
+        if rc < 0 { return rc; }
+    }
+    var out_off = out_desc.offset;
+    if out_off_ptr != 0 {
+        let rc = read_guest_off(memory, code, out_off_ptr, out_off);
+        if rc < 0 { return rc; }
+    }
+    let out_append = out_off_ptr == 0 && (out_desc.status_flags & knix_workspace_abi::O_APPEND) != 0;
+    if out_append && out_desc.kind == .MemFd && out_desc.resource >= 0 && out_desc.resource < MEMFD_LIMIT {
+        out_off = memfds.entries[out_desc.resource].size;
+    }
+    let limit = min(count_raw, 1024 * 1024);
+    var total: u64 = 0;
+    var buf: u8[knix_workspace_transport::IO_LIMIT] = [0; knix_workspace_transport::IO_LIMIT];
+    while total < limit {
+        var want = min(limit - total, buf.len) as i64;
+        if out_desc.kind == .Stream {
+            let room = knix_windows_admission::OUTPUT_LIMIT - used;
+            let overhead = knix_windows_admission::OUTPUT_HEADER_SIZE;
+            if room <= overhead { return if total == 0 { knix_abi::ERR_FBIG } else { total as i64 }; }
+            want = min(want as u64, room - overhead) as i64;
+        }
+        var got: i64 = 0;
+        if in_desc.kind == .File {
+            let chunk = knix_resources::file_bytes(files, knix_resources::FileId { in_desc.resource }, in_off, want);
+            got = chunk.len;
+            for i in got { buf[i] = chunk[i]; }
+        } else if in_desc.kind == .MemFd {
+            got = memfd_read_slice(memfds, backings, in_desc.resource, in_off, buf[..want]);
+            if got < 0 { return if total == 0 { got } else { total as i64 }; }
+        } else {
+            var req = knix_workspace_transport::request(knix_workspace_transport::READ, in_desc.resource as u64);
+            req.offset = in_off;
+            req.count = want as u64;
+            let rep = knix_workspace_files::call(mount.link, req, "", buf[..want]);
+            if rep.result < 0 { return if total == 0 { rep.result } else { total as i64 }; }
+            got = rep.result;
+        }
+        if got == 0 { break; }
+
+        var written: i64 = 0;
+        if out_desc.kind == .WorkspaceFile {
+            var req = knix_workspace_transport::request(knix_workspace_transport::WRITE, out_desc.resource as u64);
+            req.offset = out_off;
+            req.flags = if out_append { 1 } else { 0 };
+            req.extra = file_limit;
+            req.count = got as u64;
+            let rep = knix_workspace_files::command(mount.link, req, buf[..got]);
+            if rep.result < 0 { return if total == 0 { rep.result } else { total as i64 }; }
+            written = rep.result;
+            out_off = rep.size;
+        } else if out_desc.kind == .MemFd {
+            written = memfd_write_slice(memfds, backings, out_desc.resource, out_off, buf[..got], file_limit);
+            if written < 0 { return if total == 0 { written } else { total as i64 }; }
+            out_off += written as u64;
+        } else if out_desc.kind == .Stream {
+            let dst = knix_windows_admission::worker_output_record(output, used, out_desc.resource as u64, got as u64);
+            knix_win::copy_native_bytes(dst, buf[0], got as u64);
+            written = got;
+        } else if out_desc.kind == .PipeWrite {
+            let p_idx = out_desc.resource;
+            if p_idx < 0 || p_idx >= pipes.buffers.len || !knix_pipes::has_end(table, p_idx, .PipeRead) {
+                return if total == 0 { knix_abi::ERR_PIPE } else { total as i64 };
+            }
+            let space = knix_pipes::CAPACITY - knix_pipes::available(pipes, p_idx);
+            if space <= 0 { return if total == 0 { knix_abi::ERR_AGAIN } else { total as i64 }; }
+            let put = min(got, space);
+            knix_pipes::append(pipes, p_idx, buf[..put]);
+            written = put;
+        } else if out_desc.kind == .UnixSocket {
+            let s_idx = out_desc.resource;
+            if !knix_unix_sockets::valid_id(sockets, s_idx) {
+                return if total == 0 { knix_abi::ERR_BADF } else { total as i64 };
+            }
+            let peer = sockets.entries[s_idx].peer;
+            if sockets.entries[s_idx].kind != .Stream || peer < 0 || !knix_unix_sockets::valid_id(sockets, peer) ||
+               sockets.entries[s_idx].shut_wr || sockets.entries[peer].shut_rd {
+                return if total == 0 { knix_abi::ERR_PIPE } else { total as i64 };
+            }
+            let space = knix_unix_sockets::rx_room(sockets, peer);
+            if space <= 0 { return if total == 0 { knix_abi::ERR_AGAIN } else { total as i64 }; }
+            let put = min(got, space);
+            knix_unix_sockets::rx_append(sockets, peer, buf[..put]);
+            written = put;
+        } else {
+            if out_desc.resource == knix_devices::FULL {
+                return if total == 0 { knix_abi::ERR_NOSPC } else { total as i64 };
+            }
+            written = got;
+        }
+        in_off += written as u64;
+        total += written as u64;
+        if written < got { break; }
+    }
+    if in_off_ptr != 0 {
+        let rc = write_guest_off(memory, in_off_ptr, in_off);
+        if rc < 0 { return rc; }
+    } else {
+        knix_resources::seek(table, in_fd, in_off);
+    }
+    if out_off_ptr != 0 {
+        let rc = write_guest_off(memory, out_off_ptr, out_off);
+        if rc < 0 { return rc; }
+    } else if out_desc.kind == .WorkspaceFile || out_desc.kind == .MemFd {
+        knix_resources::seek(table, out_fd, out_off);
+    }
+    return total as i64;
+}

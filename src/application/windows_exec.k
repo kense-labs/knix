@@ -132,6 +132,56 @@ fn errno(problem: u64) -> i64 {
     return knix_abi::ERR_NOEXEC;
 }
 
+fn parse_shebang(image: const u8[:], interp: u8[>..]&, opt_arg: u8[>..]&) -> bool {
+    interp.clear();
+    opt_arg.clear();
+    if image.len < 2 || image[0] != 35 || image[1] != 33 { return false; }
+    var end: i64 = 2;
+    let lim = min(image.len, 256);
+    while end < lim && image[end] != 10 && image[end] != 0 { end += 1; }
+    while end > 2 && (image[end - 1] == 13 || image[end - 1] == 32 || image[end - 1] == 9) { end -= 1; }
+    var i: i64 = 2;
+    while i < end && (image[i] == 32 || image[i] == 9) { i += 1; }
+    if i >= end { return false; }
+    let istart = i;
+    while i < end && image[i] != 32 && image[i] != 9 { i += 1; }
+    interp.append(image[istart..i]);
+    while i < end && (image[i] == 32 || image[i] == 9) { i += 1; }
+    if i < end { opt_arg.append(image[i..end]); }
+    return interp.len > 0;
+}
+
+fn load_exec_file(files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
+                  table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry,
+                  raw_path: const u8[:], out: u8[>..]&) -> i64 {
+    if raw_path.len == 0 || raw_path.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NOENT; }
+    var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    for i in raw_path.len { path[i] = raw_path[i]; }
+    let location, problem = knix_windows_paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, path[..], raw_path.len);
+    if problem < 0 { return problem; }
+    defer knix_workspace_files::close_directory(mount, location.owned);
+    let entry = location.entry;
+    out.clear();
+    if entry.kind == .WorkspaceDirectory {
+        let status = knix_workspace_files::stat(mount, entry.resource as u64, path[location.start..location.end], true, location.require_directory);
+        if status.result < 0 { return status.result; }
+        if (status.attributes & knix_workspace_transport::MOUNT_READ_ONLY) == 0 ||
+           (status.attributes & knix_workspace_transport::DIRECTORY) != 0 {
+            return knix_abi::ERR_ACCES;
+        }
+        if !knix_workspace_files::read_at(mount, entry.resource as u64, path[location.start..location.end],
+                                          knix_execution::MAX_IMAGE_BYTES, out) {
+            return knix_abi::ERR_NOEXEC;
+        }
+        return 0;
+    }
+    if entry.kind != .File { return knix_abi::ERR_ACCES; }
+    if entry.resource < 0 { return knix_abi::ERR_NOENT; }
+    out.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
+                                          0, knix_execution::MAX_IMAGE_BYTES));
+    return 0;
+}
+
 fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
            table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry, pathname: u64, argv: u64, env: u64,
@@ -140,23 +190,6 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     var original: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     let length = knix_windows_paths::read_path(memory, code, pathname, original[..]);
     if length < 0 { return length; }
-    var path = original;
-    let location, problem = knix_windows_paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, path[..], length);
-    if problem < 0 { return problem; }
-    defer knix_workspace_files::close_directory(mount, location.owned);
-    let entry = location.entry;
-    var from_ro = false;
-    if entry.kind == .WorkspaceDirectory {
-        let status = knix_workspace_files::stat(mount, entry.resource as u64, path[location.start..location.end], true, location.require_directory);
-        if status.result < 0 { return status.result; }
-        if (status.attributes & knix_workspace_transport::MOUNT_READ_ONLY) == 0 ||
-           (status.attributes & knix_workspace_transport::DIRECTORY) != 0 {
-            return knix_abi::ERR_ACCES;
-        }
-        from_ro = true;
-    } else if entry.kind != .File { return knix_abi::ERR_ACCES; }
-    else if entry.resource < 0 { return knix_abi::ERR_NOENT; }
-
     var args: u8[>..] = [];
     var environment: u8[>..] = [];
     var remaining = knix_stack::MAX_ARG_BYTES - length - 1;
@@ -169,18 +202,38 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     let env_status = capture_vector(memory, code, env, environment, remaining);
     if env_status < 0 { return env_status; }
 
-    executable.image.clear();
-    if from_ro {
-        if !knix_workspace_files::read_at(mount, entry.resource as u64, path[location.start..location.end],
-                                          knix_execution::MAX_IMAGE_BYTES as i64, executable.image) {
-            return knix_abi::ERR_NOEXEC;
+    var cur_path: u8[>..] = [];
+    cur_path.append(original[..length]);
+    for depth in 4 {
+        let rc = load_exec_file(files, mount, table, cwd, cur_path[..], executable.image);
+        if rc < 0 { return rc; }
+        var interp: u8[>..] = [];
+        var opt_arg: u8[>..] = [];
+        if !parse_shebang(executable.image[..], interp, opt_arg) { break; }
+        if depth == 3 { return knix_abi::ERR_LOOP; }
+        var next_args: u8[>..] = [];
+        next_args.append(interp[..]);
+        next_args.push(0);
+        if opt_arg.len > 0 {
+            next_args.append(opt_arg[..]);
+            next_args.push(0);
         }
-    } else {
-        executable.image.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
-                                                           0, knix_execution::MAX_IMAGE_BYTES));
+        next_args.append(cur_path[..]);
+        next_args.push(0);
+        var skip: i64 = 0;
+        while skip < args.len && args[skip] != 0 { skip += 1; }
+        if skip < args.len { skip += 1; }
+        if skip < args.len { next_args.append(args[skip..]); }
+        if next_args.len + environment.len + length + 1 > knix_stack::MAX_ARG_BYTES {
+            return knix_abi::ERR_2BIG;
+        }
+        args.clear();
+        args.append(next_args[..]);
+        cur_path.clear();
+        cur_path.append(interp[..]);
     }
     let read_interp = fn[mount: const knix_workspace_files::Mount&](interp: const u8[:], out: u8[>..]&) -> bool {
-        return knix_workspace_files::read_whole_file(mount, interp, knix_execution::MAX_IMAGE_BYTES as i64, out);
+        return knix_workspace_files::read_whole_file(mount, interp, knix_execution::MAX_IMAGE_BYTES, out);
     };
     return errno(prepare_with(executable, prepared_code, files, args[..], environment[..], read_interp, credentials, original[..length], stack_limit));
 }

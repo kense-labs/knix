@@ -1,6 +1,7 @@
 import application.file_calls;
 import application.windows_code;
 import application.windows_mounts;
+import application.windows_parity;
 import application.windows_paths;
 import application.windows_sockets;
 import application.windows_terminals;
@@ -213,7 +214,9 @@ fn filesystem_status(memory: const knix_execution::GuestMemory&, files: const kn
                      location: paths::Location, path: const u8[:], by_path: bool, output: u64) -> i64 {
     let entry = location.entry;
     var stats = knix_statfs::Statistics {};
-    if workspace::mounted(entry.kind) {
+    if entry.kind == .MemFd {
+        stats = knix_windows_parity::memfd_statfs();
+    } else if workspace::mounted(entry.kind) {
         var volume, status = workspace::volume(mount, entry.resource as u64, path, by_path, location.require_directory);
         if status == knix_abi::ERR_NOENT && by_path && !location.require_directory && sockets.bound_pathname_count > 0 {
             var canon: u8[>..] = [];
@@ -255,14 +258,18 @@ fn filesystem_status(memory: const knix_execution::GuestMemory&, files: const kn
 
 fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
            terminals: const knix_terminals::Terminals&, sockets: const knix_unix_sockets::UnixSockets&,
-           mount: const workspace::Mount&, query: Query,
+           mount: const workspace::Mount&, memfds: const knix_windows_parity::MemFds&, query: Query,
            location: paths::Location, path: const u8[:], by_path: bool) -> i64 {
     if query.operation == protocol::STAT_FILESYSTEM {
         return filesystem_status(memory, files, terminals, sockets, mount, location, path, by_path, query.output);
     }
     let entry = location.entry;
     var file = knix_resources::FileMetadata {};
-    if workspace::mounted(entry.kind) {
+    if entry.kind == .MemFd {
+        if query.operation == protocol::SET_MODE || query.operation == protocol::SET_TIMES ||
+           query.operation == protocol::SET_OWNER { return 0; }
+        file = knix_windows_parity::memfd_metadata(memfds, entry.resource, mount.identity.uid, mount.identity.gid);
+    } else if workspace::mounted(entry.kind) {
         let native = workspace::query(mount, query.operation, entry.resource as u64, path, by_path,
                                       location.require_directory, query.argument, query.extra);
         if native.result == knix_abi::ERR_NOENT && by_path && !location.require_directory &&
@@ -326,7 +333,8 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
 fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
              table: const knix_resources::DescriptorTable&, terminals: const knix_terminals::Terminals&,
              sockets: const knix_unix_sockets::UnixSockets&,
-             mount: const workspace::Mount&, cwd: knix_resources::PathEntry, operation: u64,
+             mount: const workspace::Mount&, memfds: const knix_windows_parity::MemFds&,
+             cwd: knix_resources::PathEntry, operation: u64,
              a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 {
     let decoded, status = decode(operation, a, b, c, d, e);
     if status < 0 { return status; }
@@ -352,7 +360,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         if query.descriptor && query.operation != protocol::STAT && query.operation != protocol::STAT_FILESYSTEM &&
            (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
         let entry = knix_resources::PathEntry { description.kind, description.resource };
-        return operate(memory, files, terminals, sockets, mount, query, paths::Location { entry: entry }, "", false);
+        return operate(memory, files, terminals, sockets, mount, memfds, query, paths::Location { entry: entry }, "", false);
     }
     var location = paths::Location { entry: cwd };
     if length != 0 || !empty {
@@ -362,5 +370,5 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         location = resolved;
     }
     defer workspace::close_directory(mount, location.owned);
-    return operate(memory, files, terminals, sockets, mount, query, location, path[location.start..location.end], true);
+    return operate(memory, files, terminals, sockets, mount, memfds, query, location, path[location.start..location.end], true);
 }

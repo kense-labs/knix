@@ -202,6 +202,23 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     if !check(knix, "run", beside(fixture, "shared-futex-x86-64.elf"), 0, "", grant, "workspace") { return false; }
     if !check(knix, "run", beside(fixture, "futex-requeue-x86-64.elf"), 0, "", grant, "workspace") { return false; }
     if !check(knix, "run", beside(fixture, "futex-wake-op-x86-64.elf"), 0, "", grant, "/work/wake-op.bin") { return false; }
+    let parity_o16 = beside(fixture, "parity-o16-x86-64.elf");
+    let p_src = str(path, "/o16-granted.txt");
+    let p_sh = str(path, "/o16-run.sh");
+    let p_loop = str(path, "/o16-loop.sh");
+    if !write_file(p_src, "012345knix-range-tail") ||
+       !write_file(p_sh, "#!/tools/parity-o16 shebang-ok\n") ||
+       !write_file(p_loop, "#!/tools/loop-shebang\n") { return false; }
+    defer delete_file(p_src);
+    defer delete_file(p_sh);
+    defer delete_file(p_loop);
+    defer delete_file(str(path, "/o16-flock.bin"));
+    defer delete_file(str(path, "/o16-sf.out"));
+    defer delete_file(str(path, "/o16-cfr.out"));
+    defer delete_file(str(path, "/o16-noexec.sh"));
+    let parity_grants = str(grant, "--ro\0/granted.txt\0", p_src, "\0--ro\0/tools/parity-o16\0", parity_o16,
+                            "\0--ro\0/tools/run-shebang\0", p_sh, "\0--ro\0/tools/loop-shebang\0", p_loop, "\0");
+    if !check(knix, "run", parity_o16, 0, "", parity_grants, "") { return false; }
     return true;
 }
 

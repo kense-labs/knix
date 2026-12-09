@@ -45,7 +45,7 @@ fn control(polls: knix_event_polls::EventPolls&, table: const knix_resources::De
     if owner == target || table.descriptions[owner].kind != .EventPoll { return knix_abi::ERR_INVAL; }
     let kind = table.descriptions[target].kind;
     if kind == .File || kind == .Directory || kind == .DeviceDirectory ||
-       kind == .WorkspaceFile || kind == .WorkspaceDirectory ||
+       kind == .WorkspaceFile || kind == .WorkspaceDirectory || kind == .MemFd ||
        (kind == .Character && table.descriptions[target].resource != knix_devices::RANDOM) {
         return knix_abi::ERR_PERM;
     }

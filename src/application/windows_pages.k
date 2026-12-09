@@ -1,5 +1,6 @@
 import std;
 import application.page_requests;
+import application.windows_parity;
 import application.windows_workspace_files;
 import application.windows_shared_memory;
 import domain.execution.address_space;
@@ -159,7 +160,8 @@ fn sync(memory: const knix_execution::GuestMemory&, mount: const knix_workspace_
 
 fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
          table: const knix_resources::DescriptorTable&, files: const knix_resources::VirtualFiles&,
-         frame: const u64[:], mount: const knix_workspace_files::Mount&, backings: shared::Backings&) -> i64, bool {
+         frame: const u64[:], mount: const knix_workspace_files::Mount&, backings: shared::Backings&,
+         memfds: knix_windows_parity::MemFds&) -> i64, bool {
     var proposed = knix_execution::GuestMemory {};
     let ws_exec = knix_workspace_files::installed(mount) && mount.ro_mounts.records.len > 0;
     let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount), true, ws_exec);
@@ -198,25 +200,41 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
 
     if change.shared {
         if proposed.shared_ranges.entries.len == 128 { return knix_abi::ERR_NOMEM, true; }
-        let result = if change.workspace == 0 { shared::map_anonymous(backings, length, change.writable) }
-                     else { shared::map_file(backings, mount, change.workspace, change.offset,
-                                             length / knix_execution::PAGE_SIZE, change.writable) };
+        var lease_first: u64 = 0;
+        var result: i64 = 0;
+        if change.memfd >= 0 {
+            result = knix_windows_parity::memfd_ensure_shared(memfds, backings, change.memfd, change.offset + length,
+                                                              (change.permissions & knix_execution::CAN_WRITE) != 0);
+            lease_first = change.offset / knix_execution::PAGE_SIZE;
+        } else if change.workspace == 0 {
+            result = shared::map_anonymous(backings, length, change.writable);
+        } else {
+            result = shared::map_file(backings, mount, change.workspace, change.offset,
+                                      length / knix_execution::PAGE_SIZE, change.writable);
+        }
         if result < 0 { return result, true; }
-        proposed.shared_ranges.entries.push(knix_execution::SharedRange { range, result as u64, 0 });
+        proposed.shared_ranges.entries.push(knix_execution::SharedRange { range, result as u64, lease_first });
         if (change.replace != 0 && !knix_windows_page_reservation::clear(range.start, range.limit)) ||
            !refresh_shared(proposed, backings, true) { return 0, false; }
     } else if change.action == knix_pages::MAP {
         let snapshot = change.file >= 0;
         let workspace = change.workspace != 0;
+        let memfd_map = change.memfd >= 0;
         let id = knix_resources::FileId { change.file };
         var loaded: u8[>..] = [];
         if workspace {
             let status = knix_workspace_files::load_mapping(mount, change.workspace, change.offset, length, loaded);
             if status < 0 { return status, true; }
+        } else if memfd_map {
+            loaded.resize(length as i64, 0);
+            let got = knix_windows_parity::memfd_read_slice(memfds, backings, change.memfd, change.offset, loaded[..]);
+            if got < 0 { return got, true; }
+            loaded.resize(got, 0);
         }
         let data = if snapshot { knix_resources::file_bytes(files, id, change.offset, length as i64) } else { loaded[..] };
-        let backed = if snapshot || workspace { knix_execution::page_range(knix_execution::GuestAddress {}, data.len as u64).limit }
-                     else { length };
+        let backed = if snapshot || workspace || memfd_map {
+            knix_execution::page_range(knix_execution::GuestAddress {}, data.len as u64).limit
+        } else { length };
         if executable {
             if snapshot {
                 let file = knix_resources::file_bytes(files, id, 0, knix_resources::MAX_FILE_BYTES);

@@ -5,6 +5,8 @@ import application.windows_devices;
 import application.windows_paths;
 import application.windows_io;
 import application.windows_metadata;
+import application.windows_parity;
+import application.windows_shared_memory;
 import application.windows_sockets;
 import application.windows_terminals;
 import application.windows_workspace_files;
@@ -247,7 +249,7 @@ fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resource
     if command == F_GETFL { return description.status_flags as i64; }
     if (description.status_flags & knix_workspace_abi::O_PATH) != 0 &&
        command != F_DUPFD && command != F_DUPFD_CLOEXEC { return knix_abi::ERR_BADF; }
-    if (workspace::mounted(description.kind) || description.kind == .Character ||
+    if (workspace::mounted(description.kind) || description.kind == .Character || description.kind == .MemFd ||
         (knix_resources::is_anonymous(description.kind) && description.kind != .EventPoll)) && command == F_SETFL {
         let mutable = knix_workspace_abi::O_APPEND | knix_io::O_NONBLOCK;
         let flags = (description.status_flags & ~mutable) | (argument & mutable);
@@ -444,7 +446,9 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
              input: const u8[:], table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&,
              terminals: knix_terminals::Terminals&, sockets: knix_unix_sockets::UnixSockets&,
              caller: knix_execution::ProcessEntry&,
-             mount: workspace::Mount&, cwd: knix_resources::PathEntry&, mask: u32&, operation: u64,
+             mount: workspace::Mount&, memfds: knix_windows_parity::MemFds&,
+             backings: const knix_windows_shared_memory::Backings&,
+             cwd: knix_resources::PathEntry&, mask: u32&, operation: u64,
              arg0: u64, arg1: u64, arg2: u64, arg3: u64, arg4: u64, arg5: u64) -> i64 {
     if operation == knix_abi::SYS_OPEN {
         return open_at(memory, code, files, table, terminals, sockets, caller, mount, cwd, knix_io::AT_FDCWD, arg0, arg1,
@@ -492,7 +496,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         return link_at(memory, code, files, mount, table, cwd, arg0, arg1, arg2, arg3, arg4 & 0xffffffff);
     }
     if knix_windows_file_status::accepts(operation) {
-        return knix_windows_file_status::dispatch(memory, code, files, table, terminals, sockets, mount, cwd, operation, arg0, arg1, arg2, arg3, arg4);
+        return knix_windows_file_status::dispatch(memory, code, files, table, terminals, sockets, mount, memfds, cwd, operation, arg0, arg1, arg2, arg3, arg4);
     }
     if knix_windows_xattr_calls::accepts(operation) {
         return knix_windows_xattr_calls::dispatch(memory, code, files, table, terminals, mount, cwd,
@@ -542,6 +546,25 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if operation == knix_abi::SYS_CLOSE {
         return if knix_resources::close_descriptor(table, fd) { 0 } else { knix_abi::ERR_BADF };
     }
+    if operation == knix_abi::SYS_CLOSE_RANGE {
+        let first = arg0 & 0xffffffff;
+        let last = arg1 & 0xffffffff;
+        let flags = arg2 & 0xffffffff;
+        if first > last || (flags & ~6) != 0 { return knix_abi::ERR_INVAL; }
+        let limit = min(last, (knix_resources::FD_LIMIT - 1) as u64);
+        let cloexec_only = (flags & 4) != 0;
+        var cur = first;
+        while cur <= limit {
+            let gfd = knix_resources::GuestFd { cur as i64 };
+            if cloexec_only {
+                knix_resources::set_close_on_exec(table, gfd, true);
+            } else {
+                knix_resources::close_descriptor(table, gfd);
+            }
+            cur += 1;
+        }
+        return 0;
+    }
     if operation == knix_abi::SYS_DUP { return knix_io::fd_result(knix_resources::duplicate(table, fd)); }
     if operation == knix_abi::SYS_DUP2 || operation == knix_abi::SYS_DUP3 {
         let target = knix_resources::GuestFd { (arg1 & 0xffffffff) as i64 };
@@ -580,6 +603,14 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         }
         if operation == knix_abi::SYS_GETDENTS64 { return knix_abi::ERR_NOTDIR; }
         return knix_abi::ERR_INVAL;
+    }
+    if description.kind == .MemFd {
+        if data_io {
+            return knix_windows_parity::memfd_transfer(memfds, backings, memory, code, table, fd, description,
+                                                       operation, arg1, arg2, arg3, caller.limits.file_size.soft);
+        }
+        return knix_windows_parity::memfd_control(memfds, backings, table, fd, description, operation,
+                                                  arg1, arg2, caller.limits.file_size.soft);
     }
     if knix_workspace_files::mounted(description.kind) {
         if data_io {

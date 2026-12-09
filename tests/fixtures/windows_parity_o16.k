@@ -1,0 +1,290 @@
+import knix_core from "../../src";
+import knix_core.platform.linux_kernel;
+import knix_core.shim.elf64;
+import knix_core.shim.linux_x86_64.syscall;
+
+let CWD: u64 = 0xffffff9c;
+let PAGE: u64 = 4096;
+let F_GETFD: u64 = 1;
+let F_ADD_SEALS: u64 = 1033;
+let F_GET_SEALS: u64 = 1034;
+let F_SEAL_SEAL: u64 = 1;
+let F_SEAL_SHRINK: u64 = 2;
+let F_SEAL_GROW: u64 = 4;
+let F_SEAL_WRITE: u64 = 8;
+
+extern fn knix_fixture_copy_memory(target: u64, source: u64, length: u64);
+
+fn address(data: const u8[:]) -> u64 { return knix_linux_kernel::buffer_address(data); }
+
+fn call(number: u64, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0, f: u64 = 0) -> i64 {
+    return knix_linux_kernel::knix_linux_syscall(number as u32, a, b, c, d, e, f);
+}
+
+fn check_uname_and_sysinfo() -> i32 {
+    if call(knix_abi::SYS_UNAME, 0) != knix_abi::ERR_FAULT { return 10; }
+    var uts: u8[390] = [0; 390];
+    if call(knix_abi::SYS_UNAME, address(uts[..])) != 0 { return 11; }
+    if uts[..6] != "Linux\0" || uts[65..70] != "knix\0" || uts[130..136] != "6.6.0\0" || uts[260..267] != "x86_64\0" {
+        return 12;
+    }
+    if call(knix_abi::SYS_SYSINFO, 0) != knix_abi::ERR_FAULT { return 13; }
+    var info: u8[112] = [0; 112];
+    if call(knix_abi::SYS_SYSINFO, address(info[..])) != 0 { return 14; }
+    let totalram = knix_elf::le64(info[..], 32);
+    let procs = knix_elf::le16(info[..], 80);
+    let mem_unit = knix_elf::le32(info[..], 104);
+    if totalram == 0 || procs < 1 || mem_unit != 1 { return 15; }
+    return 0;
+}
+
+fn check_close_range() -> i32 {
+    let f1 = call(knix_abi::SYS_OPENAT, CWD, address("/granted.txt\0"), 0, 0);
+    let f2 = call(knix_abi::SYS_DUP, f1 as u64);
+    let f3 = call(knix_abi::SYS_DUP, f1 as u64);
+    if f1 < 0 || f2 != f1 + 1 || f3 != f1 + 2 { return 20; }
+    if call(knix_abi::SYS_CLOSE_RANGE, (f3 as u64), (f1 as u64), 0) != knix_abi::ERR_INVAL ||
+       call(knix_abi::SYS_CLOSE_RANGE, (f1 as u64), (f3 as u64), 8) != knix_abi::ERR_INVAL {
+        return 21;
+    }
+    if call(knix_abi::SYS_CLOSE_RANGE, (f1 as u64), (f3 as u64), 4) != 0 { return 22; }
+    if call(knix_abi::SYS_FCNTL, f1 as u64, F_GETFD) != 1 ||
+       call(knix_abi::SYS_FCNTL, f2 as u64, F_GETFD) != 1 ||
+       call(knix_abi::SYS_FCNTL, f3 as u64, F_GETFD) != 1 { return 23; }
+    if call(knix_abi::SYS_CLOSE_RANGE, (f1 as u64), (f3 as u64), 0) != 0 { return 24; }
+    if call(knix_abi::SYS_FCNTL, f1 as u64, F_GETFD) != knix_abi::ERR_BADF ||
+       call(knix_abi::SYS_FCNTL, f2 as u64, F_GETFD) != knix_abi::ERR_BADF ||
+       call(knix_abi::SYS_FCNTL, f3 as u64, F_GETFD) != knix_abi::ERR_BADF { return 25; }
+    return 0;
+}
+
+fn check_flock(strict_contention: bool) -> i32 {
+    let f1 = call(knix_abi::SYS_OPENAT, CWD, address("/work/o16-flock.bin\0"), 0x242, 0x1a4);
+    let f2 = call(knix_abi::SYS_OPENAT, CWD, address("/work/o16-flock.bin\0"), 2, 0);
+    if f1 < 0 || f2 < 0 { return 30; }
+    defer call(knix_abi::SYS_CLOSE, f1 as u64);
+    defer call(knix_abi::SYS_CLOSE, f2 as u64);
+    if call(knix_abi::SYS_FLOCK, f1 as u64, 99) != knix_abi::ERR_INVAL ||
+       call(knix_abi::SYS_FLOCK, 200, 2) != knix_abi::ERR_BADF { return 31; }
+    if call(knix_abi::SYS_FLOCK, f1 as u64, 2 | 4) != 0 { return 32; }
+    if strict_contention && call(knix_abi::SYS_FLOCK, f2 as u64, 1 | 4) != knix_abi::ERR_AGAIN { return 33; }
+    if call(knix_abi::SYS_FLOCK, f1 as u64, 1 | 4) != 0 ||
+       call(knix_abi::SYS_FLOCK, f2 as u64, 1 | 4) != 0 { return 34; }
+    if call(knix_abi::SYS_FLOCK, f1 as u64, 8) != 0 ||
+       call(knix_abi::SYS_FLOCK, f2 as u64, 8) != 0 { return 35; }
+    return 0;
+}
+
+fn check_memfd() -> i32 {
+    if call(knix_abi::SYS_MEMFD_CREATE, 0, 0) != knix_abi::ERR_FAULT ||
+       call(knix_abi::SYS_MEMFD_CREATE, address("bad\0"), 16) != knix_abi::ERR_PERM ||
+       call(knix_abi::SYS_MEMFD_CREATE, address("bad\0"), 64) != knix_abi::ERR_INVAL {
+        return 40;
+    }
+    let mfd = call(knix_abi::SYS_MEMFD_CREATE, address("o16-mfd\0"), 1 | 2);
+    if mfd < 0 { return 41; }
+    defer call(knix_abi::SYS_CLOSE, mfd as u64);
+    if call(knix_abi::SYS_FCNTL, mfd as u64, F_GETFD) != 1 { return 42; }
+    if call(knix_abi::SYS_WRITE, mfd as u64, address("hello-memfd"), 11) != 11 { return 43; }
+    if call(knix_abi::SYS_LSEEK, mfd as u64, 0, 0) != 0 { return 44; }
+    var buf: u8[32] = [0; 32];
+    if call(knix_abi::SYS_READ, mfd as u64, address(buf[..]), 16) != 11 || buf[..11] != "hello-memfd" {
+        return 45;
+    }
+    var st: u8[144] = [0; 144];
+    if call(knix_abi::SYS_FSTAT, mfd as u64, address(st[..])) != 0 { return 46; }
+    let mode = knix_elf::le32(st[..], 24);
+    let size = knix_elf::le64(st[..], 48);
+    if (mode & 0xf000) != 0x8000 || size != 11 { return 47; }
+    var sfs: u8[120] = [0; 120];
+    if call(knix_abi::SYS_FSTATFS, mfd as u64, address(sfs[..])) != 0 ||
+       knix_elf::le64(sfs[..], 0) != 0x01021994 { return 48; }
+    if call(knix_abi::SYS_MMAP, 0, PAGE, 5, 2, mfd as u64, 0) != knix_abi::ERR_ACCES ||
+       call(knix_abi::SYS_FTRUNCATE, mfd as u64, 20 * 1024 * 1024) != knix_abi::ERR_FBIG {
+        return 49;
+    }
+    let priv = call(knix_abi::SYS_MMAP, 0, PAGE, 3, 2, mfd as u64, 0);
+    if priv < 0 { return 50; }
+    var seen: u8[11] = [0; 11];
+    knix_fixture_copy_memory(address(seen[..]), priv as u64, 11);
+    if seen[..] != "hello-memfd" || call(knix_abi::SYS_MUNMAP, priv as u64, PAGE) != 0 { return 51; }
+
+    if call(knix_abi::SYS_FTRUNCATE, mfd as u64, PAGE) != 0 { return 52; }
+    let sh = call(knix_abi::SYS_MMAP, 0, PAGE, 3, 1, mfd as u64, 0);
+    if sh < 0 { return 53; }
+    let tag = "SHARED-MEMFD";
+    knix_fixture_copy_memory(sh as u64, address(tag), 12);
+    if call(knix_abi::SYS_FCNTL, mfd as u64, F_ADD_SEALS, F_SEAL_WRITE) != knix_abi::ERR_BUSY { return 54; }
+    var pbuf: u8[12] = [0; 12];
+    if call(knix_abi::SYS_PREAD64, mfd as u64, address(pbuf[..]), 12, 0) != 12 || pbuf[..] != "SHARED-MEMFD" {
+        return 55;
+    }
+    if call(knix_abi::SYS_MUNMAP, sh as u64, PAGE) != 0 { return 56; }
+    let all_seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL;
+    if call(knix_abi::SYS_FCNTL, mfd as u64, F_ADD_SEALS, all_seals) != 0 ||
+       (call(knix_abi::SYS_FCNTL, mfd as u64, F_GET_SEALS) & (all_seals as i64)) != (all_seals as i64) {
+        return 57;
+    }
+    if call(knix_abi::SYS_WRITE, mfd as u64, address("x"), 1) != knix_abi::ERR_PERM ||
+       call(knix_abi::SYS_FTRUNCATE, mfd as u64, 0) != knix_abi::ERR_PERM ||
+       call(knix_abi::SYS_FCNTL, mfd as u64, F_ADD_SEALS, F_SEAL_SHRINK) != knix_abi::ERR_PERM ||
+       call(knix_abi::SYS_MMAP, 0, PAGE, 3, 1, mfd as u64, 0) != knix_abi::ERR_PERM {
+        return 58;
+    }
+    let ro = call(knix_abi::SYS_MMAP, 0, PAGE, 1, 1, mfd as u64, 0);
+    if ro < 0 { return 59; }
+    knix_fixture_copy_memory(address(pbuf[..]), ro as u64, 12);
+    if pbuf[..] != "SHARED-MEMFD" ||
+       call(knix_abi::SYS_MPROTECT, ro as u64, PAGE, 3) != knix_abi::ERR_ACCES ||
+       call(knix_abi::SYS_MUNMAP, ro as u64, PAGE) != 0 { return 60; }
+
+    // Pass a memfd across fork() via AF_UNIX SCM_RIGHTS.
+    let mfd2 = call(knix_abi::SYS_MEMFD_CREATE, address("scm\0"), 1);
+    if mfd2 < 0 || call(knix_abi::SYS_WRITE, mfd2 as u64, address("passed-o16"), 10) != 10 { return 61; }
+    defer call(knix_abi::SYS_CLOSE, mfd2 as u64);
+    var sv: i32[2] = [-1, -1];
+    if call(knix_abi::SYS_SOCKETPAIR, 1, 1, 0, address(bytes_of(sv))) != 0 { return 62; }
+    let child = call(knix_abi::SYS_FORK);
+    if child < 0 { return 63; }
+    if child == 0 {
+        call(knix_abi::SYS_CLOSE, sv[0] as u64);
+        call(knix_abi::SYS_CLOSE, mfd2 as u64);
+        var ch: u8[1] = [0];
+        var iov: u64[2] = [address(ch[..]), 1];
+        var cbuf: u8[24] = [0; 24];
+        var msg: u64[7] = [0, 0, address(bytes_of(iov)), 1, address(cbuf[..]), 24, 0];
+        if call(knix_abi::SYS_RECVMSG, sv[1] as u64, address(bytes_of(msg)), 0) != 1 { call(knix_abi::SYS_EXIT_GROUP, 64); }
+        let rfd = knix_elf::le32(cbuf[..], 16) as i64;
+        var got: u8[10] = [0; 10];
+        if call(knix_abi::SYS_PREAD64, rfd as u64, address(got[..]), 10, 0) != 10 || got[..] != "passed-o16" {
+            call(knix_abi::SYS_EXIT_GROUP, 65);
+        }
+        call(knix_abi::SYS_EXIT_GROUP, 0);
+    }
+    call(knix_abi::SYS_CLOSE, sv[1] as u64);
+    var byte: u8[1] = [65];
+    var iov: u64[2] = [address(byte[..]), 1];
+    var cbuf: u8[24] = [0; 24];
+    let hdr_len: u64 = 20;
+    let sol_sock: u32 = 1;
+    let scm_rights: u32 = 1;
+    let send_fd = mfd2 as u32;
+    knix_fixture_copy_memory(address(cbuf[..]), address(bytes_of([hdr_len])), 8);
+    knix_fixture_copy_memory(address(cbuf[..]) + 8, address(bytes_of([sol_sock])), 4);
+    knix_fixture_copy_memory(address(cbuf[..]) + 12, address(bytes_of([scm_rights])), 4);
+    knix_fixture_copy_memory(address(cbuf[..]) + 16, address(bytes_of([send_fd])), 4);
+    var msg: u64[7] = [0, 0, address(bytes_of(iov)), 1, address(cbuf[..]), 20, 0];
+    if call(knix_abi::SYS_SENDMSG, sv[0] as u64, address(bytes_of(msg)), 0) != 1 { return 66; }
+    call(knix_abi::SYS_CLOSE, sv[0] as u64);
+    var wstatus: u32[1] = [0];
+    if call(knix_abi::SYS_WAIT4, child as u64, address(bytes_of(wstatus))) != child || wstatus[0] != 0 { return 67; }
+    return 0;
+}
+
+fn check_transfer(check_pipe: bool) -> i32 {
+    let in_fd = call(knix_abi::SYS_OPENAT, CWD, address("/granted.txt\0"), 0, 0);
+    let sf_fd = call(knix_abi::SYS_OPENAT, CWD, address("/work/o16-sf.out\0"), 0x242, 0x1a4);
+    let cfr_fd = call(knix_abi::SYS_OPENAT, CWD, address("/work/o16-cfr.out\0"), 0x242, 0x1a4);
+    if in_fd < 0 || sf_fd < 0 || cfr_fd < 0 { return 70; }
+    defer call(knix_abi::SYS_CLOSE, in_fd as u64);
+    defer call(knix_abi::SYS_CLOSE, sf_fd as u64);
+    defer call(knix_abi::SYS_CLOSE, cfr_fd as u64);
+
+    // "/granted.txt" contains "012345knix-range-tail"
+    var off: u64[1] = [6];
+    if call(knix_abi::SYS_SENDFILE, sf_fd as u64, in_fd as u64, address(bytes_of(off)), 10) != 10 || off[0] != 16 {
+        return 71;
+    }
+    var buf: u8[32] = [0; 32];
+    if call(knix_abi::SYS_PREAD64, sf_fd as u64, address(buf[..]), 10, 0) != 10 || buf[..10] != "knix-range" {
+        return 72;
+    }
+    // sendfile -> memfd
+    let dst_mfd = call(knix_abi::SYS_MEMFD_CREATE, address("sf-dst\0"), 1);
+    if dst_mfd < 0 { return 73; }
+    defer call(knix_abi::SYS_CLOSE, dst_mfd as u64);
+    var moff: u64[1] = [0];
+    if call(knix_abi::SYS_SENDFILE, dst_mfd as u64, sf_fd as u64, address(bytes_of(moff)), 10) != 10 || moff[0] != 10 {
+        return 74;
+    }
+    var pbuf: u8[10] = [0; 10];
+    if call(knix_abi::SYS_PREAD64, dst_mfd as u64, address(pbuf[..]), 10, 0) != 10 || pbuf[..] != "knix-range" {
+        return 75;
+    }
+    // sendfile -> pipe (Windows parity check)
+    if check_pipe {
+        var pfd: i32[2] = [-1, -1];
+        if call(knix_abi::SYS_PIPE2, address(bytes_of(pfd)), 0) != 0 { return 73; }
+        defer call(knix_abi::SYS_CLOSE, pfd[0] as u64);
+        defer call(knix_abi::SYS_CLOSE, pfd[1] as u64);
+        var poff: u64[1] = [0];
+        if call(knix_abi::SYS_SENDFILE, pfd[1] as u64, sf_fd as u64, address(bytes_of(poff)), 10) != 10 || poff[0] != 10 {
+            return 74;
+        }
+        if call(knix_abi::SYS_READ, pfd[0] as u64, address(pbuf[..]), 10) != 10 || pbuf[..] != "knix-range" {
+            return 75;
+        }
+    }
+
+    // copy_file_range with explicit offsets + invalid flags check
+    var in_off: u64[1] = [0];
+    var out_off: u64[1] = [0];
+    if call(knix_abi::SYS_COPY_FILE_RANGE, in_fd as u64, address(bytes_of(in_off)),
+            cfr_fd as u64, address(bytes_of(out_off)), 16, 1) != knix_abi::ERR_INVAL {
+        return 76;
+    }
+    if call(knix_abi::SYS_COPY_FILE_RANGE, in_fd as u64, address(bytes_of(in_off)),
+            cfr_fd as u64, address(bytes_of(out_off)), 16, 0) != 16 ||
+       in_off[0] != 16 || out_off[0] != 16 { return 77; }
+    if call(knix_abi::SYS_PREAD64, cfr_fd as u64, address(buf[..]), 16, 0) != 16 ||
+       buf[..16] != "012345knix-range" { return 78; }
+    return 0;
+}
+
+fn check_shebang_exec() -> i32 {
+    // 1. Writable /work script must fail noexec with EACCES.
+    let wfd = call(knix_abi::SYS_OPENAT, CWD, address("/work/o16-noexec.sh\0"), 0x242, 0x1ed);
+    if wfd < 0 { return 80; }
+    call(knix_abi::SYS_WRITE, wfd as u64, address("#!/tools/parity-o16 ok\n"), 23);
+    call(knix_abi::SYS_CLOSE, wfd as u64);
+    let empty_env: u64[1] = [0];
+    let w_argv: u64[2] = [address("/work/o16-noexec.sh\0"), 0];
+    if call(knix_abi::SYS_EXECVE, address("/work/o16-noexec.sh\0"), address(bytes_of(w_argv)),
+            address(bytes_of(empty_env))) != knix_abi::ERR_ACCES { return 81; }
+
+    // 2. Self-looping shebang must fail with ELOOP.
+    let l_argv: u64[2] = [address("/tools/loop-shebang\0"), 0];
+    if call(knix_abi::SYS_EXECVE, address("/tools/loop-shebang\0"), address(bytes_of(l_argv)),
+            address(bytes_of(empty_env))) != knix_abi::ERR_LOOP { return 82; }
+
+    // 3. Valid #! script in --ro launches /tools/parity-o16 with shebang arg -> exits 42.
+    let child = call(knix_abi::SYS_FORK);
+    if child < 0 { return 83; }
+    if child == 0 {
+        let s_argv: u64[3] = [address("/tools/run-shebang\0"), address("tail\0"), 0];
+        call(knix_abi::SYS_EXECVE, address("/tools/run-shebang\0"), address(bytes_of(s_argv)),
+             address(bytes_of(empty_env)));
+        call(knix_abi::SYS_EXIT_GROUP, 84);
+    }
+    var wstatus: u32[1] = [0];
+    if call(knix_abi::SYS_WAIT4, child as u64, address(bytes_of(wstatus))) != child ||
+       wstatus[0] != (42 << 8) { return 85; }
+    return 0;
+}
+
+export fn knix_fixture_main(argc: i32) -> i32 {
+    // Shebang invocation arrives as: [/tools/parity-o16, "shebang-ok", "/tools/run-shebang", "tail"] (argc == 4).
+    if argc == 4 { return 42; }
+    let strict_flock = argc == 1;
+    var rc = check_uname_and_sysinfo();
+    if rc != 0 { return rc; }
+    rc = check_close_range();
+    if rc != 0 { return rc; }
+    rc = check_flock(strict_flock);
+    if rc != 0 { return rc; }
+    rc = check_memfd();
+    if rc != 0 { return rc; }
+    rc = check_transfer(strict_flock);
+    if rc != 0 { return rc; }
+    return check_shebang_exec();
+}

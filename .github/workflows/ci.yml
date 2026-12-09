@@ -69,6 +69,11 @@ jobs:
           timeout 15s ./build/knix run --rw "$temp" --uid 0 --gid 0 -- ./build/linux-xattrs-x86-64.elf root check
           timeout 15s ./build/knix run --rw "$temp" --uid 4243 --gid 702 -- ./build/linux-xattrs-x86-64.elf user outside check
           timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-xattrs-x86-64.elf persist
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_parity_o16.k build/linux-parity-o16-x86-64.elf static
+          printf '012345knix-range-tail' > "$temp/o16-granted.txt"
+          printf '#!/tools/parity-o16 shebang-ok\n' > "$temp/o16-run.sh"
+          printf '#!/tools/loop-shebang\n' > "$temp/o16-loop.sh"
+          timeout 15s ./build/knix run --rw "$temp" --ro /granted.txt "$temp/o16-granted.txt" --ro /tools/parity-o16 ./build/linux-parity-o16-x86-64.elf --ro /tools/run-shebang "$temp/o16-run.sh" --ro /tools/loop-shebang "$temp/o16-loop.sh" -- ./build/linux-parity-o16-x86-64.elf linux
       - name: Verify Linux vector futex waits
         if: runner.os == 'Linux'
         run: |

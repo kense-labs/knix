@@ -22,6 +22,7 @@ struct PageChange {
     shared: bool = false,
     writable: bool = false,
     host_ro_slot: i64 = -1,
+    memfd: i64 = -1,
 }
 
 fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
@@ -56,6 +57,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
     var shared = false;
     var writable = false;
     var host_ro_slot: i64 = -1;
+    var memfd: i64 = -1;
     if action == MAP {
         let flags = frame[4];
         let fixed = (flags & 0x10) != 0;
@@ -66,7 +68,8 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
         let description, found = knix_resources::describe(table, id);
         let device = anonymous_shared && !anonymous && found && description.kind == .Character;
         let zero = device && description.resource == knix_devices::ZERO;
-        shared = sharing == 1 && (if anonymous || device { anonymous_shared } else { workspace_files });
+        let memfd_desc = anonymous_shared && !anonymous && found && description.kind == .MemFd;
+        shared = sharing == 1 && (if anonymous || device || memfd_desc { anonymous_shared } else { workspace_files });
         if (flags & ~0x125833) != 0 || (!shared && sharing != 2) || (fixed && exclusive) {
             return PageChange {}, knix_abi::ERR_INVAL;
         }
@@ -96,6 +99,14 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
                     return PageChange {}, knix_abi::ERR_ACCES;
                 }
                 if !zero { workspace = description.resource as u64; }
+            } else if description.kind == .MemFd {
+                if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 1 ||
+                   (permissions & knix_execution::CAN_EXEC) != 0 { return PageChange {}, knix_abi::ERR_ACCES; }
+                writable = (description.status_flags & knix_workspace_abi::O_ACCMODE) == 2;
+                if shared && !writable && (permissions & knix_execution::CAN_WRITE) != 0 {
+                    return PageChange {}, knix_abi::ERR_ACCES;
+                }
+                memfd = description.resource;
             } else if device { return PageChange {}, knix_abi::ERR_NODEV; }
             else { return PageChange {}, knix_abi::ERR_ACCES; }
             offset = frame[6];
@@ -141,7 +152,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
     }
 
     proposed.arena = next;
-    return PageChange { action, range, permissions, file, offset, replace, workspace, shared, writable, host_ro_slot }, 0;
+    return PageChange { action, range, permissions, file, offset, replace, workspace, shared, writable, host_ro_slot, memfd }, 0;
 }
 
 fn is_page_call(operation: u64) -> bool {

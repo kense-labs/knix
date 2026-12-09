@@ -24,6 +24,7 @@ import application.windows_instructions;
 import application.windows_limits;
 import application.windows_mounts;
 import application.windows_pages;
+import application.windows_parity;
 import application.windows_pidfds;
 import application.windows_io;
 import application.windows_processes;
@@ -375,6 +376,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 knix_resources::close_exec_descriptors(table);
                 knix_windows_sockets::reap(sockets, table);
                 knix_workspace_files::reap(session.workspace, table);
+                knix_windows_parity::reap_memfds(session.memfds, table);
+                knix_windows_parity::reap_flocks(session.flocks, table);
                 guest::reap_terminals(terminals, session, process, banks);
                 guest::refresh_event_polls(session, process, banks[..], pipes, terminals, sockets);
                 knix_execution::reset_for_exec(actions);
@@ -574,6 +577,9 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             let description, found = knix_resources::describe(table, fd);
             if found && (description.status_flags & knix_workspace_abi::O_PATH) != 0 {
                 result = knix_abi::ERR_BADF;
+            } else if found && description.kind == .MemFd {
+                result = knix_windows_parity::memfd_transfer(session.memfds, session.backings, memory, code_map, table, fd,
+                                                             description, operation, arg1, arg2, 0, caller.limits.file_size.soft);
             } else if found && knix_workspace_files::mounted(description.kind) {
                 result = knix_workspace_files::transfer(memory, code_map, session.workspace, table, fd, description,
                                                         operation, arg1, arg2, 0, caller.limits.file_size.soft);
@@ -649,6 +655,68 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
         } else if operation == knix_abi::SYS_ARCH_PRCTL {
             result = knix_windows_instructions::arch_prctl(memory, state, arg0 & 0xffffffff, arg1);
+        } else if operation == knix_abi::SYS_UNAME {
+            result = knix_windows_parity::write_uname(memory, arg0);
+        } else if operation == knix_abi::SYS_SYSINFO {
+            var active_procs: i64 = 0;
+            for p_entry in session.processes.entries {
+                if p_entry.pid != 0 && !p_entry.exited { active_procs += 1; }
+            }
+            let uptime = (knix_windows_time::now(.Monotonic) / 1000000000) as u64;
+            result = knix_windows_parity::write_sysinfo(memory, arg0, memory.arena_limit, uptime, active_procs);
+        } else if operation == knix_abi::SYS_MEMFD_CREATE {
+            result = knix_windows_parity::create_memfd(session.memfds, memory, code_map, table, arg0, arg1 & 0xffffffff);
+        } else if operation == knix_abi::SYS_FLOCK {
+            result = knix_windows_parity::flock_apply(session.flocks, table, session.workspace, session.memfds, arg0, arg1);
+        } else if operation == knix_abi::SYS_SENDFILE {
+            result = knix_windows_parity::copy_between_fds(memory, code_map, files, session.workspace, session.memfds,
+                                                           session.backings, table, pipes, sockets, output, used,
+                                                           arg1, arg2, arg0, 0, regs[knix_windows_gate::R10],
+                                                           true, caller.limits.file_size.soft);
+            if result == knix_abi::ERR_PIPE {
+                knix_windows_signals::queue(signals, actions, knix_windows_io::SIGPIPE as u64,
+                                            false, pid, process.credentials[slot].user.real, process.signal_arrivals);
+            }
+        } else if operation == knix_abi::SYS_COPY_FILE_RANGE {
+            if (regs[knix_windows_gate::R9] & 0xffffffff) != 0 {
+                result = knix_abi::ERR_INVAL;
+            } else {
+                result = knix_windows_parity::copy_between_fds(memory, code_map, files, session.workspace, session.memfds,
+                                                               session.backings, table, pipes, sockets, output, used,
+                                                               arg0, arg1, arg2, regs[knix_windows_gate::R10],
+                                                               regs[knix_windows_gate::R8], false, caller.limits.file_size.soft);
+            }
+        } else if operation == knix_abi::SYS_FCNTL &&
+                  ((arg1 & 0xffffffff) == knix_windows_parity::F_ADD_SEALS ||
+                   (arg1 & 0xffffffff) == knix_windows_parity::F_GET_SEALS) {
+            let f_fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
+            let f_desc, f_ok = knix_resources::describe(table, f_fd);
+            if !f_ok || (f_desc.status_flags & knix_workspace_abi::O_PATH) != 0 {
+                result = knix_abi::ERR_BADF;
+            } else if f_desc.kind != .MemFd {
+                result = knix_abi::ERR_INVAL;
+            } else {
+                var has_wmap = false;
+                let lease_tok = if f_desc.resource >= 0 && f_desc.resource < knix_windows_parity::MEMFD_LIMIT {
+                    session.memfds.entries[f_desc.resource].shared_lease
+                } else { 0 };
+                if lease_tok != 0 {
+                    for sp_i in knix_execution::PROCESS_LIMIT {
+                        if knix_execution::address_space_users(session.processes, sp_i) == 0 { continue; }
+                        let sp_mem: const knix_execution::GuestMemory& = session.spaces.entries[sp_i].memory;
+                        for sr in sp_mem.shared_ranges.entries {
+                            if sr.lease != lease_tok { continue; }
+                            if knix_execution::arena_access(sp_mem.arena, sr.pages.start, knix_execution::CAN_WRITE) > 0 {
+                                has_wmap = true;
+                                break;
+                            }
+                        }
+                        if has_wmap { break; }
+                    }
+                }
+                result = knix_windows_parity::memfd_seals_fcntl(session.memfds, session.backings, f_desc.resource,
+                                                                arg1 & 0xffffffff, arg2, has_wmap);
+            }
         } else if operation == knix_abi::SYS_GETPID {
             result = pid;
         } else if operation == knix_abi::SYS_GETPPID {
@@ -968,7 +1036,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
             if operation == knix_abi::SYS_MMAP { guest::reap_shared(session, threads.group, banks); }
             let response, consistent = knix_windows_pages::apply(memory, code_map, table, files, frame[..],
-                                                                 session.workspace, session.backings);
+                                                                 session.workspace, session.backings, session.memfds);
             if !consistent { return .Failure; }
             // A syscall can remove or replace its own executable mapping.
             if !knix_x64_code::permits_entry(code_map, ip + 2) ||
@@ -982,11 +1050,12 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
         } else {
             result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals, sockets,
-                                                  session.processes.entries[session.active], session.workspace, process.cwd, process.mask,
+                                                  session.processes.entries[session.active], session.workspace,
+                                                  session.memfds, session.backings, process.cwd, process.mask,
                                                   operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                                   regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]);
-            if result >= 0 && (operation == knix_abi::SYS_CLOSE || operation == knix_abi::SYS_DUP2 ||
-                               operation == knix_abi::SYS_DUP3) {
+            if result >= 0 && (operation == knix_abi::SYS_CLOSE || operation == knix_abi::SYS_CLOSE_RANGE ||
+                               operation == knix_abi::SYS_DUP2 || operation == knix_abi::SYS_DUP3) {
                 knix_windows_sockets::reap(sockets, table);
                 guest::reap_terminals(terminals, session, process, banks);
             }
@@ -999,6 +1068,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         if !knix_windows_pages::refresh_shared(memory, session.backings) { return .Failure; }
         knix_windows_sockets::reap(sockets, table);
         knix_workspace_files::reap(session.workspace, table);
+        knix_windows_parity::reap_memfds(session.memfds, table);
+        knix_windows_parity::reap_flocks(session.flocks, table);
         guest::refresh_event_polls(session, process, banks[..], pipes, terminals, sockets);
         regs[knix_windows_gate::RAX] = if restart_job { operation } else { result as! u64 };
         regs[knix_windows_gate::RIP] = if restart_job { ip } else { ip + 2 };
@@ -1035,6 +1106,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
     var requests = knix_windows_io::IoRequests {};
     var sock_rt = knix_windows_sockets::SocketRuntime {};
     defer knix_windows_address_spaces::discard(session.spaces);
+    defer knix_windows_parity::close_all_memfds(session.memfds);
     defer {
         for index in knix_execution::THREAD_LIMIT {
             knix_credential_store::release_groups(session.groups, group_storage, process.credentials[index].supplementary);

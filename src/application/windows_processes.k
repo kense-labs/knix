@@ -10,6 +10,7 @@ import application.windows_event_fds;
 import application.windows_event_polls;
 import application.windows_instructions;
 import application.windows_io;
+import application.windows_parity;
 import application.windows_readiness;
 import application.windows_signals;
 import application.windows_signal_fds;
@@ -81,6 +82,8 @@ struct Session {
     timer_wake: i64 = knix_timers::MAX_INTERVAL,
     timer_descriptors: knix_windows_timer_fds::Timers = knix_windows_timer_fds::Timers {},
     groups: knix_credential_store::GroupStore = knix_credential_store::GroupStore {},
+    memfds: knix_windows_parity::MemFds = knix_windows_parity::MemFds {},
+    flocks: knix_windows_parity::FlockTable = knix_windows_parity::FlockTable {},
     futex_vectors: knix_execution::FutexVectorStorage = knix_execution::FutexVectorStorage {},
 }
 
@@ -967,6 +970,12 @@ fn reap_shared(session: Session&, group: const knix_execution::ThreadGroup&, ban
             }
         }
     }
+    for entry in session.memfds.entries {
+        if entry.active && entry.shared_lease != 0 {
+            let idx = shared::lease_index(session.backings, entry.shared_lease);
+            if idx >= 0 { retained[idx] = true; }
+        }
+    }
     for i in retained.len {
         if !retained[i] { shared::release(session.backings, session.workspace, i); }
     }
@@ -1008,6 +1017,8 @@ fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], r
     knix_resources::close_descriptors(session.table);
     knix_windows_sockets::reap(sockets, session.table);
     knix_workspace_files::reap(session.workspace, session.table);
+    knix_windows_parity::reap_memfds(session.memfds, session.table);
+    knix_windows_parity::reap_flocks(session.flocks, session.table);
     let exiting = session.processes.entries[session.active].pid;
     var adopted_zombies: i64[..knix_execution::PROCESS_LIMIT] = [];
     var connected_groups: i32[..knix_execution::PROCESS_LIMIT] = [];
