@@ -1,0 +1,803 @@
+import std;
+import os;
+import application.file_calls;
+import application.guest_memory;
+import domain.execution.address_space;
+import domain.execution.page_arena;
+import domain.execution.signal_mask;
+import domain.execution.thread_group;
+import domain.resources.descriptor_table;
+import domain.resources.device_nodes;
+import domain.resources.event_polls;
+import domain.resources.pipes;
+import platform.linux_ptrace;
+import platform.linux_signal;
+import shim.elf64;
+import shim.linux_clock;
+import shim.linux_stat;
+import shim.linux_x86_64.readiness;
+import shim.linux_x86_64.syscall;
+
+namespace knix_linux_pipes;
+
+let WAIT: i64 = -4096;
+let SIGPIPE: i32 = 13;
+let MAX_IOV: i64 = 1024;
+let IOV_SIZE: i64 = 16;
+let MAX_RW_COUNT: u64 = 0x7ffff000;
+let MAX_TIME: i64 = knix_linux_clock::MAX_TIME;
+
+struct PipeSpan {
+    address: u64 = 0,
+    size: u64 = 0,
+}
+
+struct PipeWait {
+    active: bool = false,
+    description: i64 = -1,
+    operation: u64 = 0,
+    address: u64 = 0,
+    length: u64 = 0,
+    completed: i64 = 0,
+    vector_count: i64 = 0,
+}
+
+enum ReadyKind { None, Poll, Select, EventPoll }
+
+struct ReadyWatch {
+    descriptor: i32 = -1,
+    events: u32 = 0,
+}
+
+struct ReadyWait {
+    kind: ReadyKind = ReadyKind.None,
+    watchers: ReadyWatch[knix_resources::FD_LIMIT] = [ReadyWatch {}; knix_resources::FD_LIMIT],
+    count: i64 = 0,
+    poll_address: u64 = 0,
+    event_poll: i64 = -1,
+    set_addresses: u64[3] = [0; 3],
+    sets: u64[3 * knix_resources::FD_WORDS] = [0; 3 * knix_resources::FD_WORDS],
+    set_bytes: i64 = 0,
+    deadline: i64 = -1,
+    use_mask: bool = false,
+    previous_mask: u64 = 0,
+}
+
+struct ReadyReport {
+    count: i64 = 0,
+    events: u16[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
+    sets: u64[3 * knix_resources::FD_WORDS] = [0; 3 * knix_resources::FD_WORDS],
+}
+
+root struct PipeRuntime {
+    polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
+    waits: PipeWait[knix_execution::THREAD_LIMIT] = [PipeWait {}; knix_execution::THREAD_LIMIT],
+    vectors: PipeSpan[>..] = [],
+    ready_waits: ReadyWait[knix_execution::THREAD_LIMIT] = [ReadyWait {}; knix_execution::THREAD_LIMIT],
+    reply_restart: u64[knix_execution::THREAD_LIMIT] = [0; knix_execution::THREAD_LIMIT],
+    active_waits: i64 = 0,
+    active_ready: i64 = 0,
+}
+
+fn has_waits(rt: const PipeRuntime&) -> bool {
+    return rt.active_waits > 0 || rt.active_ready > 0;
+}
+
+fn is_waiting(rt: const PipeRuntime&, slot: i64) -> bool {
+    return rt.waits[slot].active || rt.ready_waits[slot].kind != .None;
+}
+
+fn is_readiness_call(call: u64) -> bool {
+    return call == knix_abi::SYS_POLL || call == knix_abi::SYS_PPOLL ||
+           call == knix_abi::SYS_SELECT || call == knix_abi::SYS_PSELECT6 ||
+           call == knix_abi::SYS_EPOLL_WAIT || call == knix_abi::SYS_EPOLL_PWAIT ||
+           call == knix_abi::SYS_EPOLL_PWAIT2 ||
+           call == knix_abi::SYS_NANOSLEEP || call == knix_abi::SYS_CLOCK_NANOSLEEP;
+}
+
+fn epoll_layout(machine: u16) -> i64, i64 {
+    if machine == knix_elf::AARCH64 { return 16, 8; }
+    return 12, 4;
+}
+
+fn create_pipe(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
+               pipes: knix_pipes::Pipes&, pair_addr: u64, flags: u64) -> i64 {
+    if (flags & ~(knix_io::O_CLOEXEC | knix_io::O_NONBLOCK)) != 0 { return knix_abi::ERR_INVAL; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { pair_addr }, knix_execution::CAN_WRITE) < 8 {
+        return knix_abi::ERR_FAULT;
+    }
+    let pipe = knix_pipes::unused_slot(table);
+    if pipe < 0 { return knix_abi::ERR_MFILE; }
+    let cloexec = (flags & knix_io::O_CLOEXEC) != 0;
+    let status = flags & knix_io::O_NONBLOCK;
+    let reader = knix_resources::open_resource(table, .PipeRead, pipe, cloexec, status);
+    if reader < 0 { return knix_abi::ERR_MFILE; }
+    let writer = knix_resources::open_resource(table, .PipeWrite, pipe, cloexec, status | 1);
+    if writer < 0 {
+        knix_resources::close_descriptor(table, knix_resources::GuestFd { reader });
+        return knix_abi::ERR_MFILE;
+    }
+    var raw: u8[8] = [0; 8];
+    knix_stat::put_field(raw[..], 0, reader as u64, 4);
+    knix_stat::put_field(raw[..], 4, writer as u64, 4);
+    if knix_memory::write(pid, pair_addr, raw[..]) != 8 {
+        knix_resources::close_descriptor(table, knix_resources::GuestFd { reader });
+        knix_resources::close_descriptor(table, knix_resources::GuestFd { writer });
+        return knix_abi::ERR_FAULT;
+    }
+    knix_pipes::reset(pipes, pipe);
+    return 0;
+}
+
+fn pipe_endpoint(table: const knix_resources::DescriptorTable&, call: u64, fd_raw: u64) -> i64 {
+    if call != knix_abi::SYS_READ && call != knix_abi::SYS_READV &&
+       call != knix_abi::SYS_WRITE && call != knix_abi::SYS_WRITEV { return -1; }
+    let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
+    if desc_idx < 0 { return -1; }
+    let kind = table.descriptions[desc_idx].kind;
+    return if knix_resources::is_pipe(kind) { desc_idx } else { -1 };
+}
+
+fn load_iov(pid: i32, memory: const knix_execution::GuestMemory&, iov_addr: u64, count: u64,
+            spans: PipeSpan[>..]&) -> i64 {
+    if count > (MAX_IOV as u64) { return knix_abi::ERR_INVAL; }
+    if count == 0 { return 0; }
+    let bytes = (count as i64) * IOV_SIZE;
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < (bytes as u64) {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[>..] = [];
+    raw.resize(bytes, 0);
+    if knix_memory::read(pid, iov_addr, raw[..]) != bytes { return knix_abi::ERR_FAULT; }
+    for i in count as i64 {
+        let off = i * IOV_SIZE;
+        let size = knix_elf::le64(raw[..], off + 8);
+        if size > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+        spans.push(PipeSpan { knix_elf::le64(raw[..], off), size });
+    }
+    return 0;
+}
+
+fn save_spans(rt: PipeRuntime&, slot: i64, spans: const PipeSpan[:]) -> u64 {
+    var total: u64 = 0;
+    for s in spans { total = min(MAX_RW_COUNT, total + min(s.size, MAX_RW_COUNT)); }
+    if total == 0 { return 0; }
+    let begin = slot * MAX_IOV;
+    let end = begin + spans.len;
+    if rt.vectors.len < end { rt.vectors.resize(end, PipeSpan {}); }
+    for s, idx in spans { rt.vectors[begin + idx] = s; }
+    return total;
+}
+
+fn submit_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+               table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&, rt: PipeRuntime&, desc_idx: i64,
+               call: u64, arg1: u64, arg2: u64) -> i64, bool {
+    let file = table.descriptions[desc_idx];
+    let reading = call == knix_abi::SYS_READ || call == knix_abi::SYS_READV;
+    if (reading && file.kind != .PipeRead) || (!reading && file.kind != .PipeWrite) {
+        return knix_abi::ERR_BADF, false;
+    }
+    var length = min(arg2, MAX_RW_COUNT);
+    var vec_count: i64 = 0;
+    if call == knix_abi::SYS_WRITEV || call == knix_abi::SYS_READV {
+        var spans: PipeSpan[>..] = [];
+        let rc = load_iov(pid, memory, arg1, arg2, spans);
+        if rc < 0 { return rc, false; }
+        length = save_spans(rt, slot, spans[..]);
+        vec_count = spans.len;
+    }
+    if length == 0 { return 0, false; }
+    knix_resources::retain_description(table, desc_idx);
+    rt.waits[slot] = PipeWait {
+        active: true,
+        description: desc_idx,
+        operation: call,
+        address: arg1,
+        length: length,
+        completed: 0,
+        vector_count: vec_count,
+    };
+    rt.active_waits += 1;
+    let res = try_pipe(pid, group_pid, slot, memory, table, pipes, rt);
+    if res == WAIT { return 0, true; }
+    finish_pipe(rt, slot, table);
+    return res, false;
+}
+
+fn finish_pipe(rt: PipeRuntime&, slot: i64, table: knix_resources::DescriptorTable&) {
+    if !rt.waits[slot].active { return; }
+    knix_resources::release_description(table, rt.waits[slot].description);
+    rt.waits[slot] = PipeWait {};
+    rt.active_waits -= 1;
+}
+
+fn copy_from_guest_spans(pid: i32, memory: const knix_execution::GuestMemory&,
+                         spans: const PipeSpan[:], offset: u64, out: u8[:]) -> i64, bool {
+    var used: i64 = 0;
+    var skip = offset;
+    var fault = false;
+    for span in spans {
+        if used == out.len { break; }
+        if skip >= span.size { skip -= span.size; continue; }
+        let size = min(span.size - skip, (out.len - used) as u64);
+        if span.address >= knix_execution::USER_END || skip >= knix_execution::USER_END - span.address {
+            fault = true;
+            break;
+        }
+        let src = span.address + skip;
+        skip = 0;
+        let readable = knix_execution::accessible(memory, knix_execution::GuestAddress { src }, knix_execution::CAN_READ);
+        let count = min(size, readable) as i64;
+        if count > 0 {
+            let got = knix_memory::read(pid, src, out[used..used + count]);
+            if got <= 0 { fault = true; break; }
+            used += got;
+            if (got as u64) < size { fault = true; break; }
+        } else {
+            fault = true;
+            break;
+        }
+    }
+    return used, fault;
+}
+
+fn write_to_guest_spans(pid: i32, memory: const knix_execution::GuestMemory&,
+                        spans: const PipeSpan[:], bytes: const u8[:]) -> i64 {
+    var written: i64 = 0;
+    for span in spans {
+        if written == bytes.len { break; }
+        if span.size == 0 { continue; }
+        if span.address >= knix_execution::USER_END { break; }
+        let want = min(span.size, (bytes.len - written) as u64);
+        let avail = knix_execution::accessible(memory, knix_execution::GuestAddress { span.address }, knix_execution::CAN_WRITE);
+        let count = min(want, avail) as i64;
+        if count <= 0 { break; }
+        let put = knix_memory::write(pid, span.address, bytes[written..written + count]);
+        if put <= 0 { break; }
+        written += put;
+        if (put as u64) < want { break; }
+    }
+    return written;
+}
+
+fn try_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+            table: const knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&, rt: PipeRuntime&) -> i64 {
+    let req: PipeWait& = rt.waits[slot];
+    let file = table.descriptions[req.description];
+    let pipe = file.resource;
+    let nonblock = (file.status_flags & knix_io::O_NONBLOCK) != 0;
+    let single: PipeSpan[1] = [PipeSpan { req.address, req.length }];
+    let begin = slot * MAX_IOV;
+    let is_vec = req.operation == knix_abi::SYS_WRITEV || req.operation == knix_abi::SYS_READV;
+    let spans: const PipeSpan[:] = if is_vec { rt.vectors[begin..begin + req.vector_count] } else { single[..] };
+
+    if req.operation == knix_abi::SYS_READ || req.operation == knix_abi::SYS_READV {
+        let avail = knix_pipes::available(pipes, pipe);
+        if avail == 0 {
+            if !knix_pipes::has_end(table, pipe, .PipeWrite) { return 0; }
+            return if nonblock { knix_abi::ERR_AGAIN } else { WAIT };
+        }
+        let want = min(req.length, avail as u64) as i64;
+        var tmp: u8[>..] = [];
+        tmp.resize(want, 0);
+        // Peek into tmp first, write to guest, then consume only the bytes actually written.
+        let base = pipe * knix_pipes::CAPACITY;
+        let head = pipes.buffers[pipe].head;
+        for i in want { tmp[i] = pipes.storage[base + ((head + i) % knix_pipes::CAPACITY)]; }
+        let copied = write_to_guest_spans(pid, memory, spans, tmp[..]);
+        if copied <= 0 { return knix_abi::ERR_FAULT; }
+        if !knix_pipes::take(pipes, pipe, tmp[..copied]) { return knix_abi::ERR_IO; }
+        return copied;
+    }
+
+    if !knix_pipes::has_end(table, pipe, .PipeRead) {
+        knix_linux_signal::send(group_pid, pid, SIGPIPE);
+        return if req.completed == 0 { knix_abi::ERR_PIPE } else { req.completed };
+    }
+    let remaining = req.length - (req.completed as u64);
+    let room = (knix_pipes::CAPACITY - knix_pipes::available(pipes, pipe)) as u64;
+    let atomic = req.length <= knix_pipes::ATOMIC_BYTES;
+    if room == 0 || (atomic && room < remaining) {
+        if !nonblock { return WAIT; }
+        return if req.completed == 0 { knix_abi::ERR_AGAIN } else { req.completed };
+    }
+    var tmp: u8[>..] = [];
+    tmp.resize(min(room, remaining) as i64, 0);
+    let used, fault = copy_from_guest_spans(pid, memory, spans, req.completed as u64, tmp[..]);
+    if fault && (atomic || req.completed + used == 0) { return knix_abi::ERR_FAULT; }
+    if !knix_pipes::append(pipes, pipe, tmp[..used]) { return knix_abi::ERR_IO; }
+    req.completed += used;
+    if !fault && !nonblock && (req.completed as u64) < req.length { return WAIT; }
+    return req.completed;
+}
+
+fn fd_events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
+             rt: const PipeRuntime&, desc_idx: i64) -> u32 {
+    let file = table.descriptions[desc_idx];
+    if file.kind == .EventPoll {
+        return if knix_event_polls::pending(rt.polls, desc_idx) { knix_ready_abi::READABLE } else { 0 };
+    }
+    if file.kind == .PipeRead {
+        let buffered = knix_pipes::available(pipes, file.resource) != 0;
+        let writer = knix_pipes::has_end(table, file.resource, .PipeWrite);
+        return (if buffered { knix_ready_abi::READABLE } else { 0 }) | (if writer { 0 } else { knix_ready_abi::POLLHUP });
+    }
+    if file.kind == .PipeWrite {
+        let room = knix_pipes::available(pipes, file.resource) < knix_pipes::CAPACITY;
+        let reader = knix_pipes::has_end(table, file.resource, .PipeRead);
+        return (if room { knix_ready_abi::WRITABLE } else { 0 }) | (if reader { 0 } else { knix_ready_abi::POLLERR });
+    }
+    if file.kind == .Input { return knix_ready_abi::READABLE | knix_ready_abi::POLLHUP; }
+    if file.kind == .Stream { return knix_ready_abi::WRITABLE; }
+    if file.kind == .Character && file.resource == knix_devices::RANDOM { return knix_ready_abi::READABLE; }
+    return knix_ready_abi::READABLE | knix_ready_abi::WRITABLE;
+}
+
+fn fd_generations(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
+                  rt: const PipeRuntime&, desc_idx: i64) -> u64, u64 {
+    let file = table.descriptions[desc_idx];
+    if file.kind == .EventPoll { return rt.polls.notifications[desc_idx], 0; }
+    if file.kind == .PipeRead { return pipes.buffers[file.resource].writes, 0; }
+    if file.kind == .PipeWrite { return 0, pipes.buffers[file.resource].space_reopened; }
+    return 0, 0;
+}
+
+fn refresh_polls(rt: PipeRuntime&, table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&) {
+    if rt.polls.registrations.len == 0 { return; }
+    knix_event_polls::purge(rt.polls, table);
+    var nested = false;
+    for watch, index in rt.polls.registrations {
+        if watch.nested { nested = true; }
+        else {
+            let ev = fd_events(table, pipes, rt, watch.target);
+            let r_gen, w_gen = fd_generations(table, pipes, rt, watch.target);
+            knix_event_polls::refresh(rt.polls, index, ev, knix_ready_abi::READABLE, knix_ready_abi::WRITABLE, r_gen, w_gen);
+        }
+    }
+    if !nested { return; }
+    for _ in knix_event_polls::MAX_LINKS {
+        for watch, index in rt.polls.registrations {
+            if !watch.nested { continue; }
+            let ev = if knix_event_polls::pending(rt.polls, watch.target) { knix_ready_abi::READABLE } else { 0 };
+            let r_gen, w_gen = fd_generations(table, pipes, rt, watch.target);
+            knix_event_polls::refresh(rt.polls, index, ev, knix_ready_abi::READABLE, knix_ready_abi::WRITABLE, r_gen, w_gen);
+        }
+    }
+}
+
+fn epoll_create(table: knix_resources::DescriptorTable&, call: u64, arg: u64) -> i64 {
+    let flags = arg & 0xffffffff;
+    if call == knix_abi::SYS_EPOLL_CREATE {
+        if (flags as! i32) <= 0 { return knix_abi::ERR_INVAL; }
+    } else if (flags & ~knix_io::O_CLOEXEC) != 0 { return knix_abi::ERR_INVAL; }
+    let cloexec = call == knix_abi::SYS_EPOLL_CREATE1 && flags != 0;
+    return knix_io::fd_result(knix_resources::open_resource(table, .EventPoll, 0, cloexec, 2));
+}
+
+fn epoll_ctl(pid: i32, memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
+             pipes: const knix_pipes::Pipes&, rt: PipeRuntime&, epfd: u64, op: u64, fd: u64, ev_addr: u64, machine: u16) -> i64 {
+    knix_event_polls::purge(rt.polls, table);
+    let owner = knix_resources::slot(table, knix_resources::GuestFd { (epfd & 0xffffffff) as i64 });
+    let descriptor = (fd & 0xffffffff) as i64;
+    let target = knix_resources::slot(table, knix_resources::GuestFd { descriptor });
+    if owner < 0 || target < 0 { return knix_abi::ERR_BADF; }
+    if owner == target || table.descriptions[owner].kind != .EventPoll { return knix_abi::ERR_INVAL; }
+    let kind = table.descriptions[target].kind;
+    if kind == .File || kind == .Directory || kind == .HostRoFile || kind == .HostRoDir ||
+       kind == .DeviceDirectory || (kind == .Character && table.descriptions[target].resource != knix_devices::RANDOM) {
+        return knix_abi::ERR_PERM;
+    }
+    let idx = knix_event_polls::find(rt.polls, owner, descriptor, target);
+    if op == knix_ready_abi::EPOLL_CTL_DEL {
+        if idx < 0 { return knix_abi::ERR_NOENT; }
+        knix_event_polls::remove(rt.polls, idx);
+        return 0;
+    }
+    if op != knix_ready_abi::EPOLL_CTL_ADD && op != knix_ready_abi::EPOLL_CTL_MOD { return knix_abi::ERR_INVAL; }
+    let width, data_off = epoll_layout(machine);
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { ev_addr }, knix_execution::CAN_READ) < (width as u64) {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[16] = [0; 16];
+    if knix_memory::read(pid, ev_addr, raw[..width]) != width { return knix_abi::ERR_FAULT; }
+    let interest = knix_elf::le32(raw[..width], 0);
+    if (interest & knix_ready_abi::EPOLL_EXCLUSIVE) != 0 { return knix_abi::ERR_INVAL; }
+    let nested = kind == .EventPoll;
+    let watch = knix_event_polls::Registration {
+        owner: owner, owner_identity: table.descriptions[owner].identity,
+        descriptor: descriptor, target: target, target_identity: table.descriptions[target].identity,
+        nested: nested,
+        interest: interest | knix_ready_abi::POLLERR | knix_ready_abi::POLLHUP,
+        edge: (interest & knix_ready_abi::EPOLL_EDGE) != 0,
+        oneshot: (interest & knix_ready_abi::EPOLL_ONESHOT) != 0,
+        data: knix_elf::le64(raw[..width], data_off),
+    };
+    if op == knix_ready_abi::EPOLL_CTL_ADD {
+        if idx >= 0 { return knix_abi::ERR_EXIST; }
+        if rt.polls.registrations.len == knix_event_polls::WATCH_LIMIT { return knix_abi::ERR_NOSPC; }
+        if nested && !knix_event_polls::permits_nesting(rt.polls, owner, target) { return knix_abi::ERR_LOOP; }
+        rt.polls.registrations.push(watch);
+    } else {
+        if idx < 0 { return knix_abi::ERR_NOENT; }
+        rt.polls.registrations[idx] = watch;
+    }
+    refresh_polls(rt, table, pipes);
+    return 0;
+}
+
+fn sample_ready(req: const ReadyWait&, table: const knix_resources::DescriptorTable&,
+                pipes: const knix_pipes::Pipes&, rt: const PipeRuntime&, report: ReadyReport&) {
+    let select = req.kind == .Select;
+    let words = knix_resources::FD_WORDS;
+    for i in req.count {
+        var fd = i;
+        var requested: u32 = 0;
+        let w = i >> 6;
+        let bit = (1 as u64) << (i & 63);
+        if select {
+            let desired = req.sets[w] | req.sets[words + w] | req.sets[2 * words + w];
+            if (desired & bit) == 0 { continue; }
+        } else {
+            fd = req.watchers[i].descriptor;
+            requested = req.watchers[i].events;
+            if fd < 0 { continue; }
+        }
+        let desc = knix_resources::slot(table, knix_resources::GuestFd { fd });
+        let ev = if desc < 0 { knix_ready_abi::POLLNVAL } else { fd_events(table, pipes, rt, desc) };
+        if !select {
+            let matching = ev & (requested | knix_ready_abi::REPORT_ALWAYS);
+            report.events[i] = matching as u16;
+            if matching != 0 { report.count += 1; }
+        } else {
+            if desc < 0 { report.count = knix_abi::ERR_BADF; return; }
+            let masks: u32[3] = [knix_ready_abi::SELECT_READ, knix_ready_abi::SELECT_WRITE, knix_ready_abi::SELECT_EXCEPT];
+            for d in 3 {
+                let idx = d * words + w;
+                if (req.sets[idx] & bit) != 0 && (ev & masks[d]) != 0 {
+                    report.sets[idx] |= bit;
+                    report.count += 1;
+                }
+            }
+        }
+    }
+}
+
+fn decode_timeout_ptr(pid: i32, memory: const knix_execution::GuestMemory&, ptr: u64,
+                      microseconds: bool, now: i64, out_deadline: i64&) -> i64 {
+    if ptr == 0 { return 0; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { ptr }, knix_execution::CAN_READ) < 16 {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[16] = [0; 16];
+    if knix_memory::read(pid, ptr, raw[..]) != 16 { return knix_abi::ERR_FAULT; }
+    let ns = knix_linux_clock::decode_duration(raw[..], microseconds);
+    if ns < 0 { return knix_abi::ERR_INVAL; }
+    let ms = knix_linux_clock::ceil_milliseconds(ns);
+    out_deadline = now + min(ms, MAX_TIME - now);
+    return 0;
+}
+
+fn apply_temp_mask(pid: i32, memory: const knix_execution::GuestMemory&, mask_ptr: u64,
+                   sigsetsize: u64, req: ReadyWait&) -> i64 {
+    if mask_ptr == 0 { return 0; }
+    if sigsetsize != 8 { return knix_abi::ERR_INVAL; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { mask_ptr }, knix_execution::CAN_READ) < 8 {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[8] = [0; 8];
+    if knix_memory::read(pid, mask_ptr, raw[..]) != 8 { return knix_abi::ERR_FAULT; }
+    var prev: u64 = 0;
+    if knix_ptrace::get_mask(pid, prev) < 0 { return knix_abi::ERR_IO; }
+    let next = knix_execution::signal_mask_after(0, knix_elf::le64(raw[..], 0), knix_execution::SET_MASK);
+    if knix_ptrace::set_mask(pid, next) < 0 { return knix_abi::ERR_IO; }
+    req.use_mask = true;
+    req.previous_mask = prev;
+    return 0;
+}
+
+fn restore_temp_mask(pid: i32, req: ReadyWait&) {
+    if req.use_mask {
+        knix_ptrace::set_mask(pid, req.previous_mask);
+        req.use_mask = false;
+    }
+}
+
+fn deliver_ready(pid: i32, memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
+                 pipes: const knix_pipes::Pipes&, rt: PipeRuntime&, req: const ReadyWait&, machine: u16) -> i64 {
+    if req.kind == .Poll {
+        var report = ReadyReport {};
+        sample_ready(req, table, pipes, rt, report);
+        for i in req.count {
+            var rev: u8[2] = [0; 2];
+            knix_stat::put_field(rev[..], 0, report.events[i], 2);
+            let addr = req.poll_address + ((i * knix_ready_abi::POLLFD_BYTES + 6) as u64);
+            if knix_memory::write(pid, addr, rev[..]) != 2 { return knix_abi::ERR_FAULT; }
+        }
+        return report.count;
+    }
+    if req.kind == .Select {
+        var report = ReadyReport {};
+        sample_ready(req, table, pipes, rt, report);
+        if report.count < 0 { return report.count; }
+        let words = (req.count + 63) / 64;
+        for d in 3 {
+            let addr = req.set_addresses[d];
+            if addr == 0 || req.set_bytes == 0 { continue; }
+            var out: u8[knix_resources::FD_WORDS * 8] = [0; knix_resources::FD_WORDS * 8];
+            for w in words {
+                knix_stat::put_field(out[..], w * 8, report.sets[d * knix_resources::FD_WORDS + w], 8);
+            }
+            if knix_memory::write(pid, addr, out[..req.set_bytes]) != req.set_bytes { return knix_abi::ERR_FAULT; }
+        }
+        return report.count;
+    }
+    // EventPoll delivery (respects x86-64 12B vs AArch64 16B struct epoll_event ABI).
+    let width, data_off = epoll_layout(machine);
+    let through = rt.polls.sequence;
+    var count: i64 = 0;
+    while count < req.count {
+        let idx = knix_event_polls::next(rt.polls, req.event_poll, through);
+        if idx < 0 { break; }
+        let watch = rt.polls.registrations[idx];
+        var raw: u8[16] = [0; 16];
+        knix_stat::put_field(raw[..width], 0, watch.current, 4);
+        knix_stat::put_field(raw[..width], data_off, watch.data, 8);
+        let dst = req.poll_address + ((count * width) as u64);
+        if knix_memory::write(pid, dst, raw[..width]) != width {
+            return if count == 0 { knix_abi::ERR_FAULT } else { count };
+        }
+        knix_event_polls::delivered(rt.polls, idx);
+        count += 1;
+    }
+    return count;
+}
+
+fn ready_now(req: const ReadyWait&, table: const knix_resources::DescriptorTable&,
+             pipes: const knix_pipes::Pipes&, rt: const PipeRuntime&) -> bool {
+    if req.kind == .EventPoll { return knix_event_polls::pending(rt.polls, req.event_poll); }
+    var report = ReadyReport {};
+    sample_ready(req, table, pipes, rt, report);
+    return report.count != 0;
+}
+
+fn submit_readiness(pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+                    table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&, rt: PipeRuntime&,
+                    call: u64, frame: const u64[:], now: i64, machine: u16) -> i64, bool {
+    refresh_polls(rt, table, pipes);
+    var req = ReadyWait {};
+    if call == knix_abi::SYS_NANOSLEEP || call == knix_abi::SYS_CLOCK_NANOSLEEP {
+        let is_clock = call == knix_abi::SYS_CLOCK_NANOSLEEP;
+        let clock_id = if is_clock { frame[1] & 0xffffffff } else { 1 };
+        let flags = if is_clock { frame[2] & 0xffffffff } else { 0 };
+        let req_addr = if is_clock { frame[3] } else { frame[1] };
+        if (clock_id != 0 && clock_id != 1 && clock_id != 7) || (flags & ~1) != 0 {
+            return knix_abi::ERR_INVAL, false;
+        }
+        if req_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { req_addr }, knix_execution::CAN_READ) < 16 {
+            return knix_abi::ERR_FAULT, false;
+        }
+        var raw: u8[16] = [0; 16];
+        if knix_memory::read(pid, req_addr, raw[..]) != 16 { return knix_abi::ERR_FAULT, false; }
+        let ns = knix_linux_clock::decode_duration(raw[..], false);
+        if ns < 0 { return knix_abi::ERR_INVAL, false; }
+        let ms = knix_linux_clock::ceil_milliseconds(ns);
+        var wake_at: i64 = now;
+        if flags == 1 {
+            let cur_ms = if clock_id == 0 { time_ns() / knix_linux_clock::NANOS_PER_MILLISECOND } else { now };
+            if ms > cur_ms { wake_at = now + min(ms - cur_ms, MAX_TIME - now); }
+        } else {
+            wake_at = now + min(ms, MAX_TIME - now);
+        }
+        if wake_at <= now { return 0, false; }
+        req.kind = .Poll;
+        req.count = 0;
+        req.deadline = wake_at;
+        rt.ready_waits[slot] = req;
+        rt.active_ready += 1;
+        return 0, true;
+    }
+    if call == knix_abi::SYS_POLL || call == knix_abi::SYS_PPOLL {
+        let count = frame[2] & 0xffffffff;
+        if count > (table.allocation_limit as u64) { return knix_abi::ERR_INVAL, false; }
+        req.kind = .Poll;
+        req.count = count as i64;
+        req.poll_address = frame[1];
+        if req.count > 0 {
+            let bytes = req.count * knix_ready_abi::POLLFD_BYTES;
+            if knix_execution::accessible(memory, knix_execution::GuestAddress { req.poll_address }, knix_execution::CAN_WRITE) < (bytes as u64) {
+                return knix_abi::ERR_FAULT, false;
+            }
+            var raw: u8[knix_resources::FD_LIMIT * 8] = [0; knix_resources::FD_LIMIT * 8];
+            if knix_memory::read(pid, req.poll_address, raw[..bytes]) != bytes { return knix_abi::ERR_FAULT, false; }
+            for i in req.count {
+                let at = i * 8;
+                req.watchers[i] = ReadyWatch { knix_elf::le32(raw[..bytes], at) as! i32, knix_elf::le16(raw[..bytes], at + 4) };
+            }
+        }
+        if call == knix_abi::SYS_POLL {
+            let tmo = (frame[3] & 0xffffffff) as! i32;
+            if tmo >= 0 { req.deadline = now + min(tmo as i64, MAX_TIME - now); }
+        } else {
+            let trc = decode_timeout_ptr(pid, memory, frame[3], false, now, req.deadline);
+            if trc < 0 { return trc, false; }
+            let mrc = apply_temp_mask(pid, memory, frame[4], frame[5], req);
+            if mrc < 0 { return mrc, false; }
+        }
+    } else if call == knix_abi::SYS_SELECT || call == knix_abi::SYS_PSELECT6 {
+        let nfds = (frame[1] & 0xffffffff) as! i32;
+        if nfds < 0 { return knix_abi::ERR_INVAL, false; }
+        req.kind = .Select;
+        req.count = min(nfds as i64, table.allocation_limit);
+        let words = (req.count + 63) / 64;
+        req.set_bytes = words * 8;
+        if req.set_bytes > 0 {
+            for d in 3 {
+                let ptr = frame[2 + d];
+                req.set_addresses[d] = ptr;
+                if ptr == 0 { continue; }
+                if knix_execution::accessible(memory, knix_execution::GuestAddress { ptr }, knix_execution::CAN_WRITE) < (req.set_bytes as u64) {
+                    return knix_abi::ERR_FAULT, false;
+                }
+                var raw: u8[knix_resources::FD_WORDS * 8] = [0; knix_resources::FD_WORDS * 8];
+                if knix_memory::read(pid, ptr, raw[..req.set_bytes]) != req.set_bytes { return knix_abi::ERR_FAULT, false; }
+                for w in words {
+                    req.sets[d * knix_resources::FD_WORDS + w] = knix_elf::le64(raw[..req.set_bytes], w * 8);
+                }
+            }
+        }
+        let trc = decode_timeout_ptr(pid, memory, frame[5], call == knix_abi::SYS_SELECT, now, req.deadline);
+        if trc < 0 { return trc, false; }
+        if call == knix_abi::SYS_PSELECT6 && frame[6] != 0 {
+            if knix_execution::accessible(memory, knix_execution::GuestAddress { frame[6] }, knix_execution::CAN_READ) < 16 {
+                return knix_abi::ERR_FAULT, false;
+            }
+            var sigarg: u8[16] = [0; 16];
+            if knix_memory::read(pid, frame[6], sigarg[..]) != 16 { return knix_abi::ERR_FAULT, false; }
+            let mrc = apply_temp_mask(pid, memory, knix_elf::le64(sigarg[..], 0), knix_elf::le64(sigarg[..], 8), req);
+            if mrc < 0 { return mrc, false; }
+        }
+    } else {
+        let ep_slot = knix_resources::slot(table, knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 });
+        if ep_slot < 0 { return knix_abi::ERR_BADF, false; }
+        if table.descriptions[ep_slot].kind != .EventPoll { return knix_abi::ERR_INVAL, false; }
+        let maxev = (frame[3] & 0xffffffff) as! i32;
+        if maxev <= 0 || maxev > 65536 { return knix_abi::ERR_INVAL, false; }
+        let width, _ = epoll_layout(machine);
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { frame[2] }, knix_execution::CAN_WRITE) < ((maxev as u64) * (width as u64)) {
+            return knix_abi::ERR_FAULT, false;
+        }
+        req.kind = .EventPoll;
+        req.event_poll = ep_slot;
+        req.poll_address = frame[2];
+        req.count = maxev;
+        if call == knix_abi::SYS_EPOLL_PWAIT2 {
+            let trc = decode_timeout_ptr(pid, memory, frame[4], false, now, req.deadline);
+            if trc < 0 { return trc, false; }
+            let mrc = apply_temp_mask(pid, memory, frame[5], frame[6], req);
+            if mrc < 0 { return mrc, false; }
+        } else {
+            let tmo = (frame[4] & 0xffffffff) as! i32;
+            if tmo >= 0 { req.deadline = now + min(tmo as i64, MAX_TIME - now); }
+            if call == knix_abi::SYS_EPOLL_PWAIT {
+                let mrc = apply_temp_mask(pid, memory, frame[5], frame[6], req);
+                if mrc < 0 { return mrc, false; }
+            }
+        }
+    }
+
+    if ready_now(req, table, pipes, rt) || (req.deadline >= 0 && now >= req.deadline) {
+        let res = deliver_ready(pid, memory, table, pipes, rt, req, machine);
+        restore_temp_mask(pid, req);
+        return res, false;
+    }
+    rt.ready_waits[slot] = req;
+    rt.active_ready += 1;
+    return 0, true;
+}
+
+fn wake_waiters(group_pid: i32, threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
+                memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
+                pipes: knix_pipes::Pipes&, rt: PipeRuntime&, now: i64, machine: u16) -> i32 {
+    if rt.polls.registrations.len > 0 { refresh_polls(rt, table, pipes); }
+    if !has_waits(rt) { return 0; }
+    var shared_slot: i64 = -1;
+    var shared_sig: i64 = 0;
+
+    for slot in knix_execution::THREAD_LIMIT {
+        if threads.entries[slot].id == 0 { continue; }
+        let target = threads.entries[slot].kernel_id;
+        if rt.waits[slot].active {
+            let res = try_pipe(target, group_pid, slot, memory, table, pipes, rt);
+            if res != WAIT {
+                finish_pipe(rt, slot, table);
+                threads.entries[slot].reply = res;
+                threads.entries[slot].reply_pending = true;
+                rt.reply_restart[slot] = 0;
+                continue;
+            }
+            var pending: u64 = 0;
+            let status = knix_linux_signal::pending(target, 0, pending);
+            if status < 0 { return status; }
+            let sig = knix_execution::interrupting_signal(actions, pending);
+            if sig != 0 {
+                interrupt_pipe(threads, actions, table, rt, slot, sig);
+            } else if shared_slot < 0 {
+                let sh = knix_linux_signal::pending(target, 1, pending);
+                if sh < 0 { return sh; }
+                let ssig = knix_execution::interrupting_signal(actions, pending);
+                if ssig != 0 { shared_slot = slot; shared_sig = ssig; }
+            }
+        } else if rt.ready_waits[slot].kind != .None {
+            let req = rt.ready_waits[slot];
+            if ready_now(req, table, pipes, rt) || (req.deadline >= 0 && now >= req.deadline) {
+                let res = deliver_ready(target, memory, table, pipes, rt, req, machine);
+                restore_temp_mask(target, rt.ready_waits[slot]);
+                rt.ready_waits[slot] = ReadyWait {};
+                rt.active_ready -= 1;
+                threads.entries[slot].reply = res;
+                threads.entries[slot].reply_pending = true;
+                rt.reply_restart[slot] = 0;
+                continue;
+            }
+            var pending: u64 = 0;
+            let status = knix_linux_signal::pending(target, 0, pending);
+            if status < 0 { return status; }
+            let sig = knix_execution::interrupting_signal(actions, pending);
+            if sig != 0 {
+                // shortcut: restores previous_mask immediately on EINTR; signals blocked in previous_mask stay masked.
+                restore_temp_mask(target, rt.ready_waits[slot]);
+                rt.ready_waits[slot] = ReadyWait {};
+                rt.active_ready -= 1;
+                threads.entries[slot].reply = knix_abi::ERR_INTR;
+                threads.entries[slot].reply_pending = true;
+                rt.reply_restart[slot] = 0;
+            } else if shared_slot < 0 {
+                let sh = knix_linux_signal::pending(target, 1, pending);
+                if sh < 0 { return sh; }
+                let ssig = knix_execution::interrupting_signal(actions, pending);
+                if ssig != 0 { shared_slot = slot; shared_sig = ssig; }
+            }
+        }
+    }
+
+    if shared_slot >= 0 {
+        if rt.waits[shared_slot].active {
+            interrupt_pipe(threads, actions, table, rt, shared_slot, shared_sig);
+        } else if rt.ready_waits[shared_slot].kind != .None {
+            restore_temp_mask(threads.entries[shared_slot].kernel_id, rt.ready_waits[shared_slot]);
+            rt.ready_waits[shared_slot] = ReadyWait {};
+            rt.active_ready -= 1;
+            threads.entries[shared_slot].reply = knix_abi::ERR_INTR;
+            threads.entries[shared_slot].reply_pending = true;
+            rt.reply_restart[shared_slot] = 0;
+        }
+    }
+    return 0;
+}
+
+fn interrupt_pipe(threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
+                  table: knix_resources::DescriptorTable&, rt: PipeRuntime&, slot: i64, sig: i64) {
+    let completed = rt.waits[slot].completed;
+    let op = rt.waits[slot].operation;
+    finish_pipe(rt, slot, table);
+    if completed > 0 {
+        threads.entries[slot].reply = completed;
+        rt.reply_restart[slot] = 0;
+    } else if (actions.flags[sig] & knix_execution::RESTART) != 0 {
+        threads.entries[slot].reply = knix_abi::RESTART_SYSCALL;
+        rt.reply_restart[slot] = op;
+    } else {
+        threads.entries[slot].reply = knix_abi::ERR_INTR;
+        rt.reply_restart[slot] = 0;
+    }
+    threads.entries[slot].reply_pending = true;
+}
+
+fn cancel_thread(rt: PipeRuntime&, table: knix_resources::DescriptorTable&, slot: i64) {
+    if rt.waits[slot].active { finish_pipe(rt, slot, table); }
+    if rt.ready_waits[slot].kind != .None {
+        rt.ready_waits[slot] = ReadyWait {};
+        rt.active_ready -= 1;
+    }
+    rt.reply_restart[slot] = 0;
+}

@@ -8,6 +8,7 @@ import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
 import domain.resources.file_metadata;
+import domain.resources.pipes;
 import domain.resources.ro_mounts;
 import domain.resources.virtual_files;
 import platform.linux_ro_mounts;
@@ -29,6 +30,7 @@ let F_GETLK: u64 = 5;
 let F_SETLK: u64 = 6;
 let F_SETLKW: u64 = 7;
 let F_DUPFD_CLOEXEC: u64 = 1030;
+let F_GETPIPE_SZ: u64 = 1032;
 let O_APPEND: u64 = 0x400;
 let AT_REMOVEDIR: u64 = 0x200;
 let AT_SYMLINK_FOLLOW: u64 = 0x400;
@@ -40,6 +42,7 @@ let FIOCLEX: u64 = 0x5451;
 root struct ProcessFs {
     cwd: u8[>..] = [],
     umask: u32 = 0x12,
+    stdin_data: u8[>..] = [],
 }
 
 fn current_cwd(fs: const ProcessFs&) -> const u8[:] {
@@ -341,6 +344,9 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             if minimum >= table.allocation_limit { return knix_abi::ERR_INVAL; }
             return fd_result(knix_resources::duplicate(table, fd, minimum, cmd == F_DUPFD_CLOEXEC));
         }
+        if cmd == F_GETPIPE_SZ {
+            return if knix_resources::is_pipe(description.kind) { knix_pipes::CAPACITY } else { knix_abi::ERR_INVAL };
+        }
         return knix_abi::ERR_INVAL;
     }
     if call == knix_abi::SYS_FSYNC || call == knix_abi::SYS_FDATASYNC {
@@ -504,6 +510,16 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
                              frame[2], frame[3] & 0xffffffff);
         }
         return knix_abi::ERR_ISDIR;
+    }
+    if description.kind == .Input {
+        if call == knix_abi::SYS_LSEEK || call == knix_abi::SYS_PREAD64 { return knix_abi::ERR_SPIPE; }
+        if call == knix_abi::SYS_READV {
+            return read_stdin_vectors(pid, memory, fs.stdin_data[..], table, fd, frame[2], frame[3]);
+        }
+        if call == knix_abi::SYS_READ {
+            return read_stdin(pid, memory, fs.stdin_data[..], table, fd, description.offset, frame[2], frame[3]);
+        }
+        return knix_abi::ERR_BADF;
     }
     if description.kind != .File {
         if call == knix_abi::SYS_LSEEK || call == knix_abi::SYS_PREAD64 {
@@ -1739,6 +1755,46 @@ fn read_virtual_vectors(pid: i32, memory: const knix_execution::GuestMemory&, fi
         let got = write_memory(pid, memory, base, data);
         if got < 0 { return if total == 0 { got } else { total }; }
         if got > 0 { knix_resources::seek(table, fd, desc.offset + (got as u64)); }
+        total += got;
+        if (got as u64) < len { break; }
+    }
+    return total;
+}
+
+fn read_stdin(pid: i32, memory: const knix_execution::GuestMemory&, data: const u8[:],
+              table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+              offset: u64, buf_addr: u64, count_raw: u64) -> i64 {
+    if count_raw == 0 || offset >= (data.len as u64) { return 0; }
+    let start = offset as i64;
+    let chunk = min(min(count_raw, MAX_IO) as i64, data.len - start);
+    let transferred = write_memory(pid, memory, buf_addr, data[start..start + chunk]);
+    if transferred > 0 { knix_resources::seek(table, fd, offset + (transferred as u64)); }
+    return transferred;
+}
+
+fn read_stdin_vectors(pid: i32, memory: const knix_execution::GuestMemory&, data: const u8[:],
+                      table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
+                      iov_addr: u64, iovcnt_raw: u64) -> i64 {
+    let count = iovcnt_raw as! i64;
+    if count < 0 || count > 1024 { return knix_abi::ERR_INVAL; }
+    if count == 0 { return 0; }
+    let table_bytes = (count as u64) * 16;
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < table_bytes {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[16] = [0; 16];
+    var total: i64 = 0;
+    for i in count {
+        if knix_memory::read(pid, iov_addr + (i as u64) * 16, raw[..]) != 16 {
+            return if total == 0 { knix_abi::ERR_FAULT } else { total };
+        }
+        let base = knix_elf::le64(raw[..], 0);
+        let len = knix_elf::le64(raw[..], 8);
+        if len == 0 { continue; }
+        let desc, ok = knix_resources::describe(table, fd);
+        if !ok { return if total == 0 { knix_abi::ERR_BADF } else { total }; }
+        let got = read_stdin(pid, memory, data, table, fd, desc.offset, base, len);
+        if got < 0 { return if total == 0 { got } else { total }; }
         total += got;
         if (got as u64) < len { break; }
     }

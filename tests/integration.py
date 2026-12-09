@@ -611,6 +611,212 @@ def check_rw_workspace():
                 assert (work_dir / "test.db").stat().st_size > 0
 
 
+def check_pipes_and_readiness():
+    source = FIXTURES / "pipes_readiness.c"
+    binary = FIXTURES / "pipes_readiness"
+    source.write_text(
+        "#define _GNU_SOURCE\n"
+        "#include <errno.h>\n"
+        "#include <fcntl.h>\n"
+        "#include <poll.h>\n"
+        "#include <pthread.h>\n"
+        "#include <signal.h>\n"
+        "#include <stdint.h>\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "#include <string.h>\n"
+        "#include <sys/epoll.h>\n"
+        "#include <sys/ioctl.h>\n"
+        "#include <sys/select.h>\n"
+        "#include <sys/uio.h>\n"
+        "#include <time.h>\n"
+        "#include <unistd.h>\n"
+        "#define CHECK(cond, code) do { if (!(cond)) { fprintf(stderr, \"fail %d errno=%d\\n\", (code), errno); return (code); } } while (0)\n"
+        "struct PipeArg { int rfd; int wfd; size_t total; };\n"
+        "static void *writer_thread(void *arg) {\n"
+        "    struct PipeArg *p = (struct PipeArg *)arg;\n"
+        "    struct timespec ts = { 0, 20000000 };\n"
+        "    nanosleep(&ts, NULL);\n"
+        "    char *blk = (char *)malloc(p->total);\n"
+        "    if (!blk) return (void *)1;\n"
+        "    memset(blk, 'Z', p->total);\n"
+        "    struct iovec iov[2] = { { blk, p->total / 2 }, { blk + p->total / 2, p->total - p->total / 2 } };\n"
+        "    ssize_t n = writev(p->wfd, iov, 2);\n"
+        "    free(blk);\n"
+        "    return (n == (ssize_t)p->total) ? NULL : (void *)2;\n"
+        "}\n"
+        "static void *delayed_byte(void *arg) {\n"
+        "    int wfd = *(int *)arg;\n"
+        "    struct timespec ts = { 0, 20000000 };\n"
+        "    nanosleep(&ts, NULL);\n"
+        "    ssize_t n = write(wfd, \"Q\", 1);\n"
+        "    return (n == 1) ? NULL : (void *)1;\n"
+        "}\n"
+        "int main(void) {\n"
+        "    // 1. --stdin verification.\n"
+        "    char s1[4] = {0}, s2[8] = {0};\n"
+        "    struct iovec siov[2] = { { s1, 3 }, { s2, 6 } };\n"
+        "    CHECK(readv(0, siov, 2) == 9 && memcmp(s1, \"std\", 3) == 0 && memcmp(s2, \"in-ok!\", 6) == 0, 1);\n"
+        "    CHECK(read(0, s1, 1) == 0, 2);\n"
+        "    CHECK(lseek(0, 0, SEEK_SET) == -1 && errno == ESPIPE, 3);\n"
+        "    CHECK(write(0, \"x\", 1) == -1 && errno == EBADF, 4);\n"
+        "\n"
+        "    // 2. Non-blocking pipe2 + F_GETPIPE_SZ + FIONBIO + SIGPIPE(SIG_IGN).\n"
+        "    int p[2];\n"
+        "    CHECK(pipe2(p, O_NONBLOCK | O_CLOEXEC) == 0, 5);\n"
+        "    CHECK(fcntl(p[1], F_GETPIPE_SZ) == 65536, 6);\n"
+        "    char tmp[8];\n"
+        "    CHECK(read(p[0], tmp, 1) == -1 && errno == EAGAIN, 7);\n"
+        "    int nb = 0;\n"
+        "    CHECK(ioctl(p[0], FIONBIO, &nb) == 0 && (fcntl(p[0], F_GETFL) & O_NONBLOCK) == 0, 8);\n"
+        "    nb = 1;\n"
+        "    CHECK(ioctl(p[0], FIONBIO, &nb) == 0 && (fcntl(p[0], F_GETFL) & O_NONBLOCK) != 0, 9);\n"
+        "    CHECK(write(p[1], \"abc\", 3) == 3, 10);\n"
+        "    CHECK(read(p[0], tmp, 3) == 3 && memcmp(tmp, \"abc\", 3) == 0, 11);\n"
+        "    signal(SIGPIPE, SIG_IGN);\n"
+        "    close(p[0]);\n"
+        "    CHECK(write(p[1], \"x\", 1) == -1 && errno == EPIPE, 12);\n"
+        "    close(p[1]);\n"
+        "\n"
+        "    // 3. Multi-threaded blocking >64 KiB writev + blocking read.\n"
+        "    int bp[2];\n"
+        "    CHECK(pipe2(bp, O_CLOEXEC) == 0, 13);\n"
+        "    struct PipeArg warg = { bp[0], bp[1], 81920 };\n"
+        "    pthread_t th;\n"
+        "    CHECK(pthread_create(&th, NULL, writer_thread, &warg) == 0, 14);\n"
+        "    size_t got = 0;\n"
+        "    char rbuf[4096];\n"
+        "    while (got < warg.total) {\n"
+        "        ssize_t n = read(bp[0], rbuf, sizeof(rbuf));\n"
+        "        CHECK(n > 0, 15);\n"
+        "        CHECK(rbuf[0] == 'Z' && rbuf[n - 1] == 'Z', 16);\n"
+        "        got += (size_t)n;\n"
+        "    }\n"
+        "    void *tret = (void *)1;\n"
+        "    CHECK(pthread_join(th, &tret) == 0 && tret == NULL, 17);\n"
+        "\n"
+        "    // 4. poll / ppoll / select / pselect6 (timeouts + cross-thread wakeup + POLLHUP/POLLNVAL).\n"
+        "    struct pollfd pfds[2] = { { bp[0], POLLIN, 0 }, { 99, POLLIN, 0 } };\n"
+        "    CHECK(poll(pfds, 2, 0) == 1 && pfds[0].revents == 0 && pfds[1].revents == POLLNVAL, 18);\n"
+        "    struct pollfd pwait = { bp[0], POLLIN, 0 };\n"
+        "    CHECK(poll(&pwait, 1, 15) == 0 && pwait.revents == 0, 19);\n"
+        "    CHECK(pthread_create(&th, NULL, delayed_byte, &bp[1]) == 0, 20);\n"
+        "    CHECK(poll(&pwait, 1, 2000) == 1 && (pwait.revents & POLLIN) != 0, 21);\n"
+        "    CHECK(pthread_join(th, &tret) == 0 && tret == NULL, 22);\n"
+        "    fd_set rfds;\n"
+        "    FD_ZERO(&rfds);\n"
+        "    FD_SET(bp[0], &rfds);\n"
+        "    struct timeval tv = { 0, 0 };\n"
+        "    CHECK(select(bp[0] + 1, &rfds, NULL, NULL, &tv) == 1 && FD_ISSET(bp[0], &rfds), 23);\n"
+        "    struct timespec pts = { 0, 5000000 };\n"
+        "    CHECK(pselect(0, NULL, NULL, NULL, &pts, NULL) == 0, 24);\n"
+        "    CHECK(ppoll(&pwait, 1, &pts, NULL) == 1 && (pwait.revents & POLLIN) != 0, 25);\n"
+        "    CHECK(read(bp[0], tmp, 1) == 1 && tmp[0] == 'Q', 26);\n"
+        "\n"
+        "    // 5. epoll_create1 / epoll_ctl / epoll_pwait (level, EPOLLET, EPOLLONESHOT, nested, 64-bit data ABI).\n"
+        "    int ep = epoll_create1(EPOLL_CLOEXEC);\n"
+        "    CHECK(ep >= 0, 27);\n"
+        "    int reg = open(\"/ro/seed\", O_RDONLY);\n"
+        "    struct epoll_event ev = { .events = EPOLLIN, .data.u64 = 0x1122334455667788ULL };\n"
+        "    CHECK(reg >= 0 && epoll_ctl(ep, EPOLL_CTL_ADD, reg, &ev) == -1 && errno == EPERM, 28);\n"
+        "    close(reg);\n"
+        "    ev.events = EPOLLIN | EPOLLET;\n"
+        "    CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, bp[0], &ev) == 0, 29);\n"
+        "    struct epoll_event out[2];\n"
+        "    CHECK(epoll_pwait(ep, out, 2, 0, NULL) == 0, 30);\n"
+        "    CHECK(write(bp[1], \"1\", 1) == 1, 31);\n"
+        "    CHECK(epoll_pwait(ep, out, 2, 0, NULL) == 1 && (out[0].events & EPOLLIN) != 0 && out[0].data.u64 == 0x1122334455667788ULL, 32);\n"
+        "    // EPOLLET does not re-fire without new write.\n"
+        "    CHECK(epoll_pwait(ep, out, 2, 0, NULL) == 0, 33);\n"
+        "    CHECK(write(bp[1], \"2\", 1) == 1, 34);\n"
+        "    CHECK(epoll_pwait(ep, out, 2, 0, NULL) == 1 && out[0].data.u64 == 0x1122334455667788ULL, 35);\n"
+        "    // EPOLLONESHOT fires once until EPOLL_CTL_MOD re-arms.\n"
+        "    ev.events = EPOLLIN | EPOLLONESHOT;\n"
+        "    ev.data.u64 = 0xabcdef0123456789ULL;\n"
+        "    CHECK(epoll_ctl(ep, EPOLL_CTL_MOD, bp[0], &ev) == 0, 36);\n"
+        "    CHECK(epoll_pwait(ep, out, 2, 0, NULL) == 1 && out[0].data.u64 == 0xabcdef0123456789ULL, 37);\n"
+        "    CHECK(epoll_pwait(ep, out, 2, 0, NULL) == 0, 38);\n"
+        "    // Nested epoll.\n"
+        "    int outer = epoll_create1(EPOLL_CLOEXEC);\n"
+        "    struct epoll_event oev = { .events = EPOLLIN, .data.u64 = 0x55aa55aaULL };\n"
+        "    CHECK(outer >= 0 && epoll_ctl(outer, EPOLL_CTL_ADD, ep, &oev) == 0, 39);\n"
+        "    CHECK(epoll_pwait(outer, out, 2, 0, NULL) == 0, 40);\n"
+        "    ev.events = EPOLLIN;\n"
+        "    CHECK(epoll_ctl(ep, EPOLL_CTL_MOD, bp[0], &ev) == 0, 41);\n"
+        "    CHECK(epoll_pwait(outer, out, 2, 0, NULL) == 1 && out[0].data.u64 == 0x55aa55aaULL, 42);\n"
+        "    close(bp[1]);\n"
+        "    CHECK(read(bp[0], tmp, 2) == 2 && tmp[0] == '1' && tmp[1] == '2', 43);\n"
+        "    pwait.fd = bp[0]; pwait.events = POLLIN; pwait.revents = 0;\n"
+        "    CHECK(poll(&pwait, 1, 0) == 1 && (pwait.revents & POLLHUP) != 0, 44);\n"
+        "    close(outer); close(ep); close(bp[0]);\n"
+        "\n"
+        "    printf(\"pipes and readiness passed\\n\");\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    subprocess.run([*CC, "-O2", "-pthread", source, "-o", binary], check=True)
+    dir_grants = collect_ro_dir_grants(binary)
+    if dir_grants is None:
+        return
+    with TemporaryDirectory(prefix="knix-pipes-") as scratch:
+        base = Path(scratch)
+        stdin_file = base / "stdin.txt"
+        stdin_file.write_bytes(b"stdin-ok!")
+        ro_dir = base / "ro"
+        ro_dir.mkdir()
+        (ro_dir / "seed").write_bytes(b"x")
+
+        guest = invoke(
+            "run", "--mem-limit", "128", "--max-fds", "128",
+            "--stdin", stdin_file, *dir_grants, "--ro-dir", "/ro", ro_dir,
+            "--", binary,
+        )
+        assert guest.returncode == 0 and guest.stdout == b"pipes and readiness passed\n" and guest.stderr == b"", guest
+
+        # CLI validation for --stdin.
+        dup = invoke("run", "--stdin", stdin_file, "--stdin", stdin_file, "--", binary)
+        assert dup.returncode == 2, dup
+        missing = invoke("run", "--stdin", base / "nope", "--", binary)
+        assert missing.returncode == 126, missing
+
+        # Real host /usr/bin/cat reading from --stdin!
+        cat_tool = shutil.which("cat")
+        if cat_tool is not None:
+            cat_grants = collect_ro_dir_grants(cat_tool)
+            if cat_grants is not None:
+                res = invoke("run", "--mem-limit", "128", "--max-fds", "128",
+                             "--stdin", stdin_file, *cat_grants, "--", cat_tool)
+                assert res.returncode == 0 and res.stdout == b"stdin-ok!" and res.stderr == b"", res
+
+    # On x86-64 with static musl, also run Knix's original stdin, pipes, and multi-threaded pipe fixtures!
+    if platform.machine() != "aarch64":
+        compiler = os.environ.get("KNIX_MUSL_CC") or shutil.which("musl-gcc")
+        if compiler:
+            with TemporaryDirectory(prefix="knix-musl-pipes-") as scratch:
+                base = Path(scratch)
+                empty_in = base / "empty"
+                empty_in.write_bytes(b"")
+                data_in = base / "data"
+                data_in.write_bytes(b"abcde")
+
+                stdin_bin = FIXTURES / "musl-stdin"
+                compile_libc_fixture("stdin.k", stdin_bin, shlex.split(compiler), (), "static")
+                assert invoke("run", "--", stdin_bin).returncode == 42
+                assert invoke("run", "--stdin", empty_in, "--", stdin_bin, "empty").returncode == 42
+                assert invoke("run", "--stdin", data_in, "--ro", "/input", data_in, "--", stdin_bin, "a", "b").returncode == 42
+
+                pipes_bin = FIXTURES / "musl-pipes"
+                compile_libc_fixture("pipes.k", pipes_bin, shlex.split(compiler), (), "static")
+                assert invoke("run", "--", pipes_bin).returncode == 42
+                assert invoke("run", "--", pipes_bin, "a", "b").returncode == 128 + signal.SIGPIPE
+
+                pt_bin = FIXTURES / "musl-pipe-threads"
+                compile_libc_fixture("pipe_threads.k", pt_bin, shlex.split(compiler), (), "static")
+                for mode in ("reuse", "eof", "vector", "broken", "interrupt", "restart"):
+                    res = invoke("run", "--", pt_bin, mode)
+                    assert res.returncode == 42, (mode, res)
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -791,4 +997,5 @@ if __name__ == "__main__":
     check_dynamic_glibc()
     check_real_workloads()
     check_rw_workspace()
+    check_pipes_and_readiness()
     print("Linux ELF runner integration passed")
