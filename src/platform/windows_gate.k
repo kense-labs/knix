@@ -90,7 +90,7 @@ fn set_ranges(gate: const Gate&, ranges: const u64[:]) -> bool {
     return true;
 }
 
-fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
+fn start(gate: Gate&, entry: u64, ranges: const u64[:], fast_handler: u64 = 0) -> bool {
     if !set_ranges(gate, ranges) { return false; }
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
     let kernel = knix_win::module_handle(kernel32[0]);
@@ -132,15 +132,26 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:]) -> bool {
     bytes[bytes.len - 1] = (compare - bytes.len) as! u8;
     bytes.append("\x31\xc0\xc3"); // CONTINUE_SEARCH.
     bytes[matched] = (bytes.len - matched - 1) as u8;
+    // Save RBX (aligns RSP to 16 bytes), reserve Win64 shadow space, and preserve EXCEPTION_POINTERS*.
+    bytes.append("\x53\x48\x83\xec\x20\x48\x89\xcb");
+    var slow_jump: i64 = -1;
+    if fast_handler != 0 {
+        movabs(bytes, 0, fast_handler);
+        bytes.append("\xff\xd0"); // CALL fast_handler(RCX = EXCEPTION_POINTERS*)
+        bytes.append("\x85\xc0\x74\x00"); // TEST EAX, EAX; JZ slow_path
+        slow_jump = bytes.len - 1;
+        bytes.append("\xb8\xff\xff\xff\xff\x48\x83\xc4\x20\x5b\xc3"); // MOV EAX, -1 (CONTINUE_EXECUTION); epilogue
+    }
+    if slow_jump >= 0 { bytes[slow_jump] = (bytes.len - slow_jump - 1) as u8; }
     movabs(bytes, 2, gate.mailbox);
-    bytes.append("\x48\x89\x0a\x48\x83\xec\x28"); // Publish RCX and reserve Win64 shadow space.
+    bytes.append("\x48\x89\x1a"); // Publish RBX (EXCEPTION_POINTERS*) to gate.mailbox.
     movabs(bytes, 1, gate.ready);
     movabs(bytes, 2, gate.resume);
     bytes.append("\x41\xb8\xff\xff\xff\xff\x45\x31\xc9"); // Infinite wait without APC delivery.
     movabs(bytes, 0, signal_and_wait);
     bytes.append("\xff\xd0");
     // Return -1 (CONTINUE_EXECUTION) on a signaled result or zero (CONTINUE_SEARCH).
-    bytes.append("\x85\xc0\x0f\x94\xc0\x0f\xb6\xc0\xf7\xd8\x48\x83\xc4\x28\xc3");
+    bytes.append("\x85\xc0\x0f\x94\xc0\x0f\xb6\xc0\xf7\xd8\x48\x83\xc4\x20\x5b\xc3");
     knix_win::copy_native_bytes(gate.code, bytes[0], bytes.len as u64);
     var previous: u32 = 0;
     if knix_win::virtual_protect(gate.code, 4096, 0x20, previous) == 0 ||

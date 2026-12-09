@@ -67,6 +67,7 @@ fn restore_code(space: AddressSpace&, code: knix_x64_code::CodeMap&, pool: slice
     restore_bytes(pool, space.prepared, code.prepared);
     restore_bytes(pool, space.marks, code.marks);
     code.time_slicing = space.time_slicing;
+    knix_x64_code::rebuild_decoded(code);
 }
 
 fn arm_gate(gate: const knix_windows_gate::Gate&, memory: const knix_execution::GuestMemory&) -> bool {

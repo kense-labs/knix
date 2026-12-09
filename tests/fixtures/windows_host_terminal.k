@@ -92,7 +92,13 @@ fn wait_for_output(process: u64, output: u64, transcript: u8[>..]&, marker: cons
         if !read(output, transcript) { return false; }
         let waited = knix_win::wait(process, 10);
         if waited == 0 {
-            return read(output, transcript) && includes(transcript[..], marker);
+            let drain_deadline = min(deadline, knix_win::tick_count() + 1000);
+            while true {
+                if !read(output, transcript) { return false; }
+                if includes(transcript[..], marker) { return true; }
+                if knix_win::tick_count() >= drain_deadline { return false; }
+                sleep_ms(10);
+            }
         }
         if waited != 258 { return false; }
         if !exited && includes(transcript[..], marker) { return true; }

@@ -11,7 +11,7 @@ import shim.x86_64.user_mode;
 
 namespace knix_windows_instructions;
 
-let MAX_TRAP_BATCH: i64 = 32;
+let MAX_TRAP_BATCH: i64 = 256;
 let FX_AREA: i64 = 512;
 let FX_SOFTWARE_OFFSET: i64 = 464;
 let FX_XMM_OFFSET: i64 = 160;
