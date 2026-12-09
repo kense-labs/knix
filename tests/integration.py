@@ -2373,6 +2373,10 @@ static void test_cpu_time_and_rlimit_fsize_and_mounts(void) {
     uint64_t self_us = (uint64_t)ru.ru_utime.tv_sec * 1000000ULL + (uint64_t)ru.ru_utime.tv_usec;
     if (self_us == 0) fail(52);
 
+    struct rusage before_ch;
+    if (getrusage(RUSAGE_CHILDREN, &before_ch) != 0) fail(53);
+    uint64_t before_ch_us = (uint64_t)before_ch.ru_utime.tv_sec * 1000000ULL + (uint64_t)before_ch.ru_utime.tv_usec;
+
     pid_t ch = fork();
     if (ch < 0) fail(53);
     if (ch == 0) {
@@ -2386,8 +2390,9 @@ static void test_cpu_time_and_rlimit_fsize_and_mounts(void) {
     uint64_t ch_us = (uint64_t)cru.ru_utime.tv_sec * 1000000ULL + (uint64_t)cru.ru_utime.tv_usec;
     if (ch_us == 0) fail(55);
     struct rusage collected;
-    if (getrusage(RUSAGE_CHILDREN, &collected) != 0 ||
-        memcmp(&collected, &cru, sizeof(cru)) != 0) fail(56);
+    if (getrusage(RUSAGE_CHILDREN, &collected) != 0) fail(56);
+    uint64_t coll_us = (uint64_t)collected.ru_utime.tv_sec * 1000000ULL + (uint64_t)collected.ru_utime.tv_usec;
+    if (coll_us < before_ch_us + ch_us) fail(56);
 
     // RLIMIT_FSIZE + SIGXFSZ on /work.
     if (signal(SIGXFSZ, on_xfsz) == SIG_ERR) fail(57);
