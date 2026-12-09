@@ -56,8 +56,14 @@ fn reply(pid: i32, arm64: bool, value: i64, restart: i32) -> i32 {
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
     let read = knix_ptrace::read_registers(pid, arm64, registers);
     if read < 0 { return read; }
-    // A skipped AArch64 call needs its syscall identity restored for restart.
     if (registers[ARM_CALL] as! u32) != (restart as u32) { return knix_linux_trace::ERR_PROTO; }
+    if knix_linux_trace::using_arm64_sysemu() {
+        // Under AArch64 PTRACE_SYSEMU, x0 still holds orig_x0; rewind PC to svc #0 for restart.
+        if registers[ARM_INSTRUCTION] < 4 { return knix_linux_trace::ERR_PROTO; }
+        registers[ARM_INSTRUCTION] -= 4;
+        return knix_ptrace::write_registers(pid, arm64, registers);
+    }
+    // Legacy PTRACE_SYSCALL fallback restores syscallno so the kernel handles ERESTARTSYS.
     let status = knix_ptrace::set_syscall_number(pid, restart);
     if status < 0 { return status; }
     registers[0] = value as! u64;

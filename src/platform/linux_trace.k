@@ -53,6 +53,10 @@ let SUPPRESS_CHILD_STOPS: u64 = 1 | 2; // SA_NOCLDSTOP | SA_NOCLDWAIT.
 var g_session_notifications: bool = false;
 var g_arm64_sysemu: bool = true;
 
+fn using_arm64_sysemu() -> bool {
+    return g_arm64_sysemu;
+}
+
 fn stopped(status: i32) -> bool { return (status & 255) == 127; }
 fn stop_signal(status: i32) -> i32 { return (status >> 8) & 255; }
 fn trace_event(status: i32) -> u32 { return (status as! u32) >> 16; }

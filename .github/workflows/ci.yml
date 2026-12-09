@@ -8,6 +8,7 @@ permissions:
 jobs:
   contracts:
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     runs-on: ${{ matrix.runner }}
@@ -195,7 +196,7 @@ jobs:
           $buf = New-Object byte[] (64 * 4096)
           for ($i = 0; $i -lt $buf.Length; $i++) { $buf[$i] = ($i * 31 + [int][Math]::Floor($i / 4096) * 7) % 256 }
           [System.IO.File]::WriteAllBytes("$PWD\bench-input.bin", $buf)
-          foreach ($case in @(@("startup", $false, $true), @("compute", $false, $true), @("compute-mem", $false, $true), @("syscall-micro", $true, $true), @("read-blocks", $true, $false))) {
+          foreach ($case in @(@("startup", $false, $true), @("compute", $false, $true), @("compute-mem", $false, $true), @("syscall-micro", $true, $true), @("read-blocks", $true, $true))) {
             $name = $case[0]; $needs = $case[1]; $strict = $case[2]
             $times = @()
             $timedOut = $false
