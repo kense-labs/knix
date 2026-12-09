@@ -18,7 +18,7 @@ _start:
     mov x2, #0
     mov x8, #198
     svc #0
-    cmn x0, #38
+    cmn x0, #97
     b.eq network_denied
     cmp x0, #0
     b.lt network_error

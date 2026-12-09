@@ -675,3 +675,15 @@ fn clock_gettime(pid: i32, memory: const knix_execution::GuestMemory&, clock: u6
     if knix_memory::write(pid, address, data[..]) != size { return knix_abi::ERR_FAULT; }
     return 0;
 }
+
+fn clock_getres(pid: i32, memory: const knix_execution::GuestMemory&, clock: u64, address: u64) -> i64 {
+    let size = knix_clock_calls::TIMESPEC_SIZE;
+    var data: u8[knix_clock_calls::TIMESPEC_SIZE] = [0; knix_clock_calls::TIMESPEC_SIZE];
+    let status = knix_clock_calls::resolution(clock, data);
+    if status != 0 { return status; }
+    if address == 0 { return 0; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { address },
+                                  knix_execution::CAN_WRITE) < (size as u64) { return knix_abi::ERR_FAULT; }
+    if knix_memory::write(pid, address, data[..]) != size { return knix_abi::ERR_FAULT; }
+    return 0;
+}

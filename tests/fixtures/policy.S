@@ -22,7 +22,7 @@ _start:
     movl $1, %esi
     xorl %edx, %edx
     syscall
-    cmpq $-38, %rax
+    cmpq $-97, %rax
     jne fail
 
     xorl %edi, %edi

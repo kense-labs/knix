@@ -192,6 +192,7 @@ fn next_entry(files: const VirtualFiles&, directory: DirectoryId, offset: u64) -
 }
 
 fn inode(kind: ResourceKind, resource: i64) -> u64 {
+    if kind == .UnixSocket { return 0x600000000 + (resource as u64); }
     if kind == .HostRoDir { return 0x5ff000000 + (resource as u64); }
     if kind == .PidFd { return 0x400000000 + (resource as u64); }
     if kind == .DeviceDirectory { return 0x300000000 + (resource as u64); }

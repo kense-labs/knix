@@ -14,6 +14,7 @@ let TMPFS: u64 = 0x01021994;
 let DEVPTS: u64 = 0x1cd1;
 let PROC: u64 = 0x9fa0;
 let PIPEFS: u64 = 0x50495045;
+let SOCKFS: u64 = 0x534f434b;
 let ANON_INODE_FS: u64 = 0x09041934;
 let PIDFS: u64 = 0x50494446;
 let NTFS: u64 = 0x5346544e;

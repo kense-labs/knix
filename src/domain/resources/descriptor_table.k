@@ -30,10 +30,12 @@ fn bits_any(bits: const DescriptorBits&) -> bool {
 enum ResourceKind {
     File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave,
     EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter, TimerFd, PidFd,
-    HostRoFile, HostRoDir
+    HostRoFile, HostRoDir, UnixSocket
 }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
+
+fn is_socket(kind: ResourceKind) -> bool { return kind == .UnixSocket; }
 
 fn is_terminal(kind: ResourceKind) -> bool { return kind == .TerminalMaster || kind == .TerminalSlave; }
 

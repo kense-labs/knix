@@ -18,6 +18,7 @@ import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.execution.timer_descriptors;
 import knix_core.domain.resources.ro_mounts;
+import knix_core.domain.resources.unix_sockets;
 import knix_core.domain.resources.virtual_files;
 import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;
@@ -301,6 +302,7 @@ fn check_contracts() {
     check_vfork_ownership();
     check_dynamic_quotas();
     check_ro_mounts();
+    check_unix_sockets();
     check_linux_fast();
     check_signal_queue();
     check_timer_descriptors();
@@ -1229,4 +1231,62 @@ fn check_linux_fast() {
     var arm_seg: u8[8] = [0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6];
     assert(knix_linux_fast::patch_arm64(arm_seg[..], 0x401000, base) == 1);
     assert((arm_seg[3] & 0xfc) == 0x14 && arm_seg[4] == 0xc0 && arm_seg[5] == 0x03 && arm_seg[6] == 0x5f && arm_seg[7] == 0xd6);
+}
+
+fn check_unix_sockets() {
+    var sockets = knix_unix_sockets::UnixSockets {};
+    let srv = knix_unix_sockets::alloc_socket(sockets, .Stream, 1, 1000, 1000);
+    let cli = knix_unix_sockets::alloc_socket(sockets, .Stream, 1, 1000, 1000);
+    assert(srv == 0 && cli == 1);
+
+    let paddr = knix_unix_sockets::make_pathname("/work/app.sock");
+    assert(knix_unix_sockets::bind_socket(sockets, srv, paddr) == 0);
+    assert(sockets.bound_pathname_count == 1);
+    assert(knix_unix_sockets::bind_socket(sockets, cli, paddr) == -98);
+    assert(knix_unix_sockets::find_bound_pathname(sockets, "/work/app.sock") == srv);
+    assert(knix_unix_sockets::listen_socket(sockets, srv, 4) == 0);
+    assert(!knix_unix_sockets::socket_readiness(sockets, srv).readable);
+
+    let peer = knix_unix_sockets::alloc_socket(sockets, .Stream, 1, 1000, 1000);
+    assert(knix_unix_sockets::can_accept_connect(sockets, srv));
+    knix_unix_sockets::enqueue_accept(sockets, srv, cli, peer);
+    assert(knix_unix_sockets::socket_readiness(sockets, srv).readable);
+    assert(knix_unix_sockets::pop_accept(sockets, srv) == peer);
+    assert(!knix_unix_sockets::socket_readiness(sockets, srv).readable);
+
+    assert(knix_unix_sockets::rx_append(sockets, peer, "hello"));
+    assert(knix_unix_sockets::rx_available(sockets, peer) == 5);
+    assert(knix_unix_sockets::socket_readiness(sockets, peer).readable);
+    var out: u8[5] = [0; 5];
+    assert(knix_unix_sockets::rx_peek(sockets, peer, out[..]) == 5 && out[..] == "hello");
+    knix_unix_sockets::rx_consume(sockets, peer, 5);
+    assert(knix_unix_sockets::rx_available(sockets, peer) == 0);
+
+    // Shutdown write propagates RDHUP + readable EOF to peer.
+    assert(knix_unix_sockets::shutdown_socket(sockets, cli, knix_unix_sockets::SHUT_WR) == 0);
+    let pr = knix_unix_sockets::socket_readiness(sockets, peer);
+    assert(pr.readable && pr.rdhup);
+
+    // Unlink detaches pathname while keeping listener alive.
+    assert(knix_unix_sockets::unlink_pathname(sockets, "/work/app.sock"));
+    assert(sockets.bound_pathname_count == 0);
+    assert(knix_unix_sockets::find_bound_pathname(sockets, "/work/app.sock") < 0);
+
+    // Closing a socket drains queued SCM_RIGHTS and wakes peer with HUP.
+    var qm = knix_unix_sockets::QueuedMessage { payload_len: 1, rights_count: 1 };
+    qm.rights[0] = 7;
+    assert(knix_unix_sockets::msg_push(sockets, peer, qm));
+    var drained: i64[>..] = [];
+    knix_unix_sockets::close_socket(sockets, peer, drained);
+    assert(drained.len == 1 && drained[0] == 7);
+    assert(sockets.entries[cli].peer_closed && knix_unix_sockets::socket_readiness(sockets, cli).hup);
+
+    // Autobind creates a unique abstract address.
+    let dg = knix_unix_sockets::alloc_socket(sockets, .Datagram, 1, 1000, 1000);
+    assert(knix_unix_sockets::autobind(sockets, dg));
+    assert(sockets.entries[dg].addr.kind == .Abstract && sockets.entries[dg].addr.len == 5);
+    var drained2: i64[>..] = [];
+    knix_unix_sockets::close_socket(sockets, dg, drained2);
+    knix_unix_sockets::close_socket(sockets, cli, drained2);
+    knix_unix_sockets::close_socket(sockets, srv, drained2);
 }
