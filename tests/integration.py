@@ -266,6 +266,65 @@ def check_dynamic_glibc():
         assert native.stdout == guest.stdout == output, (native, guest)
         assert native.stderr == guest.stderr == b"", (native, guest)
 
+        # Also verify dynamic glibc execution via zero-copy --ro-dir mounts (no --ro file grants).
+        candidates = sorted(
+            {str(Path(p).parent) for p in libraries.values()}
+            | {str(Path(os.path.realpath(p)).parent) for p in libraries.values()}
+        )
+        mount_dirs = []
+        for directory in candidates:
+            if directory != "/" and not any(directory == m or directory.startswith(m + "/") for m in mount_dirs):
+                mount_dirs.append(directory)
+        dir_grants = [word for d in mount_dirs for word in ("--ro-dir", d, d)]
+        mounted_guest = invoke("run", *dir_grants, "--", binary)
+        assert mounted_guest.returncode == 42, (dir_grants, mounted_guest)
+        assert mounted_guest.stdout == output and mounted_guest.stderr == b"", mounted_guest
+
+
+def check_ro_dir():
+    with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
+        root = Path(scratch)
+        (root / "sub").mkdir()
+        for name in ("top", "sub/one", "sub/two"):
+            (root / name).write_bytes(b"abcdef")
+        os.symlink("sub/one", root / "alias")
+        os.symlink("../../../../../../etc/passwd", root / "escape")
+
+        if platform.machine() != "aarch64":
+            files = build_fixture("files")
+            guest = invoke("run", "--ro-dir", "/mnt", root, "--", files, "/mnt/top")
+            assert guest.returncode == 0 and guest.stdout == b"file contracts passed\n", guest
+            # Internal symlink resolves inside mount; escaping symlink cannot leave virtual "/".
+            alias = invoke("run", "--ro-dir", "/mnt", root, "--", files, "/mnt/alias")
+            assert alias.returncode == 0 and alias.stdout == b"file contracts passed\n", alias
+            escaped = invoke("run", "--ro-dir", "/mnt", root, "--", files, "/mnt/escape")
+            assert escaped.returncode == 99, escaped
+            # Private file mapping over --ro-dir works without host fds in child.
+            file_pages = build_fixture("file_pages")
+            mapped = invoke("run", "--ro-dir", "/mnt", root, "--", file_pages, "/mnt/top")
+            assert mapped.returncode == 0 and mapped.stdout == b"private file mapping passed\n", mapped
+            assert (root / "top").read_bytes() == b"abcdef"
+            # Reject invalid or overlapping --ro-dir grants cleanly.
+            for bad in (
+                ("--ro-dir", "/", root),
+                ("--ro-dir", "/mnt", root / "missing"),
+                ("--ro-dir", "/mnt", root, "--ro-dir", "/mnt/sub", root / "sub"),
+                ("--ro", "/mnt/top", root / "top", "--ro-dir", "/mnt", root),
+            ):
+                rejected = invoke("run", *bad, "--", files, "/mnt/top")
+                assert rejected.returncode == 126, (bad, rejected)
+
+        musl_dirs = FIXTURES / "musl-directories"
+        if musl_dirs.is_file():
+            # Clean tree without extra symlink entries for directories.k exact listing check.
+            with TemporaryDirectory(prefix="knix-ro-dir-tree-") as tree_dir:
+                tree = Path(tree_dir)
+                (tree / "sub").mkdir()
+                for name in ("top", "sub/one", "sub/two"):
+                    (tree / name).write_bytes(b"abcdef")
+                guest_dirs = invoke("run", "--ro-dir", "/tree", tree, "--", musl_dirs, "/tree")
+                assert guest_dirs.returncode == 42 and guest_dirs.stdout == b"guest directory snapshots passed\n", guest_dirs
+
 
 def check_x86_64():
     hello = build_fixture("hello")
@@ -398,5 +457,6 @@ if __name__ == "__main__":
         check_x86_64()
     check_entropy()
     check_static_musl()
+    check_ro_dir()
     check_dynamic_glibc()
     print("Linux ELF runner integration passed")

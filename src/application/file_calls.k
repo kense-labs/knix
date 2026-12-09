@@ -11,6 +11,7 @@ import shim.linux_x86_64.syscall;
 namespace knix_io;
 
 let AT_FDCWD: u64 = 0xffffff9c;
+let O_NOCTTY: u64 = 0x100;
 let O_NONBLOCK: u64 = 0x800;
 let O_CLOEXEC: u64 = 0x80000;
 let FSTATAT_FLAGS: u64 = 0x1900;
@@ -55,6 +56,8 @@ fn rooted_path(directory: u64, path: const u8[:]) -> i64 {
 }
 
 fn directory_flag(machine: u16) -> u64 { return if machine == knix_elf::AARCH64 { 0x4000 } else { 0x10000 }; }
+
+fn nofollow_flag(machine: u16) -> u64 { return if machine == knix_elf::AARCH64 { 0x8000 } else { 0x20000 }; }
 
 fn find_path(files: const knix_resources::VirtualFiles&, table: const knix_resources::DescriptorTable&,
              directory: u64, path: const u8[:]) -> knix_resources::PathEntry, i64 {

@@ -149,9 +149,9 @@ fn prepare_mask(request: Request&, memory: const knix_execution::GuestMemory&, c
 }
 
 fn prepare_poll(request: Request&, memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
-                operation: u64, args: const u64[:], now: i64) -> i64 {
+                limit: i64, operation: u64, args: const u64[:], now: i64) -> i64 {
     let count = args[1] & 0xffffffff;
-    if count > (knix_resources::FD_LIMIT as u64) { return knix_abi::ERR_INVAL; }
+    if count > (limit as u64) { return knix_abi::ERR_INVAL; }
     request.kind = .Poll;
     request.count = count as i64;
     request.poll_address = args[0];
@@ -178,12 +178,12 @@ fn prepare_poll(request: Request&, memory: const knix_execution::GuestMemory&, c
 }
 
 fn prepare_select(request: Request&, memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
-                  operation: u64, args: const u64[:], now: i64) -> i64 {
+                  limit: i64, operation: u64, args: const u64[:], now: i64) -> i64 {
     let count = (args[0] & 0xffffffff) as! i32;
     if count < 0 { return knix_abi::ERR_INVAL; }
     request.kind = .Select;
     // The Linux kernel bounds nfds by the size of the process's fd table.
-    request.count = min(count as i64, knix_resources::FD_LIMIT);
+    request.count = min(count as i64, limit);
     let words = (request.count + 63) / 64;
     request.set_bytes = words * knix_ready_abi::FDSET_WORD_BYTES;
     if request.set_bytes != 0 {
@@ -244,10 +244,10 @@ fn prepare(request: Request&, memory: const knix_execution::GuestMemory&, code: 
            table: const knix_resources::DescriptorTable&, operation: u64, args: const u64[:], now: i64) -> i64 {
     request = Request {};
     if operation == knix_abi::SYS_POLL || operation == knix_abi::SYS_PPOLL {
-        return prepare_poll(request, memory, code, operation, args, now);
+        return prepare_poll(request, memory, code, table.allocation_limit, operation, args, now);
     }
     if operation == knix_abi::SYS_SELECT || operation == knix_abi::SYS_PSELECT6 {
-        return prepare_select(request, memory, code, operation, args, now);
+        return prepare_select(request, memory, code, table.allocation_limit, operation, args, now);
     }
     return prepare_event_poll(request, memory, code, table, operation, args, now);
 }

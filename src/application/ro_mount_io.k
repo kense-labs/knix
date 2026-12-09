@@ -1,0 +1,492 @@
+import std;
+import domain.resources.descriptor_table;
+import domain.resources.file_metadata;
+import domain.resources.ro_mounts;
+import domain.resources.virtual_files;
+import platform.linux_ro_mounts;
+import shim.linux_x86_64.syscall;
+
+namespace knix_ro_mount_io;
+
+let NOT_MOUNTED: i64 = 1;
+let VIRTUAL_ANCESTOR: i64 = 2;
+let SYMLINK_LIMIT: i64 = 40;
+let VIRTUAL_FD: i32 = -2;
+
+root struct HostMounts {
+    mounts: knix_ro_mounts::RoMounts = knix_ro_mounts::RoMounts {},
+    root_fds: i32[knix_ro_mounts::MAX_RO_MOUNTS] = [-1; knix_ro_mounts::MAX_RO_MOUNTS],
+    open_fds: i32[knix_resources::FD_LIMIT] = [-1; knix_resources::FD_LIMIT],
+    open_mounts: i64[knix_resources::FD_LIMIT] = [-1; knix_resources::FD_LIMIT],
+    open_stats: knix_linux_ro_mounts::HostStat[knix_resources::FD_LIMIT] =
+        [knix_linux_ro_mounts::HostStat {}; knix_resources::FD_LIMIT],
+    dir_path_starts: i64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
+    dir_path_limits: i64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
+    dir_paths: u8[>..] = [],
+    open_dir_count: i64 = 0,
+}
+
+fn has_mounts(host: const HostMounts&) -> bool {
+    return host.mounts.records.len > 0;
+}
+
+fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir: const u8[:], host_dir: const u8[:]) -> bool {
+    if guest_dir.len == 0 || guest_dir[0] != 47 || host_dir.len == 0 { return false; }
+    var normalized: u8[>..] = [];
+    if !knix_ro_mounts::normalize_mount_path(guest_dir, normalized) { return false; }
+    // Ensure mount does not collide with any existing --ro file grant.
+    for i in files.records.len {
+        let existing = knix_resources::file_path(files, knix_resources::FileId { i });
+        if existing == normalized || knix_resources::descendant(existing, normalized) ||
+           knix_resources::descendant(normalized, existing) {
+            return false;
+        }
+    }
+    let fd = knix_linux_ro_mounts::open_root(host_dir);
+    if fd < 0 { return false; }
+    let idx = knix_ro_mounts::add_mount(host.mounts, guest_dir, true);
+    if idx < 0 {
+        knix_linux_ro_mounts::close_fd(fd);
+        return false;
+    }
+    host.root_fds[idx] = fd;
+    return true;
+}
+
+fn close_all(host: HostMounts&) {
+    for i in knix_resources::FD_LIMIT {
+        if host.open_fds[i] >= 0 {
+            knix_linux_ro_mounts::close_fd(host.open_fds[i]);
+        }
+        host.open_fds[i] = -1;
+        host.open_mounts[i] = -1;
+    }
+    host.open_dir_count = 0;
+    host.dir_paths.clear();
+    for i in knix_ro_mounts::MAX_RO_MOUNTS {
+        if host.root_fds[i] >= 0 {
+            knix_linux_ro_mounts::close_fd(host.root_fds[i]);
+            host.root_fds[i] = -1;
+        }
+    }
+}
+
+fn alloc_slot(host: HostMounts&, fd: i32, mount_idx: i64, stat: knix_linux_ro_mounts::HostStat,
+              guest_path: const u8[:]) -> i64 {
+    for i in knix_resources::FD_LIMIT {
+        if host.open_fds[i] == -1 {
+            attach_slot(host, i, fd, mount_idx, stat, guest_path);
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn attach_slot(host: HostMounts&, slot: i64, fd: i32, mount_idx: i64, stat: knix_linux_ro_mounts::HostStat,
+               guest_path: const u8[:]) {
+    if slot < 0 || slot >= knix_resources::FD_LIMIT { return; }
+    if host.open_fds[slot] != -1 { release_slot(host, slot); }
+    host.open_fds[slot] = fd;
+    host.open_mounts[slot] = mount_idx;
+    host.open_stats[slot] = stat;
+    if stat.is_dir {
+        let start = host.dir_paths.len;
+        host.dir_paths.append(guest_path);
+        host.dir_path_starts[slot] = start;
+        host.dir_path_limits[slot] = host.dir_paths.len;
+        host.open_dir_count += 1;
+    } else {
+        host.dir_path_starts[slot] = 0;
+        host.dir_path_limits[slot] = 0;
+    }
+}
+
+fn release_slot(host: HostMounts&, slot: i64) {
+    if slot < 0 || slot >= knix_resources::FD_LIMIT { return; }
+    if host.open_fds[slot] != -1 {
+        if host.open_fds[slot] >= 0 { knix_linux_ro_mounts::close_fd(host.open_fds[slot]); }
+        if host.open_stats[slot].is_dir && host.open_dir_count > 0 {
+            host.open_dir_count -= 1;
+            if host.open_dir_count == 0 { host.dir_paths.clear(); }
+        }
+        host.open_fds[slot] = -1;
+        host.open_mounts[slot] = -1;
+        host.open_stats[slot] = knix_linux_ro_mounts::HostStat {};
+        host.dir_path_starts[slot] = 0;
+        host.dir_path_limits[slot] = 0;
+    }
+}
+
+fn slot_dir_path(host: const HostMounts&, slot: i64) -> const u8[:] {
+    if slot < 0 || slot >= knix_resources::FD_LIMIT { return "/"; }
+    let start = host.dir_path_starts[slot];
+    let limit = host.dir_path_limits[slot];
+    if limit <= start { return "/"; }
+    return host.dir_paths[start..limit];
+}
+
+fn join_and_normalize(base_path: const u8[:], raw_path: const u8[:], out: u8[>..]&) -> bool {
+    if raw_path.len == 0 { return false; }
+    if raw_path[0] == 47 { return knix_ro_mounts::normalize_absolute(raw_path, out); }
+    var combined: u8[>..] = [];
+    if base_path.len == 0 || base_path[0] != 47 { combined.push(47); }
+    else { combined.append(base_path); }
+    if combined[combined.len - 1] != 47 { combined.push(47); }
+    combined.append(raw_path);
+    return knix_ro_mounts::normalize_absolute(combined[..], out);
+}
+
+fn pop_component(path: u8[>..]&) {
+    var cut = path.len;
+    while cut > 0 && path[cut - 1] != 47 { cut -= 1; }
+    if cut > 0 { cut -= 1; }
+    path.resize(cut, 0);
+}
+
+fn reopen_mount_path(host: const HostMounts&, resolved: const u8[:], out_fd: i32&, out_mount: i64&) -> i64 {
+    out_fd = -1;
+    out_mount = -1;
+    let check = if resolved.len == 0 { "/" } else { resolved };
+    let mount_idx, rel_start = knix_ro_mounts::match_normalized(host.mounts, check);
+    if mount_idx < 0 { return 0; }
+    var cur_fd = knix_linux_ro_mounts::dup_cloexec(host.root_fds[mount_idx]);
+    if cur_fd < 0 { return cur_fd; }
+    let rel = check[rel_start..];
+    var start: i64 = 0;
+    while start < rel.len {
+        var end = start;
+        while end < rel.len && rel[end] != 47 { end += 1; }
+        let next_fd = knix_linux_ro_mounts::open_component(cur_fd, rel[start..end], true);
+        knix_linux_ro_mounts::close_fd(cur_fd);
+        if next_fd < 0 { return next_fd; }
+        cur_fd = next_fd;
+        start = if end == rel.len { rel.len } else { end + 1 };
+    }
+    out_fd = cur_fd;
+    out_mount = mount_idx;
+    return 0;
+}
+
+// Resolve a path against mounted read-only directories component-by-component (POSIX VFS semantics:
+// "missing/../top" returns -ENOENT, symlinks re-resolve inside virtual "/" with zero host escape).
+// Returns 0 on success (out_fd owned by caller), NOT_MOUNTED if outside all mounts,
+// VIRTUAL_ANCESTOR if it is a synthesized parent directory of a mount, or negative Linux errno.
+fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const u8[:],
+                follow_final: bool, require_dir: bool,
+                out_fd: i32&, out_mount: i64&, out_stat: knix_linux_ro_mounts::HostStat&,
+                out_guest_path: u8[>..]&) -> i64 {
+    out_fd = -1;
+    out_mount = -1;
+    out_stat = knix_linux_ro_mounts::HostStat {};
+    if !has_mounts(host) { return NOT_MOUNTED; }
+    if raw_path.len == 0 || raw_path.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NOENT; }
+    var work: u8[>..] = [];
+    if raw_path[0] == 47 {
+        work.append(raw_path);
+    } else {
+        if base_path.len == 0 || base_path[0] != 47 { work.push(47); }
+        else { work.append(base_path); }
+        if work[work.len - 1] != 47 { work.push(47); }
+        work.append(raw_path);
+    }
+    if work.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NAMETOOLONG; }
+    for b in work { if b == 0 { return knix_abi::ERR_NOENT; } }
+    var trailing_slash = work.len > 0 && work[work.len - 1] == 47;
+    var hops: i64 = 0;
+
+    while true {
+        var resolved: u8[>..] = [];
+        var cur_fd: i32 = -1;
+        var cur_mount: i64 = -1;
+        var restarted = false;
+        var pos: i64 = 0;
+
+        while pos < work.len {
+            while pos < work.len && work[pos] == 47 { pos += 1; }
+            if pos >= work.len { break; }
+            let start = pos;
+            while pos < work.len && work[pos] != 47 { pos += 1; }
+            let comp = work[start..pos];
+            var tail = pos;
+            while tail < work.len && work[tail] == 47 { tail += 1; }
+            let is_last = tail >= work.len;
+            if comp == "." { continue; }
+            if comp == ".." {
+                if cur_fd >= 0 {
+                    knix_linux_ro_mounts::close_fd(cur_fd);
+                    cur_fd = -1;
+                    cur_mount = -1;
+                }
+                pop_component(resolved);
+                let rc = reopen_mount_path(host, resolved[..], cur_fd, cur_mount);
+                if rc < 0 { return rc; }
+                continue;
+            }
+            if cur_fd >= 0 {
+                let need_dir = !is_last || require_dir || trailing_slash;
+                let next_fd = knix_linux_ro_mounts::open_component(cur_fd, comp, need_dir);
+                if next_fd < 0 {
+                    let maybe_link = next_fd == knix_linux_ro_mounts::ERR_LOOP ||
+                                     next_fd == knix_linux_ro_mounts::ERR_NOTDIR;
+                    if maybe_link && (!is_last || follow_final) {
+                        var target: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+                        let link_len = knix_linux_ro_mounts::readlink_component(cur_fd, comp, target[..]);
+                        if link_len == target.len {
+                            knix_linux_ro_mounts::close_fd(cur_fd);
+                            return knix_abi::ERR_NAMETOOLONG;
+                        }
+                        if link_len > 0 {
+                            knix_linux_ro_mounts::close_fd(cur_fd);
+                            cur_fd = -1;
+                            hops += 1;
+                            if hops > SYMLINK_LIMIT { return knix_abi::ERR_LOOP; }
+                            var next_work: u8[>..] = [];
+                            if target[0] == 47 {
+                                next_work.append(target[..link_len]);
+                            } else {
+                                if resolved.len == 0 { next_work.push(47); }
+                                else { next_work.append(resolved[..]); next_work.push(47); }
+                                next_work.append(target[..link_len]);
+                            }
+                            if pos < work.len { next_work.append(work[pos..]); }
+                            if next_work.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NAMETOOLONG; }
+                            work.clear();
+                            work.append(next_work[..]);
+                            trailing_slash = work.len > 0 && work[work.len - 1] == 47;
+                            restarted = true;
+                            break;
+                        }
+                    }
+                    knix_linux_ro_mounts::close_fd(cur_fd);
+                    return next_fd;
+                }
+                knix_linux_ro_mounts::close_fd(cur_fd);
+                cur_fd = next_fd;
+                resolved.push(47);
+                resolved.append(comp);
+            } else {
+                if resolved.len + 1 + comp.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NAMETOOLONG; }
+                resolved.push(47);
+                resolved.append(comp);
+                let mount_idx, rel_start = knix_ro_mounts::match_normalized(host.mounts, resolved[..]);
+                if mount_idx >= 0 && rel_start == resolved.len {
+                    let dup_fd = knix_linux_ro_mounts::dup_cloexec(host.root_fds[mount_idx]);
+                    if dup_fd < 0 { return dup_fd; }
+                    cur_fd = dup_fd;
+                    cur_mount = mount_idx;
+                } else if !knix_ro_mounts::is_ancestor_dir(host.mounts, resolved[..]) {
+                    return NOT_MOUNTED;
+                }
+            }
+        }
+        if restarted { continue; }
+        if cur_fd < 0 {
+            let final_path = if resolved.len == 0 { "/" } else { resolved[..] };
+            if knix_ro_mounts::is_ancestor_dir(host.mounts, final_path) {
+                out_guest_path.clear();
+                out_guest_path.append(final_path);
+                return VIRTUAL_ANCESTOR;
+            }
+            return NOT_MOUNTED;
+        }
+        var st = knix_linux_ro_mounts::HostStat {};
+        let st_rc = knix_linux_ro_mounts::fstat_fd(cur_fd, st);
+        if st_rc < 0 {
+            knix_linux_ro_mounts::close_fd(cur_fd);
+            return st_rc;
+        }
+        if !st.is_reg && !st.is_dir {
+            knix_linux_ro_mounts::close_fd(cur_fd);
+            return knix_abi::ERR_ACCES;
+        }
+        if (require_dir || trailing_slash) && !st.is_dir {
+            knix_linux_ro_mounts::close_fd(cur_fd);
+            return knix_abi::ERR_NOTDIR;
+        }
+        out_fd = cur_fd;
+        out_mount = cur_mount;
+        out_stat = st;
+        out_guest_path.clear();
+        if resolved.len == 0 { out_guest_path.push(47); }
+        else { out_guest_path.append(resolved[..]); }
+        return 0;
+    }
+    return knix_abi::ERR_LOOP;
+}
+
+fn split_parent_leaf(base_path: const u8[:], raw_path: const u8[:], parent_out: u8[>..]&, leaf_out: u8[>..]&) -> bool {
+    parent_out.clear();
+    leaf_out.clear();
+    if raw_path.len == 0 || raw_path[raw_path.len - 1] == 47 { return false; }
+    var full: u8[>..] = [];
+    if raw_path[0] == 47 {
+        full.append(raw_path);
+    } else {
+        if base_path.len == 0 || base_path[0] != 47 { full.push(47); }
+        else { full.append(base_path); }
+        if full[full.len - 1] != 47 { full.push(47); }
+        full.append(raw_path);
+    }
+    var split = full.len;
+    while split > 0 && full[split - 1] != 47 { split -= 1; }
+    let leaf = full[split..];
+    if leaf.len == 0 || leaf == "." || leaf == ".." { return false; }
+    if split <= 1 { parent_out.push(47); }
+    else { parent_out.append(full[..split - 1]); }
+    leaf_out.append(leaf);
+    return true;
+}
+
+fn readlink_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8[:], out: u8[:]) -> i64, bool {
+    if !has_mounts(host) { return 0, false; }
+    var parent: u8[>..] = [];
+    var leaf: u8[>..] = [];
+    if !split_parent_leaf(base_path, raw_path, parent, leaf) {
+        var fd: i32 = -1;
+        var m: i64 = -1;
+        var st = knix_linux_ro_mounts::HostStat {};
+        var resolved: u8[>..] = [];
+        let rc = resolve_open(host, base_path, raw_path, true, false, fd, m, st, resolved);
+        if fd >= 0 { knix_linux_ro_mounts::close_fd(fd); }
+        if rc == NOT_MOUNTED { return 0, false; }
+        if rc < 0 { return rc, true; }
+        return knix_abi::ERR_INVAL, true;
+    }
+    var dir_fd: i32 = -1;
+    var resolved_mount: i64 = -1;
+    var st = knix_linux_ro_mounts::HostStat {};
+    var resolved_path: u8[>..] = [];
+    let status = resolve_open(host, "/", parent[..], true, true, dir_fd, resolved_mount, st, resolved_path);
+    if status == NOT_MOUNTED { return 0, false; }
+    if status == VIRTUAL_ANCESTOR {
+        var full: u8[>..] = [];
+        if resolved_path != "/" { full.append(resolved_path[..]); }
+        full.push(47);
+        full.append(leaf[..]);
+        let m, _ = knix_ro_mounts::match_normalized(host.mounts, full[..]);
+        if m >= 0 || knix_ro_mounts::is_ancestor_dir(host.mounts, full[..]) { return knix_abi::ERR_INVAL, true; }
+        return 0, false;
+    }
+    if status < 0 { return status, true; }
+    defer knix_linux_ro_mounts::close_fd(dir_fd);
+    return knix_linux_ro_mounts::readlink_component(dir_fd, leaf[..], out), true;
+}
+
+fn read_whole_file(host: const HostMounts&, guest_path: const u8[:], limit: i64, out: u8[>..]&) -> bool {
+    out.clear();
+    if !has_mounts(host) { return false; }
+    var fd: i32 = -1;
+    var mount_idx: i64 = -1;
+    var st = knix_linux_ro_mounts::HostStat {};
+    var resolved: u8[>..] = [];
+    if resolve_open(host, "/", guest_path, true, false, fd, mount_idx, st, resolved) != 0 { return false; }
+    defer knix_linux_ro_mounts::close_fd(fd);
+    if !st.is_reg || st.size < 0 || st.size > limit { return false; }
+    out.resize(st.size, 0);
+    var offset: i64 = 0;
+    while offset < st.size {
+        let got = knix_linux_ro_mounts::read_at(fd, out[offset..st.size], offset);
+        if got == -4 { continue; }
+        if got <= 0 { out.clear(); return false; }
+        offset += got;
+    }
+    return true;
+}
+
+fn stat_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8[:],
+             follow_final: bool, out_mount: i64&, out_stat: knix_linux_ro_mounts::HostStat&,
+             out_guest_path: u8[>..]&) -> i64 {
+    out_mount = -1;
+    out_stat = knix_linux_ro_mounts::HostStat {};
+    if !has_mounts(host) { return NOT_MOUNTED; }
+    var parent: u8[>..] = [];
+    var leaf: u8[>..] = [];
+    if follow_final || !split_parent_leaf(base_path, raw_path, parent, leaf) {
+        var fd: i32 = -1;
+        let rc = resolve_open(host, base_path, raw_path, true, false, fd, out_mount, out_stat, out_guest_path);
+        if fd >= 0 { knix_linux_ro_mounts::close_fd(fd); }
+        return rc;
+    }
+    var dir_fd: i32 = -1;
+    var parent_mount: i64 = -1;
+    var parent_st = knix_linux_ro_mounts::HostStat {};
+    var resolved_parent: u8[>..] = [];
+    let p_rc = resolve_open(host, "/", parent[..], true, true, dir_fd, parent_mount, parent_st, resolved_parent);
+    if p_rc == NOT_MOUNTED { return NOT_MOUNTED; }
+    if p_rc == VIRTUAL_ANCESTOR {
+        var full: u8[>..] = [];
+        if resolved_parent != "/" { full.append(resolved_parent[..]); }
+        full.push(47);
+        full.append(leaf[..]);
+        let m, rel_start = knix_ro_mounts::match_normalized(host.mounts, full[..]);
+        if m >= 0 && rel_start == full.len {
+            let rc = knix_linux_ro_mounts::fstat_fd(host.root_fds[m], out_stat);
+            if rc < 0 { return rc; }
+            out_mount = m;
+            out_guest_path.clear();
+            out_guest_path.append(full[..]);
+            return 0;
+        }
+        if knix_ro_mounts::is_ancestor_dir(host.mounts, full[..]) {
+            out_guest_path.clear();
+            out_guest_path.append(full[..]);
+            return VIRTUAL_ANCESTOR;
+        }
+        return NOT_MOUNTED;
+    }
+    if p_rc < 0 { return p_rc; }
+    defer knix_linux_ro_mounts::close_fd(dir_fd);
+    let rc = knix_linux_ro_mounts::fstatat_component(dir_fd, leaf[..], out_stat);
+    if rc < 0 { return rc; }
+    if !out_stat.is_reg && !out_stat.is_dir && !out_stat.is_link { return knix_abi::ERR_ACCES; }
+    out_mount = parent_mount;
+    out_guest_path.clear();
+    if resolved_parent != "/" { out_guest_path.append(resolved_parent[..]); }
+    out_guest_path.push(47);
+    out_guest_path.append(leaf[..]);
+    return 0;
+}
+
+fn encode_inode(mount_idx: i64, host_ino: u64) -> u64 {
+    return 0x500000000 + (((mount_idx as u64) & 0xff) << 40) + (host_ino & 0xffffffffff);
+}
+
+fn ancestor_inode(path: const u8[:]) -> u64 {
+    var h: u64 = 14695981039346656037;
+    for byte in path { h = (h ^ byte) * 1099511628211; }
+    return 0x5ff000000 + (h & 0xffffffff);
+}
+
+fn rewrite_dirent_inodes(mount_idx: i64, data: u8[:]) {
+    var pos: i64 = 0;
+    while pos + 18 <= data.len {
+        let reclen = data[pos + 16] | ((data[pos + 17] as i64) << 8);
+        if reclen < 19 || pos + reclen > data.len { break; }
+        var raw_ino: u64 = 0;
+        for b in 8 { raw_ino |= (data[pos + b] as u64) << ((b * 8) as u64); }
+        let ino = encode_inode(mount_idx, raw_ino);
+        for b in 8 { data[pos + b] = ((ino >> ((b * 8) as u64)) & 0xff) as u8; }
+        pos += reclen;
+    }
+}
+
+fn metadata(mount_idx: i64, st: knix_linux_ro_mounts::HostStat, guest_path: const u8[:] = "") -> knix_resources::FileMetadata {
+    if mount_idx < 0 {
+        return knix_resources::FileMetadata { inode: ancestor_inode(guest_path), mode: 0x416d };
+    }
+    let ino = encode_inode(mount_idx, st.inode);
+    if st.is_dir {
+        return knix_resources::FileMetadata { inode: ino, mode: 0x416d };
+    }
+    let size = if st.size > 0 { st.size as u64 } else { 0 };
+    if st.is_link {
+        return knix_resources::FileMetadata { inode: ino, mode: 0xa1ff, size: size };
+    }
+    let exec_bit = (st.mode & 0x49) != 0;
+    return knix_resources::FileMetadata {
+        inode: ino,
+        size: size,
+        blocks: (size + 511) / 512,
+        mode: if exec_bit { 0x816d } else { 0x8124 },
+    };
+}

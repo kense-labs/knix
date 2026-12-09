@@ -7,7 +7,7 @@ import application.run;
 
 namespace knix_cli;
 
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
 
 fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
     let argv = args();
@@ -19,12 +19,17 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
     if argv.len >= 4 && argv[1] == "run" {
         var i = 2;
         var inputs: u8[:][>..] = [];
+        var ro_dirs: u8[:][>..] = [];
         var scheduling = knix_limit_calls::SchedulingGrant {};
         var identity = knix_identity_calls::IdentityGrant {};
         while i + 1 < argv.len {
             if argv[i] == "--ro" && i + 2 < argv.len {
                 inputs.push(argv[i + 1]);
                 inputs.push(argv[i + 2]);
+                i += 3;
+            } else if argv[i] == "--ro-dir" && i + 2 < argv.len {
+                ro_dirs.push(argv[i + 1]);
+                ro_dirs.push(argv[i + 2]);
                 i += 3;
             } else if argv[i] == "--sched-deadline" {
                 scheduling.deadline = true;
@@ -36,7 +41,7 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
             else { break; }
         }
         if i + 1 < argv.len && argv[i] == "--" {
-            return run(argv[i + 1..], inputs[..], scheduling, identity);
+            return run(argv[i + 1..], inputs[..], ro_dirs[..], scheduling, identity);
         }
     }
     write_stderr(USAGE);
@@ -44,15 +49,16 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
 }
 
 fn main_cli<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
-    let run = fn[machine: i32, read: Read, fork: Fork](argv: u8[:][:], inputs: u8[:][:], scheduling: knix_limit_calls::SchedulingGrant,
+    let run = fn[machine: i32, read: Read, fork: Fork](argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:],
+                                                       scheduling: knix_limit_calls::SchedulingGrant,
                                                        identity: knix_identity_calls::IdentityGrant) -> i64 {
-        return knix_run::run_with_standard_streams(argv, inputs, machine, scheduling, identity, read, fork);
+        return knix_run::run_with_standard_streams(argv, inputs, ro_dirs, machine, scheduling, identity, read, fork);
     };
     return dispatch(read, run);
 }
 
 fn inspect_cli<Read>(read: Read) -> i64 {
-    let run = fn(_argv: u8[:][:], _inputs: u8[:][:], _scheduling: knix_limit_calls::SchedulingGrant,
+    let run = fn(_argv: u8[:][:], _inputs: u8[:][:], _ro_dirs: u8[:][:], _scheduling: knix_limit_calls::SchedulingGrant,
                  _identity: knix_identity_calls::IdentityGrant) -> i64 {
         return knix_run::unavailable();
     };

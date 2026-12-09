@@ -21,6 +21,7 @@ struct PageChange {
     workspace: u64 = 0,
     shared: bool = false,
     writable: bool = false,
+    host_ro_slot: i64 = -1,
 }
 
 fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
@@ -53,6 +54,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
     var workspace: u64 = 0;
     var shared = false;
     var writable = false;
+    var host_ro_slot: i64 = -1;
     if action == MAP {
         let flags = frame[4];
         let fixed = (flags & 0x10) != 0;
@@ -75,6 +77,8 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
             if !found || (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return PageChange {}, knix_abi::ERR_BADF; }
             if !shared && description.kind == .File {
                 file = description.resource as i32;
+            } else if !shared && description.kind == .HostRoFile {
+                host_ro_slot = description.resource;
             } else if zero || (workspace_files && description.kind == .WorkspaceFile) {
                 if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 1 ||
                    (permissions & knix_execution::CAN_EXEC) != 0 { return PageChange {}, knix_abi::ERR_ACCES; }
@@ -128,7 +132,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
     }
 
     proposed.arena = next;
-    return PageChange { action, range, permissions, file, offset, replace, workspace, shared, writable }, 0;
+    return PageChange { action, range, permissions, file, offset, replace, workspace, shared, writable, host_ro_slot }, 0;
 }
 
 fn is_page_call(operation: u64) -> bool {

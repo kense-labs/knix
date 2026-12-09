@@ -17,6 +17,7 @@ import knix_core.domain.execution.futex_priority;
 import knix_core.domain.policy.grants;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.execution.timer_descriptors;
+import knix_core.domain.resources.ro_mounts;
 import knix_core.domain.resources.virtual_files;
 import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;
@@ -298,6 +299,7 @@ fn check_contracts() {
     check_process_groups();
     check_vfork_ownership();
     check_dynamic_quotas();
+    check_ro_mounts();
     check_signal_queue();
     check_timer_descriptors();
     check_linux_signal_projection();
@@ -1150,4 +1152,44 @@ fn check_dynamic_quotas() {
     knix_execution::start_group(procs);
     for slot in 1..12 { assert(knix_execution::free_process(procs) == slot); knix_execution::add_child(procs, 0, slot, slot); }
     assert(knix_execution::free_process(procs) == -1);
+}
+
+fn check_ro_mounts() {
+    var mounts = knix_ro_mounts::RoMounts {};
+    assert(knix_ro_mounts::add_mount(mounts, "/") < 0);
+    assert(knix_ro_mounts::add_mount(mounts, "relative") < 0);
+    assert(knix_ro_mounts::add_mount(mounts, "/usr/lib/") == 0);
+    assert(knix_ro_mounts::add_mount(mounts, "/usr/lib") < 0);
+    assert(knix_ro_mounts::add_mount(mounts, "/usr/lib/sub") < 0);
+    assert(knix_ro_mounts::add_mount(mounts, "/usr") < 0);
+    assert(knix_ro_mounts::add_mount(mounts, "/usr/bin") == 1);
+    assert(knix_ro_mounts::add_mount(mounts, "/etc") == 2);
+    assert(knix_ro_mounts::conflicts_with_file(mounts, "/usr/lib/libc.so.6"));
+    assert(knix_ro_mounts::conflicts_with_file(mounts, "/usr"));
+    assert(!knix_ro_mounts::conflicts_with_file(mounts, "/tmp/data"));
+
+    let m0, r0 = knix_ro_mounts::match_normalized(mounts, "/usr/lib");
+    assert(m0 == 0 && r0 == 8);
+    let m1, r1 = knix_ro_mounts::match_normalized(mounts, "/usr/lib/libc.so.6");
+    assert(m1 == 0 && r1 == 9);
+    let m2, _ = knix_ro_mounts::match_normalized(mounts, "/usr");
+    assert(m2 < 0 && knix_ro_mounts::is_ancestor_dir(mounts, "/usr") && knix_ro_mounts::is_ancestor_dir(mounts, "/"));
+    assert(!knix_ro_mounts::is_ancestor_dir(mounts, "/tmp"));
+
+    var norm: u8[>..] = [];
+    assert(knix_ro_mounts::normalize_absolute("/usr/lib/../../etc/./hosts", norm) && norm[..] == "/etc/hosts");
+    assert(knix_ro_mounts::normalize_absolute("/a/../../../../b", norm) && norm[..] == "/b");
+
+    let c0, n0 = knix_ro_mounts::next_child_component(mounts, "/", 0);
+    assert(c0 == "usr" && n0 == 1);
+    let c1, n1 = knix_ro_mounts::next_child_component(mounts, "/", n0);
+    assert(c1 == "etc" && n1 == 3);
+    let c2, _ = knix_ro_mounts::next_child_component(mounts, "/", n1);
+    assert(c2.len == 0);
+    let u0, un0 = knix_ro_mounts::next_child_component(mounts, "/usr", 0);
+    assert(u0 == "lib" && un0 == 1);
+    let u1, un1 = knix_ro_mounts::next_child_component(mounts, "/usr", un0);
+    assert(u1 == "bin" && un1 == 2);
+    let u2, _ = knix_ro_mounts::next_child_component(mounts, "/usr", un1);
+    assert(u2.len == 0);
 }

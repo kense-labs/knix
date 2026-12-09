@@ -29,7 +29,8 @@ fn bits_any(bits: const DescriptorBits&) -> bool {
 
 enum ResourceKind {
     File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave,
-    EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter, TimerFd, PidFd
+    EventPoll, WorkspaceFile, WorkspaceDirectory, DeviceDirectory, Character, SignalFd, EventCounter, TimerFd, PidFd,
+    HostRoFile, HostRoDir
 }
 
 fn is_pipe(kind: ResourceKind) -> bool { return kind == .PipeRead || kind == .PipeWrite; }
@@ -170,16 +171,21 @@ fn duplicate_description(table: DescriptorTable&, index: i64, minimum: i64 = 0, 
     return number;
 }
 
-fn duplicate_to(table: DescriptorTable&, source: GuestFd, target: GuestFd, close_on_exec: bool) -> i64 {
+fn duplicate_to_and_release(table: DescriptorTable&, source: GuestFd, target: GuestFd, close_on_exec: bool) -> i64, OpenFileDescription {
     let index = slot(table, source);
-    if index == INVALID_FD || target.value < 0 || target.value >= FD_LIMIT { return INVALID_FD; }
-    if source.value == target.value { return target.value; }
-    if target.value >= table.allocation_limit { return INVALID_FD; }
-    close_descriptor(table, target);
+    if index == INVALID_FD || target.value < 0 || target.value >= FD_LIMIT { return INVALID_FD, OpenFileDescription {}; }
+    if source.value == target.value { return target.value, OpenFileDescription {}; }
+    if target.value >= table.allocation_limit { return INVALID_FD, OpenFileDescription {}; }
+    let _, released = close_and_release(table, target);
     table.entries[target.value] = index;
     table.close_on_exec[target.value] = close_on_exec;
     retain_description(table, index);
-    return target.value;
+    return target.value, released;
+}
+
+fn duplicate_to(table: DescriptorTable&, source: GuestFd, target: GuestFd, close_on_exec: bool) -> i64 {
+    let result, _ = duplicate_to_and_release(table, source, target, close_on_exec);
+    return result;
 }
 
 fn get_close_on_exec(table: const DescriptorTable&, fd: GuestFd) -> bool {
@@ -214,13 +220,20 @@ fn seek(table: DescriptorTable&, fd: GuestFd, offset: u64) -> bool {
     return true;
 }
 
-fn close_descriptor(table: DescriptorTable&, fd: GuestFd) -> bool {
+fn close_and_release(table: DescriptorTable&, fd: GuestFd) -> bool, OpenFileDescription {
     let index = slot(table, fd);
-    if index == INVALID_FD { return false; }
+    if index == INVALID_FD { return false, OpenFileDescription {}; }
+    let previous = table.descriptions[index];
     table.entries[fd.value] = INVALID_FD;
     table.close_on_exec[fd.value] = false;
     release_description(table, index);
-    return true;
+    if previous.references == 1 { return true, previous; }
+    return true, OpenFileDescription {};
+}
+
+fn close_descriptor(table: DescriptorTable&, fd: GuestFd) -> bool {
+    let closed, _ = close_and_release(table, fd);
+    return closed;
 }
 
 fn retain_description(table: DescriptorTable&, index: i64) {

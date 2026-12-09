@@ -12,6 +12,7 @@ import application.page_calls;
 import application.program_image;
 import application.random_calls;
 import application.resource_limit_calls;
+import application.ro_mount_io;
 import application.robust_futex;
 import application.scheduling_calls;
 import application.signal_calls;
@@ -58,7 +59,7 @@ fn unavailable() -> i64 {
     return 125;
 }
 
-fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], machine: i32,
+fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], machine: i32,
                                          scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
                                          read: Read, fork: Fork) -> i64 {
     if machine == 0 { return unavailable(); }
@@ -74,19 +75,32 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], machi
             return 126;
         }
     }
-    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16, scheduling, identity, read, fork);
+    var ro_mounts = knix_ro_mount_io::HostMounts {};
+    defer knix_ro_mount_io::close_all(ro_mounts);
+    for i in ro_dirs.len / 2 {
+        let guest_dir = ro_dirs[i * 2];
+        let host_dir = ro_dirs[i * 2 + 1];
+        if !knix_ro_mount_io::add(ro_mounts, files, guest_dir, host_dir) {
+            report("invalid read-only directory mount");
+            return 126;
+        }
+    }
+    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, ro_mounts, machine as u16, scheduling, identity, read, fork);
 }
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
-                      machine: u16, scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
-                      read: Read, fork: Fork) -> i64 {
+                      ro_mounts: knix_ro_mount_io::HostMounts&, machine: u16, scheduling: knix_limit_calls::SchedulingGrant,
+                      identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork) -> i64 {
     var image: u8[>..] = [];
     if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
         return 126;
     }
     var program = knix_program::ProgramImage {};
-    let problem = knix_program::prepare_program(image, files, machine, program);
+    let read_interp = fn[ro_mounts: const knix_ro_mount_io::HostMounts&](path: const u8[:], out: u8[>..]&) -> bool {
+        return knix_ro_mount_io::read_whole_file(ro_mounts, path, knix_execution::MAX_IMAGE_BYTES as i64, out);
+    };
+    let problem = knix_program::prepare_program_with(image, files, machine, program, read_interp);
     if problem.len != 0 {
         report(problem);
         return 126;
@@ -120,7 +134,7 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     let child_signals = knix_linux_trace::begin_child_notifications();
     defer knix_linux_trace::end_child_notifications(child_signals);
     defer knix_linux_trace::stop(pid);
-    return execute(pid, deadline, plan, grants, files, machine, scheduling, credentials, child_signals);
+    return execute(pid, deadline, plan, grants, files, ro_mounts, machine, scheduling, credentials, child_signals);
 }
 
 fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
@@ -161,7 +175,8 @@ fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u
 }
 
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
-           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&, machine: u16,
+           grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
+           ro_mounts: knix_ro_mount_io::HostMounts&, machine: u16,
            scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials,
            child_signals: bool = false) -> i64 {
     var process = knix_execution::GuestProcess {};
@@ -471,11 +486,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_random_calls::getrandom(memory, frame[1], frame[2], frame[3], write);
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
-                let response, status = knix_pages::apply(target, memory, table, frame[..], deadline, machine);
+                let response, status = knix_pages::apply(target, memory, table, ro_mounts, frame[..], deadline, machine);
                 result = response;
                 backend_status = status;
             } else {
-                result = knix_io::dispatch(target, memory, files, table, frame[..], buffer[..],
+                result = knix_io::dispatch(target, memory, files, ro_mounts, table, frame[..], buffer[..],
                                            output_left, deadline, machine);
             }
             if parked {
