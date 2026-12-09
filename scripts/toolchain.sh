@@ -1,19 +1,32 @@
 #!/bin/sh
 set -eu
 
-version=0.2.2
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -n "${KNIX_K:-}" ]; then
+    "$KNIX_K" version >&2
+    printf '%s\n' "$KNIX_K"
+    exit 0
+fi
+if [ -z "${KNIX_USE_PINNED_TOOLCHAIN:-}" ] && [ -x "$root/../klang/build-release/k" ]; then
+    local_k=$(CDPATH= cd -- "$root/../klang/build-release" && pwd)/k
+    "$local_k" version >&2
+    printf '%s\n' "$local_k"
+    exit 0
+fi
+
+version=0.4.1
 case "$(uname -s)/$(uname -m)" in
     Darwin/arm64)
         target=macos-arm64-core
-        digest=579eb2c8ac3d0a633ad35a98fbcbe609e9d3b7a084c429e123a91bd7f8fdd0eb
+        digest=47abdbf65219fc5cdc23292f3de55f39d75601bce702fbfa889bf7d168e5b6e1
         ;;
     Linux/x86_64)
         target=linux-x64
-        digest=6874295230169da47a1fbc89c8732473632229b35b23630b8aecf7e2817461a4
+        digest=2240ab8656f4f47071ea20b92b47c6f55124d18a22d8dbaaafc5f7d1d8dc97ab
         ;;
     Linux/aarch64)
         target=linux-arm64-cloud
-        digest=320a00bc9538391ffd5c172a93d6a0b31e44a53dc9fc7e62c165b9579205fd52
+        digest=91d36bef5b5ec45f979dfa13d8ec55d57d0d9c30b185dd346a6ee3216598e683
         ;;
     *)
         printf 'No pinned K bundle for %s/%s\n' "$(uname -s)" "$(uname -m)" >&2
@@ -21,7 +34,6 @@ case "$(uname -s)/$(uname -m)" in
         ;;
 esac
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cache=${KNIX_TOOLCHAIN_CACHE:-"$root/.cache"}
 name=klang-v$version-$target
 archive="$cache/$name.tar.gz"
