@@ -16,7 +16,7 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
          out_change: PageChange&) -> i64, i32 {
     out_change = PageChange {};
     var proposed = knix_execution::GuestMemory {};
-    let change, validation = plan_change(memory, table, frame, proposed, true, true, false);
+    var change, validation = plan_change(memory, table, frame, proposed, true, true, false);
     if validation < 0 || change.range.limit == 0 { return validation, 0; }
 
     if change.action == MAP && change.host_ro_slot >= 0 {
@@ -32,9 +32,12 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
         if change.shared && change.writable && knix_ro_mount_io::is_read_only(ro_mounts, mount_idx) {
             return knix_abi::ERR_ACCES, 0;
         }
-        if change.shared && change.writable && mount_idx == knix_ro_mount_io::MEMFD_MOUNT {
+        if change.shared && mount_idx == knix_ro_mount_io::MEMFD_MOUNT {
             let seals = knix_linux_ro_mounts::fcntl_cmd(ro_mounts.open_fds[slot], 1034, 0);
-            if seals >= 0 && (seals & 8) != 0 { return knix_abi::ERR_PERM, 0; }
+            if seals >= 0 && (seals & 8) != 0 {
+                if (change.permissions & knix_execution::CAN_WRITE) != 0 { return knix_abi::ERR_PERM, 0; }
+                change.writable = false;
+            }
         }
         let result, status = apply_host_ro_map(pid, ro_mounts, change, deadline, machine);
         if status < 0 { return 0, status; }
@@ -74,8 +77,9 @@ fn apply_host_ro_map(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
                              ((change.permissions & 4) >> 2)) as u64;
     var result: i64 = 0;
     // Map anonymous RW inside the arena (zero child fds, strict seccomp preserved), populate, then lock down.
+    // Non-writable MAP_SHARED uses MAP_PRIVATE in the worker so controller FOLL_FORCE refreshes work on PROT_READ VMAs.
     let status = knix_linux_calls::pages(pid, machine, MAP, change.range.start, length, 3,
-                                         -1, 0, change.replace, deadline, result, change.shared);
+                                         -1, 0, change.replace, deadline, result, change.shared && change.writable);
     if status < 0 || result < 0 { return result, status; }
     if file_size > 0 && change.offset < (file_size as u64) {
         let to_copy = min(length, (file_size as u64) - change.offset);

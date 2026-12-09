@@ -2,6 +2,7 @@ import std;
 import os;
 import application.futex;
 import application.guest_memory;
+import application.linux_calls;
 import application.linux_processes;
 import application.page_requests;
 import application.ro_mount_io;
@@ -54,6 +55,8 @@ root struct SharedMapTable {
     next_object_id: u64 = 1,
     file_region_count: i64 = 0,
     next_wait_order: u64 = 1,
+    machine: u16 = 0,
+    deadline: i64 = 0,
 }
 
 fn close_all(maps: SharedMapTable&) {
@@ -114,7 +117,8 @@ fn has_writable_inode(maps: const SharedMapTable&, mount_idx: i64, host_inode: u
     return false;
 }
 
-fn write_guest_force(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64, data: const u8[:]) -> bool {
+fn write_guest_force(maps: const SharedMapTable&, pid: i32, memory: const knix_execution::GuestMemory&,
+                     addr: u64, data: const u8[:]) -> bool {
     if data.len == 0 { return true; }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) >= (data.len as u64) {
         return knix_memory::write(pid, addr, data) == data.len;
@@ -123,6 +127,7 @@ fn write_guest_force(pid: i32, memory: const knix_execution::GuestMemory&, addr:
         return false;
     }
     var off: i64 = 0;
+    var ok = true;
     while off < data.len {
         let cur = addr + (off as u64);
         let aligned = cur & ~7;
@@ -131,17 +136,34 @@ fn write_guest_force(pid: i32, memory: const knix_execution::GuestMemory&, addr:
         var word: u64 = 0;
         if take < 8 {
             let existing, st = knix_ptrace::peek_word(pid, aligned);
-            if st != 0 { return false; }
+            if st != 0 { ok = false; break; }
             word = existing;
         }
         for b in take {
             let bit = ((shift + b) * 8) as u64;
             word = (word & ~((255 as u64) << bit)) | ((data[off + b] as u64) << bit);
         }
-        if knix_ptrace::poke_word(pid, aligned, word) != 0 { return false; }
+        if knix_ptrace::poke_word(pid, aligned, word) != 0 { ok = false; break; }
         off += take;
     }
-    return true;
+    if ok { return true; }
+    // Fallback for VM_SHARED PROT_READ pages where kernel FOLL_FORCE rejects PTRACE_POKEDATA:
+    // briefly elevate page protection to RW, write, then restore original protection.
+    if maps.machine == 0 { return false; }
+    let page_start = addr & ~(PAGE - 1);
+    let page_end = (addr + (data.len as u64) + PAGE - 1) & ~(PAGE - 1);
+    let length = page_end - page_start;
+    var tmp_res: i64 = 0;
+    if knix_linux_calls::pages(pid, maps.machine, knix_pages::PROTECT, page_start, length, 3,
+                               -1, 0, 0, maps.deadline, tmp_res) < 0 || tmp_res < 0 {
+        return false;
+    }
+    let wrote = knix_memory::write(pid, addr, data) == data.len;
+    let perm = knix_execution::page_permissions(memory.arena, page_start);
+    let native_prot = (((perm & 1) << 2) | (perm & 2) | ((perm & 4) >> 2)) as u64;
+    knix_linux_calls::pages(pid, maps.machine, knix_pages::PROTECT, page_start, length, native_prot,
+                            -1, 0, 0, maps.deadline, tmp_res);
+    return wrote;
 }
 
 fn propagate_file_page(maps: const SharedMapTable&, pool: const knix_linux_procs::ProcessPool&,
@@ -161,7 +183,7 @@ fn propagate_file_page(maps: const SharedMapTable&, pool: const knix_linux_procs
         let dst = other.start + (lo - other.file_offset);
         let src_off = (lo - file_off) as i64;
         let count = (hi - lo) as i64;
-        write_guest_force(pool.entries[other.proc_idx].host_pid, pool.entries[other.proc_idx].memory,
+        write_guest_force(maps, pool.entries[other.proc_idx].host_pid, pool.entries[other.proc_idx].memory,
                           dst, data[src_off..src_off + count]);
     }
 }
@@ -254,15 +276,15 @@ fn reload_inode_mappings(maps: const SharedMapTable&, pool: const knix_linux_pro
                         got_total += g;
                     }
                 }
-                write_guest_force(pid, memory, addr, page_buf[..]);
+                write_guest_force(maps, pid, memory, addr, page_buf[..]);
             }
             addr += PAGE;
         }
     }
 }
 
-fn reload_region_range(r: SharedRegion, pid: i32, memory: const knix_execution::GuestMemory&,
-                       start: u64, limit: u64) {
+fn reload_region_range(maps: const SharedMapTable&, r: SharedRegion, pid: i32,
+                       memory: const knix_execution::GuestMemory&, start: u64, limit: u64) {
     if !r.is_file || r.host_fd < 0 { return; }
     var st = knix_linux_ro_mounts::HostStat {};
     if knix_linux_ro_mounts::fstat_fd(r.host_fd, st) < 0 { return; }
@@ -280,7 +302,7 @@ fn reload_region_range(r: SharedRegion, pid: i32, memory: const knix_execution::
                 let g = knix_linux_ro_mounts::read_at(r.host_fd, page_buf[..want], foff as i64);
                 if g < 0 { addr += PAGE; continue; }
             }
-            write_guest_force(pid, memory, addr, page_buf[..]);
+            write_guest_force(maps, pid, memory, addr, page_buf[..]);
         }
         addr += PAGE;
     }
@@ -361,7 +383,7 @@ fn on_page_change(maps: SharedMapTable&, pool: const knix_linux_procs::ProcessPo
             for r in maps.regions {
                 if r.active && r.is_file && r.proc_idx == proc_idx &&
                    r.limit > change.range.start && r.start < change.range.limit {
-                    reload_region_range(r, pid, pool.entries[proc_idx].memory, change.range.start, change.range.limit);
+                    reload_region_range(maps, r, pid, pool.entries[proc_idx].memory, change.range.start, change.range.limit);
                 }
             }
         }
@@ -400,7 +422,7 @@ fn on_page_change(maps: SharedMapTable&, pool: const knix_linux_procs::ProcessPo
                     object_id: obj_id, file_offset: change.offset, writable: change.writable,
                     is_file: true, mount_idx: mount_idx, host_inode: st.inode, host_fd: dup_fd,
                 };
-                reload_region_range(r_ref, pool.entries[proc_idx].host_pid, pool.entries[proc_idx].memory,
+                reload_region_range(maps, r_ref, pool.entries[proc_idx].host_pid, pool.entries[proc_idx].memory,
                                     change.range.start, change.range.limit);
             }
         } else {
@@ -829,7 +851,7 @@ fn post_io_sync(maps: const SharedMapTable&, pool: const knix_linux_procs::Proce
         for r in maps.regions {
             if r.active && r.is_file && r.host_fd >= 0 && r.proc_idx >= 0 &&
                r.proc_idx < pool.entries.len && pool.entries[r.proc_idx].alive {
-                reload_region_range(r, pool.entries[r.proc_idx].host_pid, pool.entries[r.proc_idx].memory, r.start, r.limit);
+                reload_region_range(maps, r, pool.entries[r.proc_idx].host_pid, pool.entries[r.proc_idx].memory, r.start, r.limit);
             }
         }
     }

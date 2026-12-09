@@ -565,7 +565,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var host_tty_idx: i64 = -1;
     var sockets = knix_unix_sockets::UnixSockets {};
     var sock_rt = knix_linux_sockets::SocketRuntime {};
-    var shared_maps = knix_linux_shared::SharedMapTable {};
+    var shared_maps = knix_linux_shared::SharedMapTable { machine: machine, deadline: deadline };
     defer knix_linux_shared::close_all(shared_maps);
     var xattr_store = knix_linux_xattrs::XattrStore {};
     var output_left = grants.output_limit;
