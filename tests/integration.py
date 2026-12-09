@@ -2163,7 +2163,7 @@ int main(void) {
             sh_exe = os.path.realpath(sh_which)
             if sh_exe.startswith("/usr/"):
                 tty_sh = subprocess.run(
-                    [KNIX, "run", "--tty", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                    [BUILD / "knix", "run", "--tty", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
                      *mounts, "--", sh_exe],
                     input=b"echo KNIX_TTY_SH_OK\nexit 0\n",
                     capture_output=True,
@@ -2183,7 +2183,7 @@ int main(void) {
                     "print('KNIX_TTY_PY_OK')\n"
                 )
                 tty_py = subprocess.run(
-                    [KNIX, "run", "--tty", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "8",
+                    [BUILD / "knix", "run", "--tty", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "8",
                      *mounts, "--", py_exe, "-I", "-B", "-c", py_code],
                     input=b"",
                     capture_output=True,
