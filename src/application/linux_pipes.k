@@ -3,10 +3,13 @@ import os;
 import application.file_calls;
 import application.guest_memory;
 import domain.execution.address_space;
+import domain.execution.clock_wait;
 import domain.execution.page_arena;
 import domain.execution.process_group;
 import domain.execution.signal_mask;
 import domain.execution.thread_group;
+import domain.execution.timer_descriptors;
+import domain.execution.timers;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
 import domain.resources.event_counters;
@@ -91,14 +94,6 @@ struct ReadyReport {
     sets: u64[3 * knix_resources::FD_WORDS] = [0; 3 * knix_resources::FD_WORDS],
 }
 
-struct TimerState {
-    clock_id: i32 = 1,
-    active: bool = false,
-    next_ms: i64 = 0,
-    interval_ms: i64 = 0,
-    expirations: u64 = 0,
-}
-
 struct SignalFdBox {
     pending: knix_execution::PendingSignal[..32] = [],
     arrivals: u64 = 0,
@@ -107,7 +102,8 @@ struct SignalFdBox {
 
 root struct PipeRuntime {
     polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
-    timers: TimerState[knix_resources::FD_LIMIT] = [TimerState {}; knix_resources::FD_LIMIT],
+    timers: knix_timer_descriptors::Timer[knix_resources::FD_LIMIT] =
+        [knix_timer_descriptors::Timer {}; knix_resources::FD_LIMIT],
     sigfds: SignalFdBox[knix_execution::PROCESS_LIMIT] = [SignalFdBox {}; knix_execution::PROCESS_LIMIT],
     tty_notices: TtySignalNotice[..16] = [],
     waits: PipeWait[knix_execution::THREAD_LIMIT] = [PipeWait {}; knix_execution::THREAD_LIMIT],
@@ -329,6 +325,15 @@ fn eventfd_create(table: knix_resources::DescriptorTable&, call: u64, initval: u
     return fd;
 }
 
+fn timer_clock_now(clock: knix_execution::GuestClock) -> i64 {
+    return if clock == .Realtime { time_ns() } else { clock_ns() };
+}
+
+fn publish_timer(file: knix_resources::OpenFileDescription&, timer: const knix_timer_descriptors::Timer&) {
+    file.timer_ready = timer.ticks != 0;
+    file.timer_notifications = timer.notifications;
+}
+
 fn timerfd_create(table: knix_resources::DescriptorTable&, rt: PipeRuntime&, clock_raw: u64, flags_raw: u64) -> i64 {
     let clock_id = (clock_raw & 0xffffffff) as! i32;
     let flags = flags_raw & 0xffffffff;
@@ -340,56 +345,37 @@ fn timerfd_create(table: knix_resources::DescriptorTable&, rt: PipeRuntime&, clo
     let fd = knix_resources::open_resource(table, .TimerFd, 0, cloexec, status);
     if fd < 0 { return knix_io::fd_result(fd); }
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { fd });
+    let clock: knix_execution::GuestClock = if clock_id == 0 { .Realtime } else if clock_id == 7 { .Boottime } else { .Monotonic };
     table.descriptions[desc_idx].resource = desc_idx;
-    rt.timers[desc_idx] = TimerState { clock_id: clock_id };
+    rt.timers[desc_idx] = knix_timer_descriptors::Timer { clock: clock };
     return fd;
 }
 
-fn refresh_timers(table: knix_resources::DescriptorTable&, rt: PipeRuntime&, now: i64) {
-    var wall_ms: i64 = -1;
+fn refresh_timers(table: knix_resources::DescriptorTable&, rt: PipeRuntime&, _now: i64) {
     for i in knix_resources::FD_LIMIT {
         if table.descriptions[i].references == 0 || table.descriptions[i].kind != .TimerFd { continue; }
-        let t: TimerState& = rt.timers[i];
-        if !t.active { continue; }
-        var cur = now;
-        if t.clock_id == 0 {
-            if wall_ms < 0 { wall_ms = time_ns() / knix_linux_clock::NANOS_PER_MILLISECOND; }
-            cur = wall_ms;
+        let t: knix_timer_descriptors::Timer& = rt.timers[i];
+        if t.expired || t.schedule.deadline < 0 { continue; }
+        if knix_timer_descriptors::expire(t, timer_clock_now(t.schedule.clock)) {
+            publish_timer(table.descriptions[i], t);
         }
-        if cur < t.next_ms { continue; }
-        if t.interval_ms > 0 {
-            let ticks = 1 + (cur - t.next_ms) / t.interval_ms;
-            t.expirations += ticks as u64;
-            t.next_ms += ticks * t.interval_ms;
-        } else {
-            t.expirations += 1;
-            t.active = false;
-        }
-        table.descriptions[i].timer_ready = t.expirations != 0;
-        table.descriptions[i].timer_notifications += 1;
     }
 }
 
-fn encode_itimerspec(out: u8[:], interval_ms: i64, remaining_ms: i64) {
+fn encode_itimerspec(out: u8[:], interval_ns: i64, remaining_ns: i64) {
     for i in 32 { out[i] = 0; }
-    let isec = if interval_ms > 0 { interval_ms / 1000 } else { 0 };
-    let insec = if interval_ms > 0 { (interval_ms % 1000) * 1000000 } else { 0 };
-    let vsec = if remaining_ms > 0 { remaining_ms / 1000 } else { 0 };
-    let vnsec = if remaining_ms > 0 { (remaining_ms % 1000) * 1000000 } else { 0 };
+    let isec = if interval_ns > 0 { interval_ns / knix_linux_clock::NANOS_PER_SECOND } else { 0 };
+    let insec = if interval_ns > 0 { interval_ns % knix_linux_clock::NANOS_PER_SECOND } else { 0 };
+    let vsec = if remaining_ns > 0 { remaining_ns / knix_linux_clock::NANOS_PER_SECOND } else { 0 };
+    let vnsec = if remaining_ns > 0 { remaining_ns % knix_linux_clock::NANOS_PER_SECOND } else { 0 };
     knix_stat::put_field(out, 0, isec as! u64, 8);
     knix_stat::put_field(out, 8, insec as! u64, 8);
     knix_stat::put_field(out, 16, vsec as! u64, 8);
     knix_stat::put_field(out, 24, vnsec as! u64, 8);
 }
 
-fn timerfd_remaining(t: const TimerState&, now: i64) -> i64 {
-    if !t.active { return 0; }
-    let cur = if t.clock_id == 0 { time_ns() / knix_linux_clock::NANOS_PER_MILLISECOND } else { now };
-    return if t.next_ms > cur { t.next_ms - cur } else { 1 };
-}
-
 fn timerfd_settime(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
-                   rt: PipeRuntime&, fd_raw: u64, flags: u64, new_addr: u64, old_addr: u64, now: i64) -> i64 {
+                   rt: PipeRuntime&, fd_raw: u64, flags: u64, new_addr: u64, old_addr: u64, _now: i64) -> i64 {
     if new_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { new_addr }, knix_execution::CAN_READ) < 32 {
         return knix_abi::ERR_FAULT;
     }
@@ -401,24 +387,16 @@ fn timerfd_settime(pid: i32, memory: const knix_execution::GuestMemory&, table: 
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
     if desc_idx < 0 { return knix_abi::ERR_BADF; }
     if table.descriptions[desc_idx].kind != .TimerFd { return knix_abi::ERR_INVAL; }
-    refresh_timers(table, rt, now);
-    let old_interval = rt.timers[desc_idx].interval_ms;
-    let old_rem = timerfd_remaining(rt.timers[desc_idx], now);
-    let t: TimerState& = rt.timers[desc_idx];
-    t.expirations = 0;
-    table.descriptions[desc_idx].timer_ready = false;
-    if val_ns == 0 {
-        t.active = false;
-        t.interval_ms = 0;
-    } else {
-        let val_ms = knix_linux_clock::ceil_milliseconds(val_ns);
-        let int_ms = if int_ns > 0 { max(1, knix_linux_clock::ceil_milliseconds(int_ns)) } else { 0 };
-        let cur = if t.clock_id == 0 { time_ns() / knix_linux_clock::NANOS_PER_MILLISECOND } else { now };
-        t.active = true;
-        t.interval_ms = int_ms;
-        t.next_ms = if (flags & 1) != 0 { val_ms } else { cur + min(val_ms, MAX_TIME - cur) };
-        refresh_timers(table, rt, now);
-    }
+    let t: knix_timer_descriptors::Timer& = rt.timers[desc_idx];
+    let old_now = timer_clock_now(t.schedule.clock);
+    let old_interval = t.schedule.interval;
+    let old_rem = knix_timers::remaining(t.schedule, old_now);
+    let absolute = (flags & 1) != 0;
+    let clock = if t.clock == .Realtime && !absolute { knix_execution::GuestClock.Monotonic } else { t.clock };
+    let cur_ns = if clock == t.schedule.clock { old_now } else { timer_clock_now(clock) };
+    knix_timer_descriptors::configure(t, clock, cur_ns, val_ns, int_ns, absolute, false, knix_timer_descriptors::ClockStamp {});
+    knix_timer_descriptors::expire(t, cur_ns);
+    publish_timer(table.descriptions[desc_idx], t);
     if old_addr != 0 {
         if knix_execution::accessible(memory, knix_execution::GuestAddress { old_addr }, knix_execution::CAN_WRITE) < 32 {
             return knix_abi::ERR_FAULT;
@@ -431,16 +409,20 @@ fn timerfd_settime(pid: i32, memory: const knix_execution::GuestMemory&, table: 
 }
 
 fn timerfd_gettime(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
-                   rt: PipeRuntime&, fd_raw: u64, cur_addr: u64, now: i64) -> i64 {
+                   rt: PipeRuntime&, fd_raw: u64, cur_addr: u64, _now: i64) -> i64 {
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
     if desc_idx < 0 { return knix_abi::ERR_BADF; }
     if table.descriptions[desc_idx].kind != .TimerFd { return knix_abi::ERR_INVAL; }
     if cur_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { cur_addr }, knix_execution::CAN_WRITE) < 32 {
         return knix_abi::ERR_FAULT;
     }
-    refresh_timers(table, rt, now);
+    let t: knix_timer_descriptors::Timer& = rt.timers[desc_idx];
+    let cur_ns = timer_clock_now(t.schedule.clock);
+    knix_timer_descriptors::expire(t, cur_ns);
+    knix_timer_descriptors::rearm(t, cur_ns);
+    publish_timer(table.descriptions[desc_idx], t);
     var out: u8[32] = [0; 32];
-    encode_itimerspec(out[..], rt.timers[desc_idx].interval_ms, timerfd_remaining(rt.timers[desc_idx], now));
+    encode_itimerspec(out[..], t.schedule.interval, knix_timers::remaining(t.schedule, cur_ns));
     return if knix_memory::write(pid, cur_addr, out[..]) == 32 { 0 } else { knix_abi::ERR_FAULT };
 }
 
@@ -456,9 +438,8 @@ fn timerfd_set_ticks(pid: i32, memory: const knix_execution::GuestMemory&, table
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
     if desc_idx < 0 { return knix_abi::ERR_BADF; }
     if table.descriptions[desc_idx].kind != .TimerFd { return knix_abi::ERR_INVAL; }
-    rt.timers[desc_idx].expirations = ticks;
-    table.descriptions[desc_idx].timer_ready = true;
-    table.descriptions[desc_idx].timer_notifications += 1;
+    knix_timer_descriptors::restore_ticks(rt.timers[desc_idx], ticks);
+    publish_timer(table.descriptions[desc_idx], rt.timers[desc_idx]);
     return 0;
 }
 
@@ -779,12 +760,23 @@ fn try_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
     }
 
     if file.kind == .TimerFd {
-        let t: TimerState& = rt.timers[req.description];
-        if t.expirations == 0 { return if nonblock { knix_abi::ERR_AGAIN } else { WAIT }; }
+        let t: knix_timer_descriptors::Timer& = rt.timers[req.description];
+        let cur_ns = timer_clock_now(t.schedule.clock);
+        knix_timer_descriptors::expire(t, cur_ns);
+        if t.ticks == 0 {
+            publish_timer(file, t);
+            return if nonblock { knix_abi::ERR_AGAIN } else { WAIT };
+        }
+        if t.expired && t.schedule.interval != 0 {
+            knix_timer_descriptors::rearm(t, cur_ns);
+        }
+        let ticks = t.ticks;
+        t.ticks = 0;
+        t.expired = false;
+        publish_timer(file, t);
+        if ticks == 0 { return if nonblock { knix_abi::ERR_AGAIN } else { 0 }; }
         var out: u8[8] = [0; 8];
-        knix_stat::put_field(out[..], 0, t.expirations, 8);
-        t.expirations = 0;
-        file.timer_ready = false;
+        knix_stat::put_field(out[..], 0, ticks, 8);
         let copied = write_to_guest_spans(pid, memory, spans, out[..]);
         return if copied <= 0 { knix_abi::ERR_FAULT } else { copied };
     }

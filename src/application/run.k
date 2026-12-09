@@ -409,7 +409,8 @@ fn do_fork(pool: knix_linux_procs::ProcessPool&, registry: knix_execution::Proce
     pool.entries[proc_idx].bindings = knix_resources::bindings(table);
     knix_linux_procs::sync_fs_out(pool.entries[proc_idx], fs);
     let child_bindings = knix_resources::inherit_bindings(table, pidfd);
-    pipe_rt.sigfds[child_idx] = knix_linux_pipes::SignalFdBox { has_fd: pipe_rt.sigfds[proc_idx].has_fd };
+    pipe_rt.sigfds[child_idx].pending.clear();
+    pipe_rt.sigfds[child_idx].has_fd = pipe_rt.sigfds[proc_idx].has_fd;
     knix_linux_timers::reset_process(timer_rt, child_idx);
     let parent_creds = pool.entries[proc_idx].identities[slot];
     knix_credential_store::retain_groups(groups, parent_creds.supplementary);
@@ -1246,7 +1247,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let write = fn[target: i32](address: u64, data: const u8[:]) -> i64 { return knix_memory::write(target, address, data); };
                 result = knix_limit_calls::dispatch(pool.entries[proc_idx].memory, pool.entries[target_p].limits,
                                                     exists, call, false, read, write);
-                if result == 0 && target_p == proc_idx {
+                if target_p == proc_idx {
                     fs.fsize_limit = pool.entries[proc_idx].limits.file_size.soft;
                     let soft_fds = pool.entries[proc_idx].limits.open_files.soft;
                     table.allocation_limit = if soft_fds < (max_fds as u64) { soft_fds as i64 } else { max_fds };
