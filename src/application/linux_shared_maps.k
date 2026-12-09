@@ -205,7 +205,8 @@ fn sync_process_file_maps(maps: const SharedMapTable&, pool: const knix_linux_pr
             let foff = r.file_offset + (addr - r.start);
             if foff >= file_size { break; }
             let valid = min(PAGE, file_size - foff) as i64;
-            if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_READ) >= (valid as u64) &&
+            if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) >= (valid as u64) &&
+               knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_READ) >= (valid as u64) &&
                knix_memory::read(pid, addr, guest_buf[..valid]) == valid {
                 for i in valid { disk_buf[i] = 0; }
                 let got = knix_linux_ro_mounts::read_at(r.host_fd, disk_buf[..valid], foff as i64);
@@ -515,7 +516,7 @@ fn futex_location(maps: const SharedMapTable&, proc_idx: i64, address: u64, priv
 
 fn has_priority_waiter_all(pool_entries: const knix_linux_procs::LinuxProcess[:], active: i64,
                            cur: const knix_execution::ThreadGroup&, key: knix_execution::FutexKey) -> bool {
-    if key.backing == 0 { return knix_execution::has_priority_waiter(cur, key); }
+    if key.process_private { return knix_execution::has_priority_waiter(cur, key); }
     for p in pool_entries.len {
         if !pool_entries[p].alive { continue; }
         let g: const knix_execution::ThreadGroup& = if p == active { cur } else { pool_entries[p].threads };
@@ -528,7 +529,7 @@ fn first_waiter_all(pool_entries: const knix_linux_procs::LinuxProcess[:], activ
                     cur: const knix_execution::ThreadGroup&, key: knix_execution::FutexKey,
                     bitset: u32, after: knix_execution::FutexMatch = knix_execution::FutexMatch {},
                     include_pi: bool = false) -> i64, knix_execution::FutexMatch {
-    if key.backing == 0 {
+    if key.process_private {
         return active, knix_execution::first_futex_waiter(cur, key, bitset, after, include_pi);
     }
     var best_proc: i64 = -1;
@@ -548,7 +549,7 @@ fn first_waiter_all(pool_entries: const knix_linux_procs::LinuxProcess[:], activ
 fn wake_all(pool_entries: knix_linux_procs::LinuxProcess[:], active: i64,
             cur: knix_execution::ThreadGroup&, key: knix_execution::FutexKey,
             bitset: u32, limit: i64) -> i64 {
-    if key.backing == 0 { return knix_execution::wake_futex(cur, key, bitset, limit); }
+    if key.process_private { return knix_execution::wake_futex(cur, key, bitset, limit); }
     var count: i64 = 0;
     while count < limit {
         let p, selected = first_waiter_all(pool_entries, active, cur, key, bitset);
@@ -563,7 +564,7 @@ fn wake_all(pool_entries: knix_linux_procs::LinuxProcess[:], active: i64,
 fn requeue_all(pool_entries: knix_linux_procs::LinuxProcess[:], active: i64,
                cur: knix_execution::ThreadGroup&, source: knix_execution::FutexKey,
                destination: knix_execution::FutexLocation, limit: i64) -> i64 {
-    if source.backing == 0 { return knix_execution::requeue_futex(cur, source, destination, limit); }
+    if source.process_private { return knix_execution::requeue_futex(cur, source, destination, limit); }
     var moved: i64 = 0;
     var after = knix_execution::FutexMatch {};
     while moved < limit {
@@ -639,7 +640,7 @@ fn dispatch_futex(maps: SharedMapTable&, pool: knix_linux_procs::ProcessPool&,
         };
         let handoff = fn[entries: knix_linux_procs::LinuxProcess[:], proc_idx: i64]
                         (group: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, successor: i32) {
-            if key.backing == 0 {
+            if key.process_private {
                 knix_execution::handoff_priority_wait(group, key, successor);
                 return;
             }
@@ -738,7 +739,7 @@ fn cleanup_priority_all(maps: const SharedMapTable&, entries: knix_linux_procs::
     };
     let finish = fn[entries: knix_linux_procs::LinuxProcess[:], proc_idx: i64]
                    (group: knix_execution::ThreadGroup&, key: knix_execution::FutexKey, successor: i32, status: i64) {
-        if key.backing == 0 {
+        if key.process_private {
             knix_execution::handoff_priority_wait(group, key, successor, status);
             return;
         }
