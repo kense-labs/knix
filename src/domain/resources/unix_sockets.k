@@ -85,11 +85,18 @@ struct UnixSocket {
     peer_gid: u32 = 0,
 }
 
+struct BoundPath {
+    active: bool = false,
+    socket_id: i64 = -1,
+    addr: UnixAddress = UnixAddress {},
+}
+
 root struct UnixSockets {
     entries: UnixSocket[>..] = [],
     storage: u8[>..] = [],
     accepts: i64[>..] = [],
     messages: QueuedMessage[>..] = [],
+    bound_paths: BoundPath[>..] = [],
     bound_pathname_count: i64 = 0,
     next_autobind: u32 = 1,
 }
@@ -145,8 +152,23 @@ fn alloc_socket(sockets: UnixSockets&, kind: SocketType, pid: i32, uid: u32, gid
     return id;
 }
 
+fn find_bound_path_slot(sockets: const UnixSockets&, addr: const UnixAddress&) -> i64 {
+    if addr.kind != .Pathname || sockets.bound_pathname_count == 0 { return -1; }
+    for i in sockets.bound_paths.len {
+        if sockets.bound_paths[i].active && addr_equal(sockets.bound_paths[i].addr, addr) { return i; }
+    }
+    return -1;
+}
+
+// Returns socket id >= 0 if live, -2 if stale pathname socket (closed but not unlinked), -1 if absent.
 fn find_bound(sockets: const UnixSockets&, addr: const UnixAddress&) -> i64 {
     if addr.kind == .None { return -1; }
+    if addr.kind == .Pathname {
+        let slot = find_bound_path_slot(sockets, addr);
+        if slot < 0 { return -1; }
+        let sid = sockets.bound_paths[slot].socket_id;
+        return if sid >= 0 && valid_id(sockets, sid) { sid } else { -2 };
+    }
     for i in sockets.entries.len {
         let s: const UnixSocket& = sockets.entries[i];
         if s.state != .Free && s.bound_active && addr_equal(s.addr, addr) { return i; }
@@ -154,16 +176,24 @@ fn find_bound(sockets: const UnixSockets&, addr: const UnixAddress&) -> i64 {
     return -1;
 }
 
+// Returns >= 0 if a pathname socket (live or stale) exists at path, else -1.
 fn find_bound_pathname(sockets: const UnixSockets&, path: const u8[:]) -> i64 {
     if sockets.bound_pathname_count == 0 || path.len == 0 || path.len >= MAX_ADDR_LEN { return -1; }
     let addr = make_pathname(path);
-    return find_bound(sockets, addr);
+    let slot = find_bound_path_slot(sockets, addr);
+    if slot < 0 { return -1; }
+    let sid = sockets.bound_paths[slot].socket_id;
+    return if sid >= 0 { sid } else { SOCKET_LIMIT + slot };
 }
 
 fn unlink_pathname(sockets: UnixSockets&, path: const u8[:]) -> bool {
-    let id = find_bound_pathname(sockets, path);
-    if id < 0 { return false; }
-    sockets.entries[id].bound_active = false;
+    if sockets.bound_pathname_count == 0 || path.len == 0 || path.len >= MAX_ADDR_LEN { return false; }
+    let addr = make_pathname(path);
+    let slot = find_bound_path_slot(sockets, addr);
+    if slot < 0 { return false; }
+    let sid = sockets.bound_paths[slot].socket_id;
+    if sid >= 0 && valid_id(sockets, sid) { sockets.entries[sid].bound_active = false; }
+    sockets.bound_paths[slot] = BoundPath {};
     sockets.bound_pathname_count -= 1;
     return true;
 }
@@ -198,11 +228,25 @@ fn autobind(sockets: UnixSockets&, id: i64) -> bool {
 fn bind_socket(sockets: UnixSockets&, id: i64, addr: UnixAddress) -> i64 {
     if !valid_id(sockets, id) || sockets.entries[id].state != .Unbound { return -22; }
     if addr.kind == .None { return if autobind(sockets, id) { 0 } else { -98 }; }
-    if find_bound(sockets, addr) >= 0 { return -98; }
+    if addr.kind == .Pathname {
+        if find_bound_path_slot(sockets, addr) >= 0 { return -98; }
+        var slot: i64 = -1;
+        for i in sockets.bound_paths.len {
+            if !sockets.bound_paths[i].active { slot = i; break; }
+        }
+        if slot >= 0 {
+            sockets.bound_paths[slot] = BoundPath { active: true, socket_id: id, addr: addr };
+        } else {
+            if sockets.bound_paths.len >= SOCKET_LIMIT { return -28; }
+            sockets.bound_paths.push(BoundPath { active: true, socket_id: id, addr: addr });
+        }
+        sockets.bound_pathname_count += 1;
+    } else if find_bound(sockets, addr) >= 0 {
+        return -98;
+    }
     sockets.entries[id].addr = addr;
     sockets.entries[id].state = .Bound;
     sockets.entries[id].bound_active = true;
-    if addr.kind == .Pathname { sockets.bound_pathname_count += 1; }
     return 0;
 }
 
@@ -417,8 +461,13 @@ fn close_socket(sockets: UnixSockets&, id: i64, released_descs: i64[>..]&) {
     let was_listening = sockets.entries[id].state == .Listening;
     let was_dgram = sockets.entries[id].kind == .Datagram;
     let peer = sockets.entries[id].peer;
+    // Closing a pathname socket leaves its inode present (stale) until unlink(), matching Linux.
     if sockets.entries[id].bound_active && sockets.entries[id].addr.kind == .Pathname {
-        sockets.bound_pathname_count -= 1;
+        for i in sockets.bound_paths.len {
+            if sockets.bound_paths[i].active && sockets.bound_paths[i].socket_id == id {
+                sockets.bound_paths[i].socket_id = -1;
+            }
+        }
     }
     sockets.entries[id].bound_active = false;
     drain_rights(sockets, id, released_descs);

@@ -378,6 +378,7 @@ fn lookup_target(ro_mounts: const knix_ro_mount_io::HostMounts&, sockets: const 
                  addr: const knix_unix_sockets::UnixAddress&) -> i64, i64 {
     let tid = knix_unix_sockets::find_bound(sockets, addr);
     if tid >= 0 { return tid, 0; }
+    if tid == -2 { return -1, knix_abi::ERR_CONNREFUSED; }
     if addr.kind == .Pathname {
         var m_idx: i64 = -1;
         var st = knix_linux_ro_mounts::HostStat {};

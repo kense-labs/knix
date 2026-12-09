@@ -1281,6 +1281,17 @@ fn check_unix_sockets() {
     assert(drained.len == 1 && drained[0] == 7);
     assert(sockets.entries[cli].peer_closed && knix_unix_sockets::socket_readiness(sockets, cli).hup);
 
+    // Closing a pathname socket leaves a stale inode until unlink (returning -2 / ECONNREFUSED on lookup).
+    let stale_s = knix_unix_sockets::alloc_socket(sockets, .Stream, 1, 1000, 1000);
+    let stale_addr = knix_unix_sockets::make_pathname("/work/stale.sock");
+    assert(knix_unix_sockets::bind_socket(sockets, stale_s, stale_addr) == 0);
+    var drained_stale: i64[>..] = [];
+    knix_unix_sockets::close_socket(sockets, stale_s, drained_stale);
+    assert(knix_unix_sockets::find_bound(sockets, stale_addr) == -2);
+    assert(knix_unix_sockets::find_bound_pathname(sockets, "/work/stale.sock") >= 0);
+    assert(knix_unix_sockets::unlink_pathname(sockets, "/work/stale.sock"));
+    assert(knix_unix_sockets::find_bound_pathname(sockets, "/work/stale.sock") < 0);
+
     // Autobind creates a unique abstract address.
     let dg = knix_unix_sockets::alloc_socket(sockets, .Datagram, 1, 1000, 1000);
     assert(knix_unix_sockets::autobind(sockets, dg));
