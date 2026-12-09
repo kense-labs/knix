@@ -132,3 +132,83 @@ jobs:
           timeout 15s ./build/knix run -- ./build/linux-guest-identity.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/runtime_credentials.k build/linux-runtime-credentials.elf static
           timeout 15s ./build/knix run --uid 0 --gid 41 -- ./build/linux-runtime-credentials.elf
+      - name: Run Linux benchmark baseline
+        if: runner.os == 'Linux'
+        run: |
+          make benchmark K="$(sh scripts/toolchain.sh)"
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          timeout 120s ./build/knix-benchmark ./build/knix ./build/benchmark-workload "$scratch" virtual-machine 5 | tee build/benchmark.json
+          python3 -c '
+          import json
+          r = json.load(open("build/benchmark.json"))
+          for k, v in r["workloads"].items():
+              n = v["native"]["median_ns"] / 1e6
+              x = v["knix"]["median_ns"] / 1e6
+              print(f"  {k:15s} native={n:8.3f}ms  knix={x:8.3f}ms  ratio={x/n:6.2f}x")
+          '
+
+  windows-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Windows user-mode executables and ELF fixtures
+        shell: bash
+        run: |
+          curl -fLsS --retry 3 https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
+          printf '%s  %s\n' 70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00 "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          ZIG="$RUNNER_TEMP/zig-x86_64-linux-0.16.0/zig"
+          K_BIN="$(sh scripts/toolchain.sh)"
+          make windows-admission-test K="$K_BIN" ZIG="$ZIG"
+          CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" KFLAGS="--offline" \
+            python3 tests/fixtures/build.py tests/benchmark/workload.k build/windows-user-mode/benchmark-workload.elf static
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-user-mode-suite
+          retention-days: 1
+          path: |
+            build/windows-user-mode/*.exe
+            build/windows-user-mode/*.elf
+            build/windows-user-mode/interpreter.so
+
+  windows-runtime:
+    needs: windows-build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-user-mode-suite
+          path: suite
+      - name: Run native Windows AppContainer admission and runtime suite
+        working-directory: suite
+        shell: pwsh
+        run: |
+          .\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf .\interpreter.so .\files-x86-64.elf
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Measure Windows user-mode benchmark baseline
+        working-directory: suite
+        shell: pwsh
+        run: |
+          $buf = New-Object byte[] (64 * 4096)
+          for ($i = 0; $i -lt $buf.Length; $i++) { $buf[$i] = ($i * 31 + [int][Math]::Floor($i / 4096) * 7) % 256 }
+          [System.IO.File]::WriteAllBytes("$PWD\bench-input.bin", $buf)
+          foreach ($case in @(@("startup", $false), @("compute", $false), @("compute-mem", $false), @("syscall-micro", $true), @("read-blocks", $true))) {
+            $name = $case[0]; $needs = $case[1]
+            $times = @()
+            for ($r = 0; $r -lt 4; $r++) {
+              $sw = [System.Diagnostics.Stopwatch]::StartNew()
+              if ($needs) {
+                $null = & .\knix.exe run --ro /input .\bench-input.bin -- .\benchmark-workload.elf $name /input
+              } else {
+                $null = & .\knix.exe run -- .\benchmark-workload.elf $name
+              }
+              $sw.Stop()
+              if ($LASTEXITCODE -ne 0) { throw "Windows benchmark $name failed with exit $LASTEXITCODE" }
+              if ($r -ge 1) { $times += $sw.Elapsed.TotalMilliseconds }
+            }
+            $med = ($times | Sort-Object)[1]
+            Write-Output ("  {0,-15} windows-knix median={1,8:F2}ms" -f $name, $med)
+          }

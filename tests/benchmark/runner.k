@@ -15,6 +15,8 @@ struct Workload {
 let WORKLOADS = [
     Workload { "startup", "" },
     Workload { "compute", "\x7d\x0c\x95\x5a\xd2\x49\xb4\x49" },
+    Workload { "compute-mem", "\xec\x18\xba\x5a\x1f\x91\x05\x9d" },
+    Workload { "syscall-micro", "\xf5\xab\x65\x3f\xa6\xeb\x8c\xcd", true },
     Workload { "read-blocks", "\x25\x23\xf2\x11\x21\xfc\x23\xa5", true },
 ];
 
