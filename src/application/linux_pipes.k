@@ -36,6 +36,8 @@ struct PipeSpan {
 
 struct PipeWait {
     active: bool = false,
+    proc_idx: i64 = 0,
+    thread_slot: i64 = 0,
     description: i64 = -1,
     operation: u64 = 0,
     address: u64 = 0,
@@ -53,6 +55,8 @@ struct ReadyWatch {
 
 struct ReadyWait {
     kind: ReadyKind = ReadyKind.None,
+    proc_idx: i64 = 0,
+    thread_slot: i64 = 0,
     watchers: ReadyWatch[knix_resources::FD_LIMIT] = [ReadyWatch {}; knix_resources::FD_LIMIT],
     count: i64 = 0,
     poll_address: u64 = 0,
@@ -94,8 +98,20 @@ fn has_waits(rt: const PipeRuntime&) -> bool {
     return rt.active_waits > 0 || rt.active_ready > 0;
 }
 
-fn is_waiting(rt: const PipeRuntime&, slot: i64) -> bool {
-    return rt.waits[slot].active || rt.ready_waits[slot].kind != .None;
+fn alloc_pipe_wait(rt: const PipeRuntime&, preferred: i64) -> i64 {
+    if preferred >= 0 && preferred < knix_execution::THREAD_LIMIT && !rt.waits[preferred].active { return preferred; }
+    for i in knix_execution::THREAD_LIMIT {
+        if !rt.waits[i].active { return i; }
+    }
+    return -1;
+}
+
+fn alloc_ready_wait(rt: const PipeRuntime&, preferred: i64) -> i64 {
+    if preferred >= 0 && preferred < knix_execution::THREAD_LIMIT && rt.ready_waits[preferred].kind == .None { return preferred; }
+    for i in knix_execution::THREAD_LIMIT {
+        if rt.ready_waits[i].kind == .None { return i; }
+    }
+    return -1;
 }
 
 fn is_readiness_call(call: u64) -> bool {
@@ -307,35 +323,39 @@ fn save_spans(rt: PipeRuntime&, slot: i64, spans: const PipeSpan[:]) -> u64 {
     return total;
 }
 
-fn submit_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+fn submit_pipe(pid: i32, group_pid: i32, proc_idx: i64, thread_slot: i64, memory: const knix_execution::GuestMemory&,
                table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&, rt: PipeRuntime&, desc_idx: i64,
-               call: u64, arg1: u64, arg2: u64, now: i64) -> i64, bool {
+               call: u64, arg1: u64, arg2: u64, now: i64) -> i64, i64 {
     let file = table.descriptions[desc_idx];
     let reading = call == knix_abi::SYS_READ || call == knix_abi::SYS_READV;
     if file.kind == .TimerFd {
-        if !reading { return knix_abi::ERR_INVAL, false; }
+        if !reading { return knix_abi::ERR_INVAL, -1; }
         refresh_timers(table, rt, now);
     } else if file.kind != .EventCounter {
         if (reading && file.kind != .PipeRead) || (!reading && file.kind != .PipeWrite) {
-            return knix_abi::ERR_BADF, false;
+            return knix_abi::ERR_BADF, -1;
         }
     }
+    let wslot = alloc_pipe_wait(rt, thread_slot);
+    if wslot < 0 { return knix_abi::ERR_AGAIN, -1; }
     var length = min(arg2, MAX_RW_COUNT);
     var vec_count: i64 = 0;
     if call == knix_abi::SYS_WRITEV || call == knix_abi::SYS_READV {
         var spans: PipeSpan[>..] = [];
         let rc = load_iov(pid, memory, arg1, arg2, spans);
-        if rc < 0 { return rc, false; }
-        length = save_spans(rt, slot, spans[..]);
+        if rc < 0 { return rc, -1; }
+        length = save_spans(rt, wslot, spans[..]);
         vec_count = spans.len;
     }
     if (file.kind == .EventCounter || file.kind == .TimerFd) && length < 8 {
-        return knix_abi::ERR_INVAL, false;
+        return knix_abi::ERR_INVAL, -1;
     }
-    if length == 0 { return 0, false; }
+    if length == 0 { return 0, -1; }
     knix_resources::retain_description(table, desc_idx);
-    rt.waits[slot] = PipeWait {
+    rt.waits[wslot] = PipeWait {
         active: true,
+        proc_idx: proc_idx,
+        thread_slot: thread_slot,
         description: desc_idx,
         operation: call,
         address: arg1,
@@ -344,10 +364,10 @@ fn submit_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution
         vector_count: vec_count,
     };
     rt.active_waits += 1;
-    let res = try_pipe(pid, group_pid, slot, memory, table, pipes, rt);
-    if res == WAIT { return 0, true; }
-    finish_pipe(rt, slot, table);
-    return res, false;
+    let res = try_pipe(pid, group_pid, wslot, memory, table, pipes, rt);
+    if res == WAIT { return 0, wslot; }
+    finish_pipe(rt, wslot, table);
+    return res, -1;
 }
 
 fn finish_pipe(rt: PipeRuntime&, slot: i64, table: knix_resources::DescriptorTable&) {
@@ -762,28 +782,28 @@ fn ready_now(req: const ReadyWait&, table: const knix_resources::DescriptorTable
     return report.count != 0;
 }
 
-fn submit_readiness(pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+fn submit_readiness(pid: i32, proc_idx: i64, thread_slot: i64, memory: const knix_execution::GuestMemory&,
                     table: knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
                     sockets: const knix_unix_sockets::UnixSockets&, rt: PipeRuntime&,
-                    call: u64, frame: const u64[:], now: i64, machine: u16) -> i64, bool {
+                    call: u64, frame: const u64[:], now: i64, machine: u16) -> i64, i64 {
     refresh_timers(table, rt, now);
     refresh_polls(rt, table, pipes, sockets);
-    var req = ReadyWait {};
+    var req = ReadyWait { proc_idx: proc_idx, thread_slot: thread_slot };
     if call == knix_abi::SYS_NANOSLEEP || call == knix_abi::SYS_CLOCK_NANOSLEEP {
         let is_clock = call == knix_abi::SYS_CLOCK_NANOSLEEP;
         let clock_id = if is_clock { frame[1] & 0xffffffff } else { 1 };
         let flags = if is_clock { frame[2] & 0xffffffff } else { 0 };
         let req_addr = if is_clock { frame[3] } else { frame[1] };
         if (clock_id != 0 && clock_id != 1 && clock_id != 7) || (flags & ~1) != 0 {
-            return knix_abi::ERR_INVAL, false;
+            return knix_abi::ERR_INVAL, -1;
         }
         if req_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { req_addr }, knix_execution::CAN_READ) < 16 {
-            return knix_abi::ERR_FAULT, false;
+            return knix_abi::ERR_FAULT, -1;
         }
         var raw: u8[16] = [0; 16];
-        if knix_memory::read(pid, req_addr, raw[..]) != 16 { return knix_abi::ERR_FAULT, false; }
+        if knix_memory::read(pid, req_addr, raw[..]) != 16 { return knix_abi::ERR_FAULT, -1; }
         let ns = knix_linux_clock::decode_duration(raw[..], false);
-        if ns < 0 { return knix_abi::ERR_INVAL, false; }
+        if ns < 0 { return knix_abi::ERR_INVAL, -1; }
         let ms = knix_linux_clock::ceil_milliseconds(ns);
         var wake_at: i64 = now;
         if flags == 1 {
@@ -792,27 +812,29 @@ fn submit_readiness(pid: i32, slot: i64, memory: const knix_execution::GuestMemo
         } else {
             wake_at = now + min(ms, MAX_TIME - now);
         }
-        if wake_at <= now { return 0, false; }
+        if wake_at <= now { return 0, -1; }
+        let wslot = alloc_ready_wait(rt, thread_slot);
+        if wslot < 0 { return knix_abi::ERR_AGAIN, -1; }
         req.kind = .Poll;
         req.count = 0;
         req.deadline = wake_at;
-        rt.ready_waits[slot] = req;
+        rt.ready_waits[wslot] = req;
         rt.active_ready += 1;
-        return 0, true;
+        return 0, wslot;
     }
     if call == knix_abi::SYS_POLL || call == knix_abi::SYS_PPOLL {
         let count = frame[2] & 0xffffffff;
-        if count > (table.allocation_limit as u64) { return knix_abi::ERR_INVAL, false; }
+        if count > (table.allocation_limit as u64) { return knix_abi::ERR_INVAL, -1; }
         req.kind = .Poll;
         req.count = count as i64;
         req.poll_address = frame[1];
         if req.count > 0 {
             let bytes = req.count * knix_ready_abi::POLLFD_BYTES;
             if knix_execution::accessible(memory, knix_execution::GuestAddress { req.poll_address }, knix_execution::CAN_WRITE) < (bytes as u64) {
-                return knix_abi::ERR_FAULT, false;
+                return knix_abi::ERR_FAULT, -1;
             }
             var raw: u8[knix_resources::FD_LIMIT * 8] = [0; knix_resources::FD_LIMIT * 8];
-            if knix_memory::read(pid, req.poll_address, raw[..bytes]) != bytes { return knix_abi::ERR_FAULT, false; }
+            if knix_memory::read(pid, req.poll_address, raw[..bytes]) != bytes { return knix_abi::ERR_FAULT, -1; }
             for i in req.count {
                 let at = i * 8;
                 req.watchers[i] = ReadyWatch { knix_elf::le32(raw[..bytes], at) as! i32, knix_elf::le16(raw[..bytes], at + 4) };
@@ -823,13 +845,13 @@ fn submit_readiness(pid: i32, slot: i64, memory: const knix_execution::GuestMemo
             if tmo >= 0 { req.deadline = now + min(tmo as i64, MAX_TIME - now); }
         } else {
             let trc = decode_timeout_ptr(pid, memory, frame[3], false, now, req.deadline);
-            if trc < 0 { return trc, false; }
+            if trc < 0 { return trc, -1; }
             let mrc = apply_temp_mask(pid, memory, frame[4], frame[5], req);
-            if mrc < 0 { return mrc, false; }
+            if mrc < 0 { return mrc, -1; }
         }
     } else if call == knix_abi::SYS_SELECT || call == knix_abi::SYS_PSELECT6 {
         let nfds = (frame[1] & 0xffffffff) as! i32;
-        if nfds < 0 { return knix_abi::ERR_INVAL, false; }
+        if nfds < 0 { return knix_abi::ERR_INVAL, -1; }
         req.kind = .Select;
         req.count = min(nfds as i64, table.allocation_limit);
         let words = (req.count + 63) / 64;
@@ -840,35 +862,35 @@ fn submit_readiness(pid: i32, slot: i64, memory: const knix_execution::GuestMemo
                 req.set_addresses[d] = ptr;
                 if ptr == 0 { continue; }
                 if knix_execution::accessible(memory, knix_execution::GuestAddress { ptr }, knix_execution::CAN_WRITE) < (req.set_bytes as u64) {
-                    return knix_abi::ERR_FAULT, false;
+                    return knix_abi::ERR_FAULT, -1;
                 }
                 var raw: u8[knix_resources::FD_WORDS * 8] = [0; knix_resources::FD_WORDS * 8];
-                if knix_memory::read(pid, ptr, raw[..req.set_bytes]) != req.set_bytes { return knix_abi::ERR_FAULT, false; }
+                if knix_memory::read(pid, ptr, raw[..req.set_bytes]) != req.set_bytes { return knix_abi::ERR_FAULT, -1; }
                 for w in words {
                     req.sets[d * knix_resources::FD_WORDS + w] = knix_elf::le64(raw[..req.set_bytes], w * 8);
                 }
             }
         }
         let trc = decode_timeout_ptr(pid, memory, frame[5], call == knix_abi::SYS_SELECT, now, req.deadline);
-        if trc < 0 { return trc, false; }
+        if trc < 0 { return trc, -1; }
         if call == knix_abi::SYS_PSELECT6 && frame[6] != 0 {
             if knix_execution::accessible(memory, knix_execution::GuestAddress { frame[6] }, knix_execution::CAN_READ) < 16 {
-                return knix_abi::ERR_FAULT, false;
+                return knix_abi::ERR_FAULT, -1;
             }
             var sigarg: u8[16] = [0; 16];
-            if knix_memory::read(pid, frame[6], sigarg[..]) != 16 { return knix_abi::ERR_FAULT, false; }
+            if knix_memory::read(pid, frame[6], sigarg[..]) != 16 { return knix_abi::ERR_FAULT, -1; }
             let mrc = apply_temp_mask(pid, memory, knix_elf::le64(sigarg[..], 0), knix_elf::le64(sigarg[..], 8), req);
-            if mrc < 0 { return mrc, false; }
+            if mrc < 0 { return mrc, -1; }
         }
     } else {
         let ep_slot = knix_resources::slot(table, knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 });
-        if ep_slot < 0 { return knix_abi::ERR_BADF, false; }
-        if table.descriptions[ep_slot].kind != .EventPoll { return knix_abi::ERR_INVAL, false; }
+        if ep_slot < 0 { return knix_abi::ERR_BADF, -1; }
+        if table.descriptions[ep_slot].kind != .EventPoll { return knix_abi::ERR_INVAL, -1; }
         let maxev = (frame[3] & 0xffffffff) as! i32;
-        if maxev <= 0 || maxev > 65536 { return knix_abi::ERR_INVAL, false; }
+        if maxev <= 0 || maxev > 65536 { return knix_abi::ERR_INVAL, -1; }
         let width, _ = epoll_layout(machine);
         if knix_execution::accessible(memory, knix_execution::GuestAddress { frame[2] }, knix_execution::CAN_WRITE) < ((maxev as u64) * (width as u64)) {
-            return knix_abi::ERR_FAULT, false;
+            return knix_abi::ERR_FAULT, -1;
         }
         req.kind = .EventPoll;
         req.event_poll = ep_slot;
@@ -876,15 +898,15 @@ fn submit_readiness(pid: i32, slot: i64, memory: const knix_execution::GuestMemo
         req.count = maxev;
         if call == knix_abi::SYS_EPOLL_PWAIT2 {
             let trc = decode_timeout_ptr(pid, memory, frame[4], false, now, req.deadline);
-            if trc < 0 { return trc, false; }
+            if trc < 0 { return trc, -1; }
             let mrc = apply_temp_mask(pid, memory, frame[5], frame[6], req);
-            if mrc < 0 { return mrc, false; }
+            if mrc < 0 { return mrc, -1; }
         } else {
             let tmo = (frame[4] & 0xffffffff) as! i32;
             if tmo >= 0 { req.deadline = now + min(tmo as i64, MAX_TIME - now); }
             if call == knix_abi::SYS_EPOLL_PWAIT {
                 let mrc = apply_temp_mask(pid, memory, frame[5], frame[6], req);
-                if mrc < 0 { return mrc, false; }
+                if mrc < 0 { return mrc, -1; }
             }
         }
     }
@@ -892,33 +914,44 @@ fn submit_readiness(pid: i32, slot: i64, memory: const knix_execution::GuestMemo
     if ready_now(req, table, pipes, sockets, rt) || (req.deadline >= 0 && now >= req.deadline) {
         let res = deliver_ready(pid, memory, table, pipes, sockets, rt, req, machine);
         restore_temp_mask(pid, req);
-        return res, false;
+        return res, -1;
     }
-    rt.ready_waits[slot] = req;
+    let wslot = alloc_ready_wait(rt, thread_slot);
+    if wslot < 0 {
+        restore_temp_mask(pid, req);
+        return knix_abi::ERR_AGAIN, -1;
+    }
+    rt.ready_waits[wslot] = req;
     rt.active_ready += 1;
-    return 0, true;
+    return 0, wslot;
 }
 
-fn wake_waiters(group_pid: i32, threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
-                memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
-                pipes: knix_pipes::Pipes&, sockets: const knix_unix_sockets::UnixSockets&,
-                rt: PipeRuntime&, now: i64, machine: u16) -> i32 {
+fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGroup&,
+                actions: const knix_execution::SignalActions&, memory: const knix_execution::GuestMemory&,
+                table: knix_resources::DescriptorTable&, pipes: knix_pipes::Pipes&,
+                sockets: const knix_unix_sockets::UnixSockets&, rt: PipeRuntime&,
+                pipe_slots: i64[knix_execution::THREAD_LIMIT]&, ready_slots: i64[knix_execution::THREAD_LIMIT]&,
+                reply_restart: u64[knix_execution::THREAD_LIMIT]&, now: i64, machine: u16) -> i32 {
     refresh_timers(table, rt, now);
     if rt.polls.registrations.len > 0 { refresh_polls(rt, table, pipes, sockets); }
     if !has_waits(rt) { return 0; }
-    var shared_slot: i64 = -1;
+    var shared_t: i64 = -1;
+    var shared_w: i64 = -1;
+    var shared_is_pipe = false;
     var shared_sig: i64 = 0;
 
-    for slot in knix_execution::THREAD_LIMIT {
-        if threads.entries[slot].id == 0 { continue; }
-        let target = threads.entries[slot].kernel_id;
-        if rt.waits[slot].active {
-            let res = try_pipe(target, group_pid, slot, memory, table, pipes, rt);
+    for wslot in knix_execution::THREAD_LIMIT {
+        if rt.waits[wslot].active && rt.waits[wslot].proc_idx == proc_idx {
+            let tslot = rt.waits[wslot].thread_slot;
+            if threads.entries[tslot].id == 0 { continue; }
+            let target = threads.entries[tslot].kernel_id;
+            let res = try_pipe(target, group_pid, wslot, memory, table, pipes, rt);
             if res != WAIT {
-                finish_pipe(rt, slot, table);
-                threads.entries[slot].reply = res;
-                threads.entries[slot].reply_pending = true;
-                rt.reply_restart[slot] = 0;
+                finish_pipe(rt, wslot, table);
+                pipe_slots[tslot] = -1;
+                threads.entries[tslot].reply = res;
+                threads.entries[tslot].reply_pending = true;
+                reply_restart[tslot] = 0;
                 continue;
             }
             var pending: u64 = 0;
@@ -926,23 +959,28 @@ fn wake_waiters(group_pid: i32, threads: knix_execution::ThreadGroup&, actions: 
             if status < 0 { return status; }
             let sig = knix_execution::interrupting_signal(actions, pending);
             if sig != 0 {
-                interrupt_pipe(threads, actions, table, rt, slot, sig);
-            } else if shared_slot < 0 {
+                interrupt_pipe(threads, actions, table, rt, wslot, tslot, pipe_slots, reply_restart, sig);
+            } else if shared_t < 0 {
                 let sh = knix_linux_signal::pending(target, 1, pending);
                 if sh < 0 { return sh; }
                 let ssig = knix_execution::interrupting_signal(actions, pending);
-                if ssig != 0 { shared_slot = slot; shared_sig = ssig; }
+                if ssig != 0 { shared_t = tslot; shared_w = wslot; shared_is_pipe = true; shared_sig = ssig; }
             }
-        } else if rt.ready_waits[slot].kind != .None {
-            let req = rt.ready_waits[slot];
+        }
+        if rt.ready_waits[wslot].kind != .None && rt.ready_waits[wslot].proc_idx == proc_idx {
+            let tslot = rt.ready_waits[wslot].thread_slot;
+            if threads.entries[tslot].id == 0 { continue; }
+            let target = threads.entries[tslot].kernel_id;
+            let req = rt.ready_waits[wslot];
             if ready_now(req, table, pipes, sockets, rt) || (req.deadline >= 0 && now >= req.deadline) {
                 let res = deliver_ready(target, memory, table, pipes, sockets, rt, req, machine);
-                restore_temp_mask(target, rt.ready_waits[slot]);
-                rt.ready_waits[slot] = ReadyWait {};
+                restore_temp_mask(target, rt.ready_waits[wslot]);
+                rt.ready_waits[wslot] = ReadyWait {};
                 rt.active_ready -= 1;
-                threads.entries[slot].reply = res;
-                threads.entries[slot].reply_pending = true;
-                rt.reply_restart[slot] = 0;
+                ready_slots[tslot] = -1;
+                threads.entries[tslot].reply = res;
+                threads.entries[tslot].reply_pending = true;
+                reply_restart[tslot] = 0;
                 continue;
             }
             var pending: u64 = 0;
@@ -951,59 +989,63 @@ fn wake_waiters(group_pid: i32, threads: knix_execution::ThreadGroup&, actions: 
             let sig = knix_execution::interrupting_signal(actions, pending);
             if sig != 0 {
                 // shortcut: restores previous_mask immediately on EINTR; signals blocked in previous_mask stay masked.
-                restore_temp_mask(target, rt.ready_waits[slot]);
-                rt.ready_waits[slot] = ReadyWait {};
+                restore_temp_mask(target, rt.ready_waits[wslot]);
+                rt.ready_waits[wslot] = ReadyWait {};
                 rt.active_ready -= 1;
-                threads.entries[slot].reply = knix_abi::ERR_INTR;
-                threads.entries[slot].reply_pending = true;
-                rt.reply_restart[slot] = 0;
-            } else if shared_slot < 0 {
+                ready_slots[tslot] = -1;
+                threads.entries[tslot].reply = knix_abi::ERR_INTR;
+                threads.entries[tslot].reply_pending = true;
+                reply_restart[tslot] = 0;
+            } else if shared_t < 0 {
                 let sh = knix_linux_signal::pending(target, 1, pending);
                 if sh < 0 { return sh; }
                 let ssig = knix_execution::interrupting_signal(actions, pending);
-                if ssig != 0 { shared_slot = slot; shared_sig = ssig; }
+                if ssig != 0 { shared_t = tslot; shared_w = wslot; shared_is_pipe = false; shared_sig = ssig; }
             }
         }
     }
 
-    if shared_slot >= 0 {
-        if rt.waits[shared_slot].active {
-            interrupt_pipe(threads, actions, table, rt, shared_slot, shared_sig);
-        } else if rt.ready_waits[shared_slot].kind != .None {
-            restore_temp_mask(threads.entries[shared_slot].kernel_id, rt.ready_waits[shared_slot]);
-            rt.ready_waits[shared_slot] = ReadyWait {};
+    if shared_t >= 0 {
+        if shared_is_pipe {
+            interrupt_pipe(threads, actions, table, rt, shared_w, shared_t, pipe_slots, reply_restart, shared_sig);
+        } else {
+            restore_temp_mask(threads.entries[shared_t].kernel_id, rt.ready_waits[shared_w]);
+            rt.ready_waits[shared_w] = ReadyWait {};
             rt.active_ready -= 1;
-            threads.entries[shared_slot].reply = knix_abi::ERR_INTR;
-            threads.entries[shared_slot].reply_pending = true;
-            rt.reply_restart[shared_slot] = 0;
+            ready_slots[shared_t] = -1;
+            threads.entries[shared_t].reply = knix_abi::ERR_INTR;
+            threads.entries[shared_t].reply_pending = true;
+            reply_restart[shared_t] = 0;
         }
     }
     return 0;
 }
 
 fn interrupt_pipe(threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
-                  table: knix_resources::DescriptorTable&, rt: PipeRuntime&, slot: i64, sig: i64) {
-    let completed = rt.waits[slot].completed;
-    let op = rt.waits[slot].operation;
-    finish_pipe(rt, slot, table);
+                  table: knix_resources::DescriptorTable&, rt: PipeRuntime&, wslot: i64, tslot: i64,
+                  pipe_slots: i64[knix_execution::THREAD_LIMIT]&,
+                  reply_restart: u64[knix_execution::THREAD_LIMIT]&, sig: i64) {
+    let completed = rt.waits[wslot].completed;
+    let op = rt.waits[wslot].operation;
+    finish_pipe(rt, wslot, table);
+    pipe_slots[tslot] = -1;
     if completed > 0 {
-        threads.entries[slot].reply = completed;
-        rt.reply_restart[slot] = 0;
+        threads.entries[tslot].reply = completed;
+        reply_restart[tslot] = 0;
     } else if (actions.flags[sig] & knix_execution::RESTART) != 0 {
-        threads.entries[slot].reply = knix_abi::RESTART_SYSCALL;
-        rt.reply_restart[slot] = op;
+        threads.entries[tslot].reply = knix_abi::RESTART_SYSCALL;
+        reply_restart[tslot] = op;
     } else {
-        threads.entries[slot].reply = knix_abi::ERR_INTR;
-        rt.reply_restart[slot] = 0;
+        threads.entries[tslot].reply = knix_abi::ERR_INTR;
+        reply_restart[tslot] = 0;
     }
-    threads.entries[slot].reply_pending = true;
+    threads.entries[tslot].reply_pending = true;
 }
 
-fn cancel_thread(rt: PipeRuntime&, table: knix_resources::DescriptorTable&, slot: i64) {
-    if rt.waits[slot].active { finish_pipe(rt, slot, table); }
-    if rt.ready_waits[slot].kind != .None {
-        rt.ready_waits[slot] = ReadyWait {};
+fn cancel_waits(rt: PipeRuntime&, table: knix_resources::DescriptorTable&, pipe_wslot: i64, ready_wslot: i64) {
+    if pipe_wslot >= 0 && rt.waits[pipe_wslot].active { finish_pipe(rt, pipe_wslot, table); }
+    if ready_wslot >= 0 && rt.ready_waits[ready_wslot].kind != .None {
+        rt.ready_waits[ready_wslot] = ReadyWait {};
         rt.active_ready -= 1;
     }
-    rt.reply_restart[slot] = 0;
 }

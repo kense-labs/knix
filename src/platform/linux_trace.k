@@ -256,6 +256,17 @@ fn drain(pid: i32) {
     }
 }
 
+fn stop_task(pid: i32) {
+    if pid <= 0 { return; }
+    var status: i32 = 0;
+    let observed = observe_retry(pid, 0, status);
+    if observed == 0 || (observed == pid && stopped(status)) {
+        knix_linux_signal::send(pid, 0, knix_linux_signal::KILL);
+        if observed == pid { continue_task(pid); }
+    }
+    drain(pid);
+}
+
 fn stop(pid: i32) {
     if pid <= 0 { return; }
     var status: i32 = 0;

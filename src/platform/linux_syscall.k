@@ -166,7 +166,8 @@ fn prepare_child(child: i32, arm64: bool, stack: u64, saved: const u64[:], deadl
     let ip = if arm64 { ARM_INSTRUCTION } else { X86_INSTRUCTION };
     let sp = if arm64 { ARM_STACK } else { X86_STACK };
     let value = if arm64 { 0 } else { X86_RETURN };
-    if registers[ip] != saved[ip] || registers[sp] != stack || registers[value] != 0 {
+    let expected_sp = if stack == 0 { saved[sp] } else { stack };
+    if registers[ip] != saved[ip] || registers[sp] != expected_sp || registers[value] != 0 {
         return knix_linux_trace::ERR_PROTO;
     }
     // Preserve the kernel-created stack, TLS, and child result while restoring guest arguments.

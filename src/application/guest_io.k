@@ -384,6 +384,26 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         release_description_resource(ro_mounts, table, sockets, released);
         return 0;
     }
+    if call == knix_abi::SYS_CLOSE_RANGE {
+        let first = frame[1] & 0xffffffff;
+        let last = frame[2] & 0xffffffff;
+        let flags = frame[3] & 0xffffffff;
+        if first > last || (flags & ~6) != 0 { return knix_abi::ERR_INVAL; }
+        let limit = min(last, (knix_resources::FD_LIMIT - 1) as u64);
+        let cloexec_only = (flags & 4) != 0;
+        var cur = first;
+        while cur <= limit {
+            let gfd = knix_resources::GuestFd { cur as i64 };
+            if cloexec_only {
+                knix_resources::set_close_on_exec(table, gfd, true);
+            } else {
+                let closed, released = knix_resources::close_and_release(table, gfd);
+                if closed { release_description_resource(ro_mounts, table, sockets, released); }
+            }
+            cur += 1;
+        }
+        return 0;
+    }
     if call != knix_abi::SYS_WRITE && call != knix_abi::SYS_WRITEV && call != knix_abi::SYS_PWRITE64 &&
        call != knix_abi::SYS_READ && call != knix_abi::SYS_PREAD64 && call != knix_abi::SYS_READV &&
        call != knix_abi::SYS_GETDENTS64 && call != knix_abi::SYS_LSEEK &&

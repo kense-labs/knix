@@ -1267,6 +1267,160 @@ def check_unix_sockets():
         assert (work_dir / "fd_pass.txt").read_bytes() == b"passed-fd-ok"
 
 
+def check_multiprocess():
+    source = FIXTURES / "multiprocess.c"
+    binary = FIXTURES / "multiprocess"
+    source.write_text(
+        "#define _GNU_SOURCE\n"
+        "#include <errno.h>\n"
+        "#include <fcntl.h>\n"
+        "#include <signal.h>\n"
+        "#include <stdint.h>\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "#include <string.h>\n"
+        "#include <sys/socket.h>\n"
+        "#include <sys/stat.h>\n"
+        "#include <sys/syscall.h>\n"
+        "#include <sys/wait.h>\n"
+        "#include <unistd.h>\n"
+        "#define CHECK(cond, code) do { if (!(cond)) { fprintf(stderr, \"mp fail %d errno=%d\\n\", (code), errno); return (code); } } while (0)\n"
+        "int main(void) {\n"
+        "    CHECK(getpid() == 1 && getppid() == 0, 1);\n"
+        "    // 1. fork + pipe IPC + wait4 exit status.\n"
+        "    int pfd[2];\n"
+        "    CHECK(pipe2(pfd, O_CLOEXEC) == 0, 2);\n"
+        "    pid_t c1 = fork();\n"
+        "    CHECK(c1 >= 0, 3);\n"
+        "    if (c1 == 0) {\n"
+        "        close(pfd[0]);\n"
+        "        if (getppid() != 1 || getpid() <= 1) _exit(10);\n"
+        "        char msg[32];\n"
+        "        int n = snprintf(msg, sizeof(msg), \"child:%d\", (int)getpid());\n"
+        "        if (write(pfd[1], msg, (size_t)n) != n) _exit(11);\n"
+        "        close(pfd[1]);\n"
+        "        _exit(37);\n"
+        "    }\n"
+        "    close(pfd[1]);\n"
+        "    char buf[64] = {0};\n"
+        "    ssize_t got = read(pfd[0], buf, sizeof(buf) - 1);\n"
+        "    close(pfd[0]);\n"
+        "    char want[32];\n"
+        "    snprintf(want, sizeof(want), \"child:%d\", (int)c1);\n"
+        "    CHECK(got == (ssize_t)strlen(want) && strcmp(buf, want) == 0, 4);\n"
+        "    int st = 0;\n"
+        "    CHECK(waitpid(c1, &st, 0) == c1 && WIFEXITED(st) && WEXITSTATUS(st) == 37, 5);\n"
+        "    CHECK(waitpid(-1, &st, 0) == -1 && errno == ECHILD, 6);\n"
+        "    // 2. Cross-process AF_UNIX socketpair + kill(SIGTERM) + waitid.\n"
+        "    int sv[2];\n"
+        "    CHECK(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) == 0, 7);\n"
+        "    pid_t c2 = fork();\n"
+        "    CHECK(c2 >= 0, 8);\n"
+        "    if (c2 == 0) {\n"
+        "        close(sv[0]);\n"
+        "        if (setpgid(0, 0) != 0 || getpgid(0) != getpid()) _exit(20);\n"
+        "        if (send(sv[1], \"hi\", 2, 0) != 2) _exit(21);\n"
+        "        // Wait to be terminated by parent SIGTERM.\n"
+        "        char b; (void)read(sv[1], &b, 1);\n"
+        "        _exit(22);\n"
+        "    }\n"
+        "    close(sv[1]);\n"
+        "    CHECK(recv(sv[0], buf, 2, MSG_WAITALL) == 2 && memcmp(buf, \"hi\", 2) == 0, 9);\n"
+        "    CHECK(kill(c2, SIGTERM) == 0, 10);\n"
+        "    siginfo_t si; memset(&si, 0, sizeof(si));\n"
+        "    CHECK(waitid(P_PID, (id_t)c2, &si, WEXITED) == 0 && si.si_pid == c2 && si.si_code == CLD_KILLED && si.si_status == SIGTERM, 11);\n"
+        "    close(sv[0]);\n"
+        "    // 3. vfork + execve (/usr/bin/echo into pipe) + /work noexec enforcement.\n"
+        "    int wfd = open(\"/work/noexec_bin\", O_CREAT | O_RDWR | O_TRUNC, 0755);\n"
+        "    CHECK(wfd >= 0 && write(wfd, \"#!/bin/sh\\necho bad\\n\", 19) == 19, 12);\n"
+        "    close(wfd);\n"
+        "    char *bad_argv[] = { \"/work/noexec_bin\", NULL };\n"
+        "    char *empty_env[] = { NULL };\n"
+        "    errno = 0;\n"
+        "    CHECK(execve(\"/work/noexec_bin\", bad_argv, empty_env) == -1 && errno == EACCES, 13);\n"
+        "    int ep[2];\n"
+        "    CHECK(pipe2(ep, 0) == 0, 14);\n"
+        "    CHECK(syscall(436, (unsigned)ep[0], (unsigned)ep[0], 4U) == 0, 15);\n"
+        "    pid_t c3 = vfork();\n"
+        "    CHECK(c3 >= 0, 16);\n"
+        "    if (c3 == 0) {\n"
+        "        dup2(ep[1], 1);\n"
+        "        close(ep[1]);\n"
+        "        char *argv[] = { \"echo\", \"from-execve\", NULL };\n"
+        "        char *envp[] = { \"KNIX_ENV=1\", NULL };\n"
+        "        execve(\"/usr/bin/echo\", argv, envp);\n"
+        "        _exit(127);\n"
+        "    }\n"
+        "    close(ep[1]);\n"
+        "    memset(buf, 0, sizeof(buf));\n"
+        "    got = read(ep[0], buf, sizeof(buf) - 1);\n"
+        "    close(ep[0]);\n"
+        "    CHECK(got == 12 && strcmp(buf, \"from-execve\\n\") == 0, 17);\n"
+        "    CHECK(waitpid(c3, &st, 0) == c3 && WIFEXITED(st) && WEXITSTATUS(st) == 0, 18);\n"
+        "    printf(\"multiprocess passed\\n\");\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    subprocess.run([*CC, "-O2", "-pthread", source, "-o", binary], check=True)
+    mounts = ["--ro-dir", "/usr", "/usr"]
+    for d in ("/lib", "/lib64", "/bin"):
+        if os.path.isdir(d):
+            mounts.extend(("--ro-dir", d, d))
+    with TemporaryDirectory(prefix="knix-mp-") as scratch:
+        work_dir = Path(scratch) / "work"
+        work_dir.mkdir()
+        guest = invoke(
+            "run", "--mem-limit", "128", "--max-fds", "128", "--max-procs", "8",
+            *mounts, "--rw", work_dir,
+            "--", binary,
+        )
+        assert guest.returncode == 0 and guest.stdout == b"multiprocess passed\n" and guest.stderr == b"", guest
+
+    # 2. Real unmodified /bin/sh pipeline + /work file redirection + shebang script!
+    sh_which = shutil.which("sh")
+    tr_which = shutil.which("tr")
+    if sh_which is not None and tr_which is not None:
+        sh_exe = os.path.realpath(sh_which)
+        if sh_exe.startswith("/usr/"):
+            with TemporaryDirectory(prefix="knix-sh-") as scratch:
+                base = Path(scratch)
+                ro_dir = base / "ro"
+                work_dir = base / "work"
+                ro_dir.mkdir()
+                work_dir.mkdir()
+                script = ro_dir / "greet.sh"
+                script.write_text("#!/usr/bin/sh\nprintf 'hello %s\\n' \"$1\" | /usr/bin/tr a-z A-Z > /work/pipe.out\n/usr/bin/cat /work/pipe.out\n")
+                os.chmod(script, 0o755)
+                res = invoke(
+                    "run", "--mem-limit", "128", "--max-fds", "128", "--max-procs", "8",
+                    *mounts, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
+                    "--", sh_exe, "-c", "/ro/greet.sh knix",
+                )
+                assert res.returncode == 0 and res.stdout == b"HELLO KNIX\n" and res.stderr == b"", res
+                assert (work_dir / "pipe.out").read_bytes() == b"HELLO KNIX\n"
+
+    # 3. Real unmodified /usr/bin/python3 running subprocess.run with pipes!
+    py_which = shutil.which("python3")
+    if py_which is not None and tr_which is not None:
+        py_exe = os.path.realpath(py_which)
+        if py_exe.startswith("/usr/"):
+            with TemporaryDirectory(prefix="knix-py-subproc-") as scratch:
+                work_dir = Path(scratch) / "work"
+                work_dir.mkdir()
+                py_code = (
+                    "import subprocess\n"
+                    "r = subprocess.run(['/usr/bin/tr', 'a-z', 'A-Z'], input=b'knix-subproc\\n', capture_output=True, check=True)\n"
+                    "assert r.stdout == b'KNIX-SUBPROC\\n' and r.stderr == b''\n"
+                    "print('python subprocess passed')\n"
+                )
+                res = invoke(
+                    "run", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "8",
+                    *mounts, "--rw", work_dir,
+                    "--", py_exe, "-I", "-B", "-c", py_code,
+                )
+                assert res.returncode == 0 and res.stdout == b"python subprocess passed\n" and res.stderr == b"", res
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -1450,4 +1604,5 @@ if __name__ == "__main__":
     check_pipes_and_readiness()
     check_python_and_runtime()
     check_unix_sockets()
+    check_multiprocess()
     print("Linux ELF runner integration passed")

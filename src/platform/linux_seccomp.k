@@ -91,15 +91,16 @@ fn build(abi: const LinuxAbi&, arena: u64, size: u32, windows: const Window[:],
         filter.push(allow);
     }
 
-    // Permit clone only into the existing thread group.
+    // Permit clone only into the existing thread group or an isolated fork (flags == 0).
     let clone_rules = [
-        branch(EQUAL, abi.clone, 0, 8),
+        branch(EQUAL, abi.clone, 0, 9),
         statement(LOAD_WORD, ADDRESS + 4),
         branch(EQUAL, 0, 1, 0),
         kill,
         statement(LOAD_WORD, ADDRESS),
-        branch(EQUAL, THREAD_FLAGS, 1, 0),
-        branch(EQUAL, THREAD_FLAGS | CLONE_SETTLS, 0, 1),
+        branch(EQUAL, THREAD_FLAGS, 2, 0),
+        branch(EQUAL, THREAD_FLAGS | CLONE_SETTLS, 1, 0),
+        branch(EQUAL, 0, 0, 1),
         allow,
         kill,
     ];

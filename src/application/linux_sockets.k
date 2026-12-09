@@ -61,6 +61,8 @@ enum WaitOp { None, Accept, Connect, Recv, Send }
 
 struct SocketWait {
     op: WaitOp = .None,
+    proc_idx: i64 = 0,
+    thread_slot: i64 = 0,
     description: i64 = -1,
     syscall_op: u64 = 0,
     address: u64 = 0,
@@ -93,7 +95,13 @@ root struct SocketRuntime {
 
 fn has_waits(rt: const SocketRuntime&) -> bool { return rt.active_waits > 0; }
 
-fn is_waiting(rt: const SocketRuntime&, slot: i64) -> bool { return rt.waits[slot].op != .None; }
+fn alloc_wait(rt: const SocketRuntime&, preferred: i64) -> i64 {
+    if preferred >= 0 && preferred < knix_execution::THREAD_LIMIT && rt.waits[preferred].op == .None { return preferred; }
+    for i in knix_execution::THREAD_LIMIT {
+        if rt.waits[i].op == .None { return i; }
+    }
+    return -1;
+}
 
 fn is_socket_call(call: u64) -> bool {
     return call == knix_abi::SYS_SOCKET || call == knix_abi::SYS_SOCKETPAIR ||
@@ -168,7 +176,7 @@ fn type_code(kind: knix_unix_sockets::SocketType) -> u64 {
 }
 
 fn create_socket(table: knix_resources::DescriptorTable&, sockets: knix_unix_sockets::UnixSockets&,
-                 creds: knix_policy::Credentials, domain: u64, raw_type: u64, proto: u64) -> i64 {
+                 creds: knix_policy::Credentials, vpid: i32, domain: u64, raw_type: u64, proto: u64) -> i64 {
     if (domain & 0xffffffff) != (knix_unix_sockets::AF_UNIX as u64) { return knix_abi::ERR_AFNOSUPPORT; }
     var kind = knix_unix_sockets::SocketType.Stream;
     var nonblock = false;
@@ -176,7 +184,7 @@ fn create_socket(table: knix_resources::DescriptorTable&, sockets: knix_unix_soc
     let trc = parse_socket_type(raw_type & 0xffffffff, kind, nonblock, cloexec);
     if trc < 0 { return trc; }
     if (proto & 0xffffffff) != 0 { return knix_abi::ERR_PROTONOSUPPORT; }
-    let sid = knix_unix_sockets::alloc_socket(sockets, kind, 1, creds.user.effective, creds.group.effective);
+    let sid = knix_unix_sockets::alloc_socket(sockets, kind, vpid, creds.user.effective, creds.group.effective);
     if sid < 0 { return knix_abi::ERR_MFILE; }
     let status: u64 = 2 | (if nonblock { knix_io::O_NONBLOCK } else { 0 });
     let fd = knix_resources::open_resource(table, .UnixSocket, sid, cloexec, status);
@@ -189,7 +197,7 @@ fn create_socket(table: knix_resources::DescriptorTable&, sockets: knix_unix_soc
 }
 
 fn create_socketpair(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
-                     sockets: knix_unix_sockets::UnixSockets&, creds: knix_policy::Credentials,
+                     sockets: knix_unix_sockets::UnixSockets&, creds: knix_policy::Credentials, vpid: i32,
                      domain: u64, raw_type: u64, proto: u64, sv_addr: u64) -> i64 {
     if (domain & 0xffffffff) != (knix_unix_sockets::AF_UNIX as u64) { return knix_abi::ERR_AFNOSUPPORT; }
     var kind = knix_unix_sockets::SocketType.Stream;
@@ -201,9 +209,9 @@ fn create_socketpair(pid: i32, memory: const knix_execution::GuestMemory&, table
     if sv_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { sv_addr }, knix_execution::CAN_WRITE) < 8 {
         return knix_abi::ERR_FAULT;
     }
-    let s0 = knix_unix_sockets::alloc_socket(sockets, kind, 1, creds.user.effective, creds.group.effective);
+    let s0 = knix_unix_sockets::alloc_socket(sockets, kind, vpid, creds.user.effective, creds.group.effective);
     if s0 < 0 { return knix_abi::ERR_MFILE; }
-    let s1 = knix_unix_sockets::alloc_socket(sockets, kind, 1, creds.user.effective, creds.group.effective);
+    let s1 = knix_unix_sockets::alloc_socket(sockets, kind, vpid, creds.user.effective, creds.group.effective);
     if s1 < 0 {
         var dummy: i64[>..] = [];
         knix_unix_sockets::close_socket(sockets, s0, dummy);
@@ -646,7 +654,8 @@ fn deliver_recv_control(pid: i32, memory: const knix_execution::GuestMemory&,
 
 fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
             table: knix_resources::DescriptorTable&, ro_mounts: knix_ro_mount_io::HostMounts&,
-            sockets: knix_unix_sockets::UnixSockets&, rt: SocketRuntime&, creds: knix_policy::Credentials) -> i64 {
+            sockets: knix_unix_sockets::UnixSockets&, rt: SocketRuntime&, creds: knix_policy::Credentials,
+            vpid: i32) -> i64 {
     let req: SocketWait& = rt.waits[slot];
     let file = table.descriptions[req.description];
     let sid = file.resource;
@@ -684,7 +693,8 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
         if !knix_unix_sockets::can_accept_connect(sockets, tid) {
             return if nonblock { knix_abi::ERR_AGAIN } else { WAIT };
         }
-        let srv_id = knix_unix_sockets::alloc_socket(sockets, sockets.entries[sid].kind, 1,
+        let srv_id = knix_unix_sockets::alloc_socket(sockets, sockets.entries[sid].kind,
+                                                     sockets.entries[tid].owner_pid,
                                                      sockets.entries[tid].owner_uid, sockets.entries[tid].owner_gid);
         if srv_id < 0 { return knix_abi::ERR_NOBUFS; }
         knix_unix_sockets::enqueue_accept(sockets, tid, sid, srv_id);
@@ -734,7 +744,7 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
                         payload_len: used,
                         sender: sockets.entries[sid].addr,
                         rights_count: req.rights_count,
-                        sender_pid: 1,
+                        sender_pid: vpid,
                         sender_uid: creds.user.effective,
                         sender_gid: creds.group.effective,
                     };
@@ -798,7 +808,7 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
             payload_len: need,
             sender: sockets.entries[sid].addr,
             rights_count: req.rights_count,
-            sender_pid: 1,
+            sender_pid: vpid,
             sender_uid: creds.user.effective,
             sender_gid: creds.group.effective,
         };
@@ -974,23 +984,25 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
     return if trunc_flag { msg.payload_len } else { copy_want };
 }
 
-fn park_or_finish(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+fn park_or_finish(pid: i32, group_pid: i32, wslot: i64, memory: const knix_execution::GuestMemory&,
                   table: knix_resources::DescriptorTable&, ro_mounts: knix_ro_mount_io::HostMounts&,
                   sockets: knix_unix_sockets::UnixSockets&, rt: SocketRuntime&,
-                  creds: knix_policy::Credentials, wait: SocketWait) -> i64, bool {
+                  creds: knix_policy::Credentials, vpid: i32, wait: SocketWait) -> i64, i64 {
     knix_resources::retain_description(table, wait.description);
-    rt.waits[slot] = wait;
+    rt.waits[wslot] = wait;
     rt.active_waits += 1;
-    let res = try_wait(pid, group_pid, slot, memory, table, ro_mounts, sockets, rt, creds);
-    if res == WAIT { return 0, true; }
-    finish_wait(rt, slot, table, ro_mounts, sockets);
-    return res, false;
+    let res = try_wait(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid);
+    if res == WAIT { return 0, wslot; }
+    finish_wait(rt, wslot, table, ro_mounts, sockets);
+    return res, -1;
 }
 
-fn submit_io(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+fn submit_io(pid: i32, group_pid: i32, proc_idx: i64, thread_slot: i64, memory: const knix_execution::GuestMemory&,
              table: knix_resources::DescriptorTable&, ro_mounts: knix_ro_mount_io::HostMounts&,
              sockets: knix_unix_sockets::UnixSockets&, rt: SocketRuntime&, creds: knix_policy::Credentials,
-             desc_idx: i64, call: u64, arg1: u64, arg2: u64) -> i64, bool {
+             vpid: i32, desc_idx: i64, call: u64, arg1: u64, arg2: u64) -> i64, i64 {
+    let wslot = alloc_wait(rt, thread_slot);
+    if wslot < 0 { return knix_abi::ERR_AGAIN, -1; }
     let reading = call == knix_abi::SYS_READ || call == knix_abi::SYS_READV;
     let is_vec = call == knix_abi::SYS_READV || call == knix_abi::SYS_WRITEV;
     var length = min(arg2, MAX_RW_COUNT);
@@ -998,12 +1010,14 @@ fn submit_io(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::
     if is_vec {
         var spans: SocketSpan[>..] = [];
         let rc = load_iov(pid, memory, arg1, arg2, spans);
-        if rc < 0 { return rc, false; }
-        length = save_spans(rt, slot, spans[..]);
+        if rc < 0 { return rc, -1; }
+        length = save_spans(rt, wslot, spans[..]);
         vec_count = spans.len;
     }
     let w = SocketWait {
         op: if reading { .Recv } else { .Send },
+        proc_idx: proc_idx,
+        thread_slot: thread_slot,
         description: desc_idx,
         syscall_op: call,
         address: arg1,
@@ -1011,7 +1025,7 @@ fn submit_io(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::
         vector_count: vec_count,
         is_vec: is_vec,
     };
-    return park_or_finish(pid, group_pid, slot, memory, table, ro_mounts, sockets, rt, creds, w);
+    return park_or_finish(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid, w);
 }
 
 fn handle_getsockopt(pid: i32, memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
@@ -1115,117 +1129,125 @@ fn handle_setsockopt(pid: i32, memory: const knix_execution::GuestMemory&, table
     return knix_abi::ERR_NOPROTOOPT;
 }
 
-fn dispatch(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::GuestMemory&,
+fn dispatch(pid: i32, group_pid: i32, proc_idx: i64, thread_slot: i64, memory: const knix_execution::GuestMemory&,
             table: knix_resources::DescriptorTable&, ro_mounts: knix_ro_mount_io::HostMounts&,
             fs: const knix_io::ProcessFs&, sockets: knix_unix_sockets::UnixSockets&,
-            rt: SocketRuntime&, creds: knix_policy::Credentials, frame: const u64[:]) -> i64, bool {
+            rt: SocketRuntime&, creds: knix_policy::Credentials, vpid: i32, frame: const u64[:]) -> i64, i64 {
     let call = frame[0];
     if call == knix_abi::SYS_SOCKET {
-        return create_socket(table, sockets, creds, frame[1], frame[2], frame[3]), false;
+        return create_socket(table, sockets, creds, vpid, frame[1], frame[2], frame[3]), -1;
     }
     if call == knix_abi::SYS_SOCKETPAIR {
-        return create_socketpair(pid, memory, table, sockets, creds, frame[1], frame[2], frame[3], frame[4]), false;
+        return create_socketpair(pid, memory, table, sockets, creds, vpid, frame[1], frame[2], frame[3], frame[4]), -1;
     }
     if call == knix_abi::SYS_BIND {
-        return handle_bind(pid, memory, table, ro_mounts, fs, sockets, frame[1], frame[2], frame[3]), false;
+        return handle_bind(pid, memory, table, ro_mounts, fs, sockets, frame[1], frame[2], frame[3]), -1;
     }
     if call == knix_abi::SYS_LISTEN {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
-        return knix_unix_sockets::listen_socket(sockets, table.descriptions[desc_idx].resource, (frame[2] & 0xffffffff) as! i32), false;
+        if err < 0 { return err, -1; }
+        return knix_unix_sockets::listen_socket(sockets, table.descriptions[desc_idx].resource, (frame[2] & 0xffffffff) as! i32), -1;
     }
     if call == knix_abi::SYS_SHUTDOWN {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
-        return knix_unix_sockets::shutdown_socket(sockets, table.descriptions[desc_idx].resource, frame[2] & 0xffffffff), false;
+        if err < 0 { return err, -1; }
+        return knix_unix_sockets::shutdown_socket(sockets, table.descriptions[desc_idx].resource, frame[2] & 0xffffffff), -1;
     }
     if call == knix_abi::SYS_GETSOCKNAME || call == knix_abi::SYS_GETPEERNAME {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
+        if err < 0 { return err, -1; }
         let sid = table.descriptions[desc_idx].resource;
         if call == knix_abi::SYS_GETSOCKNAME {
-            return encode_sockaddr(pid, memory, sockets.entries[sid].addr, frame[2], frame[3]), false;
+            return encode_sockaddr(pid, memory, sockets.entries[sid].addr, frame[2], frame[3]), -1;
         }
         let peer = sockets.entries[sid].peer;
-        if peer < 0 || !knix_unix_sockets::valid_id(sockets, peer) { return knix_abi::ERR_NOTCONN, false; }
-        return encode_sockaddr(pid, memory, sockets.entries[peer].addr, frame[2], frame[3]), false;
+        if peer < 0 || !knix_unix_sockets::valid_id(sockets, peer) { return knix_abi::ERR_NOTCONN, -1; }
+        return encode_sockaddr(pid, memory, sockets.entries[peer].addr, frame[2], frame[3]), -1;
     }
     if call == knix_abi::SYS_GETSOCKOPT {
-        return handle_getsockopt(pid, memory, table, sockets, frame[1], frame[2], frame[3], frame[4], frame[5]), false;
+        return handle_getsockopt(pid, memory, table, sockets, frame[1], frame[2], frame[3], frame[4], frame[5]), -1;
     }
     if call == knix_abi::SYS_SETSOCKOPT {
-        return handle_setsockopt(pid, memory, table, sockets, frame[1], frame[2], frame[3], frame[4], frame[5]), false;
+        return handle_setsockopt(pid, memory, table, sockets, frame[1], frame[2], frame[3], frame[4], frame[5]), -1;
     }
+    let wslot = alloc_wait(rt, thread_slot);
+    if wslot < 0 { return knix_abi::ERR_AGAIN, -1; }
     if call == knix_abi::SYS_ACCEPT || call == knix_abi::SYS_ACCEPT4 {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
+        if err < 0 { return err, -1; }
         let flags = if call == knix_abi::SYS_ACCEPT4 { frame[4] & 0xffffffff } else { 0 };
         if (flags & ~(knix_unix_sockets::SOCK_NONBLOCK | knix_unix_sockets::SOCK_CLOEXEC)) != 0 {
-            return knix_abi::ERR_INVAL, false;
+            return knix_abi::ERR_INVAL, -1;
         }
         let sid = table.descriptions[desc_idx].resource;
-        if sockets.entries[sid].kind == .Datagram { return knix_abi::ERR_OPNOTSUPP, false; }
-        if sockets.entries[sid].state != .Listening { return knix_abi::ERR_INVAL, false; }
+        if sockets.entries[sid].kind == .Datagram { return knix_abi::ERR_OPNOTSUPP, -1; }
+        if sockets.entries[sid].state != .Listening { return knix_abi::ERR_INVAL, -1; }
         let w = SocketWait {
             op: .Accept,
+            proc_idx: proc_idx,
+            thread_slot: thread_slot,
             description: desc_idx,
             syscall_op: call,
             accept_flags: flags,
             addr_ptr: frame[2],
             addrlen_ptr: frame[3],
         };
-        return park_or_finish(pid, group_pid, slot, memory, table, ro_mounts, sockets, rt, creds, w);
+        return park_or_finish(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid, w);
     }
     if call == knix_abi::SYS_CONNECT {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
+        if err < 0 { return err, -1; }
         let sid = table.descriptions[desc_idx].resource;
         let is_dgram = sockets.entries[sid].kind == .Datagram;
         var addr = knix_unix_sockets::UnixAddress {};
         var is_unspec = false;
         let drc = decode_sockaddr(pid, memory, fs, frame[2], frame[3], false, is_dgram, addr, is_unspec);
-        if drc < 0 { return drc, false; }
+        if drc < 0 { return drc, -1; }
         if is_dgram {
             if is_unspec {
                 sockets.entries[sid].peer = -1;
                 sockets.entries[sid].peer_closed = false;
-                return 0, false;
+                return 0, -1;
             }
             let tid, lerr = lookup_target(ro_mounts, sockets, addr);
-            if lerr < 0 { return lerr, false; }
-            if sockets.entries[tid].kind != .Datagram { return knix_abi::ERR_PROTOTYPE, false; }
+            if lerr < 0 { return lerr, -1; }
+            if sockets.entries[tid].kind != .Datagram { return knix_abi::ERR_PROTOTYPE, -1; }
             sockets.entries[sid].peer = tid;
             sockets.entries[sid].peer_closed = false;
-            return 0, false;
+            return 0, -1;
         }
-        if sockets.entries[sid].state == .Connected { return knix_abi::ERR_ISCONN, false; }
-        if sockets.entries[sid].state == .Listening { return knix_abi::ERR_INVAL, false; }
+        if sockets.entries[sid].state == .Connected { return knix_abi::ERR_ISCONN, -1; }
+        if sockets.entries[sid].state == .Listening { return knix_abi::ERR_INVAL, -1; }
         let w = SocketWait {
             op: .Connect,
+            proc_idx: proc_idx,
+            thread_slot: thread_slot,
             description: desc_idx,
             syscall_op: call,
             has_dest: true,
             dest: addr,
         };
-        return park_or_finish(pid, group_pid, slot, memory, table, ro_mounts, sockets, rt, creds, w);
+        return park_or_finish(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid, w);
     }
     if call == knix_abi::SYS_SENDTO {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
+        if err < 0 { return err, -1; }
         var has_dest = false;
         var dest = knix_unix_sockets::UnixAddress {};
         if frame[5] != 0 && (frame[6] & 0xffffffff) != 0 {
             let sid = table.descriptions[desc_idx].resource;
             if sockets.entries[sid].kind != .Datagram {
-                return if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }, false;
+                return if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }, -1;
             }
             var unspec = false;
             let drc = decode_sockaddr(pid, memory, fs, frame[5], frame[6], false, false, dest, unspec);
-            if drc < 0 { return drc, false; }
+            if drc < 0 { return drc, -1; }
             has_dest = true;
         }
         let w = SocketWait {
             op: .Send,
+            proc_idx: proc_idx,
+            thread_slot: thread_slot,
             description: desc_idx,
             syscall_op: call,
             address: frame[2],
@@ -1234,13 +1256,15 @@ fn dispatch(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
             has_dest: has_dest,
             dest: dest,
         };
-        return park_or_finish(pid, group_pid, slot, memory, table, ro_mounts, sockets, rt, creds, w);
+        return park_or_finish(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid, w);
     }
     if call == knix_abi::SYS_RECVFROM {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
+        if err < 0 { return err, -1; }
         let w = SocketWait {
             op: .Recv,
+            proc_idx: proc_idx,
+            thread_slot: thread_slot,
             description: desc_idx,
             syscall_op: call,
             address: frame[2],
@@ -1250,18 +1274,18 @@ fn dispatch(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
             addrlen_ptr: frame[6],
             is_recvfrom: true,
         };
-        return park_or_finish(pid, group_pid, slot, memory, table, ro_mounts, sockets, rt, creds, w);
+        return park_or_finish(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid, w);
     }
     if call == knix_abi::SYS_SENDMSG || call == knix_abi::SYS_RECVMSG {
         let desc_idx, err = require_socket(table, frame[1]);
-        if err < 0 { return err, false; }
+        if err < 0 { return err, -1; }
         let hdr_ptr = frame[2];
         let need_perm = if call == knix_abi::SYS_RECVMSG { knix_execution::CAN_WRITE } else { knix_execution::CAN_READ };
         if hdr_ptr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { hdr_ptr }, need_perm) < 56 {
-            return knix_abi::ERR_FAULT, false;
+            return knix_abi::ERR_FAULT, -1;
         }
         var raw: u8[56] = [0; 56];
-        if knix_memory::read(pid, hdr_ptr, raw[..]) != 56 { return knix_abi::ERR_FAULT, false; }
+        if knix_memory::read(pid, hdr_ptr, raw[..]) != 56 { return knix_abi::ERR_FAULT, -1; }
         let msg_name = knix_elf::le64(raw[..], 0);
         let msg_namelen = knix_elf::le32(raw[..], 8) as u64;
         let msg_iov = knix_elf::le64(raw[..], 16);
@@ -1270,10 +1294,12 @@ fn dispatch(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
         let msg_controllen = knix_elf::le64(raw[..], 40);
         var spans: SocketSpan[>..] = [];
         let irc = load_iov(pid, memory, msg_iov, msg_iovlen, spans);
-        if irc < 0 { return irc, false; }
-        let total = save_spans(rt, slot, spans[..]);
+        if irc < 0 { return irc, -1; }
+        let total = save_spans(rt, wslot, spans[..]);
         var w = SocketWait {
             op: if call == knix_abi::SYS_RECVMSG { .Recv } else { .Send },
+            proc_idx: proc_idx,
+            thread_slot: thread_slot,
             description: desc_idx,
             syscall_op: call,
             length: total,
@@ -1291,59 +1317,69 @@ fn dispatch(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
             if msg_name != 0 && msg_namelen != 0 {
                 let sid = table.descriptions[desc_idx].resource;
                 if sockets.entries[sid].kind != .Datagram {
-                    return if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }, false;
+                    return if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }, -1;
                 }
                 var unspec = false;
                 let drc = decode_sockaddr(pid, memory, fs, msg_name, msg_namelen, false, false, w.dest, unspec);
-                if drc < 0 { return drc, false; }
+                if drc < 0 { return drc, -1; }
                 w.has_dest = true;
             }
             let crc = parse_send_control(pid, memory, table, ro_mounts, sockets, msg_control, msg_controllen, w);
-            if crc < 0 { return crc, false; }
+            if crc < 0 { return crc, -1; }
         }
-        return park_or_finish(pid, group_pid, slot, memory, table, ro_mounts, sockets, rt, creds, w);
+        return park_or_finish(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid, w);
     }
-    return knix_abi::ERR_NOSYS, false;
+    return knix_abi::ERR_NOSYS, -1;
 }
 
 fn interrupt_wait(threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
                   table: knix_resources::DescriptorTable&, ro_mounts: knix_ro_mount_io::HostMounts&,
-                  sockets: knix_unix_sockets::UnixSockets&, rt: SocketRuntime&, slot: i64, sig: i64) {
-    let completed = rt.waits[slot].completed;
-    let op = rt.waits[slot].syscall_op;
-    finish_wait(rt, slot, table, ro_mounts, sockets);
+                  sockets: knix_unix_sockets::UnixSockets&, rt: SocketRuntime&, wslot: i64, tslot: i64,
+                  sock_slots: i64[knix_execution::THREAD_LIMIT]&,
+                  reply_restart: u64[knix_execution::THREAD_LIMIT]&, sig: i64) {
+    let completed = rt.waits[wslot].completed;
+    let op = rt.waits[wslot].syscall_op;
+    finish_wait(rt, wslot, table, ro_mounts, sockets);
+    sock_slots[tslot] = -1;
     if completed > 0 {
-        threads.entries[slot].reply = completed;
-        rt.reply_restart[slot] = 0;
+        threads.entries[tslot].reply = completed;
+        reply_restart[tslot] = 0;
     } else if (actions.flags[sig] & knix_execution::RESTART) != 0 {
-        threads.entries[slot].reply = knix_abi::RESTART_SYSCALL;
-        rt.reply_restart[slot] = op;
+        threads.entries[tslot].reply = knix_abi::RESTART_SYSCALL;
+        reply_restart[tslot] = op;
     } else {
-        threads.entries[slot].reply = knix_abi::ERR_INTR;
-        rt.reply_restart[slot] = 0;
+        threads.entries[tslot].reply = knix_abi::ERR_INTR;
+        reply_restart[tslot] = 0;
     }
-    threads.entries[slot].reply_pending = true;
+    threads.entries[tslot].reply_pending = true;
 }
 
-fn wake_waiters(group_pid: i32, threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
-                memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
-                ro_mounts: knix_ro_mount_io::HostMounts&, sockets: knix_unix_sockets::UnixSockets&,
-                rt: SocketRuntime&, identities: const knix_policy::Credentials[:]) -> i32 {
+fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGroup&,
+                actions: const knix_execution::SignalActions&, memory: const knix_execution::GuestMemory&,
+                table: knix_resources::DescriptorTable&, ro_mounts: knix_ro_mount_io::HostMounts&,
+                sockets: knix_unix_sockets::UnixSockets&, rt: SocketRuntime&,
+                identities: const knix_policy::Credentials[:], vpid: i32,
+                sock_slots: i64[knix_execution::THREAD_LIMIT]&,
+                reply_restart: u64[knix_execution::THREAD_LIMIT]&) -> i32 {
     if !has_waits(rt) { return 0; }
     var progressed = true;
     while progressed && has_waits(rt) {
         progressed = false;
-        var shared_slot: i64 = -1;
+        var shared_w: i64 = -1;
+        var shared_t: i64 = -1;
         var shared_sig: i64 = 0;
-        for slot in knix_execution::THREAD_LIMIT {
-            if threads.entries[slot].id == 0 || rt.waits[slot].op == .None { continue; }
-            let target = threads.entries[slot].kernel_id;
-            let res = try_wait(target, group_pid, slot, memory, table, ro_mounts, sockets, rt, identities[slot]);
+        for wslot in knix_execution::THREAD_LIMIT {
+            if rt.waits[wslot].op == .None || rt.waits[wslot].proc_idx != proc_idx { continue; }
+            let tslot = rt.waits[wslot].thread_slot;
+            if threads.entries[tslot].id == 0 { continue; }
+            let target = threads.entries[tslot].kernel_id;
+            let res = try_wait(target, group_pid, wslot, memory, table, ro_mounts, sockets, rt, identities[tslot], vpid);
             if res != WAIT {
-                finish_wait(rt, slot, table, ro_mounts, sockets);
-                threads.entries[slot].reply = res;
-                threads.entries[slot].reply_pending = true;
-                rt.reply_restart[slot] = 0;
+                finish_wait(rt, wslot, table, ro_mounts, sockets);
+                sock_slots[tslot] = -1;
+                threads.entries[tslot].reply = res;
+                threads.entries[tslot].reply_pending = true;
+                reply_restart[tslot] = 0;
                 progressed = true;
                 continue;
             }
@@ -1352,25 +1388,24 @@ fn wake_waiters(group_pid: i32, threads: knix_execution::ThreadGroup&, actions: 
             if status < 0 { return status; }
             let sig = knix_execution::interrupting_signal(actions, pending);
             if sig != 0 {
-                interrupt_wait(threads, actions, table, ro_mounts, sockets, rt, slot, sig);
+                interrupt_wait(threads, actions, table, ro_mounts, sockets, rt, wslot, tslot, sock_slots, reply_restart, sig);
                 progressed = true;
-            } else if shared_slot < 0 {
+            } else if shared_t < 0 {
                 let sh = knix_linux_signal::pending(target, 1, pending);
                 if sh < 0 { return sh; }
                 let ssig = knix_execution::interrupting_signal(actions, pending);
-                if ssig != 0 { shared_slot = slot; shared_sig = ssig; }
+                if ssig != 0 { shared_w = wslot; shared_t = tslot; shared_sig = ssig; }
             }
         }
-        if shared_slot >= 0 {
-            interrupt_wait(threads, actions, table, ro_mounts, sockets, rt, shared_slot, shared_sig);
+        if shared_t >= 0 {
+            interrupt_wait(threads, actions, table, ro_mounts, sockets, rt, shared_w, shared_t, sock_slots, reply_restart, shared_sig);
             progressed = true;
         }
     }
     return 0;
 }
 
-fn cancel_thread(rt: SocketRuntime&, table: knix_resources::DescriptorTable&,
-                 ro_mounts: knix_ro_mount_io::HostMounts&, sockets: knix_unix_sockets::UnixSockets&, slot: i64) {
-    if rt.waits[slot].op != .None { finish_wait(rt, slot, table, ro_mounts, sockets); }
-    rt.reply_restart[slot] = 0;
+fn cancel_wait(rt: SocketRuntime&, table: knix_resources::DescriptorTable&,
+               ro_mounts: knix_ro_mount_io::HostMounts&, sockets: knix_unix_sockets::UnixSockets&, wslot: i64) {
+    if wslot >= 0 && rt.waits[wslot].op != .None { finish_wait(rt, wslot, table, ro_mounts, sockets); }
 }

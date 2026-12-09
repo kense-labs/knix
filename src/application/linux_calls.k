@@ -68,6 +68,13 @@ fn clone(pid: i32, machine: u16, flags: u64, stack: u64, tls: u64, deadline: i64
                                      args[..], stack, deadline, result);
 }
 
+fn fork_process(pid: i32, machine: u16, stack: u64, deadline: i64, result: i64&) -> i32 {
+    let args: u64[6] = [0, stack, 0, 0, 0, 0];
+    return knix_linux_syscall::clone(pid, machine == knix_elf::AARCH64,
+                                     syscall_number(machine, knix_abi::SYS_CLONE),
+                                     args[..], stack, deadline, result);
+}
+
 fn exit_thread(pid: i32, machine: u16, code: i32, deadline: i64) -> i32 {
     return knix_linux_syscall::exit_thread(pid, machine == knix_elf::AARCH64,
                                            syscall_number(machine, knix_abi::SYS_EXIT), code, deadline);

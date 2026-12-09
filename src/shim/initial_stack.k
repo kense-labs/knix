@@ -107,3 +107,14 @@ fn build_stack(argv: u8[:][:], plan: const knix_execution::LoadPlan&,
     bytes.resize(size, 0);
     return build_into(argv, plan, entropy, knix_execution::STACK_TOP, bytes[..], credentials: credentials);
 }
+
+fn build_stack_env(argv: const u8[:][:], env: const u8[:][:], executable: const u8[:],
+                   plan: const knix_execution::LoadPlan&, entropy: const u8[:], bytes: u8[>..]&,
+                   credentials: knix_policy::Credentials = knix_policy::Credentials {}) -> u64 {
+    bytes.clear();
+    if entropy.len != 16 { return 0; }
+    let size = stack_size(argv, env, executable);
+    if size == 0 { return 0; }
+    bytes.resize(size, 0);
+    return build_into(argv, plan, entropy, knix_execution::STACK_TOP, bytes[..], env, executable, credentials);
+}

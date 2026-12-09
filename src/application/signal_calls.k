@@ -17,7 +17,7 @@ let SS_DISABLE: u32 = 2;
 
 fn dispatch(group_pid: i32, pid: i32, threads: const knix_execution::ThreadGroup&,
             actions: knix_execution::SignalActions&, memory: const knix_execution::GuestMemory&,
-            frame: const u64[:], deadline: i64, machine: u16) -> i64, i32 {
+            frame: const u64[:], deadline: i64, machine: u16, self_vpid: i32 = 1) -> i64, i32 {
     let call = frame[0];
     if call == knix_abi::SYS_RT_SIGACTION { return action(pid, actions, memory, frame, deadline, machine); }
     if call == knix_abi::SYS_RT_SIGPROCMASK { return mask(pid, memory, frame); }
@@ -29,7 +29,7 @@ fn dispatch(group_pid: i32, pid: i32, threads: const knix_execution::ThreadGroup
         return worker_op(pid, machine, frame, deadline);
     }
     if call == knix_abi::SYS_SIGALTSTACK { return alternate_stack(pid, memory, frame, deadline, machine); }
-    return send(group_pid, threads, frame), 0;
+    return send(group_pid, threads, frame, self_vpid), 0;
 }
 
 fn is_signal_call(number: u64) -> bool {
@@ -172,26 +172,26 @@ fn alternate_stack(pid: i32, memory: const knix_execution::GuestMemory&, frame: 
     return worker_op(pid, machine, frame, deadline);
 }
 
-fn send(pid: i32, threads: const knix_execution::ThreadGroup&, frame: const u64[:]) -> i64 {
-    let status, slot, number = signal_target(threads, frame);
+fn send(pid: i32, threads: const knix_execution::ThreadGroup&, frame: const u64[:], self_vpid: i32 = 1) -> i64 {
+    let status, slot, number = signal_target(threads, frame, self_vpid);
     if status < 0 { return status; }
     let thread = if slot < 0 { 0 } else { threads.entries[slot].kernel_id };
     return knix_linux_signal::send(pid, thread, number);
 }
 
-fn signal_target(threads: const knix_execution::ThreadGroup&, frame: const u64[:]) -> i64, i64, i32 {
+fn signal_target(threads: const knix_execution::ThreadGroup&, frame: const u64[:], self_vpid: i32 = 1) -> i64, i64, i32 {
     let target = frame[1] & 0xffffffff;
     var number = frame[2] & 0xffffffff;
     var thread: i64 = -1;
     if frame[0] == knix_abi::SYS_TGKILL {
-        if target != 1 { return knix_abi::ERR_SRCH, 0, 0; }
+        if target != (self_vpid as u64) { return knix_abi::ERR_SRCH, 0, 0; }
         thread = knix_execution::thread_slot(threads, frame[2] & 0xffffffff);
         if thread < 0 { return knix_abi::ERR_SRCH, 0, 0; }
         number = frame[3] & 0xffffffff;
     } else if frame[0] == knix_abi::SYS_TKILL {
         thread = knix_execution::thread_slot(threads, target);
         if thread < 0 { return knix_abi::ERR_SRCH, 0, 0; }
-    } else if target != 1 {
+    } else if target != (self_vpid as u64) {
         return knix_abi::ERR_SRCH, 0, 0;
     }
     if number > knix_execution::SIGNAL_COUNT || number == knix_execution::SIG_STOP {
