@@ -665,7 +665,7 @@ fn check_ro_dir(knix: const u8[:], program_template: const u8[:], library_templa
     if knix_win::create_directory(sub_wide[0], security) == 0 { return false; }
     defer knix_win::remove_directory(sub_wide[0]);
 
-    let input_file = str(root, "/input");
+    let input_file = str(sub, "/input");
     let top_file = str(root, "/top");
     let one_file = str(sub, "/one");
     let two_file = str(sub, "/two");
@@ -690,7 +690,7 @@ fn check_ro_dir(knix: const u8[:], program_template: const u8[:], library_templa
 
     // 1. Nested --ro-dir read/pread/seek/dup/fstat without --rw (broker-only RO mode + virtual ancestor /a).
     let grant = str("--ro-dir\0/a/b\0", root, "\0");
-    if !check_output(knix, files_program, "file contracts passed\n", 0, grant, "/a/b/input") { return false; }
+    if !check_output(knix, files_program, "file contracts passed\n", 0, grant, "/a/b/sub/input") { return false; }
 
     // 2. Directory listing, traversal, missing/../top -> ENOENT, and statfs over --ro-dir.
     if !check_output(knix, beside(program_template, "directories-x86-64.elf"), "guest directory snapshots passed\n",
