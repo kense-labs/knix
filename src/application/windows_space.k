@@ -88,10 +88,9 @@ fn map_image(mappings: Mappings&, image: const u8[:], segments: const knix_execu
             let prefix = segment.address.value - range.start;
             knix_win::copy_native_bytes(range.start, image[(segment.file_offset - prefix) as i64], prefix + segment.file_size);
         }
-        if (segment.permissions & knix_execution::CAN_EXEC) != 0 {
-            let region = knix_x64_code::region_at(code, segment.address.value);
-            if region.size == 0 { return false; }
-            knix_win::copy_native_bytes(segment.address.value, code.prepared[region.offset], region.size as u64);
+        if (segment.permissions & knix_execution::CAN_EXEC) != 0 &&
+           knix_x64_code::region_at(code, segment.address.value).size == 0 {
+            return false;
         }
         if !knix_windows_pages::protect(range, segment.permissions) { return false; }
     }

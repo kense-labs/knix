@@ -26,6 +26,7 @@ import knix_core.shim.initial_stack;
 import knix_core.shim.optee;
 import knix_core.shim.sev_snp.report;
 import knix_core.shim.x86_64.code_map;
+import knix_core.shim.x86_64.sfi_emit;
 import knix_core.shim.x86_64.user_mode;
 
 namespace knix_tests;
@@ -389,7 +390,69 @@ fn check_contracts() {
     assert(knix_policy::permits_stream(grants, 1));
     assert(!knix_policy::permits_stream(grants, 2));
     assert(!knix_policy::permits_stream(grants, 0xffffffffffffffff));
+    check_sfi_emitter();
     print("domain and ELF contracts passed");
+}
+
+fn check_sfi_emitter() {
+    // 1. Verify ModRM memory-to-register rewrites (FS canary, [rsp+disp], XMM [rsp+disp], RIP-relative).
+    var out: u8[>..] = [];
+    assert(knix_x64_sfi::rewrite_mem_to_reg("\x64\x48\x8b\x04\x25\x28\x00\x00\x00", 11, out));
+    assert(out[..] == "\x49\x8b\x03"); // mov rax, [r11]
+    out.clear();
+    assert(knix_x64_sfi::rewrite_mem_to_reg("\x48\x8b\x44\x24\x20", 10, out));
+    assert(out[..] == "\x49\x8b\x02"); // mov rax, [r10]
+    out.clear();
+    assert(knix_x64_sfi::rewrite_mem_to_reg("\x48\xc7\x44\x24\x10\x2a\x00\x00\x00", 11, out));
+    assert(out[..] == "\x49\xc7\x03\x2a\x00\x00\x00"); // mov qword ptr [r11], 42
+    out.clear();
+    assert(knix_x64_sfi::rewrite_mem_to_reg("\xf3\x44\x0f\x6f\x44\x24\x10", 11, out));
+    assert(out[..] == "\xf3\x45\x0f\x6f\x03"); // movdqu xmm8, [r11]
+    out.clear();
+    assert(knix_x64_sfi::rewrite_mem_to_reg("\x48\x8b\x05\x10\x00\x00\x00", 11, out));
+    assert(out[..] == "\x49\x8b\x03"); // mov rax, [r11]
+
+    // 2. Translate a tight read-blocks-style loop:
+    //    0: 0f b6 02          movzx eax, byte ptr [rdx]
+    //    3: 48 31 c1          xor rcx, rax
+    //    6: 48 83 c2 01       add rdx, 1
+    //    10: 4c 39 ca         cmp rdx, r9
+    //    13: 75 f1            jne -15 (back to 0)
+    //    15: 0f 05            syscall
+    var code_map = knix_x64_code::CodeMap {};
+    let loop_code = "\x0f\xb6\x02\x48\x31\xc1\x48\x83\xc2\x01\x4c\x39\xca\x75\xf1\x0f\x05\x0f\x0b";
+    assert(knix_x64_code::index(code_map, 0x401000, loop_code));
+    assert(knix_x64_code::seal(code_map));
+    var compiled = knix_x64_sfi::BlockResult {};
+    knix_x64_sfi::translate_block(code_map, 0x401000, false, compiled);
+    assert(compiled.ok && compiled.entries_guest.len == 6 && compiled.traps.len == 1);
+    assert(compiled.traps[0].guest_ip == 0x401000 && compiled.traps[0].spilled_reg == knix_x64_sfi::NO_SPILL);
+    assert(compiled.patch_offsets.len == 0); // Backward jne resolved directly inside the block!
+    // Verify no pushfq (0x9c) was emitted before movzx (RFLAGS dead before xor).
+    var saw_pushfq = false;
+    for b in compiled.code[..compiled.traps[0].host_offset as i64] {
+        if b == 0x9c { saw_pushfq = true; }
+    }
+    assert(!saw_pushfq);
+
+    // 3. Verify time-slicing emits a counted yield on the backward loop branch and push/pop/ret emit TrapSites.
+    knix_x64_sfi::translate_block(code_map, 0x401000, true, compiled);
+    assert(compiled.ok && compiled.entries_guest.len == 6);
+    var fn_map = knix_x64_code::CodeMap {};
+    // push rbp; mov rbp, rsp; sub rsp, 32; mov rax, [rsp+8]; inc qword ptr [rdi]; leave; ret
+    let fn_code = "\x55\x48\x89\xe5\x48\x83\xec\x20\x48\x8b\x44\x24\x08\x48\xff\x07\xc9\xc3";
+    assert(knix_x64_code::index(fn_map, 0x402000, fn_code));
+    assert(knix_x64_code::seal(fn_map));
+    knix_x64_sfi::translate_block(fn_map, 0x402000, false, compiled);
+    assert(compiled.ok && compiled.entries_guest.len == 7 && compiled.traps.len == 5);
+    // inc qword ptr [rdi] (at 0x40200d) must preserve RFLAGS (pushfq emitted before trap).
+    let inc_start = compiled.entries_host[4] as i64;
+    let inc_trap = compiled.traps[2].host_offset as i64;
+    var inc_has_pushfq = false;
+    for b in compiled.code[inc_start..inc_trap] {
+        if b == 0x9c { inc_has_pushfq = true; }
+    }
+    assert(inc_has_pushfq);
 }
 
 fn check_timer_descriptors() {

@@ -22,8 +22,9 @@ fn protect(range: knix_execution::PageRange, permissions: u32) -> bool {
     if range.limit <= range.start { return true; }
     let length = range.limit - range.start;
     let executable = (permissions & knix_execution::CAN_EXEC) != 0;
+    // Guest code executes exclusively via the SFI CodeCache; raw guest pages stay non-executable (stronger W^X).
     let protection: u32 = if executable {
-        if (permissions & knix_execution::CAN_READ) != 0 { 0x20 } else { 0x10 }
+        if (permissions & knix_execution::CAN_READ) != 0 { 2 } else { 1 }
     } else if (permissions & knix_execution::CAN_WRITE) != 0 { PAGE_READWRITE }
       else if (permissions & knix_execution::CAN_READ) != 0 { 2 } else { 1 };
     let allocation = if knix_execution::inside_arena(range) { knix_execution::PAGE_SIZE } else { length };
@@ -31,7 +32,7 @@ fn protect(range: knix_execution::PageRange, permissions: u32) -> bool {
         var previous: u32 = 0;
         if knix_win::virtual_protect(range.start + (page as u64) * allocation, allocation, protection, previous) == 0 { return false; }
     }
-    return !executable || knix_win::flush_instructions(knix_win::current_process(), range.start, length) != 0;
+    return true;
 }
 
 fn protect_backed(holes: const knix_execution::PageArena&, change: knix_pages::PageChange) -> bool {
@@ -92,9 +93,6 @@ fn map_backed(change: knix_pages::PageChange, bytes: const u8[:], backed: u64, c
     if backed == 0 { return true; }
     if !knix_windows_page_reservation::commit(range.start, backed) { return false; }
     if bytes.len != 0 { knix_win::copy_native_bytes(range.start, bytes[0], bytes.len as u64); }
-    for region in code.regions {
-        knix_win::copy_native_bytes(region.address, code.prepared[region.offset], region.size as u64);
-    }
     return protect(knix_execution::PageRange { range.start, range.start + backed }, change.permissions);
 }
 

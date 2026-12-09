@@ -28,6 +28,7 @@ import application.windows_pidfds;
 import application.windows_io;
 import application.windows_processes;
 import application.windows_readiness;
+import application.windows_sfi;
 import application.windows_signals;
 import application.windows_signal_fds;
 import application.windows_terminal_bridge;
@@ -87,61 +88,7 @@ let FAILED_GUEST_ARENA: u64 = 10;
 
 enum DispatchResult { Continue, Exit, Timeout, Failure }
 
-// In-thread VEH fast-path state, touched by the carrier thread only while the main thread is parked.
-var g_fast_armed: bool = false;
-var g_fast_faulted: bool = false;
 var g_fast_memory_dirty: bool = true;
-var g_fast_until_ms: i64 = 0;
-var g_fast_steps: i64 = 0;
-var g_fast_memory = knix_execution::GuestMemory {};
-var g_fast_state = knix_windows_instructions::State {};
-var g_fast_code = knix_x64_code::CodeMap {};
-
-export raw fn knix_windows_fast_trap(packet: u64) -> i32 {
-    if !g_fast_armed || packet == 0 { return 0; }
-    var pointers: u64[2] = [0; 2];
-    knix_win::read_native_words(pointers[0], packet, 16);
-    let record = pointers[0];
-    let context = pointers[1];
-    if record == 0 || context == 0 { return 0; }
-    var code_word: u64 = 0;
-    var ip: u64 = 0;
-    knix_win::read_native_words(code_word, record, 4);
-    let code = code_word as u32;
-    knix_win::read_native_words(ip, record + 16, 8);
-    if code != 0xc000001d && code != 0x80000003 { return 0; }
-    let insn = knix_x64_code::instruction_at(g_fast_code, ip);
-    if !insn.intercept || insn.flow == .Syscall || insn.flow == .Fault ||
-       (insn.length == 1) != (code == 0x80000003) { return 0; }
-    if (insn.flow == .Branch || insn.flow == .Jump) &&
-       !(g_fast_code.time_slicing && knix_x64_code::backward_branch(insn)) {
-        let region = knix_x64_code::region_at(g_fast_code, ip);
-        if region.deferred { return 0; }
-    }
-    g_fast_steps += 1;
-    if (g_fast_steps & 63) == 0 && knix_windows_threads::monotonic_ms() >= g_fast_until_ms {
-        return 0;
-    }
-    var regs: u64[knix_windows_gate::REGISTER_WORDS] = [0; knix_windows_gate::REGISTER_WORDS];
-    var flags: u64 = 0;
-    knix_win::read_native_words(regs[0], context + knix_windows_gate::CONTEXT_REGISTER_OFFSET,
-                                (regs.len * 8) as u64);
-    knix_win::read_native_words(flags, context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
-    let native_sp = regs[knix_windows_gate::RSP];
-    regs[knix_windows_gate::RSP] = g_fast_state.stack_pointer;
-    let completed = knix_windows_instructions::batch(g_fast_memory, g_fast_state, insn,
-                                                     regs[..], ip, context, flags, g_fast_code);
-    g_fast_state.stack_pointer = regs[knix_windows_gate::RSP];
-    regs[knix_windows_gate::RSP] = native_sp;
-    knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
-    knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET, regs[0],
-                                (regs.len * 8) as u64);
-    if !completed {
-        g_fast_faulted = true;
-        return 0;
-    }
-    return 1;
-}
 
 fn failure_reason(code: u64) -> const u8[:] {
     if code == FAILED_IMAGE_MAPPING { return "mapping guest image"; }
@@ -221,15 +168,12 @@ fn fault_guest(trap: guest::Trap&, process: guest::Process&, memory: const knix_
 }
 
 fn read_trap(gate: const knix_windows_gate::Gate&, trap: guest::Trap&) -> bool {
-    var packet: u64 = 0;
-    knix_win::read_native_words(packet, gate.mailbox, 8);
-    if packet == 0 { return false; }
-    var pointers: u64[2] = [0; 2];
-    knix_win::read_native_words(pointers[0], packet, 16);
-    trap.context = pointers[1];
-    if trap.context == 0 || pointers[0] == 0 { return false; }
-    knix_win::read_native_words(trap.error, pointers[0], 4);
-    knix_win::read_native_words(trap.address, pointers[0] + 16, 8); // EXCEPTION_RECORD.ExceptionAddress.
+    var packet: u64[3] = [0; 3];
+    knix_win::read_native_words(packet[0], gate.mailbox, 24);
+    trap.context = packet[0];
+    if trap.context == 0 { return false; }
+    trap.error = packet[1];
+    trap.address = packet[2];
     knix_win::read_native_words(trap.registers[0], trap.context + knix_windows_gate::CONTEXT_REGISTER_OFFSET,
                                 (trap.registers.len * 8) as u64);
     knix_win::read_native_words(trap.flags, trap.context + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
@@ -431,7 +375,6 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 if knix_execution::exec_process(session.processes, session.active, next_space) { session.switch_at = 0; }
                 guest::reap_shared(session, process.threads.group, banks);
                 signals.stack = knix_execution::AlternateStack {};
-                if !knix_windows_gate::set_ranges(gate, next.ranges[..]) { return .Failure; }
                 state = knix_windows_instructions::initial_state(next.stack_pointer);
                 knix_windows_instructions::reset_fx(state, context);
                 if (session.terminal.master >= 0 || process.timers.real.deadline >= 0 || session.deadline_enabled ||
@@ -476,6 +419,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 flags = 0x202;
                 trap.syscall = false;
                 g_fast_memory_dirty = true;
+                knix_windows_sfi::g_flush_pending = true;
                 return .Continue;
             }
         } else if operation == knix_abi::SYS_WAIT4 || operation == knix_abi::SYS_WAITID {
@@ -986,6 +930,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                knix_execution::accessible(memory, knix_execution::GuestAddress { ip + 2 }, knix_execution::CAN_EXEC) == 0 {
                 return terminate(trap, 11, true);
             }
+            if response >= 0 { knix_windows_sfi::g_flush_pending = true; }
             result = response;
             if operation != knix_abi::SYS_MPROTECT {
                 guest::reap_shared(session, process.threads.group, banks);
@@ -1065,18 +1010,35 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
     if start >= deadline { return 124; }
     var resumed_at: i64 = 0;
     var resumed_charge_rate = knix_execution::DEADLINE_BANDWIDTH_LIMIT;
-    var fast_memory_synced = false;
-    var fast_used = false;
-    g_fast_armed = false;
-    g_fast_faulted = false;
-    defer { g_fast_armed = false; }
+    var fast_memory_synced = true;
+    knix_windows_sfi::g_memory = session.spaces.entries[0].memory;
+    knix_windows_sfi::g_state = process.state;
+    knix_windows_sfi::sync_windows(mappings, knix_windows_sfi::g_memory);
+    knix_windows_sfi::g_ids = [
+        session.processes.entries[0].pid as u64,
+        process.threads.group.entries[0].id as u64,
+        process.credentials[0].user.real,
+        process.credentials[0].user.effective,
+        process.credentials[0].group.real,
+        process.credentials[0].group.effective,
+    ];
+    knix_windows_sfi::arm_fast_files(session.table, files);
+    var init_until = deadline;
+    if session.terminal.master >= 0 && session.terminal.next_transfer < init_until {
+        init_until = session.terminal.next_transfer;
+    }
+    knix_windows_sfi::g_until_ms = init_until;
+    knix_windows_sfi::g_steps = 0;
+    knix_windows_sfi::g_faulted = false;
+    knix_windows_sfi::g_yielded = false;
+    knix_windows_sfi::g_armed = init_until > start;
+    defer { knix_windows_sfi::g_armed = false; }
+    if !knix_windows_gate::resume(gate) { return -1; }
     var event = knix_win::wait_for_handles(2, handles[0], 0, min(4000, guest::native_timeout(start, deadline)));
     while true {
-        g_fast_armed = false;
-        if fast_used {
-            process.state = g_fast_state;
-            fast_used = false;
-        }
+        knix_windows_sfi::g_armed = false;
+        knix_windows_sfi::flush_fast_files(session.table);
+        process.state = knix_windows_sfi::g_state;
         let now = knix_windows_threads::monotonic_ms();
         if event == 258 { return if knix_win::wait(gate.thread, 0) == 0 { -1 } else { 124 }; }
         if event != 0 { return -1; }
@@ -1108,8 +1070,12 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         var timers_fired = guest::service_timers(session, process, banks[..], now);
         let current = session.processes.entries[session.active];
         var handled = DispatchResult.Continue;
-        if g_fast_faulted {
-            g_fast_faulted = false;
+        if knix_windows_sfi::g_yielded {
+            knix_windows_sfi::g_yielded = false;
+            if current.kill_pending { handled = terminate(trap, knix_execution::SIG_KILL as u32, true); }
+            else { trap.registers[knix_windows_gate::RIP] = trap.address; }
+        } else if knix_windows_sfi::g_faulted {
+            knix_windows_sfi::g_faulted = false;
             if current.kill_pending { handled = terminate(trap, knix_execution::SIG_KILL as u32, true); }
             else if current.stopped { trap.registers[knix_windows_gate::RIP] = trap.address; }
             else {
@@ -1201,6 +1167,8 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                         let keep_current = knix_execution::address_space_users(session.processes, session.spaces.active) != 0;
                         if !knix_windows_address_spaces::switch_space(session.spaces, space, keep_current, mappings,
                                                                        code_map, codes, gate, session.backings) { return -1; }
+                        knix_windows_sfi::g_flush_pending = true;
+                        g_fast_memory_dirty = true;
                         session.active = target;
                         guest::load_process(banks[target], process, session, requests, vectors);
                         if exited { guest::reap_shared(session, process.threads.group, banks[..]); }
@@ -1277,9 +1245,20 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         resumed_at = if deadline_task || running.scheduling.policy == .RoundRobin || running.fair_position.runnable {
             knix_windows_time::now(.Monotonic)
         } else { 0 };
+        if !fast_memory_synced {
+            knix_windows_sfi::g_memory = session.spaces.entries[session.spaces.active].memory;
+            knix_windows_sfi::sync_windows(mappings, knix_windows_sfi::g_memory);
+            fast_memory_synced = true;
+        }
+        knix_windows_sfi::g_state = process.state;
+        knix_windows_sfi::g_faulted = false;
+        knix_windows_sfi::g_yielded = false;
+        knix_windows_sfi::g_armed = false;
         if resumed_at == 0 && !session.processes.entries[session.active].kill_pending &&
            !session.processes.entries[session.active].stopped {
             var until = deadline;
+            let multi_task = process.threads.group.active > 1 ||
+                             knix_execution::has_other_process(session.processes, session.active);
             if process.threads.group.active > 1 && process.quantum_end < until { until = process.quantum_end; }
             if session.switch_at < until && knix_execution::has_other_process(session.processes, session.active) {
                 until = session.switch_at;
@@ -1289,16 +1268,20 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
                 until = session.terminal.next_transfer;
             }
             if until > now_resume {
-                if !fast_memory_synced {
-                    g_fast_memory = session.spaces.entries[session.spaces.active].memory;
-                    fast_memory_synced = true;
-                }
-                g_fast_state = process.state;
-                g_fast_until_ms = until;
-                g_fast_steps = 0;
-                g_fast_faulted = false;
-                g_fast_armed = true;
-                fast_used = true;
+                let active_creds = process.credentials[process.slot];
+                knix_windows_sfi::g_ids = [
+                    session.processes.entries[session.active].pid as u64,
+                    process.threads.group.entries[process.slot].id as u64,
+                    active_creds.user.real,
+                    active_creds.user.effective,
+                    active_creds.group.real,
+                    active_creds.group.effective,
+                ];
+                if !multi_task { knix_windows_sfi::arm_fast_files(session.table, files); }
+                else { knix_windows_sfi::clear_fast_files(); }
+                knix_windows_sfi::g_until_ms = until;
+                knix_windows_sfi::g_steps = 0;
+                knix_windows_sfi::g_armed = true;
             }
         }
         event = resume_guest(gate, trap, guest::native_timeout(now_resume, deadline));
@@ -1327,10 +1310,20 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
         return -1;
     }
     reply[3] = FAILED_GUEST_START;
+    if !knix_windows_sfi::open() { return -1; }
+    defer knix_windows_sfi::close();
     if session.terminal.master >= 0 && !knix_windows_code::enable_time_slicing(code_map) { return -1; }
     session.cpu_meter = knix_windows_cpu::sample(gate.thread);
-    if !knix_windows_gate::start(gate, executable.program.transfer.value, executable.ranges[..],
-                                 c_fn_ptr(knix_windows_fast_trap)) { return -1; }
+    if !knix_windows_gate::install_sfi(gate, executable.program.transfer.value, executable.stack_pointer,
+                                       c_fn_ptr(knix_windows_sfi::knix_windows_sfi_step),
+                                       c_fn_ptr(knix_windows_sfi::knix_windows_sfi_veh),
+                                       knix_windows_sfi::g_cache_base, knix_windows_sfi::CACHE_BYTES,
+                                       knix_windows_sfi::g_table_base) { return -1; }
+    knix_windows_sfi::g_exit_stub = gate.exit_stub;
+    knix_windows_sfi::g_finish = gate.finish;
+    knix_windows_sfi::g_mailbox = gate.mailbox;
+    knix_windows_sfi::g_ready = gate.ready;
+    knix_windows_sfi::g_resume = gate.resume;
     session.deadline = if session.terminal.master >= 0 { 0x7fffffffffffffff }
                        else { knix_windows_threads::monotonic_ms() + 4000 };
     reply[3] = FAILED_GUEST_DISPATCH;
@@ -1343,10 +1336,10 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
            workspace: knix_workspace_transport::Events, identity: knix_policy::Identity,
            scheduling: knix_limit_calls::SchedulingGrant, reply: u64[:]) {
     let live = terminal.mutex != 0;
-    knix_x64_code::reset(g_fast_code);
+    knix_x64_code::reset(knix_windows_sfi::g_code);
     var environment: u8[>..] = [];
     if live { environment.append("TERM=xterm-256color\0"); }
-    let prepared = knix_windows_exec::prepare(first, g_fast_code, files, packed_args, environment[..],
+    let prepared = knix_windows_exec::prepare(first, knix_windows_sfi::g_code, files, packed_args, environment[..],
                                               knix_policy::launch_credentials(identity));
     if prepared != 0 {
         if prepared == knix_windows_exec::STACK_ENTROPY_FAILED { reply[3] = FAILED_INITIAL_STACK; }
@@ -1385,7 +1378,7 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
     }
     var second = knix_windows_exec::Executable {};
     var second_code = knix_x64_code::CodeMap {};
-    let status = run_image(first, g_fast_code, second, second_code, files, input, output, session, group_storage,
+    let status = run_image(first, knix_windows_sfi::g_code, second, second_code, files, input, output, session, group_storage,
                            pipes, terminals, reply);
     if status >= 0 {
         reply[1] = status as u64;

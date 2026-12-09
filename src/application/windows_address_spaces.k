@@ -70,17 +70,8 @@ fn restore_code(space: AddressSpace&, code: knix_x64_code::CodeMap&, pool: slice
     knix_x64_code::rebuild_decoded(code);
 }
 
-fn arm_gate(gate: const knix_windows_gate::Gate&, memory: const knix_execution::GuestMemory&) -> bool {
-    var ranges: u64[..66] = [];
-    for segment in memory.image.segments {
-        if (segment.permissions & knix_execution::CAN_EXEC) != 0 {
-            ranges.push(segment.address.value);
-            ranges.push(segment.address.value + segment.file_size);
-        }
-    }
-    ranges.push(knix_execution::ARENA_START);
-    ranges.push(knix_execution::ARENA_END);
-    return knix_windows_gate::set_ranges(gate, ranges[..]);
+fn arm_gate(_gate: const knix_windows_gate::Gate&, _memory: const knix_execution::GuestMemory&) -> bool {
+    return true;
 }
 
 fn copy_space(spaces: Spaces&, target: i64, mappings: const knix_windows_space::Mappings&,

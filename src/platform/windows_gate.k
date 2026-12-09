@@ -34,6 +34,7 @@ struct Gate {
     thread: u64 = 0,
     handler: u64 = 0,
     finish: u64 = 0,
+    exit_stub: u64 = 0,
 }
 
 fn procedure(module: u64, name: const u8[:]) -> u64 {
@@ -158,4 +159,141 @@ fn start(gate: Gate&, entry: u64, ranges: const u64[:], fast_handler: u64 = 0) -
        knix_win::flush_instructions(knix_win::current_process(), gate.code, bytes.len as u64) == 0 { return false; }
     gate.handler = knix_win::add_exception_handler(1, gate.code + handler_offset);
     return gate.handler != 0 && knix_win::resume_thread(gate.thread) != 0xffffffff;
+}
+
+fn push_le32(bytes: u8[>..]&, value: u32) {
+    bytes.push((value & 255) as u8);
+    bytes.push(((value >> 8) & 255) as u8);
+    bytes.push(((value >> 16) & 255) as u8);
+    bytes.push(((value >> 24) & 255) as u8);
+}
+
+fn patch_le32(bytes: u8[>..]&, pos: i64, value: u32) {
+    bytes[pos] = (value & 255) as u8;
+    bytes[pos + 1] = ((value >> 8) & 255) as u8;
+    bytes[pos + 2] = ((value >> 16) & 255) as u8;
+    bytes[pos + 3] = ((value >> 24) & 255) as u8;
+}
+
+fn emit_rsp_store_rax(bytes: u8[>..]&, offset: u32) {
+    if offset < 128 {
+        bytes.append([0x48, 0x89, 0x44, 0x24, offset as u8]);
+    } else {
+        bytes.append([0x48, 0x89, 0x84, 0x24]);
+        push_le32(bytes, offset);
+    }
+}
+
+fn emit_sfi_gprs(bytes: u8[>..]&, load: bool) {
+    let op: u8 = if load { 0x8b } else { 0x89 };
+    for r in 16 {
+        if r == 4 { continue; } // Keep carrier thread's native Win64 RSP.
+        let rex: u8 = if r >= 8 { 0x4c } else { 0x48 };
+        let mrm: u8 = (0x84 | ((r & 7) << 3)) as u8;
+        bytes.append([rex, op, mrm, 0x24]);
+        push_le32(bytes, (CONTEXT_REGISTER_OFFSET + (r as u64) * 8) as u32);
+    }
+}
+
+fn emit_sfi_xmms(bytes: u8[>..]&, load: bool) {
+    let op: u8 = if load { 0x28 } else { 0x29 }; // movaps (frame is 16-byte aligned, XMM at +416)
+    for r in 16 {
+        if r >= 8 { bytes.push(0x44); }
+        let mrm: u8 = (0x84 | ((r & 7) << 3)) as u8;
+        bytes.append([0x0f, op, mrm, 0x24]);
+        push_le32(bytes, (CONTEXT_XMM_OFFSET + (r as u64) * 16) as u32);
+    }
+}
+
+fn install_sfi(gate: Gate&, entry: u64, sp: u64, step_fn: u64, veh_fn: u64,
+               code_cache: u64, code_cache_size: u64, code_table: u64) -> bool {
+    var bytes: u8[>..] = [];
+    // Win64 CreateThread enters with RSP % 16 == 8. Push 8 GPRs (64B) -> 8 mod 16; sub 0xb8 (184B) -> 0 mod 16.
+    bytes.append("\x53\x55\x56\x57\x41\x54\x41\x55\x41\x56\x41\x57");
+    bytes.append("\x48\x81\xec\xb8\x00\x00\x00");
+    thread_vectors(bytes, false);
+    bytes.append("\x0f\xae\x9c\x24\xa0\x00\x00\x00"); // Save launcher MXCSR at [rsp + 0xa0].
+    // Allocate 768-byte SfiFrame (16-byte aligned) and zero it.
+    bytes.append("\x48\x81\xec\x00\x03\x00\x00");
+    bytes.append("\xfc\x31\xc0\xb9\x60\x00\x00\x00\x48\x89\xe7\xf3\x48\xab");
+    // Initialize SfiFrame fields.
+    movabs(bytes, 0, sp);
+    emit_rsp_store_rax(bytes, 0x00); // OFF_GUEST_RSP
+    bytes.append("\xc7\x44\x24\x34\x80\x1f\x00\x00"); // MXCSR = 0x1f80 at +52
+    bytes.append("\xc7\x84\x24\x18\x01\x00\x00\x80\x1f\x00\x00"); // SAVED_MXCSR = 0x1f80 at +280
+    bytes.append("\xc7\x44\x24\x44\x02\x02\x00\x00"); // EFLAGS = 0x202 at +68
+    movabs(bytes, 0, entry);
+    emit_rsp_store_rax(bytes, (CONTEXT_REGISTER_OFFSET + 16 * 8) as u32); // RIP = entry
+    emit_rsp_store_rax(bytes, 0x128); // OFF_EXIT_GUEST_IP = entry
+    // Patch exit_stub address once known below.
+    let exit_stub_imm_pos = bytes.len + 2;
+    movabs(bytes, 0, 0);
+    emit_rsp_store_rax(bytes, 0x68); // OFF_EXIT_STUB
+    movabs(bytes, 0, step_fn);
+    emit_rsp_store_rax(bytes, 0x110); // OFF_STEP_FN
+    movabs(bytes, 0, code_table);
+    emit_rsp_store_rax(bytes, 0x138); // OFF_CODE_TABLE
+
+    // .Ldispatch:
+    let dispatch_offset = bytes.len;
+    bytes.append("\x48\x89\xe1"); // mov rcx, rsp (frame_ptr)
+    bytes.append("\x48\x83\xec\x20"); // sub rsp, 32 (Win64 shadow space)
+    bytes.append("\x48\x8b\x81\x10\x01\x00\x00"); // mov rax, [rcx + 0x110] (OFF_STEP_FN)
+    bytes.append("\xff\xd0"); // call rax
+    bytes.append("\x48\x83\xc4\x20"); // add rsp, 32
+    emit_rsp_store_rax(bytes, 0x100); // OFF_HOST_TARGET = rax
+    bytes.append("\x48\x85\xc0\x0f\x84"); // test rax, rax; jz .Lfinish
+    let jz_finish_pos = bytes.len;
+    push_le32(bytes, 0);
+    bytes.append("\x0f\xae\x54\x24\x34"); // ldmxcsr [rsp + 52]
+    emit_sfi_xmms(bytes, true);
+    bytes.append("\x8b\x44\x24\x44\x50\x9d"); // mov eax, [rsp + 68]; push rax; popfq
+    emit_sfi_gprs(bytes, true);
+    bytes.append("\xff\xa4\x24\x00\x01\x00\x00"); // jmp qword ptr [rsp + 0x100]
+
+    // .Lexit_from_code:
+    let exit_stub_offset = bytes.len;
+    gate.exit_stub = gate.code + (exit_stub_offset as u64);
+    for i in 8 { bytes[exit_stub_imm_pos + i] = ((gate.exit_stub >> (i * 8)) & 255) as u8; }
+    emit_sfi_gprs(bytes, false);
+    bytes.append("\x9c\x58\x89\x44\x24\x44"); // pushfq; pop rax; mov [rsp + 68], eax
+    emit_sfi_xmms(bytes, false);
+    bytes.append("\x0f\xae\x5c\x24\x34"); // stmxcsr [rsp + 52]
+    bytes.append("\x8b\x44\x24\x34\x89\x84\x24\x18\x01\x00\x00"); // mirror MXCSR to +280
+    bytes.append("\xfc\xe9"); // cld; jmp .Ldispatch
+    let jmp_dispatch_pos = bytes.len;
+    push_le32(bytes, (dispatch_offset - (jmp_dispatch_pos + 4)) as! u32);
+
+    // .Lfinish:
+    let finish_offset = bytes.len;
+    gate.finish = gate.code + (finish_offset as u64);
+    patch_le32(bytes, jz_finish_pos, (finish_offset - (jz_finish_pos + 4)) as! u32);
+    bytes.append("\x48\x8b\x44\x24\x78"); // mov rax, [rsp + 120] (exit code)
+    bytes.append("\x48\x81\xc4\x00\x03\x00\x00"); // add rsp, 768
+    thread_vectors(bytes, true);
+    bytes.append("\x0f\xae\x94\x24\xa0\x00\x00\x00"); // Restore launcher MXCSR.
+    bytes.append("\x48\x81\xc4\xb8\x00\x00\x00\x41\x5f\x41\x5e\x41\x5d\x41\x5c\x5f\x5e\x5d\x5b\xc3");
+
+    // .Lveh_handler (ONLY for hardware faults inside CodeCache):
+    let handler_offset = bytes.len as u64;
+    bytes.append("\x48\x8b\x01\x48\x8b\x40\x10"); // rax = ExceptionRecord->ExceptionAddress
+    movabs(bytes, 2, code_cache);
+    bytes.append("\x48\x29\xd0"); // sub rax, code_cache
+    movabs(bytes, 2, code_cache_size);
+    bytes.append("\x48\x39\xd0\x72\x03\x31\xc0\xc3"); // cmp rax, size; jb match; xor eax, eax; ret
+    bytes.append("\x53\x48\x83\xec\x20\xfc"); // push rbx; sub rsp, 32; cld
+    movabs(bytes, 0, veh_fn);
+    bytes.append("\xff\xd0\x48\x83\xc4\x20\x5b\xc3");
+
+    if bytes.len > 4096 { return false; }
+    knix_win::copy_native_bytes(gate.code, bytes[0], bytes.len as u64);
+    var previous: u32 = 0;
+    if knix_win::virtual_protect(gate.code, 4096, 0x20, previous) == 0 ||
+       knix_win::flush_instructions(knix_win::current_process(), gate.code, bytes.len as u64) == 0 { return false; }
+    gate.handler = knix_win::add_exception_handler(1, gate.code + handler_offset);
+    return gate.handler != 0;
+}
+
+fn resume(gate: const Gate&) -> bool {
+    return knix_win::resume_thread(gate.thread) != 0xffffffff;
 }
