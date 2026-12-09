@@ -287,6 +287,23 @@ fn getdents64(fd: i32, buffer: u8[:]) -> i64 {
                                      fd as! u64, address, buffer.len as u64);
 }
 
+fn memfd_create(allow_sealing: bool, noexec_seal: bool) -> i32 {
+    let name: u8[11] = [107, 110, 105, 120, 45, 109, 101, 109, 102, 100, 0];
+    let name_addr = knix_linux_kernel::buffer_address(name[..]);
+    var flags: u64 = 1;
+    if allow_sealing { flags |= 2; }
+    if noexec_seal { flags |= 8; }
+    let fd = knix_linux_kernel::invoke(knix_linux_kernel::number(319, 279), name_addr, flags) as i32;
+    if fd == ERR_INVAL && noexec_seal {
+        return knix_linux_kernel::invoke(knix_linux_kernel::number(319, 279), name_addr, flags & ~8) as i32;
+    }
+    return fd;
+}
+
+fn fcntl_cmd(fd: i32, cmd: u64, arg: u64) -> i64 {
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), fd as! u64, cmd, arg);
+}
+
 fn close_fd(fd: i32) {
     if fd >= 0 { knix_host_file::close(fd); }
 }

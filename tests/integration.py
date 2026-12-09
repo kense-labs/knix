@@ -1563,6 +1563,377 @@ def check_git_and_toolchains():
                 assert ran.returncode == 42, ran
 
 
+def check_wave_o12():
+    """Verify Wave O12: memfd_create+seals+noexec, pidfd_*+CLONE_PIDFD, signalfd4, and job control."""
+    src = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#define F_GET_SEALS 1034
+#define F_SEAL_SEAL   0x0001
+#define F_SEAL_SHRINK 0x0002
+#define F_SEAL_GROW   0x0004
+#define F_SEAL_WRITE  0x0008
+#endif
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC       0x0001U
+#define MFD_ALLOW_SEALING 0x0002U
+#endif
+#ifndef CLONE_PIDFD
+#define CLONE_PIDFD 0x00001000
+#endif
+#ifndef P_PIDFD
+#define P_PIDFD 3
+#endif
+#ifndef SYS_pidfd_send_signal
+#define SYS_pidfd_send_signal 424
+#endif
+#ifndef SYS_pidfd_open
+#define SYS_pidfd_open 434
+#endif
+#ifndef SYS_clone3
+#define SYS_clone3 435
+#endif
+#ifndef SYS_pidfd_getfd
+#define SYS_pidfd_getfd 438
+#endif
+
+struct my_clone_args {
+    uint64_t flags;
+    uint64_t pidfd;
+    uint64_t child_tid;
+    uint64_t parent_tid;
+    uint64_t exit_signal;
+    uint64_t stack;
+    uint64_t stack_size;
+    uint64_t tls;
+    uint64_t set_tid;
+    uint64_t set_tid_size;
+    uint64_t cgroup;
+};
+
+static volatile sig_atomic_t got_usr1 = 0;
+static void on_usr1(int sig) { (void)sig; got_usr1 = 1; }
+
+static void fail(int code) { _exit(code); }
+
+static void test_memfd(void) {
+    int mfd = (int)syscall(SYS_memfd_create, "knix-test", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (mfd < 0) fail(1);
+    if ((fcntl(mfd, F_GETFD) & FD_CLOEXEC) == 0) fail(2);
+    if (write(mfd, "hello-memfd", 11) != 11) fail(3);
+    if (lseek(mfd, 0, SEEK_SET) != 0) fail(4);
+    char buf[32] = {0};
+    if (read(mfd, buf, 16) != 11 || memcmp(buf, "hello-memfd", 11) != 0) fail(5);
+    struct stat st;
+    if (fstat(mfd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != 11) fail(6);
+    struct statfs sfs;
+    if (fstatfs(mfd, &sfs) != 0 || (unsigned long)sfs.f_type != 0x01021994UL) fail(7);
+
+    void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, mfd, 0);
+    if (p == MAP_FAILED || memcmp(p, "hello-memfd", 11) != 0) fail(8);
+    munmap(p, 4096);
+
+    errno = 0;
+    if (mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE, mfd, 0) != MAP_FAILED || errno != EACCES) fail(9);
+    errno = 0;
+    if (syscall(SYS_memfd_create, "bad-exec", 0x10U) != -1 || errno != EPERM) fail(10);
+    errno = 0;
+    if (ftruncate(mfd, 20L * 1024L * 1024L) != -1 || errno != EFBIG) fail(11);
+
+    int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL;
+    if (fcntl(mfd, F_ADD_SEALS, seals) != 0) fail(12);
+    if ((fcntl(mfd, F_GET_SEALS) & seals) != seals) fail(13);
+    errno = 0;
+    if (write(mfd, "x", 1) != -1 || errno != EPERM) fail(14);
+    errno = 0;
+    if (ftruncate(mfd, 0) != -1 || errno != EPERM) fail(15);
+    errno = 0;
+    if (fcntl(mfd, F_ADD_SEALS, F_SEAL_SHRINK) != -1 || errno != EPERM) fail(16);
+    close(mfd);
+
+    int mfd2 = (int)syscall(SYS_memfd_create, "", MFD_CLOEXEC);
+    if (mfd2 < 0 || write(mfd2, "passed-mfd", 10) != 10) fail(17);
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) fail(18);
+    pid_t pid = fork();
+    if (pid < 0) fail(19);
+    if (pid == 0) {
+        close(sv[0]);
+        close(mfd2);
+        char b = 0;
+        struct iovec iov = { .iov_base = &b, .iov_len = 1 };
+        char cbuf[CMSG_SPACE(sizeof(int))];
+        struct msghdr msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = cbuf;
+        msg.msg_controllen = sizeof(cbuf);
+        if (recvmsg(sv[1], &msg, 0) != 1) _exit(20);
+        struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+        if (!cm || cm->cmsg_type != SCM_RIGHTS) _exit(21);
+        int rfd = -1;
+        memcpy(&rfd, CMSG_DATA(cm), sizeof(int));
+        char got[16] = {0};
+        if (pread(rfd, got, 10, 0) != 10 || memcmp(got, "passed-mfd", 10) != 0) _exit(22);
+        _exit(0);
+    }
+    close(sv[1]);
+    char b = 'M';
+    struct iovec iov = { .iov_base = &b, .iov_len = 1 };
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    memset(cbuf, 0, sizeof(cbuf));
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf;
+    msg.msg_controllen = sizeof(cbuf);
+    struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+    cm->cmsg_level = SOL_SOCKET;
+    cm->cmsg_type = SCM_RIGHTS;
+    cm->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cm), &mfd2, sizeof(int));
+    if (sendmsg(sv[0], &msg, 0) != 1) fail(23);
+    int st_c = 0;
+    if (waitpid(pid, &st_c, 0) != pid || !WIFEXITED(st_c) || WEXITSTATUS(st_c) != 0) fail(24);
+    close(sv[0]);
+    close(mfd2);
+}
+
+static void test_pidfd(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_usr1;
+    if (sigaction(SIGUSR1, &sa, NULL) != 0) fail(30);
+
+    int sync_p[2];
+    if (pipe(sync_p) != 0) fail(31);
+    int child_pidfd = -1;
+    struct my_clone_args ca;
+    memset(&ca, 0, sizeof(ca));
+    ca.flags = CLONE_PIDFD;
+    ca.pidfd = (uint64_t)(uintptr_t)&child_pidfd;
+    ca.exit_signal = SIGCHLD;
+    long child = syscall(SYS_clone3, &ca, sizeof(ca));
+    if (child < 0) fail(32);
+    if (child == 0) {
+        close(sync_p[0]);
+        int secret[2];
+        if (pipe(secret) != 0) _exit(33);
+        if (write(secret[1], "from-stolen-pipe", 16) != 16) _exit(34);
+        close(secret[1]);
+        int rfd = secret[0];
+        if (write(sync_p[1], &rfd, sizeof(rfd)) != (ssize_t)sizeof(rfd)) _exit(35);
+        close(sync_p[1]);
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000L };
+        while (!got_usr1) nanosleep(&ts, NULL);
+        _exit(23);
+    }
+    close(sync_p[1]);
+    if (child_pidfd < 0) fail(36);
+    if ((fcntl(child_pidfd, F_GETFD) & FD_CLOEXEC) == 0) fail(37);
+    struct statfs pfs;
+    if (fstatfs(child_pidfd, &pfs) != 0 || (unsigned long)pfs.f_type != 0x50494446UL) fail(38);
+    errno = 0;
+    if (lseek(child_pidfd, 0, SEEK_CUR) != -1 || errno != ESPIPE) fail(39);
+
+    int target_fd = -1;
+    if (read(sync_p[0], &target_fd, sizeof(target_fd)) != (ssize_t)sizeof(target_fd) || target_fd < 0) fail(40);
+    close(sync_p[0]);
+
+    int stolen = (int)syscall(SYS_pidfd_getfd, child_pidfd, target_fd, 0);
+    if (stolen < 0 || (fcntl(stolen, F_GETFD) & FD_CLOEXEC) == 0) fail(41);
+    char sbuf[32] = {0};
+    if (read(stolen, sbuf, 16) != 16 || memcmp(sbuf, "from-stolen-pipe", 16) != 0) fail(42);
+    close(stolen);
+
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0) fail(43);
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    ev.data.u64 = 0x55aaULL;
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, child_pidfd, &ev) != 0) fail(44);
+    struct epoll_event out;
+    if (epoll_wait(ep, &out, 1, 0) != 0) fail(45);
+
+    if (syscall(SYS_pidfd_send_signal, child_pidfd, SIGUSR1, NULL, 0) != 0) fail(46);
+    if (epoll_wait(ep, &out, 1, 2000) != 1 || (out.events & EPOLLIN) == 0 || out.data.u64 != 0x55aaULL) fail(47);
+    close(ep);
+
+    siginfo_t si;
+    memset(&si, 0, sizeof(si));
+    if (waitid((idtype_t)P_PIDFD, (id_t)child_pidfd, &si, WEXITED) != 0) fail(48);
+    if (si.si_code != CLD_EXITED || si.si_pid != (pid_t)child || si.si_status != 23) fail(49);
+
+    struct pollfd pfd = { .fd = child_pidfd, .events = POLLIN };
+    if (poll(&pfd, 1, 0) != 1 || (pfd.revents & (POLLIN | POLLHUP)) != (POLLIN | POLLHUP)) fail(50);
+    errno = 0;
+    if (syscall(SYS_pidfd_send_signal, child_pidfd, 0, NULL, 0) != -1 || errno != ESRCH) fail(51);
+    close(child_pidfd);
+
+    int rdy[2], go[2];
+    if (pipe(rdy) != 0 || pipe(go) != 0) fail(52);
+    pid_t c2 = fork();
+    if (c2 < 0) fail(53);
+    if (c2 == 0) {
+        close(rdy[0]);
+        close(go[1]);
+        if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) _exit(54);
+        close(rdy[1]);
+        char ch = 0;
+        (void)read(go[0], &ch, 1);
+        _exit(0);
+    }
+    close(rdy[1]);
+    close(go[0]);
+    char dummy = 0;
+    (void)read(rdy[0], &dummy, 1);
+    close(rdy[0]);
+    int pfd2 = (int)syscall(SYS_pidfd_open, c2, 0);
+    if (pfd2 < 0) fail(55);
+    errno = 0;
+    if (syscall(SYS_pidfd_getfd, pfd2, 0, 0) != -1 || errno != EPERM) fail(56);
+    if (write(go[1], "g", 1) != 1) fail(57);
+    close(go[1]);
+    int st2 = 0;
+    if (waitpid(c2, &st2, 0) != c2 || !WIFEXITED(st2) || WEXITSTATUS(st2) != 0) fail(58);
+    close(pfd2);
+}
+
+static void test_signalfd(void) {
+    sigset_t mask, oldmask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR2);
+    sigaddset(&mask, SIGCHLD);
+    if (sigprocmask(SIG_BLOCK, &mask, &oldmask) != 0) fail(60);
+
+    int sfd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
+    if (sfd < 0) fail(61);
+    struct signalfd_siginfo info;
+    errno = 0;
+    if (read(sfd, &info, sizeof(info)) != -1 || errno != EAGAIN) fail(62);
+
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0) fail(63);
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    ev.data.u64 = 0x77ccULL;
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, sfd, &ev) != 0) fail(64);
+
+    if (kill(getpid(), SIGUSR2) != 0) fail(65);
+    struct epoll_event out;
+    if (epoll_wait(ep, &out, 1, 1000) != 1 || (out.events & EPOLLIN) == 0) fail(66);
+    memset(&info, 0, sizeof(info));
+    if (read(sfd, &info, sizeof(info)) != (ssize_t)sizeof(info)) fail(67);
+    if (info.ssi_signo != SIGUSR2 || info.ssi_pid != (uint32_t)getpid()) fail(68);
+
+    pid_t child = fork();
+    if (child < 0) fail(69);
+    if (child == 0) _exit(19);
+    if (epoll_wait(ep, &out, 1, 2000) != 1 || (out.events & EPOLLIN) == 0) fail(70);
+    memset(&info, 0, sizeof(info));
+    if (read(sfd, &info, sizeof(info)) != (ssize_t)sizeof(info)) fail(71);
+    if (info.ssi_signo != SIGCHLD || info.ssi_code != CLD_EXITED ||
+        info.ssi_pid != (uint32_t)child || info.ssi_status != 19) fail(72);
+    int st = 0;
+    if (waitpid(child, &st, 0) != child || !WIFEXITED(st) || WEXITSTATUS(st) != 19) fail(73);
+    close(ep);
+    close(sfd);
+    if (sigprocmask(SIG_SETMASK, &oldmask, NULL) != 0) fail(74);
+}
+
+static void test_job_control(void) {
+    int rdy[2], go[2];
+    if (pipe(rdy) != 0 || pipe(go) != 0) fail(80);
+    pid_t c1 = fork();
+    if (c1 < 0) fail(81);
+    if (c1 == 0) {
+        close(rdy[0]);
+        close(go[1]);
+        close(rdy[1]);
+        char ch = 0;
+        if (read(go[0], &ch, 1) != 1) _exit(82);
+        _exit(31);
+    }
+    close(rdy[1]);
+    close(go[0]);
+    char dummy = 0;
+    (void)read(rdy[0], &dummy, 1);
+    close(rdy[0]);
+
+    if (kill(c1, SIGSTOP) != 0) fail(83);
+    int st = 0;
+    if (waitpid(c1, &st, WUNTRACED) != c1 || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGSTOP) fail(84);
+    if (waitpid(c1, &st, WUNTRACED | WNOHANG) != 0) fail(85);
+    if (write(go[1], "x", 1) != 1) fail(86);
+    close(go[1]);
+    if (kill(c1, SIGCONT) != 0) fail(87);
+    if (waitpid(c1, &st, WCONTINUED) != c1 || !WIFCONTINUED(st)) fail(88);
+    if (waitpid(c1, &st, 0) != c1 || !WIFEXITED(st) || WEXITSTATUS(st) != 31) fail(89);
+
+    int rdy2[2];
+    if (pipe(rdy2) != 0) fail(90);
+    pid_t c2 = fork();
+    if (c2 < 0) fail(91);
+    if (c2 == 0) {
+        close(rdy2[0]);
+        close(rdy2[1]);
+        struct timespec ts = { .tv_sec = 5, .tv_nsec = 0 };
+        nanosleep(&ts, NULL);
+        _exit(0);
+    }
+    close(rdy2[1]);
+    (void)read(rdy2[0], &dummy, 1);
+    close(rdy2[0]);
+    if (kill(c2, SIGSTOP) != 0) fail(92);
+    if (waitpid(c2, &st, WUNTRACED) != c2 || !WIFSTOPPED(st)) fail(93);
+    if (kill(c2, SIGKILL) != 0) fail(94);
+    if (waitpid(c2, &st, 0) != c2 || !WIFSIGNALED(st) || WTERMSIG(st) != SIGKILL) fail(95);
+}
+
+int main(void) {
+    test_memfd();
+    test_pidfd();
+    test_signalfd();
+    test_job_control();
+    puts("wave o12 passed");
+    return 0;
+}
+"""
+    with TemporaryDirectory(prefix="knix-o12-") as scratch:
+        c_path = Path(scratch) / "o12.c"
+        bin_path = Path(scratch) / "o12"
+        c_path.write_text(src)
+        subprocess.run([*CC, "-Wall", "-Wextra", "-Werror", "-O2", c_path, "-o", bin_path], check=True)
+        mounts = dynamic_host_mounts()
+        res = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                     *mounts, "--", bin_path)
+        assert res.returncode == 0 and res.stdout == b"wave o12 passed\n" and res.stderr == b"", res
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -1748,4 +2119,5 @@ if __name__ == "__main__":
     check_unix_sockets()
     check_multiprocess()
     check_git_and_toolchains()
+    check_wave_o12()
     print("Linux ELF runner integration passed")

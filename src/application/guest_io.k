@@ -33,6 +33,12 @@ let F_SETLK: u64 = 6;
 let F_SETLKW: u64 = 7;
 let F_DUPFD_CLOEXEC: u64 = 1030;
 let F_GETPIPE_SZ: u64 = 1032;
+let F_ADD_SEALS: u64 = 1033;
+let F_GET_SEALS: u64 = 1034;
+let MFD_CLOEXEC: u64 = 1;
+let MFD_ALLOW_SEALING: u64 = 2;
+let MFD_NOEXEC_SEAL: u64 = 8;
+let MFD_EXEC: u64 = 16;
 let O_APPEND: u64 = 0x400;
 let AT_REMOVEDIR: u64 = 0x200;
 let AT_SYMLINK_FOLLOW: u64 = 0x400;
@@ -200,7 +206,17 @@ fn proc_fd_target(files: const knix_resources::VirtualFiles&, ro_mounts: const k
     let desc, found = knix_resources::describe(table, knix_resources::GuestFd { fd_num });
     if !found { return false; }
     if desc.kind == .HostRoDir { out.append(knix_ro_mount_io::slot_dir_path(ro_mounts, desc.resource)); return true; }
-    if desc.kind == .HostRoFile { out.append("/work"); return true; }
+    if desc.kind == .HostRoFile {
+        if desc.resource >= 0 && desc.resource < knix_resources::FD_LIMIT &&
+           ro_mounts.open_mounts[desc.resource] == knix_ro_mount_io::MEMFD_MOUNT {
+            out.append("/memfd:knix (deleted)");
+        } else {
+            out.append("/work");
+        }
+        return true;
+    }
+    if desc.kind == .PidFd { out.append("anon_inode:[pidfd]"); return true; }
+    if desc.kind == .SignalFd { out.append("anon_inode:[signalfd]"); return true; }
     if desc.kind == .File { out.append(knix_resources::file_path(files, knix_resources::FileId { desc.resource })); return true; }
     if desc.kind == .Directory {
         let p = knix_resources::directory_path(files, knix_resources::DirectoryId { desc.resource });
@@ -357,6 +373,9 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if (frame[6] & 0xffffffff) != 0 { return knix_abi::ERR_INVAL; }
         return copy_between_fds(pid, memory, files, ro_mounts, table, frame[1], frame[2], frame[3], frame[4], frame[5], false, buffer, output_left, deadline);
     }
+    if call == knix_abi::SYS_MEMFD_CREATE {
+        return create_memfd(pid, memory, ro_mounts, table, frame[1], frame[2] & 0xffffffff, buffer);
+    }
     if call == knix_abi::SYS_UTIMENSAT {
         return utimens_at(pid, memory, files, ro_mounts, table, fs, frame[1], frame[2], frame[3], frame[4] & 0xffffffff, buffer);
     }
@@ -495,6 +514,15 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if cmd == F_GETPIPE_SZ {
             return if knix_resources::is_pipe(description.kind) { knix_pipes::CAPACITY } else { knix_abi::ERR_INVAL };
         }
+        if cmd == F_ADD_SEALS || cmd == F_GET_SEALS {
+            if description.kind != .HostRoFile { return knix_abi::ERR_INVAL; }
+            let slot = description.resource;
+            if slot < 0 || slot >= knix_resources::FD_LIMIT || ro_mounts.open_fds[slot] < 0 ||
+               ro_mounts.open_mounts[slot] != knix_ro_mount_io::MEMFD_MOUNT {
+                return knix_abi::ERR_INVAL;
+            }
+            return knix_linux_ro_mounts::fcntl_cmd(ro_mounts.open_fds[slot], cmd, arg);
+        }
         return knix_abi::ERR_INVAL;
     }
     if call == knix_abi::SYS_FSYNC || call == knix_abi::SYS_FDATASYNC {
@@ -516,6 +544,10 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         let slot = description.resource;
         if slot < 0 || slot >= knix_resources::FD_LIMIT || ro_mounts.open_fds[slot] < 0 { return knix_abi::ERR_BADF; }
         if knix_ro_mount_io::is_read_only(ro_mounts, ro_mounts.open_mounts[slot]) { return knix_abi::ERR_ROFS; }
+        if ro_mounts.open_mounts[slot] == knix_ro_mount_io::MEMFD_MOUNT &&
+           (length as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES {
+            return knix_abi::ERR_FBIG;
+        }
         return knix_linux_ro_mounts::ftruncate_fd(ro_mounts.open_fds[slot], length) as i64;
     }
     if call == knix_abi::SYS_FCHMOD {
@@ -524,7 +556,8 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             let slot = description.resource;
             if slot < 0 || slot >= knix_resources::FD_LIMIT || ro_mounts.open_fds[slot] == -1 { return knix_abi::ERR_BADF; }
             if knix_ro_mount_io::is_read_only(ro_mounts, ro_mounts.open_mounts[slot]) { return knix_abi::ERR_ROFS; }
-            return knix_linux_ro_mounts::fchmod_fd(ro_mounts.open_fds[slot], mode) as i64;
+            let eff_mode = if ro_mounts.open_mounts[slot] == knix_ro_mount_io::MEMFD_MOUNT { mode & 0x1b6 } else { mode };
+            return knix_linux_ro_mounts::fchmod_fd(ro_mounts.open_fds[slot], eff_mode) as i64;
         }
         if description.kind == .File || description.kind == .Directory { return knix_abi::ERR_ROFS; }
         return knix_abi::ERR_INVAL;
@@ -544,6 +577,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], 0, buffer);
         }
+        if description.kind == .PidFd || description.kind == .SignalFd { return knix_abi::ERR_INVAL; }
         return knix_abi::ERR_BADF;
     }
     if call == knix_abi::SYS_PWRITE64 {
@@ -552,6 +586,10 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         }
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], frame[4], buffer);
+        }
+        if description.kind == .PidFd { return knix_abi::ERR_INVAL; }
+        if description.kind == .SignalFd {
+            return if (frame[4] >> 63) != 0 { knix_abi::ERR_INVAL } else { knix_abi::ERR_SPIPE };
         }
         if description.kind == .Stream { return knix_abi::ERR_SPIPE; }
         return knix_abi::ERR_BADF;
@@ -566,6 +604,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], 0, buffer);
         }
+        if description.kind == .PidFd || description.kind == .SignalFd { return knix_abi::ERR_INVAL; }
         return knix_abi::ERR_BADF;
     }
     if call == knix_abi::SYS_FSTAT {
@@ -585,6 +624,8 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             } else { device_filesystem() }
         } else if description.kind == .UnixSocket {
             knix_statfs::Statistics { magic: knix_statfs::SOCKFS }
+        } else if description.kind == .PidFd {
+            knix_statfs::Statistics { magic: knix_statfs::PIDFS }
         } else if knix_resources::is_anonymous(description.kind) {
             knix_statfs::Statistics { magic: knix_statfs::ANON_INODE_FS }
         } else if description.kind == .File || description.kind == .Directory {
@@ -677,6 +718,21 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         }
         return knix_abi::ERR_BADF;
     }
+    if description.kind == .PidFd {
+        if call == knix_abi::SYS_LSEEK {
+            return if (frame[3] & 0xffffffff) <= 4 { knix_abi::ERR_SPIPE } else { knix_abi::ERR_INVAL };
+        }
+        return knix_abi::ERR_INVAL;
+    }
+    if description.kind == .SignalFd {
+        if call == knix_abi::SYS_LSEEK {
+            return if (frame[3] & 0xffffffff) <= 4 { 0 } else { knix_abi::ERR_INVAL };
+        }
+        if call == knix_abi::SYS_PREAD64 {
+            return if (frame[4] >> 63) != 0 { knix_abi::ERR_INVAL } else { knix_abi::ERR_SPIPE };
+        }
+        return knix_abi::ERR_INVAL;
+    }
     if description.kind != .File {
         if call == knix_abi::SYS_LSEEK || call == knix_abi::SYS_PREAD64 {
             return knix_abi::ERR_SPIPE;
@@ -754,6 +810,10 @@ fn write_host_file(pid: i32, memory: const knix_execution::GuestMemory&, ro_moun
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { buf_addr }, knix_execution::CAN_READ);
     if span == 0 { return knix_abi::ERR_FAULT; }
     let want = min(min(count_raw, MAX_IO), span) as i64;
+    if ro_mounts.open_mounts[slot] == knix_ro_mount_io::MEMFD_MOUNT &&
+       (offset >= knix_ro_mount_io::MEMFD_MAX_BYTES || (want as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES - offset) {
+        return knix_abi::ERR_FBIG;
+    }
     let copied = knix_memory::read(pid, buf_addr, buffer[..want]);
     if copied <= 0 { return knix_abi::ERR_FAULT; }
     var written: i64 = 0;
@@ -1553,6 +1613,10 @@ fn copy_between_fds(pid: i32, memory: const knix_execution::GuestMemory&, files:
 
         var written: i64 = 0;
         if out_desc.kind == .HostRoFile {
+            if ro_mounts.open_mounts[out_desc.resource] == knix_ro_mount_io::MEMFD_MOUNT &&
+               (out_off >= knix_ro_mount_io::MEMFD_MAX_BYTES || (got as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES - out_off) {
+                return if total == 0 { knix_abi::ERR_FBIG } else { total as i64 };
+            }
             let host_fd = ro_mounts.open_fds[out_desc.resource];
             while true {
                 written = knix_linux_ro_mounts::write_at(host_fd, buffer[..got], out_off as i64);
@@ -1588,6 +1652,37 @@ fn copy_between_fds(pid: i32, memory: const knix_execution::GuestMemory&, files:
         knix_resources::seek(table, out_fd, out_off);
     }
     return total as i64;
+}
+
+fn create_memfd(pid: i32, memory: const knix_execution::GuestMemory&, ro_mounts: knix_ro_mount_io::HostMounts&,
+                table: knix_resources::DescriptorTable&, name_addr: u64, flags: u64, buffer: u8[:]) -> i64 {
+    if name_addr == 0 { return knix_abi::ERR_FAULT; }
+    let name_len = read_path(pid, memory, name_addr, buffer[..250]);
+    if name_len == knix_abi::ERR_NAMETOOLONG { return knix_abi::ERR_INVAL; }
+    if name_len < 0 { return name_len; }
+    if (flags & MFD_EXEC) != 0 { return knix_abi::ERR_PERM; }
+    if (flags & ~(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)) != 0 { return knix_abi::ERR_INVAL; }
+    let allow_sealing = (flags & (MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL)) != 0;
+    let noexec_seal = (flags & MFD_NOEXEC_SEAL) != 0;
+    let host_fd = knix_linux_ro_mounts::memfd_create(allow_sealing, noexec_seal);
+    if host_fd < 0 { return host_fd as i64; }
+    var st = knix_linux_ro_mounts::HostStat {};
+    let st_rc = knix_linux_ro_mounts::fstat_fd(host_fd, st);
+    if st_rc < 0 {
+        knix_linux_ro_mounts::close_fd(host_fd);
+        return st_rc as i64;
+    }
+    let slot = knix_ro_mount_io::alloc_slot(ro_mounts, host_fd, knix_ro_mount_io::MEMFD_MOUNT, st, "");
+    if slot < 0 {
+        knix_linux_ro_mounts::close_fd(host_fd);
+        return knix_abi::ERR_MFILE;
+    }
+    let fd = knix_resources::open_resource(table, .HostRoFile, slot, (flags & MFD_CLOEXEC) != 0, 2);
+    if fd < 0 {
+        knix_ro_mount_io::release_slot(ro_mounts, slot);
+        return fd_result(fd);
+    }
+    return fd;
 }
 
 fn utimens_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,

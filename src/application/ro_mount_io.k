@@ -14,6 +14,9 @@ let VIRTUAL_ANCESTOR: i64 = 2;
 let SPECIAL_LEAF: i64 = 3;
 let SYMLINK_LIMIT: i64 = 40;
 let VIRTUAL_FD: i32 = -2;
+let MEMFD_MOUNT: i64 = -2;
+// shortcut: memfd_create capped at 16 MiB per fd; tie to --mem-limit when shared memfd accounting is added.
+let MEMFD_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 root struct HostMounts {
     mounts: knix_ro_mounts::RoMounts = knix_ro_mounts::RoMounts {},
@@ -35,6 +38,7 @@ fn has_mounts(host: const HostMounts&) -> bool {
 }
 
 fn is_read_only(host: const HostMounts&, mount_idx: i64) -> bool {
+    if mount_idx == MEMFD_MOUNT { return false; }
     return mount_idx < 0 || mount_idx >= host.mounts.records.len || host.mounts.records[mount_idx].read_only;
 }
 
@@ -624,6 +628,23 @@ fn rewrite_dirent_inodes(mount_idx: i64, data: u8[:]) {
 
 fn metadata(host: const HostMounts&, mount_idx: i64, st: knix_linux_ro_mounts::HostStat,
             guest_path: const u8[:] = "") -> knix_resources::FileMetadata {
+    if mount_idx == MEMFD_MOUNT {
+        let size = if st.size > 0 { st.size as u64 } else { 0 };
+        return knix_resources::FileMetadata {
+            device: 1,
+            inode: 0x5fe000000 + (st.inode & 0xffffffff),
+            size: size,
+            blocks: (size + 511) / 512,
+            mode: 0x8000 | (st.mode & 0x1b6),
+            links: if st.nlink > 0 { st.nlink } else { 1 },
+            uid: host.owner_uid,
+            gid: host.owner_gid,
+            accessed: knix_resources::FileTime { st.atime_sec, st.atime_nsec },
+            modified: knix_resources::FileTime { st.mtime_sec, st.mtime_nsec },
+            changed: knix_resources::FileTime { st.ctime_sec, st.ctime_nsec },
+            file_times: true,
+        };
+    }
     if mount_idx < 0 {
         return knix_resources::FileMetadata { inode: ancestor_inode(guest_path), mode: 0x416d };
     }
