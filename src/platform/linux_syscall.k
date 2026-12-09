@@ -47,16 +47,20 @@ fn start(pid: i32, arm64: bool, entry: u64, stack: u64) -> i32 {
 }
 
 fn reply(pid: i32, arm64: bool, value: i64, restart: i32) -> i32 {
+    if !arm64 {
+        return knix_ptrace::poke_user(pid, (X86_RETURN * 8) as u64, value as! u64);
+    }
+    if restart < 0 {
+        return knix_ptrace::write_return_arm64(pid, value as! u64);
+    }
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
     let read = knix_ptrace::read_registers(pid, arm64, registers);
     if read < 0 { return read; }
-    if restart >= 0 {
-        // A skipped AArch64 call needs its syscall identity restored for restart.
-        if (registers[ARM_CALL] as! u32) != (restart as u32) { return knix_linux_trace::ERR_PROTO; }
-        let status = knix_ptrace::set_syscall_number(pid, restart);
-        if status < 0 { return status; }
-    }
-    registers[if arm64 { 0 } else { X86_RETURN }] = value as! u64;
+    // A skipped AArch64 call needs its syscall identity restored for restart.
+    if (registers[ARM_CALL] as! u32) != (restart as u32) { return knix_linux_trace::ERR_PROTO; }
+    let status = knix_ptrace::set_syscall_number(pid, restart);
+    if status < 0 { return status; }
+    registers[0] = value as! u64;
     return knix_ptrace::write_registers(pid, arm64, registers);
 }
 

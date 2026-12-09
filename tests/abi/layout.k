@@ -158,6 +158,7 @@ fn controller() {
     write_stdout("#elif defined(__x86_64__)\n#include <sys/user.h>\n");
     controller_numbers([101, 61, 62, 234, 310, 311, 267, 109, 72, 292, 3, 13, 14, 59, 293, 271, 44, 275,
                         35, 128, 228, 257, 319, 1, 17, 5]);
+    expect("PTRACE_POKEUSER", 6);
     size("struct user_regs_struct", 216);
     let registers = ["r15", "rdi", "rsi", "rdx", "r10", "r8", "r9", "rax", "orig_rax", "rip", "eflags", "rsp", "fs_base", "gs_base"];
     let words = [0, 14, 13, 12, 7, 9, 8, 10, 15, 16, 18, 19, 21, 22];

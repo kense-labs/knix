@@ -4,6 +4,7 @@ namespace knix_ptrace;
 
 let TRACEME: u32 = 0;
 let PEEKDATA: u32 = 2;
+let POKEUSER: u32 = 6;
 let CONT: u32 = 7;
 let GETREGS: u32 = 12;
 let SETREGS: u32 = 13;
@@ -83,6 +84,15 @@ fn write_registers(pid: i32, arm64: bool, registers: const u64[REGISTER_WORDS]&)
     let data = bytes_of(registers);
     return if arm64 { regset(SETREGSET, pid, NT_PRSTATUS, data) }
            else { with_data(SETREGS, pid, 0, data) as i32 };
+}
+
+fn poke_user(pid: i32, offset: u64, value: u64) -> i32 {
+    return call(POKEUSER, pid, offset, value) as i32;
+}
+
+fn write_return_arm64(pid: i32, value: u64) -> i32 {
+    let word: u64[1] = [value];
+    return regset(SETREGSET, pid, NT_PRSTATUS, bytes_of(word));
 }
 
 fn set_syscall_number(pid: i32, number: i32) -> i32 {
