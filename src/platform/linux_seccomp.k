@@ -139,7 +139,7 @@ fn build(abi: const LinuxAbi&, arena: u64, size: u32, windows: const Window[:],
         kill,
         allow,
     ];
-    filter.push(statement(JUMP, arena_rules.len as u32));
+    filter.push(statement(JUMP, arena_rules.len));
     filter.append(arena_rules[..]);
 
     // Outside the arena a writable image window can only become read-only.

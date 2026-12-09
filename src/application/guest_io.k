@@ -40,8 +40,8 @@ fn ro_mount_filesystem() -> knix_statfs::Statistics {
 }
 
 fn resolve_base_path(files: const knix_resources::VirtualFiles&, ro_mounts: const knix_ro_mount_io::HostMounts&,
-                     table: const knix_resources::DescriptorTable&, directory: u64) -> const u8[:], bool, i64 {
-    if (directory & 0xffffffff) == AT_FDCWD { return "/", false, 0; }
+                     table: const knix_resources::DescriptorTable&, directory: u64, path: const u8[:]) -> const u8[:], bool, i64 {
+    if path.len == 0 || path[0] == 47 || (directory & 0xffffffff) == AT_FDCWD { return "/", false, 0; }
     let desc, found = knix_resources::describe(table, knix_resources::GuestFd { (directory & 0xffffffff) as i64 });
     if !found { return "", false, knix_abi::ERR_BADF; }
     if desc.kind == .HostRoDir { return knix_ro_mount_io::slot_dir_path(ro_mounts, desc.resource), true, 0; }
@@ -278,14 +278,8 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
     let status_flags = flags & ~O_CLOEXEC;
 
     if knix_ro_mount_io::has_mounts(ro_mounts) {
-        var base: const u8[:] = "/";
-        var from_host = false;
-        if path.len > 0 && path[0] != 47 {
-            let b, h, err = resolve_base_path(files, ro_mounts, table, directory);
-            if err < 0 { return err; }
-            base = b;
-            from_host = h;
-        }
+        let base, from_host, err = resolve_base_path(files, ro_mounts, table, directory, path);
+        if err < 0 { return err; }
         var host_fd: i32 = -1;
         var mount_idx: i64 = -1;
         var st = knix_linux_ro_mounts::HostStat {};
@@ -401,14 +395,8 @@ fn stat_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
         return stat_file(pid, memory, files, knix_resources::OpenFileDescription { kind: .Directory }, stat_addr, buffer, machine);
     }
     if knix_ro_mount_io::has_mounts(ro_mounts) {
-        var base: const u8[:] = "/";
-        var from_host = false;
-        if path.len > 0 && path[0] != 47 {
-            let b, h, err = resolve_base_path(files, ro_mounts, table, directory);
-            if err < 0 { return err; }
-            base = b;
-            from_host = h;
-        }
+        let base, from_host, err = resolve_base_path(files, ro_mounts, table, directory, path);
+        if err < 0 { return err; }
         var mount_idx: i64 = -1;
         var st = knix_linux_ro_mounts::HostStat {};
         var resolved: u8[>..] = [];
@@ -452,14 +440,8 @@ fn access_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const 
     if length < 0 { return length; }
     let path = buffer[..length];
     if knix_ro_mount_io::has_mounts(ro_mounts) {
-        var base: const u8[:] = "/";
-        var from_host = false;
-        if path.len > 0 && path[0] != 47 {
-            let b, h, err = resolve_base_path(files, ro_mounts, table, directory);
-            if err < 0 { return err; }
-            base = b;
-            from_host = h;
-        }
+        let base, from_host, err = resolve_base_path(files, ro_mounts, table, directory, path);
+        if err < 0 { return err; }
         var mount_idx: i64 = -1;
         var st = knix_linux_ro_mounts::HostStat {};
         var resolved: u8[>..] = [];
@@ -496,12 +478,8 @@ fn readlink_at(pid: i32, memory: const knix_execution::GuestMemory&, files: cons
     if length < 0 { return length; }
     let path = buffer[..length];
     if knix_ro_mount_io::has_mounts(ro_mounts) {
-        var base: const u8[:] = "/";
-        if path.len > 0 && path[0] != 47 {
-            let b, _, err = resolve_base_path(files, ro_mounts, table, directory);
-            if err < 0 { return err; }
-            base = b;
-        }
+        let base, _, err = resolve_base_path(files, ro_mounts, table, directory, path);
+        if err < 0 { return err; }
         var target: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
         let found, handled = knix_ro_mount_io::readlink_path(ro_mounts, base, path, target[..]);
         if handled {
@@ -528,25 +506,25 @@ fn read_host_directory(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
         var offset = description.offset;
         var used: i64 = 0;
         while true {
-            var name: const u8[:] = "";
+            var name: u8[..256] = [];
             var ino: u64 = 0;
             var next: u64 = offset;
             if offset == 0 {
-                name = ".";
+                name.append(".");
                 ino = knix_ro_mount_io::ancestor_inode(dir_path);
                 next = 1;
             } else if offset == 1 {
-                name = "..";
+                name.append("..");
                 ino = knix_ro_mount_io::ancestor_inode("/");
                 next = 2;
             } else {
                 let child, nxt = knix_ro_mounts::next_child_component(ro_mounts.mounts, dir_path, (offset - 2) as i64);
                 if child.len == 0 { break; }
-                name = child;
+                name.append(child);
                 ino = knix_ro_mount_io::ancestor_inode(child);
                 next = (nxt + 2) as u64;
             }
-            let size = knix_stat::directory_record_size(name);
+            let size = knix_stat::directory_record_size(name[..]);
             if size > buffer.len - used {
                 if used == 0 { return knix_abi::ERR_INVAL; }
                 break;
@@ -555,7 +533,7 @@ fn read_host_directory(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
                 if used == 0 { return knix_abi::ERR_FAULT; }
                 break;
             }
-            knix_stat::encode_dirent64(buffer[used..used + size], ino, next, true, name);
+            knix_stat::encode_dirent64(buffer[used..used + size], ino, next, true, name[..]);
             used += size;
             offset = next;
         }

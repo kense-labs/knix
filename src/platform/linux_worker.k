@@ -198,7 +198,7 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
        knix_host_file::close(input) < 0 { return; }
 
     let requested_arena = header[0].arena_size;
-    if requested_arena > (arena_size as u64) || (requested_arena & PAGE_MASK) != 0 { return; }
+    if requested_arena > arena_size || (requested_arena & PAGE_MASK) != 0 { return; }
     let effective_arena: u32 = if requested_arena == 0 { arena_size } else { requested_arena as u32 };
     let as_limit = max(ADDRESS_SPACE_LIMIT, (effective_arena as u64) + 128 * 1024 * 1024);
     knix_seccomp::build(abi.filter, arena, effective_arena, windows[..], launch_filter);
