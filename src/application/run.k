@@ -641,6 +641,15 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             if knix_linux_timers::expire_process_timers(timer_rt, p_i, pool.entries[p_i].threads, pool.entries[p_i].actions) {
                 registry.entries[p_i].kill_pending = true;
             }
+            if pipe_rt.sigfds[p_i].has_fd {
+                let wmask = knix_linux_pipes::sigfd_watch_mask(table, pool.entries[p_i].bindings, p_i == active_proc);
+                if wmask != 0 {
+                    var sitem = knix_execution::PendingSignal {};
+                    while knix_linux_timers::take_for_sigfd(timer_rt, p_i, pool.entries[p_i].actions, wmask, sitem) {
+                        knix_linux_pipes::enqueue_sigfd(pipe_rt, p_i, sitem);
+                    }
+                }
+            }
         }
         var killed_root = false;
         for p_i in pool.entries.len {

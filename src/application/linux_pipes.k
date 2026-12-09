@@ -208,15 +208,20 @@ fn sigfd_watches(table: const knix_resources::DescriptorTable&,
                  bindings: const knix_resources::DescriptorBindings&,
                  use_live_table: bool, sig: i32) -> bool {
     if sig <= 0 || (sig as u64) > knix_execution::SIGNAL_COUNT { return false; }
-    let bit = knix_execution::signal_bit(sig);
+    return (sigfd_watch_mask(table, bindings, use_live_table) & knix_execution::signal_bit(sig)) != 0;
+}
+
+fn sigfd_watch_mask(table: const knix_resources::DescriptorTable&,
+                    bindings: const knix_resources::DescriptorBindings&,
+                    use_live_table: bool) -> u64 {
+    var mask: u64 = 0;
     for i in knix_resources::FD_LIMIT {
         let desc = if use_live_table { table.entries[i] } else { bindings.entries[i] };
-        if desc >= 0 && table.descriptions[desc].kind == .SignalFd &&
-           (table.descriptions[desc].signal_mask & bit) != 0 {
-            return true;
+        if desc >= 0 && table.descriptions[desc].kind == .SignalFd {
+            mask |= table.descriptions[desc].signal_mask;
         }
     }
-    return false;
+    return mask;
 }
 
 fn enqueue_sigfd(rt: PipeRuntime&, proc_idx: i64, item: knix_execution::PendingSignal) -> bool {

@@ -622,6 +622,29 @@ fn expire_process_timers(rt: TimerSignalRuntime&, proc_idx: i64,
     return killed;
 }
 
+fn take_for_sigfd(rt: TimerSignalRuntime&, proc_idx: i64, actions: const knix_execution::SignalActions&,
+                  mask: u64, out: knix_execution::PendingSignal&) -> bool {
+    if proc_idx < 0 || proc_idx >= rt.entries.len || mask == 0 { return false; }
+    var i: i64 = 0;
+    while i < rt.thread_pending.len {
+        let tp = rt.thread_pending[i];
+        if tp.proc_idx == proc_idx && tp.item.number > 0 &&
+           (tp.item.number as u64) <= knix_execution::SIGNAL_COUNT &&
+           (knix_execution::signal_bit(tp.item.number) & mask) != 0 {
+            out = tp.item;
+            remove_thread_pending(rt, i);
+            consumed(out, rt.entries[proc_idx].timers);
+            return true;
+        }
+        i += 1;
+    }
+    let taken = knix_execution::take_pending(rt.entries[proc_idx].proc_pending, actions, ~mask, true);
+    if taken.number == 0 { return false; }
+    out = taken;
+    consumed(out, rt.entries[proc_idx].timers);
+    return true;
+}
+
 // Wake rt_sigtimedwait waiters, flush unblocked signals to kernel via tgkill + inject[], and wake rt_sigsuspend waiters.
 fn wake_and_deliver(rt: TimerSignalRuntime&, proc_idx: i64, host_pid: i32,
                     threads: knix_execution::ThreadGroup&, actions: const knix_execution::SignalActions&,
