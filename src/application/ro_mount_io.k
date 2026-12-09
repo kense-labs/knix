@@ -366,9 +366,17 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
 fn resolve_parent_leaf(host: const HostMounts&, base_path: const u8[:], raw_path: const u8[:],
                        out_dir_fd: i32&, out_mount: i64&, out_leaf: u8[>..]&,
                        out_trailing_slash: bool&) -> i64 {
+    var parent_path: u8[>..] = [];
+    return resolve_parent_leaf_path(host, base_path, raw_path, out_dir_fd, out_mount, out_leaf, out_trailing_slash, parent_path);
+}
+
+fn resolve_parent_leaf_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8[:],
+                            out_dir_fd: i32&, out_mount: i64&, out_leaf: u8[>..]&,
+                            out_trailing_slash: bool&, out_parent_path: u8[>..]&) -> i64 {
     out_dir_fd = -1;
     out_mount = -1;
     out_leaf.clear();
+    out_parent_path.clear();
     out_trailing_slash = false;
     if !has_mounts(host) { return NOT_MOUNTED; }
     if raw_path.len == 0 { return knix_abi::ERR_NOENT; }
@@ -413,11 +421,11 @@ fn resolve_parent_leaf(host: const HostMounts&, base_path: const u8[:], raw_path
     if split <= 1 { parent.push(47); }
     else { parent.append(full[..split - 1]); }
     var st = knix_linux_ro_mounts::HostStat {};
-    var resolved_parent: u8[>..] = [];
-    let rc = resolve_open(host, "/", parent[..], true, true, out_dir_fd, out_mount, st, resolved_parent);
-    if rc != 0 { return rc; }
-    out_leaf.append(leaf);
-    return 0;
+    let rc = resolve_open(host, "/", parent[..], true, true, out_dir_fd, out_mount, st, out_parent_path);
+    if rc == 0 || rc == VIRTUAL_ANCESTOR {
+        out_leaf.append(leaf);
+    }
+    return rc;
 }
 
 fn split_parent_leaf(base_path: const u8[:], raw_path: const u8[:], parent_out: u8[>..]&, leaf_out: u8[>..]&) -> bool {
@@ -506,52 +514,86 @@ fn stat_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8
     out_mount = -1;
     out_stat = knix_linux_ro_mounts::HostStat {};
     if !has_mounts(host) { return NOT_MOUNTED; }
-    var parent: u8[>..] = [];
-    var leaf: u8[>..] = [];
-    if follow_final || !split_parent_leaf(base_path, raw_path, parent, leaf) {
-        var fd: i32 = -1;
-        let rc = resolve_open(host, base_path, raw_path, true, false, fd, out_mount, out_stat, out_guest_path);
-        if fd >= 0 { knix_linux_ro_mounts::close_fd(fd); }
-        return rc;
-    }
-    var dir_fd: i32 = -1;
-    var parent_mount: i64 = -1;
-    var parent_st = knix_linux_ro_mounts::HostStat {};
-    var resolved_parent: u8[>..] = [];
-    let p_rc = resolve_open(host, "/", parent[..], true, true, dir_fd, parent_mount, parent_st, resolved_parent);
-    if p_rc == NOT_MOUNTED { return NOT_MOUNTED; }
-    if p_rc == VIRTUAL_ANCESTOR {
-        var full: u8[>..] = [];
-        if resolved_parent != "/" { full.append(resolved_parent[..]); }
-        full.push(47);
-        full.append(leaf[..]);
-        let m, rel_start = knix_ro_mounts::match_normalized(host.mounts, full[..]);
-        if m >= 0 && rel_start == full.len {
-            let rc = knix_linux_ro_mounts::fstat_fd(host.root_fds[m], out_stat);
-            if rc < 0 { return rc; }
-            out_mount = m;
-            out_guest_path.clear();
-            out_guest_path.append(full[..]);
-            return 0;
+    if raw_path.len == 0 { return knix_abi::ERR_NOENT; }
+    var cur_base: u8[>..] = [];
+    cur_base.append(base_path);
+    var cur_path: u8[>..] = [];
+    cur_path.append(raw_path);
+    var hops: i64 = 0;
+
+    while hops <= SYMLINK_LIMIT {
+        var dir_fd: i32 = -1;
+        var parent_mount: i64 = -1;
+        var leaf: u8[>..] = [];
+        var trailing = false;
+        var resolved_parent: u8[>..] = [];
+        let p_rc = resolve_parent_leaf_path(host, cur_base[..], cur_path[..], dir_fd, parent_mount,
+                                            leaf, trailing, resolved_parent);
+        if p_rc == SPECIAL_LEAF {
+            var fd: i32 = -1;
+            let rc = resolve_open(host, cur_base[..], cur_path[..], true, false, fd, out_mount, out_stat, out_guest_path);
+            if fd >= 0 { knix_linux_ro_mounts::close_fd(fd); }
+            return rc;
         }
-        if knix_ro_mounts::is_ancestor_dir(host.mounts, full[..]) {
-            out_guest_path.clear();
-            out_guest_path.append(full[..]);
-            return VIRTUAL_ANCESTOR;
+        if p_rc == VIRTUAL_ANCESTOR {
+            var full: u8[>..] = [];
+            if resolved_parent != "/" { full.append(resolved_parent[..]); }
+            full.push(47);
+            full.append(leaf[..]);
+            let m, rel_start = knix_ro_mounts::match_normalized(host.mounts, full[..]);
+            if m >= 0 && rel_start == full.len {
+                let rc = knix_linux_ro_mounts::fstat_fd(host.root_fds[m], out_stat);
+                if rc < 0 { return rc; }
+                out_mount = m;
+                out_guest_path.clear();
+                out_guest_path.append(full[..]);
+                return 0;
+            }
+            if knix_ro_mounts::is_ancestor_dir(host.mounts, full[..]) {
+                out_guest_path.clear();
+                out_guest_path.append(full[..]);
+                return VIRTUAL_ANCESTOR;
+            }
+            return NOT_MOUNTED;
         }
-        return NOT_MOUNTED;
+        if p_rc != 0 { return p_rc; }
+        let rc = knix_linux_ro_mounts::fstatat_component(dir_fd, leaf[..], out_stat);
+        if rc == 0 && out_stat.is_link && (follow_final || trailing) {
+            var target: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+            let link_len = knix_linux_ro_mounts::readlink_component(dir_fd, leaf[..], target[..]);
+            knix_linux_ro_mounts::close_fd(dir_fd);
+            if link_len == target.len { return knix_abi::ERR_NAMETOOLONG; }
+            if link_len <= 0 { return if link_len < 0 { link_len } else { knix_abi::ERR_NOENT }; }
+            hops += 1;
+            if hops > SYMLINK_LIMIT { return knix_abi::ERR_LOOP; }
+            var next_path: u8[>..] = [];
+            if target[0] == 47 {
+                next_path.append(target[..link_len]);
+            } else {
+                if resolved_parent != "/" { next_path.append(resolved_parent[..]); }
+                next_path.push(47);
+                next_path.append(target[..link_len]);
+            }
+            if trailing { next_path.push(47); }
+            if next_path.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NAMETOOLONG; }
+            cur_base.clear();
+            cur_base.push(47);
+            cur_path.clear();
+            cur_path.append(next_path[..]);
+            continue;
+        }
+        knix_linux_ro_mounts::close_fd(dir_fd);
+        if rc < 0 { return rc; }
+        if !out_stat.is_reg && !out_stat.is_dir && !out_stat.is_link { return knix_abi::ERR_ACCES; }
+        if trailing && !out_stat.is_dir { return knix_abi::ERR_NOTDIR; }
+        out_mount = parent_mount;
+        out_guest_path.clear();
+        if resolved_parent != "/" { out_guest_path.append(resolved_parent[..]); }
+        out_guest_path.push(47);
+        out_guest_path.append(leaf[..]);
+        return 0;
     }
-    if p_rc < 0 { return p_rc; }
-    defer knix_linux_ro_mounts::close_fd(dir_fd);
-    let rc = knix_linux_ro_mounts::fstatat_component(dir_fd, leaf[..], out_stat);
-    if rc < 0 { return rc; }
-    if !out_stat.is_reg && !out_stat.is_dir && !out_stat.is_link { return knix_abi::ERR_ACCES; }
-    out_mount = parent_mount;
-    out_guest_path.clear();
-    if resolved_parent != "/" { out_guest_path.append(resolved_parent[..]); }
-    out_guest_path.push(47);
-    out_guest_path.append(leaf[..]);
-    return 0;
+    return knix_abi::ERR_LOOP;
 }
 
 fn encode_inode(mount_idx: i64, host_ino: u64) -> u64 {
