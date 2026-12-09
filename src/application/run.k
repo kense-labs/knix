@@ -44,6 +44,7 @@ import shim.elf64;
 import shim.initial_stack;
 import shim.linux_aarch64.syscall;
 import shim.linux_clock;
+import shim.linux_stat;
 import shim.linux_x86_64.syscall;
 
 namespace knix_run;
@@ -157,7 +158,7 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     defer knix_linux_trace::end_child_notifications(child_signals);
     defer knix_linux_startup::unmap_fast(fast_map);
     defer knix_linux_trace::stop(pid);
-    return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, machine, scheduling, credentials,
+    return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, argv[0], machine, scheduling, credentials,
                    child_signals, fast_base, fast_map);
 }
 
@@ -287,7 +288,8 @@ fn flush_fast_offsets(fast_map: u64, table: knix_resources::DescriptorTable&,
 
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
            grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
-           ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:], machine: u16,
+           ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:],
+           exe_path: const u8[:], machine: u16,
            scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials,
            child_signals: bool = false, fast_base: u64 = 0, fast_map: u64 = 0) -> i64 {
     var process = knix_execution::GuestProcess {};
@@ -298,6 +300,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var table = knix_resources::DescriptorTable { allocation_limit: max_fds };
     var fs = knix_io::ProcessFs {};
     fs.stdin_data.append(stdin_bytes);
+    fs.exe_path.append(exe_path);
+    var comm_start: i64 = exe_path.len;
+    while comm_start > 0 && exe_path[comm_start - 1] != 47 { comm_start -= 1; }
+    let comm_len = min(exe_path.len - comm_start, 15);
+    for i in comm_len { fs.comm[i] = exe_path[comm_start + i]; }
     var pipes = knix_pipes::Pipes {};
     var pipe_rt = knix_linux_pipes::PipeRuntime {};
     var memory = knix_execution::GuestMemory { image: plan, arena_limit: knix_limit_calls::arena_bytes(scheduling) };
@@ -568,6 +575,23 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = arch_prctl(target, memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_GETPID {
                 result = 1;
+            } else if frame[0] == knix_abi::SYS_GETPPID {
+                result = 0;
+            } else if frame[0] == knix_abi::SYS_GETPGRP {
+                result = 1;
+            } else if frame[0] == knix_abi::SYS_GETPGID || frame[0] == knix_abi::SYS_GETSID {
+                let qpid = frame[1] & 0xffffffff;
+                result = if qpid <= 1 { 1 } else { knix_abi::ERR_SRCH };
+            } else if frame[0] == knix_abi::SYS_UNAME {
+                result = write_uname(target, memory, frame[1], machine);
+            } else if frame[0] == knix_abi::SYS_GETTIMEOFDAY {
+                result = write_gettimeofday(target, memory, frame[1], frame[2]);
+            } else if frame[0] == knix_abi::SYS_GETRUSAGE {
+                result = write_rusage(target, memory, frame[1], frame[2]);
+            } else if frame[0] == knix_abi::SYS_SYSINFO {
+                result = write_sysinfo(target, memory, frame[1], memory.arena_limit, threads.active);
+            } else if frame[0] == knix_abi::SYS_PRCTL {
+                result = handle_prctl(target, memory, fs, frame[1], frame[2]);
             } else if knix_identity_calls::accepts(frame[0]) {
                 let write = fn[target: i32](address: u64, data: const u8[:]) -> i64 {
                     return knix_memory::write(target, address, data);
@@ -661,6 +685,17 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             } else if frame[0] == knix_abi::SYS_EPOLL_CTL {
                 result = knix_linux_pipes::epoll_ctl(target, memory, table, pipes, pipe_rt, frame[1], frame[2] & 0xffffffff,
                                                      frame[3], frame[4], machine);
+            } else if frame[0] == knix_abi::SYS_EVENTFD || frame[0] == knix_abi::SYS_EVENTFD2 {
+                result = knix_linux_pipes::eventfd_create(table, frame[0], frame[1], frame[2]);
+                fast_files_dirty = true;
+            } else if frame[0] == knix_abi::SYS_TIMERFD_CREATE {
+                result = knix_linux_pipes::timerfd_create(table, pipe_rt, frame[1], frame[2]);
+                fast_files_dirty = true;
+            } else if frame[0] == knix_abi::SYS_TIMERFD_SETTIME {
+                result = knix_linux_pipes::timerfd_settime(target, memory, table, pipe_rt, frame[1], frame[2] & 0xffffffff,
+                                                           frame[3], frame[4], now);
+            } else if frame[0] == knix_abi::SYS_TIMERFD_GETTIME {
+                result = knix_linux_pipes::timerfd_gettime(target, memory, table, pipe_rt, frame[1], frame[2], now);
             } else if knix_linux_pipes::is_readiness_call(frame[0]) {
                 let response, waits = knix_linux_pipes::submit_readiness(target, slot, memory, table, pipes, pipe_rt,
                                                                          frame[0], frame[..], now, machine);
@@ -670,7 +705,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let pipe_desc = knix_linux_pipes::pipe_endpoint(table, frame[0], frame[1]);
                 if pipe_desc >= 0 {
                     let response, waits = knix_linux_pipes::submit_pipe(target, pid, slot, memory, table, pipes, pipe_rt,
-                                                                        pipe_desc, frame[0], frame[2], frame[3]);
+                                                                        pipe_desc, frame[0], frame[2], frame[3], now);
                     result = response;
                     parked = waits;
                 } else {
@@ -714,4 +749,99 @@ fn arch_prctl(pid: i32, memory: const knix_execution::GuestMemory&, operation: u
         return knix_abi::ERR_FAULT;
     }
     return knix_linux_syscall::set_fs(pid, address);
+}
+
+fn copy_uts_field(buf: u8[:], offset: i64, value: const u8[:]) {
+    let n = min(value.len, 64);
+    for i in n { buf[offset + i] = value[i]; }
+}
+
+fn write_uname(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64, machine: u16) -> i64 {
+    if addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 390 {
+        return knix_abi::ERR_FAULT;
+    }
+    var buf: u8[390] = [0; 390];
+    copy_uts_field(buf[..], 0, "Linux");
+    copy_uts_field(buf[..], 65, "knix");
+    copy_uts_field(buf[..], 130, "6.6.0");
+    copy_uts_field(buf[..], 195, "#1 SMP");
+    copy_uts_field(buf[..], 260, if machine == knix_elf::AARCH64 { "aarch64" } else { "x86_64" });
+    copy_uts_field(buf[..], 325, "(none)");
+    return if knix_memory::write(pid, addr, buf[..]) == 390 { 0 } else { knix_abi::ERR_FAULT };
+}
+
+fn write_gettimeofday(pid: i32, memory: const knix_execution::GuestMemory&, tv_addr: u64, tz_addr: u64) -> i64 {
+    if tv_addr != 0 {
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { tv_addr }, knix_execution::CAN_WRITE) < 16 {
+            return knix_abi::ERR_FAULT;
+        }
+        let ns = time_ns();
+        let sec = ns / knix_linux_clock::NANOS_PER_SECOND;
+        let usec = (ns % knix_linux_clock::NANOS_PER_SECOND) / 1000;
+        var raw: u8[16] = [0; 16];
+        knix_stat::put_field(raw[..], 0, sec as! u64, 8);
+        knix_stat::put_field(raw[..], 8, usec as! u64, 8);
+        if knix_memory::write(pid, tv_addr, raw[..]) != 16 { return knix_abi::ERR_FAULT; }
+    }
+    if tz_addr != 0 {
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { tz_addr }, knix_execution::CAN_WRITE) < 8 {
+            return knix_abi::ERR_FAULT;
+        }
+        let zeros: u8[8] = [0; 8];
+        if knix_memory::write(pid, tz_addr, zeros[..]) != 8 { return knix_abi::ERR_FAULT; }
+    }
+    return 0;
+}
+
+fn write_rusage(pid: i32, memory: const knix_execution::GuestMemory&, who_raw: u64, addr: u64) -> i64 {
+    let who = (who_raw & 0xffffffff) as! i32;
+    if who != 0 && who != -1 && who != 1 { return knix_abi::ERR_INVAL; }
+    if addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 144 {
+        return knix_abi::ERR_FAULT;
+    }
+    let zeros: u8[144] = [0; 144];
+    return if knix_memory::write(pid, addr, zeros[..]) == 144 { 0 } else { knix_abi::ERR_FAULT };
+}
+
+fn write_sysinfo(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64, arena_limit: u64, procs: i64) -> i64 {
+    if addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 112 {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[112] = [0; 112];
+    knix_stat::put_field(raw[..], 0, 1, 8);
+    knix_stat::put_field(raw[..], 32, arena_limit, 8);
+    knix_stat::put_field(raw[..], 40, arena_limit / 2, 8);
+    knix_stat::put_field(raw[..], 80, (if procs > 0 { procs } else { 1 }) as u64, 2);
+    knix_stat::put_field(raw[..], 104, 1, 4);
+    return if knix_memory::write(pid, addr, raw[..]) == 112 { 0 } else { knix_abi::ERR_FAULT };
+}
+
+fn handle_prctl(pid: i32, memory: const knix_execution::GuestMemory&, fs: knix_io::ProcessFs&, option: u64, arg2: u64) -> i64 {
+    let opt = option & 0xffffffff;
+    if opt == 15 {
+        if arg2 == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { arg2 }, knix_execution::CAN_READ) == 0 {
+            return knix_abi::ERR_FAULT;
+        }
+        var raw: u8[16] = [0; 16];
+        let got = knix_memory::read(pid, arg2, raw[..]);
+        if got <= 0 { return knix_abi::ERR_FAULT; }
+        for i in 16 { fs.comm[i] = 0; }
+        for i in min(got, 15) {
+            if raw[i] == 0 { break; }
+            fs.comm[i] = raw[i];
+        }
+        return 0;
+    }
+    if opt == 16 {
+        if arg2 == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { arg2 }, knix_execution::CAN_WRITE) < 16 {
+            return knix_abi::ERR_FAULT;
+        }
+        return if knix_memory::write(pid, arg2, fs.comm[..]) == 16 { 0 } else { knix_abi::ERR_FAULT };
+    }
+    if opt == 3 { return 0; }
+    if opt == 4 { return if arg2 <= 1 { 0 } else { knix_abi::ERR_INVAL }; }
+    if opt == 23 { return 0; }
+    if opt == 38 { return if arg2 == 1 { 0 } else { knix_abi::ERR_INVAL }; }
+    if opt == 39 { return 1; }
+    return knix_abi::ERR_INVAL;
 }

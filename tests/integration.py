@@ -817,6 +817,174 @@ def check_pipes_and_readiness():
                     assert res.returncode == 42, (mode, res)
 
 
+def check_python_and_runtime():
+    # 1. Verify uname, getppid/getpgid/getsid, gettimeofday, getrusage, sysinfo, prctl,
+    #    /proc/self/{exe,fd}, eventfd2, and timerfd_* on both x86-64 and AArch64.
+    source = FIXTURES / "runtime_ext.c"
+    binary = FIXTURES / "runtime_ext"
+    source.write_text(
+        "#define _GNU_SOURCE\n"
+        "#include <dirent.h>\n"
+        "#include <errno.h>\n"
+        "#include <poll.h>\n"
+        "#include <pthread.h>\n"
+        "#include <stdint.h>\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "#include <string.h>\n"
+        "#include <sys/epoll.h>\n"
+        "#include <sys/eventfd.h>\n"
+        "#include <sys/prctl.h>\n"
+        "#include <sys/resource.h>\n"
+        "#include <sys/sysinfo.h>\n"
+        "#include <sys/time.h>\n"
+        "#include <sys/timerfd.h>\n"
+        "#include <sys/utsname.h>\n"
+        "#include <time.h>\n"
+        "#include <unistd.h>\n"
+        "#define CHECK(cond, code) do { if (!(cond)) { fprintf(stderr, \"fail %d errno=%d\\n\", (code), errno); return (code); } } while (0)\n"
+        "static void *signal_efd(void *arg) {\n"
+        "    int efd = *(int *)arg;\n"
+        "    struct timespec ts = { 0, 15000000 };\n"
+        "    nanosleep(&ts, NULL);\n"
+        "    uint64_t inc = 5;\n"
+        "    return (write(efd, &inc, 8) == 8) ? NULL : (void *)1;\n"
+        "}\n"
+        "int main(int argc, char **argv) {\n"
+        "    (void)argc;\n"
+        "    struct utsname uts;\n"
+        "    CHECK(uname(&uts) == 0 && strcmp(uts.sysname, \"Linux\") == 0 && strcmp(uts.nodename, \"knix\") == 0, 1);\n"
+        "    CHECK(getppid() == 0 && getpgid(0) == 1 && getsid(0) == 1, 2);\n"
+        "    struct timeval tv;\n"
+        "    CHECK(gettimeofday(&tv, NULL) == 0 && tv.tv_sec > 1700000000, 3);\n"
+        "    struct rusage ru;\n"
+        "    CHECK(getrusage(RUSAGE_SELF, &ru) == 0, 4);\n"
+        "    struct sysinfo si;\n"
+        "    CHECK(sysinfo(&si) == 0 && si.totalram > 0 && si.procs >= 1, 5);\n"
+        "    char comm[16] = {0};\n"
+        "    CHECK(prctl(PR_SET_NAME, \"knix-test\", 0, 0, 0) == 0, 6);\n"
+        "    CHECK(prctl(PR_GET_NAME, comm, 0, 0, 0) == 0 && strcmp(comm, \"knix-test\") == 0, 7);\n"
+        "    CHECK(prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1, 8);\n"
+        "\n"
+        "    // /proc/self/exe and /proc/self/fd.\n"
+        "    char exe[512] = {0};\n"
+        "    ssize_t elen = readlink(\"/proc/self/exe\", exe, sizeof(exe) - 1);\n"
+        "    CHECK(elen > 0 && strcmp(exe, argv[0]) == 0, 9);\n"
+        "    DIR *fddir = opendir(\"/proc/self/fd\");\n"
+        "    CHECK(fddir != NULL, 10);\n"
+        "    int saw_stdout = 0;\n"
+        "    struct dirent *de;\n"
+        "    while ((de = readdir(fddir)) != NULL) {\n"
+        "        if (strcmp(de->d_name, \"1\") == 0) saw_stdout = 1;\n"
+        "    }\n"
+        "    closedir(fddir);\n"
+        "    CHECK(saw_stdout == 1, 11);\n"
+        "\n"
+        "    // eventfd2 (EFD_SEMAPHORE + blocking cross-thread wakeup + epoll).\n"
+        "    int efd = eventfd(2, EFD_SEMAPHORE | EFD_NONBLOCK | EFD_CLOEXEC);\n"
+        "    CHECK(efd >= 0, 12);\n"
+        "    uint64_t v = 0;\n"
+        "    CHECK(read(efd, &v, 8) == 8 && v == 1, 13);\n"
+        "    CHECK(read(efd, &v, 8) == 8 && v == 1, 14);\n"
+        "    CHECK(read(efd, &v, 8) == -1 && errno == EAGAIN, 15);\n"
+        "    close(efd);\n"
+        "    int befd = eventfd(0, EFD_CLOEXEC);\n"
+        "    CHECK(befd >= 0, 16);\n"
+        "    pthread_t th;\n"
+        "    CHECK(pthread_create(&th, NULL, signal_efd, &befd) == 0, 17);\n"
+        "    CHECK(read(befd, &v, 8) == 8 && v == 5, 18);\n"
+        "    void *tret = (void *)1;\n"
+        "    CHECK(pthread_join(th, &tret) == 0 && tret == NULL, 19);\n"
+        "    close(befd);\n"
+        "\n"
+        "    // timerfd_create / settime / gettime + poll wakeup.\n"
+        "    int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);\n"
+        "    CHECK(tfd >= 0, 20);\n"
+        "    struct itimerspec its = { .it_interval = { 0, 0 }, .it_value = { 0, 15000000 } };\n"
+        "    CHECK(timerfd_settime(tfd, 0, &its, NULL) == 0, 21);\n"
+        "    struct itimerspec cur;\n"
+        "    CHECK(timerfd_gettime(tfd, &cur) == 0, 22);\n"
+        "    struct pollfd pfd = { tfd, POLLIN, 0 };\n"
+        "    CHECK(poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLIN) != 0, 23);\n"
+        "    CHECK(read(tfd, &v, 8) == 8 && v >= 1, 24);\n"
+        "    close(tfd);\n"
+        "\n"
+        "    printf(\"runtime extensions passed\\n\");\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    subprocess.run([*CC, "-O2", "-pthread", source, "-o", binary], check=True)
+    dir_grants = collect_ro_dir_grants(binary)
+    if dir_grants is None:
+        return
+    guest = invoke("run", "--mem-limit", "128", "--max-fds", "128", *dir_grants, "--", binary)
+    assert guest.returncode == 0 and guest.stdout == b"runtime extensions passed\n" and guest.stderr == b"", guest
+
+    # 2. Run REAL unmodified /usr/bin/python3 inside Knix (json, hashlib, sqlite3 C ext,
+    #    threading, os.pipe, selectors.EpollSelector, --ro-dir read & --rw /work write)!
+    py_which = shutil.which("python3")
+    if py_which is None:
+        return
+    py_exe = os.path.realpath(py_which)
+    if not py_exe.startswith("/usr/"):
+        return
+    mounts = ["--ro-dir", "/usr", "/usr"]
+    for d in ("/lib", "/lib64"):
+        if os.path.isdir(d):
+            mounts.extend(("--ro-dir", d, d))
+    with TemporaryDirectory(prefix="knix-python-") as scratch:
+        base = Path(scratch)
+        ro_dir = base / "ro"
+        work_dir = base / "work"
+        ro_dir.mkdir()
+        work_dir.mkdir()
+        (ro_dir / "input.txt").write_bytes(b"hello-from-ro")
+        py_code = (
+            "import errno, hashlib, json, os, pathlib, platform, selectors, sqlite3, threading\n"
+            "assert platform.system() == 'Linux' and platform.node() == 'knix'\n"
+            "ro_text = pathlib.Path('/ro/input.txt').read_text()\n"
+            "assert ro_text == 'hello-from-ro'\n"
+            "try:\n"
+            "    open('/ro/blocked', 'w').close()\n"
+            "    raise AssertionError('RO write should fail')\n"
+            "except OSError as e:\n"
+            "    assert e.errno == errno.EROFS\n"
+            "digest = hashlib.sha256(ro_text.encode()).hexdigest()[:16]\n"
+            "db = sqlite3.connect('/work/py.db')\n"
+            "db.execute('CREATE TABLE items(name TEXT, digest TEXT)')\n"
+            "db.execute('INSERT INTO items VALUES (?, ?)', ('knix-py', digest))\n"
+            "db.commit()\n"
+            "row = db.execute('SELECT name, digest FROM items').fetchone()\n"
+            "db.close()\n"
+            "rfd, wfd = os.pipe()\n"
+            "sel = selectors.EpollSelector()\n"
+            "sel.register(rfd, selectors.EVENT_READ, data='pipe')\n"
+            "t = threading.Thread(target=lambda: os.write(wfd, b'ok'))\n"
+            "t.start()\n"
+            "evs = sel.select(timeout=2.0)\n"
+            "assert len(evs) == 1 and evs[0][0].data == 'pipe'\n"
+            "assert os.read(rfd, 2) == b'ok'\n"
+            "t.join(); sel.close(); os.close(rfd); os.close(wfd)\n"
+            "out = {'name': row[0], 'digest': row[1], 'node': platform.node()}\n"
+            "pathlib.Path('/work/out.json').write_text(json.dumps(out, sort_keys=True))\n"
+            "print(json.dumps(out, sort_keys=True))\n"
+        )
+        res = invoke(
+            "run", "--mem-limit", "256", "--max-fds", "128",
+            *mounts, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
+            "--", py_exe, "-I", "-B", "-c", py_code,
+        )
+        assert res.returncode == 0 and res.stderr == b"", res
+        import hashlib as _hl, json as _json
+        want = _json.dumps(
+            {"name": "knix-py", "digest": _hl.sha256(b"hello-from-ro").hexdigest()[:16], "node": "knix"},
+            sort_keys=True,
+        ).encode()
+        assert res.stdout.strip() == want, (res.stdout, want)
+        assert (work_dir / "out.json").read_bytes() == want
+        assert (work_dir / "py.db").stat().st_size > 0
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -998,4 +1166,5 @@ if __name__ == "__main__":
     check_real_workloads()
     check_rw_workspace()
     check_pipes_and_readiness()
+    check_python_and_runtime()
     print("Linux ELF runner integration passed")

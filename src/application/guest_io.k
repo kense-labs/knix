@@ -37,12 +37,16 @@ let AT_SYMLINK_FOLLOW: u64 = 0x400;
 let FIONBIO: u64 = 0x5421;
 let FIONCLEX: u64 = 0x5450;
 let FIOCLEX: u64 = 0x5451;
+let PROC_FD_DIR: i64 = 99;
+let PROC_DIR: i64 = 98;
 
 // shortcut: cwd tracked as normalized virtual path; if unlinked underneath, lookups fail cleanly with ENOENT.
 root struct ProcessFs {
     cwd: u8[>..] = [],
     umask: u32 = 0x12,
     stdin_data: u8[>..] = [],
+    exe_path: u8[>..] = [],
+    comm: u8[16] = [0; 16],
 }
 
 fn current_cwd(fs: const ProcessFs&) -> const u8[:] {
@@ -84,7 +88,11 @@ fn resolve_base_path(files: const knix_resources::VirtualFiles&, ro_mounts: cons
     let desc, found = knix_resources::describe(table, knix_resources::GuestFd { (directory & 0xffffffff) as i64 });
     if !found { return "", false, knix_abi::ERR_BADF; }
     if desc.kind == .HostRoDir { return knix_ro_mount_io::slot_dir_path(ro_mounts, desc.resource), true, 0; }
-    if desc.kind == .DeviceDirectory { return "/dev", true, 0; }
+    if desc.kind == .DeviceDirectory {
+        if desc.resource == PROC_FD_DIR { return "/proc/self/fd", true, 0; }
+        if desc.resource == PROC_DIR { return "/proc/self", true, 0; }
+        return "/dev", true, 0;
+    }
     if desc.kind == .Directory {
         let dir_path = knix_resources::directory_path(files, knix_resources::DirectoryId { desc.resource });
         return if dir_path.len == 0 { "/" } else { dir_path }, false, 0;
@@ -112,6 +120,70 @@ fn resolve_device_path(base: const u8[:], path: const u8[:],
         }
     }
     return false;
+}
+
+// Match /proc, /proc/self, /proc/1, /proc/self/exe, /proc/self/fd, /proc/self/fd/N.
+// Returns: 0 = not proc, 1 = dir (/proc or /proc/self), 2 = /proc/self/fd dir, 3 = exe symlink, 4 = fd/N symlink (out_fd = N).
+fn match_proc_path(base: const u8[:], path: const u8[:], out_fd: i64&) -> i64 {
+    out_fd = -1;
+    var norm: u8[>..] = [];
+    if !knix_ro_mount_io::join_and_normalize(base, path, norm) { return 0; }
+    let p = norm[..];
+    if p == "/proc" || p == "/proc/self" || p == "/proc/1" { return 1; }
+    var sub_start: i64 = 0;
+    if p.len > 10 && p[..11] == "/proc/self/" { sub_start = 11; }
+    else if p.len > 7 && p[..8] == "/proc/1/" { sub_start = 8; }
+    else { return 0; }
+    let sub = p[sub_start..];
+    if sub == "exe" { return 3; }
+    if sub == "fd" { return 2; }
+    if sub.len > 3 && sub[..3] == "fd/" {
+        var num: i64 = 0;
+        let digits = sub[3..];
+        if digits.len == 0 || digits.len > 6 { return 0; }
+        for b in digits {
+            if b < 48 || b > 57 { return 0; }
+            num = num * 10 + (b - 48);
+        }
+        out_fd = num;
+        return 4;
+    }
+    return 0;
+}
+
+fn format_u64_dec(val: u64, out: u8[24]&) -> i64 {
+    if val == 0 { out[0] = 48; return 1; }
+    var tmp: u8[24] = [0; 24];
+    var v = val;
+    var n: i64 = 0;
+    while v > 0 {
+        tmp[n] = (48 + (v % 10)) as u8;
+        v /= 10;
+        n += 1;
+    }
+    for i in n { out[i] = tmp[n - 1 - i]; }
+    return n;
+}
+
+fn proc_fd_target(files: const knix_resources::VirtualFiles&, ro_mounts: const knix_ro_mount_io::HostMounts&,
+                  table: const knix_resources::DescriptorTable&, fd_num: i64, out: u8[>..]&) -> bool {
+    out.clear();
+    let desc, found = knix_resources::describe(table, knix_resources::GuestFd { fd_num });
+    if !found { return false; }
+    if desc.kind == .HostRoDir { out.append(knix_ro_mount_io::slot_dir_path(ro_mounts, desc.resource)); return true; }
+    if desc.kind == .HostRoFile { out.append("/work"); return true; }
+    if desc.kind == .File { out.append(knix_resources::file_path(files, knix_resources::FileId { desc.resource })); return true; }
+    if desc.kind == .Directory {
+        let p = knix_resources::directory_path(files, knix_resources::DirectoryId { desc.resource });
+        if p.len == 0 { out.push(47); } else { out.append(p); }
+        return true;
+    }
+    if desc.kind == .Character { out.append("/dev/"); out.append(knix_devices::name(desc.resource)); return true; }
+    if desc.kind == .DeviceDirectory { out.append("/dev"); return true; }
+    if knix_resources::is_pipe(desc.kind) { out.append("pipe:[0]"); return true; }
+    if desc.kind == .Stream || desc.kind == .Input { out.append("/dev/null"); return true; }
+    out.append("anon_inode:[knix]");
+    return true;
 }
 
 fn device_filesystem() -> knix_statfs::Statistics {
@@ -432,7 +504,11 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             let m_idx = if slot >= 0 && slot < knix_resources::FD_LIMIT { ro_mounts.open_mounts[slot] } else { -1 };
             mount_filesystem(ro_mounts, m_idx)
         } else if description.kind == .DeviceDirectory || description.kind == .Character {
-            device_filesystem()
+            if description.resource == PROC_FD_DIR || description.resource == PROC_DIR {
+                knix_statfs::Statistics { magic: knix_statfs::PROC, block_size: knix_execution::PAGE_SIZE, name_limit: 255, flags: knix_statfs::VALID | knix_statfs::READ_ONLY }
+            } else { device_filesystem() }
+        } else if knix_resources::is_anonymous(description.kind) {
+            knix_statfs::Statistics { magic: knix_statfs::ANON_INODE_FS }
         } else if description.kind == .File || description.kind == .Directory {
             snapshot_filesystem(files)
         } else {
@@ -495,8 +571,10 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     }
     if description.kind == .DeviceDirectory {
         if call == knix_abi::SYS_LSEEK {
-            return seek_file(table, fd, description.offset, 2 + knix_devices::MINORS.len,
-                             frame[2], frame[3] & 0xffffffff);
+            let end_off = if description.resource == PROC_FD_DIR { 2 + table.allocation_limit }
+                          else if description.resource == PROC_DIR { 2 }
+                          else { 2 + knix_devices::MINORS.len };
+            return seek_file(table, fd, description.offset, end_off, frame[2], frame[3] & 0xffffffff);
         }
         return knix_abi::ERR_ISDIR;
     }
@@ -685,6 +763,12 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
         if resolve_device_path(base, path, dev_kind, dev_res) {
             return open_device_entry(table, dev_kind, dev_res, path, flags, require_directory, create, excl, want_write, cloexec, status_flags);
         }
+        var proc_fd: i64 = -1;
+        let proc_kind = match_proc_path(base, path, proc_fd);
+        if proc_kind == 1 || proc_kind == 2 {
+            if want_write { return knix_abi::ERR_ROFS; }
+            return fd_result(knix_resources::open_resource(table, .DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }, cloexec, status_flags));
+        }
         if want_write { return knix_abi::ERR_ROFS; }
         if from_host {
             var normalized: u8[>..] = [];
@@ -702,6 +786,12 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
         var dev_res: i64 = 0;
         if resolve_device_path(base_no_mount, path, dev_kind, dev_res) {
             return open_device_entry(table, dev_kind, dev_res, path, flags, require_directory, create, excl, want_write, cloexec, status_flags);
+        }
+        var proc_fd: i64 = -1;
+        let proc_kind = match_proc_path(base_no_mount, path, proc_fd);
+        if proc_kind == 1 || proc_kind == 2 {
+            if want_write { return knix_abi::ERR_ROFS; }
+            return fd_result(knix_resources::open_resource(table, .DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }, cloexec, status_flags));
         }
     }
     if want_write { return knix_abi::ERR_ROFS; }
@@ -789,8 +879,49 @@ fn read_device_directory(pid: i32, table: knix_resources::DescriptorTable&, fd: 
                          description: knix_resources::OpenFileDescription, address: u64,
                          buffer: u8[:], writable: u64) -> i64 {
     var offset = description.offset;
-    let total_entries = (2 + knix_devices::MINORS.len) as u64;
     var used: i64 = 0;
+    if description.resource == PROC_FD_DIR {
+        let total = (2 + table.allocation_limit) as u64;
+        while offset < total {
+            var num_buf: u8[24] = [0; 24];
+            var nlen: i64 = 1;
+            var ino: u64 = knix_resources::inode(.DeviceDirectory, PROC_FD_DIR);
+            var kind: u8 = 4;
+            if offset == 0 {
+                num_buf[0] = 46;
+            } else if offset == 1 {
+                num_buf[0] = 46;
+                num_buf[1] = 46;
+                nlen = 2;
+                ino = knix_resources::inode(.DeviceDirectory, PROC_DIR);
+            } else {
+                let fnum = (offset - 2) as i64;
+                let _, exists = knix_resources::describe(table, knix_resources::GuestFd { fnum });
+                if !exists { offset += 1; continue; }
+                nlen = format_u64_dec(fnum as u64, num_buf);
+                ino = knix_resources::inode(.DeviceDirectory, PROC_FD_DIR + 1 + fnum);
+                kind = 10;
+            }
+            let name = num_buf[..nlen];
+            let size = knix_stat::directory_record_size(name);
+            if size > buffer.len - used {
+                if used == 0 { return knix_abi::ERR_INVAL; }
+                break;
+            }
+            if ((used + size) as u64) > writable {
+                if used == 0 { return knix_abi::ERR_FAULT; }
+                break;
+            }
+            offset += 1;
+            knix_stat::encode_typed_dirent64(buffer[used..used + size], ino, offset, kind, name);
+            used += size;
+        }
+        if used == 0 { return 0; }
+        if knix_memory::write(pid, address, buffer[..used]) != used { return knix_abi::ERR_FAULT; }
+        knix_resources::seek(table, fd, offset);
+        return used;
+    }
+    let total_entries = if description.resource == PROC_DIR { 2 as u64 } else { (2 + knix_devices::MINORS.len) as u64 };
     while offset < total_entries {
         var name: const u8[:] = ".";
         var ino: u64 = knix_resources::inode(.DeviceDirectory, knix_devices::DEV);
@@ -1359,6 +1490,34 @@ fn resolve_stat_meta(files: const knix_resources::VirtualFiles&, ro_mounts: cons
             out_meta = metadata(files, knix_resources::OpenFileDescription { kind: dev_kind, resource: dev_res });
             return 0;
         }
+        var proc_fd: i64 = -1;
+        let proc_kind = match_proc_path(base, target_path, proc_fd);
+        if proc_kind != 0 {
+            if proc_kind == 1 || proc_kind == 2 {
+                out_meta = knix_resources::FileMetadata { inode: knix_resources::inode(.DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }), mode: 0x416d };
+                return 0;
+            }
+            if proc_kind == 3 {
+                if (target_flags & 0x100) != 0 {
+                    out_meta = knix_resources::FileMetadata { inode: 0x60000001, size: fs.exe_path.len as u64, mode: 0xa1ff };
+                    return 0;
+                }
+                if fs.exe_path.len == 0 { return knix_abi::ERR_NOENT; }
+                var em_idx: i64 = -1;
+                var est = knix_linux_ro_mounts::HostStat {};
+                var eres: u8[>..] = [];
+                if knix_ro_mount_io::stat_path(ro_mounts, "/", fs.exe_path[..], true, em_idx, est, eres) == 0 {
+                    out_meta = knix_ro_mount_io::metadata(ro_mounts, em_idx, est, eres[..]);
+                    return 0;
+                }
+                out_meta = knix_resources::FileMetadata { inode: 0x60000001, mode: 0x816d };
+                return 0;
+            }
+            let _, exists = knix_resources::describe(table, knix_resources::GuestFd { proc_fd });
+            if !exists { return knix_abi::ERR_NOENT; }
+            out_meta = knix_resources::FileMetadata { inode: 0x60000100 + (proc_fd as u64), mode: 0xa1ff };
+            return 0;
+        }
         if from_host {
             var normalized: u8[>..] = [];
             if !knix_ro_mount_io::join_and_normalize(base, target_path, normalized) { return knix_abi::ERR_NOENT; }
@@ -1377,6 +1536,22 @@ fn resolve_stat_meta(files: const knix_resources::VirtualFiles&, ro_mounts: cons
                 return knix_abi::ERR_NOTDIR;
             }
             out_meta = metadata(files, knix_resources::OpenFileDescription { kind: dev_kind, resource: dev_res });
+            return 0;
+        }
+        var proc_fd: i64 = -1;
+        let proc_kind = match_proc_path(base_dev, target_path, proc_fd);
+        if proc_kind != 0 {
+            if proc_kind == 1 || proc_kind == 2 {
+                out_meta = knix_resources::FileMetadata { inode: knix_resources::inode(.DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }), mode: 0x416d };
+                return 0;
+            }
+            if proc_kind == 3 {
+                out_meta = knix_resources::FileMetadata { inode: 0x60000001, size: fs.exe_path.len as u64, mode: if (target_flags & 0x100) != 0 { 0xa1ff } else { 0x816d } };
+                return 0;
+            }
+            let _, exists = knix_resources::describe(table, knix_resources::GuestFd { proc_fd });
+            if !exists { return knix_abi::ERR_NOENT; }
+            out_meta = knix_resources::FileMetadata { inode: 0x60000100 + (proc_fd as u64), mode: 0xa1ff };
             return 0;
         }
     }
@@ -1486,6 +1661,25 @@ fn readlink_at(pid: i32, memory: const knix_execution::GuestMemory&, files: cons
     let length = read_path(pid, memory, path_addr, buffer[..knix_resources::MAX_PATH]);
     if length < 0 { return length; }
     let path = buffer[..length];
+    let pbase, _, perr = resolve_base_path(files, ro_mounts, table, fs, directory, path);
+    if perr == 0 {
+        var proc_fd: i64 = -1;
+        let proc_kind = match_proc_path(pbase, path, proc_fd);
+        if proc_kind == 3 {
+            if fs.exe_path.len == 0 { return knix_abi::ERR_NOENT; }
+            let want = min(fs.exe_path.len, cap);
+            let copied = write_memory(pid, memory, out_addr, fs.exe_path[..want]);
+            return if copied == want { want } else { knix_abi::ERR_FAULT };
+        }
+        if proc_kind == 4 {
+            var link_out: u8[>..] = [];
+            if !proc_fd_target(files, ro_mounts, table, proc_fd, link_out) { return knix_abi::ERR_NOENT; }
+            let want = min(link_out.len, cap);
+            let copied = write_memory(pid, memory, out_addr, link_out[..want]);
+            return if copied == want { want } else { knix_abi::ERR_FAULT };
+        }
+        if proc_kind == 1 || proc_kind == 2 { return knix_abi::ERR_INVAL; }
+    }
     if knix_ro_mount_io::has_mounts(ro_mounts) {
         let base, _, err = resolve_base_path(files, ro_mounts, table, fs, directory, path);
         if err < 0 { return err; }
