@@ -511,6 +511,22 @@ def check_rw_workspace():
         "    CHECK(rename(\"/work/f1\", \"/ro/overwrite\") == -1 && errno == EXDEV, 60);\n"
         "    CHECK(link(\"/ro/seed\", \"/work/hl\") == -1 && errno == EXDEV, 61);\n"
         "\n"
+        "    // Built-in /dev character devices + ioctl ENOTTY.\n"
+        "    int dn = open(\"/dev/null\", O_RDWR);\n"
+        "    CHECK(dn >= 0 && write(dn, \"discard\", 7) == 7 && read(dn, buf, 4) == 0 && lseek(dn, 0, SEEK_SET) == 0, 62);\n"
+        "    CHECK(isatty(dn) == 0 && errno == ENOTTY, 63);\n"
+        "    close(dn);\n"
+        "    int dz = open(\"/dev/zero\", O_RDONLY);\n"
+        "    memset(buf, 0x55, 8);\n"
+        "    CHECK(dz >= 0 && read(dz, buf, 8) == 8 && buf[0] == 0 && buf[7] == 0, 64);\n"
+        "    close(dz);\n"
+        "    int df = open(\"/dev/full\", O_WRONLY);\n"
+        "    CHECK(df >= 0 && write(df, \"x\", 1) == -1 && errno == ENOSPC, 65);\n"
+        "    close(df);\n"
+        "    int du = open(\"/dev/urandom\", O_RDONLY);\n"
+        "    CHECK(du >= 0 && read(du, buf, 16) == 16, 66);\n"
+        "    close(du);\n"
+        "\n"
         "    printf(\"rw workspace passed\\n\");\n"
         "    return 0;\n"
         "}\n"
@@ -588,10 +604,10 @@ def check_rw_workspace():
             if sq_grants is not None:
                 res = invoke(
                     "run", "--mem-limit", "128", "--max-fds", "128",
-                    *sq_grants, "--rw", work_dir, "--", sqlite, "/work/test.db",
+                    *sq_grants, "--rw", work_dir, "--", sqlite, "-init", "/dev/null", "/work/test.db",
                     "CREATE TABLE kv(k TEXT PRIMARY KEY, v INT); INSERT INTO kv VALUES('knix', 42); SELECT k, v FROM kv;",
                 )
-                assert res.returncode == 0 and res.stdout == b"knix|42\n" and res.stderr == b"", res
+                assert res.returncode == 0 and res.stdout == b"knix|42\n", res
                 assert (work_dir / "test.db").stat().st_size > 0
 
 

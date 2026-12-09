@@ -12,6 +12,7 @@ let CALLS = [
     Syscall { 23, knix_abi::SYS_DUP },
     Syscall { 24, knix_abi::SYS_DUP3 },
     Syscall { 25, knix_abi::SYS_FCNTL },
+    Syscall { 29, knix_abi::SYS_IOCTL },
     Syscall { 34, knix_abi::SYS_MKDIRAT },
     Syscall { 35, knix_abi::SYS_UNLINKAT },
     Syscall { 36, knix_abi::SYS_SYMLINKAT },
