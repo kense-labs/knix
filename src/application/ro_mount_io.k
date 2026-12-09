@@ -17,6 +17,15 @@ let VIRTUAL_FD: i32 = -2;
 let MEMFD_MOUNT: i64 = -2;
 // shortcut: memfd_create capped at 16 MiB per fd; tie to --mem-limit when shared memfd accounting is added.
 let MEMFD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+let FLOCK_LIMIT: i64 = 64;
+
+struct FlockEntry {
+    active: bool = false,
+    kind: knix_resources::ResourceKind = .File,
+    file_key: u64 = 0,
+    desc_id: u64 = 0,
+    exclusive: bool = false,
+}
 
 root struct HostMounts {
     mounts: knix_ro_mounts::RoMounts = knix_ro_mounts::RoMounts {},
@@ -27,10 +36,11 @@ root struct HostMounts {
         [knix_linux_ro_mounts::HostStat {}; knix_resources::FD_LIMIT],
     dir_path_starts: i64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
     dir_path_limits: i64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
-    dir_paths: u8[>..] = [],
+    flocks: FlockEntry[FLOCK_LIMIT] = [FlockEntry {}; FLOCK_LIMIT],
     open_dir_count: i64 = 0,
     owner_uid: u32 = knix_policy::GUEST_UID,
     owner_gid: u32 = knix_policy::GUEST_GID,
+    dir_paths: u8[>..] = [],
 }
 
 fn has_mounts(host: const HostMounts&) -> bool {
@@ -87,6 +97,7 @@ fn close_all(host: HostMounts&) {
     }
     host.open_dir_count = 0;
     host.dir_paths.clear();
+    for i in FLOCK_LIMIT { host.flocks[i] = FlockEntry {}; }
     for i in knix_ro_mounts::MAX_RO_MOUNTS {
         if host.root_fds[i] >= 0 {
             knix_linux_ro_mounts::close_fd(host.root_fds[i]);
@@ -605,6 +616,58 @@ fn stat_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8
 
 fn encode_inode(mount_idx: i64, host_ino: u64) -> u64 {
     return 0x500000000 + (((mount_idx as u64) & 0xff) << 40) + (host_ino & 0xffffffffff);
+}
+
+fn flock_release(host: HostMounts&, desc_id: u64) {
+    for i in FLOCK_LIMIT {
+        if host.flocks[i].active && host.flocks[i].desc_id == desc_id {
+            host.flocks[i] = FlockEntry {};
+        }
+    }
+}
+
+// shortcut: blocking flock without LOCK_NB returns EAGAIN on contention; add flock wait queue if cross-process blocking flock is needed.
+fn flock_apply(host: HostMounts&, desc: knix_resources::OpenFileDescription, op_raw: u64) -> i64 {
+    let op = op_raw & 0xffffffff;
+    let base = op & ~4;
+    if (op & ~15) != 0 || (base != 1 && base != 2 && base != 8) { return knix_abi::ERR_INVAL; }
+    if base == 8 {
+        flock_release(host, desc.identity);
+        return 0;
+    }
+    var file_key = desc.identity;
+    if desc.kind == .HostRoFile || desc.kind == .HostRoDir {
+        var st = knix_linux_ro_mounts::HostStat {};
+        if refresh_stat(host, desc.resource, st) == 0 {
+            let m = host.open_mounts[desc.resource];
+            file_key = if m == MEMFD_MOUNT { 0x5fe000000 + (st.inode & 0xffffffff) }
+                       else if m >= 0 { encode_inode(m, st.inode) }
+                       else { ancestor_inode(slot_dir_path(host, desc.resource)) };
+        }
+    } else if desc.kind == .File {
+        file_key = desc.resource as u64;
+    }
+    let want_excl = base == 2;
+    for e in host.flocks {
+        if !e.active || e.desc_id == desc.identity { continue; }
+        if e.kind == desc.kind && e.file_key == file_key && (want_excl || e.exclusive) {
+            return knix_abi::ERR_AGAIN;
+        }
+    }
+    var slot: i64 = -1;
+    for i in FLOCK_LIMIT {
+        if host.flocks[i].active && host.flocks[i].desc_id == desc.identity { slot = i; break; }
+        if !host.flocks[i].active && slot < 0 { slot = i; }
+    }
+    if slot < 0 { return -37; }
+    host.flocks[slot] = FlockEntry {
+        active: true,
+        kind: desc.kind,
+        file_key: file_key,
+        desc_id: desc.identity,
+        exclusive: want_excl,
+    };
+    return 0;
 }
 
 fn ancestor_inode(path: const u8[:]) -> u64 {

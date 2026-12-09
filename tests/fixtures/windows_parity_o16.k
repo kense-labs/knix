@@ -61,20 +61,80 @@ fn check_close_range() -> i32 {
     return 0;
 }
 
-fn check_flock(strict_contention: bool) -> i32 {
+fn check_flock() -> i32 {
     let f1 = call(knix_abi::SYS_OPENAT, CWD, address("/work/o16-flock.bin\0"), 0x242, 0x1a4);
     let f2 = call(knix_abi::SYS_OPENAT, CWD, address("/work/o16-flock.bin\0"), 2, 0);
     if f1 < 0 || f2 < 0 { return 30; }
-    defer call(knix_abi::SYS_CLOSE, f1 as u64);
     defer call(knix_abi::SYS_CLOSE, f2 as u64);
     if call(knix_abi::SYS_FLOCK, f1 as u64, 99) != knix_abi::ERR_INVAL ||
-       call(knix_abi::SYS_FLOCK, 200, 2) != knix_abi::ERR_BADF { return 31; }
-    if call(knix_abi::SYS_FLOCK, f1 as u64, 2 | 4) != 0 { return 32; }
-    if strict_contention && call(knix_abi::SYS_FLOCK, f2 as u64, 1 | 4) != knix_abi::ERR_AGAIN { return 33; }
+       call(knix_abi::SYS_FLOCK, 200, 2) != knix_abi::ERR_BADF { call(knix_abi::SYS_CLOSE, f1 as u64); return 31; }
+    if call(knix_abi::SYS_FLOCK, f1 as u64, 2 | 4) != 0 { call(knix_abi::SYS_CLOSE, f1 as u64); return 32; }
+    if call(knix_abi::SYS_FLOCK, f2 as u64, 1 | 4) != knix_abi::ERR_AGAIN { call(knix_abi::SYS_CLOSE, f1 as u64); return 33; }
     if call(knix_abi::SYS_FLOCK, f1 as u64, 1 | 4) != 0 ||
-       call(knix_abi::SYS_FLOCK, f2 as u64, 1 | 4) != 0 { return 34; }
+       call(knix_abi::SYS_FLOCK, f2 as u64, 1 | 4) != 0 { call(knix_abi::SYS_CLOSE, f1 as u64); return 34; }
     if call(knix_abi::SYS_FLOCK, f1 as u64, 8) != 0 ||
-       call(knix_abi::SYS_FLOCK, f2 as u64, 8) != 0 { return 35; }
+       call(knix_abi::SYS_FLOCK, f2 as u64, 8) != 0 { call(knix_abi::SYS_CLOSE, f1 as u64); return 35; }
+    // Verify closing the lock-holding description releases LOCK_EX for another description.
+    if call(knix_abi::SYS_FLOCK, f1 as u64, 2 | 4) != 0 { call(knix_abi::SYS_CLOSE, f1 as u64); return 36; }
+    call(knix_abi::SYS_CLOSE, f1 as u64);
+    if call(knix_abi::SYS_FLOCK, f2 as u64, 2 | 4) != 0 ||
+       call(knix_abi::SYS_FLOCK, f2 as u64, 8) != 0 { return 37; }
+    return 0;
+}
+
+fn monotonic_ms() -> i64 {
+    var ts: u64[2] = [0, 0];
+    call(knix_abi::SYS_CLOCK_GETTIME, 1, address(bytes_of(ts)));
+    return (ts[0] as i64) * 1000 + ((ts[1] as i64) / 1_000_000);
+}
+
+fn check_socket_timeouts() -> i32 {
+    var sv: i32[2] = [-1, -1];
+    if call(knix_abi::SYS_SOCKETPAIR, 1, 1, 0, address(bytes_of(sv))) != 0 { return 90; }
+    defer call(knix_abi::SYS_CLOSE, sv[0] as u64);
+    defer call(knix_abi::SYS_CLOSE, sv[1] as u64);
+
+    let bad_tv: i64[2] = [0, 1_000_000];
+    if call(knix_abi::SYS_SETSOCKOPT, sv[0] as u64, 1, 20, address(bytes_of(bad_tv)), 16) != -33 ||
+       call(knix_abi::SYS_SETSOCKOPT, sv[0] as u64, 1, 20, address(bytes_of(bad_tv)), 8) != knix_abi::ERR_INVAL {
+        return 91;
+    }
+
+    let rtv: i64[2] = [0, 50_000];
+    let stv: i64[2] = [0, 50_000];
+    if call(knix_abi::SYS_SETSOCKOPT, sv[0] as u64, 1, 20, address(bytes_of(rtv)), 16) != 0 ||
+       call(knix_abi::SYS_SETSOCKOPT, sv[0] as u64, 1, 21, address(bytes_of(stv)), 16) != 0 {
+        return 92;
+    }
+    var got_tv: i64[2] = [0, 0];
+    var glen: u32[1] = [16];
+    if call(knix_abi::SYS_GETSOCKOPT, sv[0] as u64, 1, 20, address(bytes_of(got_tv)), address(bytes_of(glen))) != 0 ||
+       glen[0] != 16 || got_tv[0] != 0 || got_tv[1] != 50_000 { return 93; }
+    glen[0] = 16;
+    if call(knix_abi::SYS_GETSOCKOPT, sv[0] as u64, 1, 21, address(bytes_of(got_tv)), address(bytes_of(glen))) != 0 ||
+       glen[0] != 16 || got_tv[0] != 0 || got_tv[1] != 50_000 { return 94; }
+
+    var rbuf: u8[8] = [0; 8];
+    let t0 = monotonic_ms();
+    let rrc = call(knix_abi::SYS_RECVFROM, sv[0] as u64, address(rbuf[..]), 8, 0, 0, 0);
+    let dt_r = monotonic_ms() - t0;
+    if rrc != knix_abi::ERR_AGAIN || dt_r < 30 { return 95; }
+
+    // Fill the 64 KiB stream buffer, then verify blocking sendto enforces SO_SNDTIMEO.
+    var chunk: u8[4096] = [42; 4096];
+    for _ in 16 {
+        if call(knix_abi::SYS_SENDTO, sv[0] as u64, address(chunk[..]), 4096, 0, 0, 0) != 4096 { return 96; }
+    }
+    let t1 = monotonic_ms();
+    let src = call(knix_abi::SYS_SENDTO, sv[0] as u64, address(chunk[..]), 4096, 0, 0, 0);
+    let dt_s = monotonic_ms() - t1;
+    if src != knix_abi::ERR_AGAIN || dt_s < 30 { return 97; }
+
+    let zero_tv: i64[2] = [0, 0];
+    if call(knix_abi::SYS_SETSOCKOPT, sv[0] as u64, 1, 20, address(bytes_of(zero_tv)), 16) != 0 { return 98; }
+    glen[0] = 16;
+    if call(knix_abi::SYS_GETSOCKOPT, sv[0] as u64, 1, 20, address(bytes_of(got_tv)), address(bytes_of(glen))) != 0 ||
+       got_tv[0] != 0 || got_tv[1] != 0 { return 99; }
     return 0;
 }
 
@@ -278,16 +338,18 @@ fn check_shebang_exec() -> i32 {
 export fn knix_fixture_main(argc: i32) -> i32 {
     // Shebang invocation arrives as: [/tools/parity-o16, "shebang-ok", "/tools/run-shebang", "tail"] (argc == 4).
     if argc == 4 { return 42; }
-    let strict_flock = argc == 1;
+    let check_pipe = argc == 1;
     var rc = check_uname_and_sysinfo();
     if rc != 0 { return rc; }
     rc = check_close_range();
     if rc != 0 { return rc; }
-    rc = check_flock(strict_flock);
+    rc = check_flock();
     if rc != 0 { return rc; }
     rc = check_memfd();
     if rc != 0 { return rc; }
-    rc = check_transfer(strict_flock);
+    rc = check_transfer(check_pipe);
+    if rc != 0 { return rc; }
+    rc = check_socket_timeouts();
     if rc != 0 { return rc; }
     return check_shebang_exec();
 }

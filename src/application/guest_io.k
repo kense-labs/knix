@@ -74,14 +74,18 @@ fn set_cwd(fs: ProcessFs&, path: const u8[:]) {
 }
 
 fn release_if_host(ro_mounts: knix_ro_mount_io::HostMounts&, desc: knix_resources::OpenFileDescription) {
-    if desc.references == 1 && (desc.kind == .HostRoFile || desc.kind == .HostRoDir) {
-        knix_ro_mount_io::release_slot(ro_mounts, desc.resource);
+    if desc.references == 1 {
+        knix_ro_mount_io::flock_release(ro_mounts, desc.identity);
+        if desc.kind == .HostRoFile || desc.kind == .HostRoDir {
+            knix_ro_mount_io::release_slot(ro_mounts, desc.resource);
+        }
     }
 }
 
 fn release_description_resource(ro_mounts: knix_ro_mount_io::HostMounts&, table: knix_resources::DescriptorTable&,
                                 sockets: knix_unix_sockets::UnixSockets&, desc: knix_resources::OpenFileDescription) {
     if desc.references != 1 { return; }
+    knix_ro_mount_io::flock_release(ro_mounts, desc.identity);
     if desc.kind == .HostRoFile || desc.kind == .HostRoDir {
         knix_ro_mount_io::release_slot(ro_mounts, desc.resource);
         return;
@@ -97,6 +101,7 @@ fn release_description_resource(ro_mounts: knix_ro_mount_io::HostMounts&, table:
         if prev.references == 0 { continue; }
         knix_resources::release_description(table, idx);
         if prev.references == 1 {
+            knix_ro_mount_io::flock_release(ro_mounts, prev.identity);
             if prev.kind == .HostRoFile || prev.kind == .HostRoDir {
                 knix_ro_mount_io::release_slot(ro_mounts, prev.resource);
             } else if prev.kind == .UnixSocket {
@@ -539,10 +544,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         return knix_abi::ERR_BADF;
     }
     if call == knix_abi::SYS_FLOCK {
-        // shortcut: advisory flock accepted as non-blocking no-op within sandbox; track lock table if multi-process flock contention is needed.
-        let op = (frame[2] & 0xffffffff) & ~4;
-        if op != 1 && op != 2 && op != 8 { return knix_abi::ERR_INVAL; }
-        return 0;
+        return knix_ro_mount_io::flock_apply(ro_mounts, description, frame[2]);
     }
     if call == knix_abi::SYS_IOCTL {
         let req = frame[2] & 0xffffffff;
@@ -670,7 +672,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], 0, buffer);
         }
-        if description.kind == .PidFd || description.kind == .SignalFd { return knix_abi::ERR_INVAL; }
+        if description.kind == .PidFd || description.kind == .SignalFd || description.kind == .TimerFd { return knix_abi::ERR_INVAL; }
         return knix_abi::ERR_BADF;
     }
     if call == knix_abi::SYS_PWRITE64 {
@@ -681,7 +683,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             return transfer_character(pid, memory, description, call, frame[2], frame[3], frame[4], buffer);
         }
         if description.kind == .PidFd { return knix_abi::ERR_INVAL; }
-        if description.kind == .SignalFd {
+        if description.kind == .SignalFd || description.kind == .TimerFd || description.kind == .EventCounter {
             return if (frame[4] >> 63) != 0 { knix_abi::ERR_INVAL } else { knix_abi::ERR_SPIPE };
         }
         if description.kind == .Stream || knix_resources::is_terminal(description.kind) { return knix_abi::ERR_SPIPE; }
@@ -697,7 +699,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if description.kind == .Character {
             return transfer_character(pid, memory, description, call, frame[2], frame[3], 0, buffer);
         }
-        if description.kind == .PidFd || description.kind == .SignalFd { return knix_abi::ERR_INVAL; }
+        if description.kind == .PidFd || description.kind == .SignalFd || description.kind == .TimerFd { return knix_abi::ERR_INVAL; }
         return knix_abi::ERR_BADF;
     }
     if call == knix_abi::SYS_FSTAT {
@@ -824,7 +826,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         }
         return knix_abi::ERR_INVAL;
     }
-    if description.kind == .SignalFd {
+    if description.kind == .SignalFd || description.kind == .TimerFd || description.kind == .EventCounter {
         if call == knix_abi::SYS_LSEEK {
             return if (frame[3] & 0xffffffff) <= 4 { 0 } else { knix_abi::ERR_INVAL };
         }

@@ -865,6 +865,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             let wake_ns = knix_linux_timers::next_wakeup_ns(timer_rt, p_i, mono_for_slice, real_for_slice);
             if wake_ns > 0 && (slice == 0 || wake_ns < slice) { slice = wake_ns; }
         }
+        let sock_wake_ns = knix_linux_sockets::next_wakeup_ns(sock_rt, mono_for_slice);
+        if sock_wake_ns > 0 && (slice == 0 || sock_wake_ns < slice) { slice = sock_wake_ns; }
         let p_fast_map = pool.entries[proc_idx].fast_map;
         if p_fast_map != 0 {
             let can_fast = single_ready && proc_idx == 0 && thread.delivery == 0;
@@ -1370,6 +1372,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                         knix_linux_terminals::deliver_event(registry, pool, table, pipe_rt, timer_rt, proc_idx, tty_ev);
                         if proc_idx == 0 { fast_files_dirty = true; }
                     }
+                } else if ioctl_ok && ioctl_desc.kind == .TimerFd && ioctl_req == knix_linux_pipes::TFD_IOC_SET_TICKS {
+                    result = knix_linux_pipes::timerfd_set_ticks(target, pool.entries[proc_idx].memory, table, pipe_rt, frame[1], frame[3]);
                 } else if ioctl_req == knix_linux_sockets::FIONREAD {
                     let fion_res, handled = knix_linux_sockets::fionread_ioctl(target, pool.entries[proc_idx].memory, table, sockets, frame[1], frame[3]);
                     if handled {

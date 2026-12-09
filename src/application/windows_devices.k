@@ -47,7 +47,7 @@ fn transfer_span(memory: const knix_execution::GuestMemory&, minor: i64, writing
     let zeros: u8[4096] = [0; 4096];
     var copied: u64 = 0;
     while copied < count {
-        let size = min(count - copied, zeros.len as u64);
+        let size = min(count - copied, zeros.len);
         knix_win::copy_native_bytes(address + copied, zeros[0], size);
         copied += size;
     }

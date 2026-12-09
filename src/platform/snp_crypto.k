@@ -57,12 +57,12 @@ fn read_ca_chain(bytes: const u8[:], ask: u64&, ark: u64&) -> bool {
     if ask == 0 || ark == 0 { return false; }
 
     var tail: u8[128] = [0; 128];
-    var count = knix_openssl::read_bio(bio, tail[0], tail.len as i32);
+    var count = knix_openssl::read_bio(bio, tail[0], tail.len);
     while count > 0 {
         for byte in tail[..count] {
             if byte != 10 && byte != 13 && byte != 9 && byte != 32 { return false; }
         }
-        count = knix_openssl::read_bio(bio, tail[0], tail.len as i32);
+        count = knix_openssl::read_bio(bio, tail[0], tail.len);
     }
     return true;
 }
@@ -121,8 +121,8 @@ fn verify_signature(leaf: u64, report: const u8[:]) -> bool {
     var size: u64 = 0;
     if key == 0 || knix_openssl::key_type_is(key, key_type[0]) != 1 ||
        (knix_openssl::certificate_key_usage(leaf) & DIGITAL_SIGNATURE) == 0 ||
-       knix_openssl::key_string_parameter(key, group_name[0], group[0], group.len as u64, size) != 1 ||
-       size >= (group.len as u64) { return false; }
+       knix_openssl::key_string_parameter(key, group_name[0], group[0], group.len, size) != 1 ||
+       size >= group.len { return false; }
     let curve = group[..(size as i64)];
     if curve != "secp384r1" && curve != "P-384" { return false; }
 

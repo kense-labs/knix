@@ -383,7 +383,7 @@ fn ready_threads(process: Process&, session: const Session&, pid: i32, entries: 
             ready[i] = knix_windows_readiness::ready(watch, descriptors, session.table, pipes, terminals, sockets,
                                                      session.event_polls, pending, now, wake);
         } else if process.socket_waits[i] >= 0 {
-            ready[i] = knix_windows_sockets::wait_ready(sock_rt, process.socket_waits[i], session.table, sockets);
+            ready[i] = knix_windows_sockets::wait_ready(sock_rt, process.socket_waits[i], session.table, sockets, now, wake);
         } else if request.target.kind == .None {
             let io = entries[i];
             if io.description < 0 { ready[i] = true; }

@@ -412,7 +412,7 @@ fn write_terminal(memory: const knix_execution::GuestMemory&, code: const knix_x
     let budget = min(request.length, (request.completed + knix_terminals::CAPACITY) as u64);
     while (request.completed as u64) < budget {
         if !master && tty.output_paused { break; }
-        let length = min(buffer.len as u64, budget - (request.completed as u64)) as i64;
+        let length = min(buffer.len, budget - (request.completed as u64)) as i64;
         let copied, invalid = copy_spans(memory, code, spans, request.completed as u64, buffer[..length]);
         var written: i64 = 0;
         for byte in buffer[..copied] {

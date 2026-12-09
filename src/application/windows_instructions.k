@@ -363,7 +363,7 @@ fn fx_state(memory: const knix_execution::GuestMemory&, state: State&, code: con
     var bytes: u8[FX_SOFTWARE_OFFSET] = [0; FX_SOFTWARE_OFFSET];
     if insn.store {
         capture_fx(state, context, bytes[..]);
-        knix_win::copy_native_bytes(address, bytes[0], bytes.len as u64);
+        knix_win::copy_native_bytes(address, bytes[0], bytes.len);
         return true;
     }
     knix_windows_code::read(code, address, bytes[..FX_XMM_OFFSET + FX_XMM_BYTES]);

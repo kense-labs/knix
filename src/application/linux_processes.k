@@ -290,7 +290,7 @@ fn read_exec_bytes(files: const knix_resources::VirtualFiles&, ro_mounts: const 
             if !knix_ro_mount_io::is_read_only(ro_mounts, mount_idx) { return knix_abi::ERR_ACCES; }
             if st.is_dir { return knix_abi::ERR_ACCES; }
             if (st.mode & 0x49) == 0 { return knix_abi::ERR_ACCES; }
-            if st.size <= 0 || st.size > (knix_execution::MAX_IMAGE_BYTES as i64) { return knix_abi::ERR_NOEXEC; }
+            if st.size <= 0 || st.size > knix_execution::MAX_IMAGE_BYTES { return knix_abi::ERR_NOEXEC; }
             out_image.resize(st.size, 0);
             var off: i64 = 0;
             while off < st.size {
@@ -311,7 +311,7 @@ fn read_exec_bytes(files: const knix_resources::VirtualFiles&, ro_mounts: const 
     if entry.kind != .File { return knix_abi::ERR_ACCES; }
     let id = knix_resources::FileId { entry.resource };
     let sz = knix_resources::file_size(files, id);
-    if sz <= 0 || sz > (knix_execution::MAX_IMAGE_BYTES as i64) { return knix_abi::ERR_NOEXEC; }
+    if sz <= 0 || sz > knix_execution::MAX_IMAGE_BYTES { return knix_abi::ERR_NOEXEC; }
     out_image.append(knix_resources::file_bytes(files, id, 0, sz));
     out_resolved.append(norm[..]);
     return 0;
@@ -457,8 +457,8 @@ fn is_process_clone(pid: i32, memory: const knix_execution::GuestMemory&, frame:
 fn matches_child(entry: knix_execution::ProcessEntry, parent_pid: i32, sel: knix_execution::ProcessSelector) -> bool {
     if entry.pid == 0 || entry.parent != parent_pid { return false; }
     if sel.kind == .Any { return true; }
-    if sel.kind == .Id { return (entry.pid as i64) == sel.id; }
-    if sel.kind == .Group { return (entry.pgid as i64) == sel.id; }
+    if sel.kind == .Id { return entry.pid == sel.id; }
+    if sel.kind == .Group { return entry.pgid == sel.id; }
     return false;
 }
 
@@ -658,7 +658,7 @@ fn wake_vfork_parent(pool: ProcessPool&, child_idx: i64) {
             p.vfork_child_slot = -1;
             p.vfork_child_pid = 0;
             if p.threads.entries[tslot].id != 0 {
-                p.threads.entries[tslot].reply = reply_pid as i64;
+                p.threads.entries[tslot].reply = reply_pid;
                 p.threads.entries[tslot].reply_pending = true;
                 p.reply_restart[tslot] = 0;
             }

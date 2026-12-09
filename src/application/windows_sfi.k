@@ -173,7 +173,7 @@ fn arm_fast_files(table: const knix_resources::DescriptorTable&, files: const kn
         let size = knix_resources::file_size(files, id);
         var ptr: u64 = 0;
         if size > 0 {
-            let slice = knix_resources::file_bytes(files, id, 0, size as i64);
+            let slice = knix_resources::file_bytes(files, id, 0, size);
             ptr = knix_win::knix_windows_byte_address(slice[0]);
         }
         g_fast_files[count] = FastFile { fd_val as i32, desc_idx, ptr, size as u64, desc.offset, false };
@@ -212,14 +212,14 @@ fn sync_windows(mappings: const knix_windows_space::Mappings&, memory: const kni
 }
 
 fn write_frame_windows(frame: u64) {
-    write_u64(frame + (knix_x64_sfi::OFF_STACK_BASE as u64), g_windows[0]);
-    write_u64(frame + (knix_x64_sfi::OFF_STACK_LEN as u64), g_windows[1]);
-    write_u64(frame + (knix_x64_sfi::OFF_ARENA_START as u64), g_windows[2]);
-    write_u64(frame + (knix_x64_sfi::OFF_ARENA_LEN as u64), g_windows[3]);
-    write_u64(frame + (knix_x64_sfi::OFF_IMG0_START as u64), g_windows[4]);
-    write_u64(frame + (knix_x64_sfi::OFF_IMG0_LEN as u64), g_windows[5]);
-    write_u64(frame + (knix_x64_sfi::OFF_IMG1_START as u64), g_windows[6]);
-    write_u64(frame + (knix_x64_sfi::OFF_IMG1_LEN as u64), g_windows[7]);
+    write_u64(frame + knix_x64_sfi::OFF_STACK_BASE, g_windows[0]);
+    write_u64(frame + knix_x64_sfi::OFF_STACK_LEN, g_windows[1]);
+    write_u64(frame + knix_x64_sfi::OFF_ARENA_START, g_windows[2]);
+    write_u64(frame + knix_x64_sfi::OFF_ARENA_LEN, g_windows[3]);
+    write_u64(frame + knix_x64_sfi::OFF_IMG0_START, g_windows[4]);
+    write_u64(frame + knix_x64_sfi::OFF_IMG0_LEN, g_windows[5]);
+    write_u64(frame + knix_x64_sfi::OFF_IMG1_START, g_windows[6]);
+    write_u64(frame + knix_x64_sfi::OFF_IMG1_LEN, g_windows[7]);
 }
 
 fn dir_find(guest_ip: u64) -> i64 {
@@ -245,9 +245,9 @@ fn dir_insert(guest_ip: u64, host_offset: u32) {
         }
         slot = (slot + 1) & (DIR_MASK as i64);
     }
-    let ibt_slot = ((guest_ip >> 4) ^ guest_ip) & (knix_x64_sfi::CODE_TABLE_MASK as u64);
+    let ibt_slot = ((guest_ip >> 4) ^ guest_ip) & knix_x64_sfi::CODE_TABLE_MASK;
     let entry_addr = g_table_base + ibt_slot * 16;
-    let pair: u64[2] = [guest_ip, g_cache_base + (host_offset as u64)];
+    let pair: u64[2] = [guest_ip, g_cache_base + host_offset];
     knix_win::copy_native_words(entry_addr, pair[0], 16);
 }
 
@@ -280,7 +280,7 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
     }
     let existing = dir_find(guest_ip);
     if existing >= 0 {
-        let ibt_slot = ((guest_ip >> 4) ^ guest_ip) & (knix_x64_sfi::CODE_TABLE_MASK as u64);
+        let ibt_slot = ((guest_ip >> 4) ^ guest_ip) & knix_x64_sfi::CODE_TABLE_MASK;
         let pair: u64[2] = [guest_ip, g_cache_base + (existing as u64)];
         knix_win::copy_native_words(g_table_base + ibt_slot * 16, pair[0], 16);
         if patch != 0 { patch_jump_site(patch - 1, existing as u64); }
@@ -331,7 +331,7 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
     for p_idx in blk.patch_offsets.len {
         let target_off = dir_find(blk.patch_targets[p_idx]);
         if target_off >= 0 {
-            let site = base_off + (blk.patch_offsets[p_idx] as u64);
+            let site = base_off + blk.patch_offsets[p_idx];
             let rel = (target_off - ((site as i64) + 4)) as! u32;
             var rel_word: u64 = rel;
             knix_win::copy_native_words(g_cache_base + site, rel_word, 4);
@@ -344,7 +344,7 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
     g_cache_used = (needed + 15) & ~15;
     for trap in blk.traps {
         let host_off = (base_off as u32) + trap.host_offset;
-        let meta = (host_off as u64) | ((trap.spilled_reg as u64) << 32) | ((trap.spilled_reg2 as u64) << 40);
+        let meta = host_off | ((trap.spilled_reg as u64) << 32) | ((trap.spilled_reg2 as u64) << 40);
         let entry: u64[2] = [meta, trap.guest_ip];
         knix_win::copy_native_words(g_traps_base + (g_traps_len as u64) * TRAP_ENTRY_BYTES, entry[0], TRAP_ENTRY_BYTES);
         g_traps_len += 1;
@@ -389,16 +389,16 @@ export raw fn knix_windows_sfi_veh(packet: u64) -> i32 {
     let host_rsp = read_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + 4 * 8);
     if host_rsp == 0 { return 0; }
     if spilled_reg != knix_x64_sfi::NO_SPILL {
-        let orig = read_u64(host_rsp + (knix_x64_sfi::OFF_SAVE_SCRATCH as u64));
+        let orig = read_u64(host_rsp + knix_x64_sfi::OFF_SAVE_SCRATCH);
         write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + (spilled_reg as u64) * 8, orig);
     }
     if spilled_reg2 != knix_x64_sfi::NO_SPILL {
-        let orig2 = read_u64(host_rsp + (knix_x64_sfi::OFF_SAVE_SCRATCH2 as u64));
+        let orig2 = read_u64(host_rsp + knix_x64_sfi::OFF_SAVE_SCRATCH2);
         write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + (spilled_reg2 as u64) * 8, orig2);
     }
-    write_u64(host_rsp + (knix_x64_sfi::OFF_EXIT_REASON as u64), knix_x64_sfi::EXIT_HW_FAULT);
-    write_u64(host_rsp + (knix_x64_sfi::OFF_EXIT_GUEST_IP as u64), guest_ip);
-    write_u64(host_rsp + (knix_x64_sfi::OFF_EXIT_TARGET as u64), code_word & 0xffffffff);
+    write_u64(host_rsp + knix_x64_sfi::OFF_EXIT_REASON, knix_x64_sfi::EXIT_HW_FAULT);
+    write_u64(host_rsp + knix_x64_sfi::OFF_EXIT_GUEST_IP, guest_ip);
+    write_u64(host_rsp + knix_x64_sfi::OFF_EXIT_TARGET, code_word & 0xffffffff);
     write_u64(context + knix_windows_gate::CONTEXT_REGISTER_OFFSET + 16 * 8, g_exit_stub);
     return -1; // EXCEPTION_CONTINUE_EXECUTION
 }
@@ -502,33 +502,33 @@ fn trap_code_for(guest_ip: u64, reason: u64, hw_code: u64) -> u32 {
 }
 
 fn park_to_main(frame: u64, guest_ip: u64, trap_code: u32, is_yield: bool) -> bool {
-    g_state.stack_pointer = read_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64));
-    g_state.fs_base = read_u64(frame + (knix_x64_sfi::OFF_FS_BASE as u64));
+    g_state.stack_pointer = read_u64(frame + knix_x64_sfi::OFF_GUEST_RSP);
+    g_state.fs_base = read_u64(frame + knix_x64_sfi::OFF_FS_BASE);
     write_u64(frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET + 16 * 8, guest_ip);
     g_yielded = is_yield;
     let packet: u64[3] = [frame, trap_code, guest_ip];
     knix_win::copy_native_words(g_mailbox, packet[0], 24);
     if knix_win::signal_and_wait(g_ready, g_resume, 0xffffffff, 0) != 0 { return false; }
     if g_flush_pending { flush_cache(); }
-    write_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64), g_state.stack_pointer);
-    write_u64(frame + (knix_x64_sfi::OFF_FS_BASE as u64), g_state.fs_base);
+    write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, g_state.stack_pointer);
+    write_u64(frame + knix_x64_sfi::OFF_FS_BASE, g_state.fs_base);
     write_frame_windows(frame);
-    write_u64(frame + (knix_x64_sfi::OFF_SLICE_BUDGET as u64), SLICE_QUANTUM as u64);
+    write_u64(frame + knix_x64_sfi::OFF_SLICE_BUDGET, SLICE_QUANTUM as u64);
     return true;
 }
 
 export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
-    var reason = read_u64(frame + (knix_x64_sfi::OFF_EXIT_REASON as u64));
-    var guest_ip = read_u64(frame + (knix_x64_sfi::OFF_EXIT_GUEST_IP as u64));
-    var target = read_u64(frame + (knix_x64_sfi::OFF_EXIT_TARGET as u64));
-    var patch = read_u64(frame + (knix_x64_sfi::OFF_EXIT_PATCH as u64));
+    var reason = read_u64(frame + knix_x64_sfi::OFF_EXIT_REASON);
+    var guest_ip = read_u64(frame + knix_x64_sfi::OFF_EXIT_GUEST_IP);
+    var target = read_u64(frame + knix_x64_sfi::OFF_EXIT_TARGET);
+    var patch = read_u64(frame + knix_x64_sfi::OFF_EXIT_PATCH);
 
     while true {
         if reason == knix_x64_sfi::EXIT_INIT {
-            write_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64), g_state.stack_pointer);
-            write_u64(frame + (knix_x64_sfi::OFF_FS_BASE as u64), g_state.fs_base);
+            write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, g_state.stack_pointer);
+            write_u64(frame + knix_x64_sfi::OFF_FS_BASE, g_state.fs_base);
             write_frame_windows(frame);
-            write_u64(frame + (knix_x64_sfi::OFF_SLICE_BUDGET as u64), SLICE_QUANTUM as u64);
+            write_u64(frame + knix_x64_sfi::OFF_SLICE_BUDGET, SLICE_QUANTUM as u64);
             let host = resolve_block(guest_ip, 0);
             if host != 0 { return host; }
             if !park_to_main(frame, guest_ip, trap_code_for(guest_ip, reason, 0), false) { return 0; }
@@ -546,13 +546,13 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
                 // Restore guest RSP if `ret` popped an invalid return address.
                 let insn = knix_x64_code::instruction_at(g_code, guest_ip);
                 if insn.flow == .Return {
-                    let sp = read_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64));
-                    write_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64), sp - 8);
+                    let sp = read_u64(frame + knix_x64_sfi::OFF_GUEST_RSP);
+                    write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, sp - 8);
                 }
                 if !park_to_main(frame, guest_ip, trap_code_for(guest_ip, reason, 0), false) { return 0; }
             }
         } else if reason == knix_x64_sfi::EXIT_YIELD {
-            write_u64(frame + (knix_x64_sfi::OFF_SLICE_BUDGET as u64), SLICE_QUANTUM as u64);
+            write_u64(frame + knix_x64_sfi::OFF_SLICE_BUDGET, SLICE_QUANTUM as u64);
             if g_armed && knix_windows_threads::monotonic_ms() < g_until_ms {
                 let host = resolve_block(guest_ip, 0);
                 if host != 0 { return host; }
@@ -568,10 +568,10 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
                     var flags: u64 = 0;
                     knix_win::read_native_words(regs[0], frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET, 136);
                     knix_win::read_native_words(flags, frame + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
-                    let saved_sp = read_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64));
+                    let saved_sp = read_u64(frame + knix_x64_sfi::OFF_GUEST_RSP);
                     let saved_flags = flags;
                     g_state.stack_pointer = saved_sp;
-                    g_state.fs_base = read_u64(frame + (knix_x64_sfi::OFF_FS_BASE as u64));
+                    g_state.fs_base = read_u64(frame + knix_x64_sfi::OFF_FS_BASE);
                     g_state.fault = knix_execution::SynchronousFault {};
                     let native_sp = regs[knix_windows_gate::RSP];
                     regs[knix_windows_gate::RSP] = saved_sp;
@@ -580,8 +580,8 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
                         let new_sp = regs[knix_windows_gate::RSP];
                         regs[knix_windows_gate::RSP] = native_sp;
                         g_state.stack_pointer = new_sp;
-                        write_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64), new_sp);
-                        write_u64(frame + (knix_x64_sfi::OFF_FS_BASE as u64), g_state.fs_base);
+                        write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, new_sp);
+                        write_u64(frame + knix_x64_sfi::OFF_FS_BASE, g_state.fs_base);
                         knix_win::copy_native_words(frame + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
                         knix_win::copy_native_words(frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET, regs[0], 136);
                         let next_ip = regs[knix_windows_gate::RIP];
@@ -591,7 +591,7 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
                         stepped = true;
                     } else {
                         g_state.stack_pointer = saved_sp;
-                        write_u64(frame + (knix_x64_sfi::OFF_GUEST_RSP as u64), saved_sp);
+                        write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, saved_sp);
                         knix_win::copy_native_words(frame + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, saved_flags, 4);
                         g_faulted = true;
                         if !park_to_main(frame, guest_ip, trap_code_for(guest_ip, reason, 0), false) { return 0; }

@@ -3,23 +3,36 @@ import knix_core.application.optee_deadline;
 import knix_core.application.optee_fixtures;
 import knix_core.application.optee_guest;
 import knix_core.application.resource_limit_calls;
+import knix_core.domain.attestation.launch;
 import knix_core.domain.execution.address_space;
+import knix_core.domain.execution.clock_wait;
 import knix_core.domain.execution.cpu_time;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
 import knix_core.domain.execution.process_group;
+import knix_core.domain.execution.resource_limits;
 import knix_core.domain.execution.scheduling;
 import knix_core.domain.execution.fair_scheduling;
 import knix_core.domain.execution.deadline_scheduling;
 import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
+import knix_core.domain.execution.timers;
 import knix_core.domain.execution.futex_priority;
+import knix_core.domain.policy.credentials;
 import knix_core.domain.policy.grants;
+import knix_core.domain.policy.identity;
 import knix_core.domain.resources.descriptor_table;
+import knix_core.domain.resources.device_nodes;
+import knix_core.domain.resources.event_counters;
+import knix_core.domain.resources.event_polls;
+import knix_core.domain.resources.file_metadata;
+import knix_core.domain.resources.pipes;
 import knix_core.domain.execution.timer_descriptors;
 import knix_core.domain.resources.ro_mounts;
+import knix_core.domain.resources.terminals;
 import knix_core.domain.resources.unix_sockets;
 import knix_core.domain.resources.virtual_files;
+import knix_core.domain.resources.workspace;
 import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;
 import knix_core.platform.linux_fast;
@@ -102,7 +115,7 @@ fn check_elf_interpreter() {
     var bytes: u8[256] = [0; 256];
     fixture_elf(bytes[..]);
     put_at(bytes[..], 56, 2, 2);
-    put_at(bytes[..], 96, bytes.len as u64, 8);
+    put_at(bytes[..], 96, bytes.len, 8);
     put_at(bytes[..], 120, 3, 4);
     put_at(bytes[..], 128, 176, 8);
     put_at(bytes[..], 152, 65, 8);
@@ -303,6 +316,7 @@ fn check_contracts() {
     check_dynamic_quotas();
     check_ro_mounts();
     check_unix_sockets();
+    check_domain_modules();
     check_linux_fast();
     check_signal_queue();
     check_timer_descriptors();
@@ -1300,4 +1314,223 @@ fn check_unix_sockets() {
     knix_unix_sockets::close_socket(sockets, dg, drained2);
     knix_unix_sockets::close_socket(sockets, cli, drained2);
     knix_unix_sockets::close_socket(sockets, srv, drained2);
+}
+
+fn check_domain_modules() {
+    // domain.attestation.launch
+    let min_tcb = knix_attestation::TcbVersion { bootloader: 10, tee: 2, snp: 14, microcode: 200 };
+    assert(knix_attestation::meets_minimum(min_tcb, min_tcb));
+    assert(knix_attestation::meets_minimum(knix_attestation::TcbVersion { 11, 3, 15, 201 }, min_tcb));
+    assert(!knix_attestation::meets_minimum(knix_attestation::TcbVersion { 9, 2, 14, 200 }, min_tcb));
+    assert(!knix_attestation::meets_minimum(knix_attestation::TcbVersion { 10, 1, 14, 200 }, min_tcb));
+    assert(!knix_attestation::meets_minimum(knix_attestation::TcbVersion { 10, 2, 13, 200 }, min_tcb));
+    assert(!knix_attestation::meets_minimum(knix_attestation::TcbVersion { 10, 2, 14, 199 }, min_tcb));
+
+    // domain.execution.clock_wait & domain.execution.timers
+    let cw = knix_execution::ClockWait { deadline_ns: 500, clock: .Boottime, remainder: 40 };
+    assert(cw.deadline_ns == 500 && cw.clock == .Boottime && cw.remainder == 40);
+    var timers = knix_timers::Timers {};
+    assert(knix_timers::free_slot(timers) == 0 && knix_timers::timer_slot(timers, 0) == -1);
+    timers.entries[0].id = 7;
+    assert(knix_timers::timer_slot(timers, 7) == 0 && knix_timers::free_slot(timers) == 1);
+    var sched = knix_timers::Schedule {};
+    knix_timers::set(sched, .Monotonic, 1000, 250, 100, false);
+    assert(sched.deadline == 1250 && knix_timers::remaining(sched, 1100) == 150);
+    assert(knix_timers::expire(sched, 1249) == 0);
+    assert(knix_timers::expire(sched, 1500) == 3 && sched.deadline == 1550);
+    knix_timers::set(sched, .Realtime, 1000, 5000, 0, true);
+    assert(sched.clock == .Realtime && sched.deadline == 5000);
+    assert(knix_timers::expire(sched, 5000) == 1 && sched.deadline == -1);
+    knix_timers::set(sched, .Monotonic, knix_timers::MAX_INTERVAL - 10, 50, 0, false);
+    assert(sched.deadline == knix_timers::MAX_INTERVAL);
+    knix_timers::set(sched, .Monotonic, 1000, 0, 0, false);
+    assert(sched.deadline == -1 && knix_timers::remaining(sched, 1000) == 0);
+    assert(knix_timers::add_overruns(5, 3) == 8);
+    assert(knix_timers::add_overruns(knix_timers::MAX_OVERRUN - 2, 10) == knix_timers::MAX_OVERRUN);
+
+    // domain.execution.resource_limits
+    assert(knix_limits::scheduling_resource(.Nice) && knix_limits::scheduling_resource(.RealtimePriority));
+    assert(!knix_limits::scheduling_resource(.FileSize) && !knix_limits::scheduling_resource(.OpenFiles));
+    var limits = knix_limits::Limits {};
+    assert(knix_limits::current(limits, .Core).hard == 0);
+    assert(knix_limits::current(limits, .Stack).soft == knix_execution::STACK_SIZE);
+    assert(knix_limits::change(limits, .FileSize, knix_limits::Limit { 200, 100 }) == .Invalid);
+    assert(knix_limits::change(limits, .Core, knix_limits::Limit { 0, 1 }) == .Permission);
+    assert(knix_limits::change(limits, .FileSize, knix_limits::Limit { 4096, 8192 }) == .None);
+    assert(knix_limits::current(limits, .FileSize).soft == 4096 && knix_limits::current(limits, .FileSize).hard == 8192);
+    assert(knix_limits::change(limits, .FileSize, knix_limits::Limit { 4096, 16384 }) == .Permission);
+
+    // domain.policy.identity & domain.policy.credentials
+    assert(knix_policy::parse_guest_id("0") == 0);
+    assert(knix_policy::parse_guest_id("1000") == 1000);
+    assert(knix_policy::parse_guest_id("4294967294") == 4294967294);
+    assert(knix_policy::parse_guest_id("") == knix_policy::UNCHANGED_ID);
+    assert(knix_policy::parse_guest_id("4294967295") == knix_policy::UNCHANGED_ID);
+    assert(knix_policy::parse_guest_id("12a") == knix_policy::UNCHANGED_ID);
+    assert(knix_policy::parse_guest_id("10000000000") == knix_policy::UNCHANGED_ID);
+    var creds = knix_policy::launch_credentials(knix_policy::Identity { 1000, 2000 });
+    assert(creds.user.real == 1000 && creds.group.effective == 2000);
+    let _, bad_res = knix_policy::change_credentials(creds, knix_policy::CredentialChange { .SetId, true, knix_policy::UNCHANGED_ID });
+    assert(bad_res == .Invalid);
+    let _, denied_res = knix_policy::change_credentials(creds, knix_policy::CredentialChange { .SetId, true, 0 });
+    assert(denied_res == .Denied);
+    var root_creds = knix_policy::launch_credentials(knix_policy::Identity { 0, 0 });
+    let drop_res: knix_policy::CredentialResult;
+    root_creds, drop_res = knix_policy::change_credentials(root_creds, knix_policy::CredentialChange { .SetAll, true, 1000, 1000, 0 });
+    assert(drop_res == .Applied && root_creds.user.effective == 1000 && root_creds.user.saved == 0);
+    let swap_res: knix_policy::CredentialResult;
+    root_creds, swap_res = knix_policy::change_credentials(root_creds, knix_policy::CredentialChange { .SetId, true, 0 });
+    assert(swap_res == .Applied && root_creds.user.effective == 0 && root_creds.user.filesystem == 0);
+    let fs_res: knix_policy::CredentialResult;
+    root_creds, fs_res = knix_policy::change_credentials(root_creds, knix_policy::CredentialChange { .SetFilesystem, true, 500 });
+    assert(fs_res == .Applied && root_creds.user.filesystem == 500);
+    let grp_res: knix_policy::CredentialResult;
+    root_creds, grp_res = knix_policy::change_credentials(root_creds, knix_policy::CredentialChange { .SetRealEffective, false, 40, 41 });
+    assert(grp_res == .Applied && root_creds.group.real == 40 && root_creds.group.effective == 41 && root_creds.group.saved == 41);
+
+    // domain.resources.device_nodes
+    assert(knix_devices::find("null") == knix_devices::NULL);
+    assert(knix_devices::find("zero") == knix_devices::ZERO);
+    assert(knix_devices::find("full") == knix_devices::FULL);
+    assert(knix_devices::find("random") == knix_devices::RANDOM);
+    assert(knix_devices::find("urandom") == knix_devices::URANDOM);
+    assert(knix_devices::find("tty0") == -1);
+    for m in knix_devices::MINORS { assert(knix_devices::find(knix_devices::name(m)) == m); }
+
+    // domain.resources.event_counters
+    var counter = knix_event_counters::Counter {};
+    assert(knix_event_counters::try_add(counter, 3) && counter.count == 3 && counter.writes == 1);
+    assert(!knix_event_counters::try_add(counter, knix_event_counters::MAX_COUNT));
+    assert(knix_event_counters::take(counter) == 3 && counter.count == 0 && counter.reads == 1);
+    var sem = knix_event_counters::Counter { semaphore: true };
+    assert(knix_event_counters::try_add(sem, 2));
+    assert(knix_event_counters::take(sem) == 1 && knix_event_counters::take(sem) == 1 && knix_event_counters::take(sem) == 0);
+
+    // domain.resources.event_polls
+    var ep_table = knix_resources::DescriptorTable {};
+    let ep0 = knix_resources::open_resource(ep_table, .EventPoll, 0);
+    let ep1 = knix_resources::open_resource(ep_table, .EventPoll, 0);
+    let ep2 = knix_resources::open_resource(ep_table, .EventPoll, 0);
+    let ep3 = knix_resources::open_resource(ep_table, .EventPoll, 0);
+    let ep4 = knix_resources::open_resource(ep_table, .EventPoll, 0);
+    let ep5 = knix_resources::open_resource(ep_table, .EventPoll, 0);
+    var polls = knix_event_polls::EventPolls {};
+    let d0 = knix_resources::slot(ep_table, knix_resources::GuestFd { ep0 });
+    let d1 = knix_resources::slot(ep_table, knix_resources::GuestFd { ep1 });
+    let d2 = knix_resources::slot(ep_table, knix_resources::GuestFd { ep2 });
+    let d3 = knix_resources::slot(ep_table, knix_resources::GuestFd { ep3 });
+    let d4 = knix_resources::slot(ep_table, knix_resources::GuestFd { ep4 });
+    let d5 = knix_resources::slot(ep_table, knix_resources::GuestFd { ep5 });
+    assert(!knix_event_polls::permits_nesting(polls, d0, d0));
+    assert(knix_event_polls::permits_nesting(polls, d0, d1));
+    polls.registrations.push(knix_event_polls::Registration {
+        owner: d0, owner_identity: ep_table.descriptions[d0].identity, descriptor: ep1,
+        target: d1, target_identity: ep_table.descriptions[d1].identity, nested: true, interest: 1, edge: false, oneshot: false, data: 11,
+    });
+    assert(!knix_event_polls::permits_nesting(polls, d1, d0));
+    polls.registrations.push(knix_event_polls::Registration {
+        owner: d1, owner_identity: ep_table.descriptions[d1].identity, descriptor: ep2,
+        target: d2, target_identity: ep_table.descriptions[d2].identity, nested: true, interest: 1, edge: true, oneshot: false, data: 22,
+    });
+    polls.registrations.push(knix_event_polls::Registration {
+        owner: d2, owner_identity: ep_table.descriptions[d2].identity, descriptor: ep3,
+        target: d3, target_identity: ep_table.descriptions[d3].identity, nested: true, interest: 1, edge: false, oneshot: true, data: 33,
+    });
+    assert(knix_event_polls::permits_nesting(polls, d3, d4));
+    polls.registrations.push(knix_event_polls::Registration {
+        owner: d3, owner_identity: ep_table.descriptions[d3].identity, descriptor: ep4,
+        target: d4, target_identity: ep_table.descriptions[d4].identity, nested: true, interest: 1, edge: false, oneshot: false, data: 44,
+    });
+    assert(!knix_event_polls::permits_nesting(polls, d4, d5));
+    assert(knix_event_polls::find(polls, d0, ep1, d1) == 0);
+    knix_event_polls::refresh(polls, 1, 1, 1, 4, 1, 0);
+    assert(knix_event_polls::pending(polls, d1) && knix_event_polls::next(polls, d1, polls.sequence) == 1);
+    knix_event_polls::delivered(polls, 1);
+    assert(!knix_event_polls::pending(polls, d1));
+    knix_event_polls::notify(polls, 2, 1);
+    assert(knix_event_polls::pending(polls, d2));
+    knix_event_polls::delivered(polls, 2);
+    assert(!polls.registrations[2].enabled);
+    knix_resources::close_descriptor(ep_table, knix_resources::GuestFd { ep4 });
+    knix_event_polls::purge(polls, ep_table);
+    assert(knix_event_polls::find(polls, d3, ep4, d4) == -1);
+
+    // domain.resources.file_metadata
+    let reg_meta = knix_resources::FileMetadata { mode: 0x81a0, uid: 1000, gid: 2000 };
+    assert(knix_resources::can_access(reg_meta, 1000, 2000, 6));
+    assert(!knix_resources::can_access(reg_meta, 1000, 2000, 1));
+    assert(knix_resources::can_access(reg_meta, 1001, 2000, 4) && !knix_resources::can_access(reg_meta, 1001, 2000, 2));
+    assert(!knix_resources::can_access(reg_meta, 1001, 2001, 4));
+    assert(knix_resources::can_access(reg_meta, 0, 0, 6) && !knix_resources::can_access(reg_meta, 0, 0, 1));
+    let dir_meta = knix_resources::FileMetadata { mode: 0x41c0, uid: 1000, gid: 2000 };
+    assert(knix_resources::can_access(dir_meta, 0, 0, 1));
+
+    // domain.resources.pipes
+    var pipe_table = knix_resources::DescriptorTable {};
+    let p_slot = knix_pipes::unused_slot(pipe_table);
+    assert(p_slot == 0);
+    let pr = knix_resources::open_resource(pipe_table, .PipeRead, p_slot);
+    let pw = knix_resources::open_resource(pipe_table, .PipeWrite, p_slot);
+    assert(pr >= 0 && pw >= 0);
+    assert(knix_pipes::has_end(pipe_table, p_slot, .PipeRead) && knix_pipes::has_end(pipe_table, p_slot, .PipeWrite));
+    assert(knix_pipes::unused_slot(pipe_table) == 1);
+    var pipes = knix_pipes::Pipes {};
+    assert(knix_pipes::append(pipes, p_slot, "abcd") && knix_pipes::available(pipes, p_slot) == 4);
+    var pbuf: u8[4] = [0; 4];
+    assert(knix_pipes::take(pipes, p_slot, pbuf[..2]) && pbuf[..2] == "ab");
+    assert(knix_pipes::take(pipes, p_slot, pbuf[..2]) && pbuf[..2] == "cd" && knix_pipes::available(pipes, p_slot) == 0);
+    var big: u8[4096] = [7; 4096];
+    for _ in 16 { assert(knix_pipes::append(pipes, p_slot, big[..])); }
+    assert(!knix_pipes::append(pipes, p_slot, "x"));
+    assert(knix_pipes::take(pipes, p_slot, pbuf[..1]) && pipes.buffers[p_slot].space_reopened == 1);
+    knix_pipes::reset(pipes, p_slot);
+    assert(knix_pipes::available(pipes, p_slot) == 0);
+
+    // domain.resources.terminals
+    var terms = knix_terminals::Terminals {};
+    let t_slot = knix_terminals::free_slot(terms);
+    assert(t_slot == 0);
+    knix_terminals::allocate(terms, t_slot);
+    let tty: knix_terminals::Terminal& = terms.entries[t_slot];
+    knix_terminals::attach(tty, 55, 55);
+    assert(knix_terminals::controlling(terms, 55) == t_slot);
+    let tin = terms.input[..knix_terminals::CAPACITY];
+    let tout = terms.output[..knix_terminals::CAPACITY];
+    let ok1, ev1 = knix_terminals::input_byte(tty, tin, tout, 97);
+    let ok2, ev2 = knix_terminals::input_byte(tty, tin, tout, 98);
+    let ok3, ev3 = knix_terminals::input_byte(tty, tin, tout, 127); // erase 'b'
+    let ok4, ev4 = knix_terminals::input_byte(tty, tin, tout, 13);  // ICRNL -> '\n'
+    assert(ok1 && ok2 && ok3 && ok4 && ev1 == .None && ev2 == .None && ev3 == .None && ev4 == .None);
+    assert(knix_terminals::readable(tty, tin, false) == 2);
+    var line: u8[8] = [0; 8];
+    assert(knix_terminals::take(tty, tin, false, line[..]) == 2 && line[..2] == "a\n");
+    let _, sig_ev = knix_terminals::input_byte(tty, tin, tout, 3); // Ctrl-C -> Interrupt
+    assert(sig_ev == .Interrupt);
+    let _, stop_ev = knix_terminals::input_byte(tty, tin, tout, 19); // Ctrl-S -> pause output
+    assert(stop_ev == .None && tty.output_paused);
+    let _, start_ev = knix_terminals::input_byte(tty, tin, tout, 17); // Ctrl-Q -> resume
+    assert(start_ev == .None && !tty.output_paused);
+    assert(knix_terminals::output_byte(tty, tout, 10)); // OPOST|ONLCR -> \r\n
+    var mread: u8[32] = [0; 32];
+    let avail_m = knix_terminals::next_read(tty, true);
+    assert(avail_m >= 2 && knix_terminals::take(tty, tout, true, mread[..avail_m]) == avail_m);
+    assert(mread[avail_m - 2] == 13 && mread[avail_m - 1] == 10);
+    var raw_attr = tty.attributes;
+    raw_attr.local &= ~knix_terminals::ICANON;
+    knix_terminals::set_attributes(tty, raw_attr, tin, true);
+    assert(!knix_terminals::canonical(tty));
+    knix_terminals::close_input(tty, tin);
+    knix_terminals::hang_up(tty);
+    assert(tty.hung_up && tty.input_closed);
+    knix_terminals::detach(tty);
+    assert(knix_terminals::controlling(terms, 55) == -1);
+
+    // domain.resources.workspace
+    assert(knix_workspace::mount_member("/work") == 5);
+    assert(knix_workspace::mount_member("/work/sub") == 6);
+    assert(knix_workspace::mount_member("/./work//a") == 9);
+    assert(knix_workspace::mount_member("/other") == -1);
+    assert(knix_workspace::mount_member("/worker") == -1);
+    assert(knix_workspace::ends_in_dot(".") && knix_workspace::ends_in_dot("/a/.") && knix_workspace::ends_in_dot("/a/./"));
+    assert(!knix_workspace::ends_in_dot("/a/..") && !knix_workspace::ends_in_dot("/a/b.") && !knix_workspace::ends_in_dot(""));
 }

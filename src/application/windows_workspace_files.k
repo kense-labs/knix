@@ -535,7 +535,7 @@ fn read_directory(mount: const Mount&, memory: const knix_execution::GuestMemory
     if file.kind != .WorkspaceDirectory { return knix_abi::ERR_NOTDIR; }
     var request = protocol::request(protocol::DIRECTORY_ENTRY, file.resource as u64);
     var name: u8[1024] = [0; 1024];
-    request.count = name.len as u64;
+    request.count = name.len;
     var cursor = file.offset;
     var used: i64 = 0;
     let limit = min(capacity, protocol::IO_LIMIT as u64);

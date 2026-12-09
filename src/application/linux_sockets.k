@@ -1,4 +1,5 @@
 import std;
+import os;
 import application.guest_io;
 import application.guest_memory;
 import application.ro_mount_io;
@@ -84,6 +85,7 @@ struct SocketWait {
     is_vec: bool = false,
     is_msg: bool = false,
     is_recvfrom: bool = false,
+    deadline_ns: i64 = 0,
 }
 
 root struct SocketRuntime {
@@ -94,6 +96,18 @@ root struct SocketRuntime {
 }
 
 fn has_waits(rt: const SocketRuntime&) -> bool { return rt.active_waits > 0; }
+
+fn next_wakeup_ns(rt: const SocketRuntime&, now_ns: i64) -> i64 {
+    if rt.active_waits == 0 { return 0; }
+    var best: i64 = 0;
+    for i in knix_execution::THREAD_LIMIT {
+        if rt.waits[i].op != .None && rt.waits[i].deadline_ns > 0 {
+            let rem = max(1, rt.waits[i].deadline_ns - now_ns);
+            if best == 0 || rem < best { best = rem; }
+        }
+    }
+    return best;
+}
 
 fn alloc_wait(rt: const SocketRuntime&, preferred: i64) -> i64 {
     if preferred >= 0 && preferred < knix_execution::THREAD_LIMIT && rt.waits[preferred].op == .None { return preferred; }
@@ -177,7 +191,7 @@ fn type_code(kind: knix_unix_sockets::SocketType) -> u64 {
 
 fn create_socket(table: knix_resources::DescriptorTable&, sockets: knix_unix_sockets::UnixSockets&,
                  creds: knix_policy::Credentials, vpid: i32, domain: u64, raw_type: u64, proto: u64) -> i64 {
-    if (domain & 0xffffffff) != (knix_unix_sockets::AF_UNIX as u64) { return knix_abi::ERR_AFNOSUPPORT; }
+    if (domain & 0xffffffff) != knix_unix_sockets::AF_UNIX { return knix_abi::ERR_AFNOSUPPORT; }
     var kind = knix_unix_sockets::SocketType.Stream;
     var nonblock = false;
     var cloexec = false;
@@ -199,7 +213,7 @@ fn create_socket(table: knix_resources::DescriptorTable&, sockets: knix_unix_soc
 fn create_socketpair(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
                      sockets: knix_unix_sockets::UnixSockets&, creds: knix_policy::Credentials, vpid: i32,
                      domain: u64, raw_type: u64, proto: u64, sv_addr: u64) -> i64 {
-    if (domain & 0xffffffff) != (knix_unix_sockets::AF_UNIX as u64) { return knix_abi::ERR_AFNOSUPPORT; }
+    if (domain & 0xffffffff) != knix_unix_sockets::AF_UNIX { return knix_abi::ERR_AFNOSUPPORT; }
     var kind = knix_unix_sockets::SocketType.Stream;
     var nonblock = false;
     var cloexec = false;
@@ -541,7 +555,7 @@ fn parse_send_control(pid: i32, memory: const knix_execution::GuestMemory&,
             }
             for i in nfds {
                 let fd_num = knix_elf::le32(raw[..], off + 16 + i * 4) as! i32;
-                let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { fd_num as i64 });
+                let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { fd_num });
                 if desc_idx < 0 {
                     release_wait_rights(wait, table, ro_mounts, sockets);
                     return knix_abi::ERR_BADF;
@@ -582,8 +596,8 @@ fn deliver_recv_control(pid: i32, memory: const knix_execution::GuestMemory&,
             knix_stat::put_field(out[..], ctrl_used + 8, SOL_SOCKET, 4);
             knix_stat::put_field(out[..], ctrl_used + 12, SCM_CREDENTIALS as! u64, 4);
             knix_stat::put_field(out[..], ctrl_used + 16, msg.sender_pid as! u64, 4);
-            knix_stat::put_field(out[..], ctrl_used + 20, msg.sender_uid as u64, 4);
-            knix_stat::put_field(out[..], ctrl_used + 24, msg.sender_gid as u64, 4);
+            knix_stat::put_field(out[..], ctrl_used + 20, msg.sender_uid, 4);
+            knix_stat::put_field(out[..], ctrl_used + 24, msg.sender_gid, 4);
             ctrl_used += min(32, cap - ctrl_used);
         } else {
             out_flags |= MSG_CTRUNC;
@@ -630,7 +644,7 @@ fn deliver_recv_control(pid: i32, memory: const knix_execution::GuestMemory&,
 
     var meta: u8[12] = [0; 12];
     knix_stat::put_field(meta[..], 0, ctrl_used as u64, 8);
-    knix_stat::put_field(meta[..], 8, out_flags as u64, 4);
+    knix_stat::put_field(meta[..], 8, out_flags, 4);
     if knix_memory::write(pid, req.msghdr_ptr + 40, meta[..]) != 12 {
         for i in installed {
             let _, rel = knix_resources::close_and_release(table, knix_resources::GuestFd { installed_fds[i] });
@@ -952,7 +966,7 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
         let erc = encode_sockaddr(pid, memory, msg.sender, req.addr_ptr, req.addrlen_ptr);
         if erc < 0 { return erc; }
     }
-    var flags_out: u32 = if (copy_want as i64) < msg.payload_len { MSG_TRUNC as u32 } else { 0 };
+    var flags_out: u32 = if copy_want < msg.payload_len { MSG_TRUNC as u32 } else { 0 };
     if req.is_msg {
         if req.addr_ptr != 0 && req.msg_namelen > 0 {
             var full_nlen: i64 = 0;
@@ -992,7 +1006,15 @@ fn park_or_finish(pid: i32, group_pid: i32, wslot: i64, memory: const knix_execu
     rt.waits[wslot] = wait;
     rt.active_waits += 1;
     let res = try_wait(pid, group_pid, wslot, memory, table, ro_mounts, sockets, rt, creds, vpid);
-    if res == WAIT { return 0, wslot; }
+    if res == WAIT {
+        let sid = table.descriptions[wait.description].resource;
+        if knix_unix_sockets::valid_id(sockets, sid) {
+            let to_us = if wait.op == .Recv || wait.op == .Accept { sockets.entries[sid].rcvtimeo_us }
+                        else { sockets.entries[sid].sndtimeo_us };
+            if to_us > 0 { rt.waits[wslot].deadline_ns = clock_ns() + to_us * 1000; }
+        }
+        return 0, wslot;
+    }
     finish_wait(rt, wslot, table, ro_mounts, sockets);
     return res, -1;
 }
@@ -1051,8 +1073,8 @@ fn handle_getsockopt(pid: i32, memory: const knix_execution::GuestMemory&, table
     else if opt == SO_ERROR {
         knix_stat::put_field(out[..], 0, s.so_error as! u64, 4);
         s.so_error = 0;
-    } else if opt == SO_SNDBUF { knix_stat::put_field(out[..], 0, s.sndbuf as u64, 4); }
-    else if opt == SO_RCVBUF { knix_stat::put_field(out[..], 0, s.rcvbuf as u64, 4); }
+    } else if opt == SO_SNDBUF { knix_stat::put_field(out[..], 0, s.sndbuf, 4); }
+    else if opt == SO_RCVBUF { knix_stat::put_field(out[..], 0, s.rcvbuf, 4); }
     else if opt == SO_KEEPALIVE { knix_stat::put_field(out[..], 0, if s.keepalive { 1 } else { 0 }, 4); }
     else if opt == SO_LINGER { out_len = 8; }
     else if opt == SO_PASSCRED { knix_stat::put_field(out[..], 0, if s.passcred { 1 } else { 0 }, 4); }
@@ -1060,17 +1082,22 @@ fn handle_getsockopt(pid: i32, memory: const knix_execution::GuestMemory&, table
         out_len = 12;
         if s.state == .Connected || s.peer_closed {
             knix_stat::put_field(out[..], 0, s.peer_pid as! u64, 4);
-            knix_stat::put_field(out[..], 4, s.peer_uid as u64, 4);
-            knix_stat::put_field(out[..], 8, s.peer_gid as u64, 4);
+            knix_stat::put_field(out[..], 4, s.peer_uid, 4);
+            knix_stat::put_field(out[..], 8, s.peer_gid, 4);
         } else {
             knix_stat::put_field(out[..], 0, 0, 4);
             knix_stat::put_field(out[..], 4, 0xffffffff, 4);
             knix_stat::put_field(out[..], 8, 0xffffffff, 4);
         }
-    } else if opt == SO_RCVTIMEO || opt == SO_SNDTIMEO { out_len = 16; }
+    } else if opt == SO_RCVTIMEO || opt == SO_SNDTIMEO {
+        out_len = 16;
+        let us = if opt == SO_RCVTIMEO { s.rcvtimeo_us } else { s.sndtimeo_us };
+        knix_stat::put_field(out[..], 0, (us / 1_000_000) as u64, 8);
+        knix_stat::put_field(out[..], 8, (us % 1_000_000) as u64, 8);
+    }
     else if opt == SO_ACCEPTCONN { knix_stat::put_field(out[..], 0, if s.state == .Listening { 1 } else { 0 }, 4); }
     else if opt == SO_PROTOCOL { knix_stat::put_field(out[..], 0, 0, 4); }
-    else if opt == SO_DOMAIN { knix_stat::put_field(out[..], 0, knix_unix_sockets::AF_UNIX as u64, 4); }
+    else if opt == SO_DOMAIN { knix_stat::put_field(out[..], 0, knix_unix_sockets::AF_UNIX, 4); }
     else { return knix_abi::ERR_NOPROTOOPT; }
 
     let copy_len = min(cap as i64, out_len);
@@ -1119,11 +1146,22 @@ fn handle_setsockopt(pid: i32, memory: const knix_execution::GuestMemory&, table
         return 0;
     }
     if opt == SO_RCVTIMEO || opt == SO_SNDTIMEO {
-        // shortcut: SO_RCVTIMEO/SO_SNDTIMEO validated and accepted as no-op; blocking timeout enforcement deferred.
         if optlen < 16 { return knix_abi::ERR_INVAL; }
         if val_ptr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { val_ptr }, knix_execution::CAN_READ) < 16 {
             return knix_abi::ERR_FAULT;
         }
+        var raw: u8[16] = [0; 16];
+        if knix_memory::read(pid, val_ptr, raw[..]) != 16 { return knix_abi::ERR_FAULT; }
+        let sec = knix_elf::le64(raw[..], 0) as! i64;
+        let usec = knix_elf::le64(raw[..], 8) as! i64;
+        if usec < 0 || usec >= 1_000_000 { return -33; }
+        var total_us: i64 = 0;
+        if sec > 0 || (sec == 0 && usec > 0) {
+            let clamped = if sec > 9_000_000 { 9_000_000 } else { sec };
+            total_us = clamped * 1_000_000 + usec;
+        }
+        if opt == SO_RCVTIMEO { s.rcvtimeo_us = total_us; }
+        else { s.sndtimeo_us = total_us; }
         return 0;
     }
     return knix_abi::ERR_NOPROTOOPT;
@@ -1368,6 +1406,7 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
         var shared_w: i64 = -1;
         var shared_t: i64 = -1;
         var shared_sig: i64 = 0;
+        var now_ns: i64 = 0;
         for wslot in knix_execution::THREAD_LIMIT {
             if rt.waits[wslot].op == .None || rt.waits[wslot].proc_idx != proc_idx { continue; }
             let tslot = rt.waits[wslot].thread_slot;
@@ -1382,6 +1421,19 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
                 reply_restart[tslot] = 0;
                 progressed = true;
                 continue;
+            }
+            if rt.waits[wslot].deadline_ns > 0 {
+                if now_ns == 0 { now_ns = clock_ns(); }
+                if now_ns >= rt.waits[wslot].deadline_ns {
+                    let done = if rt.waits[wslot].completed > 0 { rt.waits[wslot].completed } else { knix_abi::ERR_AGAIN };
+                    finish_wait(rt, wslot, table, ro_mounts, sockets);
+                    sock_slots[tslot] = -1;
+                    threads.entries[tslot].reply = done;
+                    threads.entries[tslot].reply_pending = true;
+                    reply_restart[tslot] = 0;
+                    progressed = true;
+                    continue;
+                }
             }
             var pending: u64 = 0;
             let status = knix_linux_signal::pending(target, 0, pending);

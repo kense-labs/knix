@@ -16,27 +16,36 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the Linux ABI fixture toolchain
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools libssl-dev
       - name: Build and verify contracts
         run: make check K="$(sh scripts/toolchain.sh)"
       - name: Verify Linux x86-64 descriptors and futexes
         if: matrix.runner == 'ubuntu-24.04'
         run: |
+          temp=$(mktemp -d ./build/o15-XXXXXX)
+          trap 'rm -rf -- "$temp"' EXIT
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_signalfd.k build/linux-signalfd-x86-64.elf static
           timeout 10s ./build/linux-signalfd-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-signalfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_eventfd.k build/linux-eventfd-x86-64.elf static
           timeout 10s ./build/linux-eventfd-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-eventfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_timerfd.k build/linux-timerfd-x86-64.elf static
           timeout 10s ./build/linux-timerfd-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-timerfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_unix_sockets.k build/linux-unix-sockets-x86-64.elf static
           timeout 10s ./build/linux-unix-sockets-x86-64.elf
           timeout 15s ./build/knix run -- ./build/linux-unix-sockets-x86-64.elf
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-unix-sockets-x86-64.elf workspace
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_pidfd.k build/linux-pidfd-x86-64.elf static
           timeout 10s ./build/linux-pidfd-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-pidfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_clone_pidfd.k build/linux-clone-pidfd-x86-64.elf static
           timeout 10s ./build/linux-clone-pidfd-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-clone-pidfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_pidfd_getfd.k build/linux-pidfd-getfd-x86-64.elf static
           timeout 10s ./build/linux-pidfd-getfd-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-pidfd-getfd-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_timers.k build/linux-timers-x86-64.elf static
           for mode in "" a "a b" "a b c" "a b c d" "a b c d e" "a b c d e f" "a b c d e f g" "a b c d e f g h" "a b c d e f g h i" "a b c d e f g h i j" "a b c d e f g h i j k" "a b c d e f g h i j k l" "a b c d e f g h i j k l m" "a b c d e f g h i j k l m n" "a b c d e f g h i j k l m n o"; do
             if [ "$mode" = "a b c d e f" ]; then
@@ -55,11 +64,13 @@ jobs:
           timeout 15s ./build/knix run -- ./build/linux-cpu-time-x86-64.elf a b
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_requeue.k build/linux-futex-requeue-x86-64.elf static
           timeout 10s ./build/linux-futex-requeue-x86-64.elf
+          timeout 15s ./build/knix run -- ./build/linux-futex-requeue-x86-64.elf
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-futex-requeue-x86-64.elf workspace
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_wake_op.k build/linux-futex-wake-op-x86-64.elf static
           timeout 10s ./build/linux-futex-wake-op-x86-64.elf
-          temp=$(mktemp -d ./build/o15-XXXXXX)
-          trap 'rm -rf -- "$temp"' EXIT
           timeout 10s ./build/linux-futex-wake-op-x86-64.elf "$temp/wake-op.bin"
+          timeout 15s ./build/knix run -- ./build/linux-futex-wake-op-x86-64.elf
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-futex-wake-op-x86-64.elf /work/wake-op.bin
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_shared_futex.k build/linux-shared-futex-x86-64.elf static
           timeout 15s ./build/knix run -- ./build/linux-shared-futex-x86-64.elf
           timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-shared-futex-x86-64.elf workspace
@@ -74,12 +85,21 @@ jobs:
           printf '#!/tools/parity-o16 shebang-ok\n' > "$temp/o16-run.sh"
           printf '#!/tools/loop-shebang\n' > "$temp/o16-loop.sh"
           timeout 15s ./build/knix run --rw "$temp" --ro /granted.txt "$temp/o16-granted.txt" --ro /tools/parity-o16 ./build/linux-parity-o16-x86-64.elf --ro /tools/run-shebang "$temp/o16-run.sh" --ro /tools/loop-shebang "$temp/o16-loop.sh" -- ./build/linux-parity-o16-x86-64.elf linux
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_limits.k build/linux-limits-x86-64.elf static
+          timeout 15s ./build/knix run -- ./build/linux-limits-x86-64.elf
       - name: Verify Linux vector futex waits
         if: runner.os == 'Linux'
         run: |
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_waitv.k build/linux-futex-waitv.elf static
           timeout 10s ./build/linux-futex-waitv.elf
           timeout 10s ./build/linux-futex-waitv.elf private
+          timeout 15s ./build/knix run -- ./build/linux-futex-waitv.elf
+          timeout 15s ./build/knix run -- ./build/linux-futex-waitv.elf private
+      - name: Verify SEV-SNP attestation and CRL revocation
+        if: runner.os == 'Linux'
+        run: |
+          make snp-verify K="$(sh scripts/toolchain.sh)"
+          python3 tests/snp/revocation.py --k "$(sh scripts/toolchain.sh)"
       - name: Verify scalar futex2 calls against the Linux kernel
         if: runner.os == 'Linux'
         run: |
@@ -199,6 +219,7 @@ jobs:
           ZIG="$RUNNER_TEMP/zig-x86_64-linux-0.16.0/zig"
           K_BIN="$(sh scripts/toolchain.sh)"
           make windows-admission-test K="$K_BIN" ZIG="$ZIG"
+          make optee-runner-source K="$K_BIN" ZIG="$ZIG"
           CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" KFLAGS="--offline" \
             python3 tests/fixtures/build.py tests/benchmark/workload.k build/windows-user-mode/benchmark-workload.elf static
       - uses: actions/upload-artifact@v4

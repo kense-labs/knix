@@ -31,6 +31,7 @@ let MAX_IOV: i64 = 1024;
 let IOV_SIZE: i64 = 16;
 let MAX_RW_COUNT: u64 = 0x7ffff000;
 let MAX_TIME: i64 = knix_linux_clock::MAX_TIME;
+let TFD_IOC_SET_TICKS: u64 = 0x40085400;
 
 struct PipeSpan {
     address: u64 = 0,
@@ -322,10 +323,11 @@ fn eventfd_create(table: knix_resources::DescriptorTable&, call: u64, initval: u
 fn timerfd_create(table: knix_resources::DescriptorTable&, rt: PipeRuntime&, clock_raw: u64, flags_raw: u64) -> i64 {
     let clock_id = (clock_raw & 0xffffffff) as! i32;
     let flags = flags_raw & 0xffffffff;
-    if (clock_id != 0 && clock_id != 1 && clock_id != 7) ||
-       (flags & ~(knix_io::O_NONBLOCK | knix_io::O_CLOEXEC)) != 0 { return knix_abi::ERR_INVAL; }
+    if (flags & ~(knix_io::O_NONBLOCK | knix_io::O_CLOEXEC)) != 0 { return knix_abi::ERR_INVAL; }
+    if clock_id == 8 || clock_id == 9 { return knix_abi::ERR_PERM; }
+    if clock_id != 0 && clock_id != 1 && clock_id != 7 { return knix_abi::ERR_INVAL; }
     let cloexec = (flags & knix_io::O_CLOEXEC) != 0;
-    let status = flags & knix_io::O_NONBLOCK;
+    let status = 2 | (flags & knix_io::O_NONBLOCK);
     let fd = knix_resources::open_resource(table, .TimerFd, 0, cloexec, status);
     if fd < 0 { return knix_io::fd_result(fd); }
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { fd });
@@ -379,9 +381,6 @@ fn timerfd_remaining(t: const TimerState&, now: i64) -> i64 {
 
 fn timerfd_settime(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
                    rt: PipeRuntime&, fd_raw: u64, flags: u64, new_addr: u64, old_addr: u64, now: i64) -> i64 {
-    let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
-    if desc_idx < 0 { return knix_abi::ERR_BADF; }
-    if table.descriptions[desc_idx].kind != .TimerFd || (flags & ~1) != 0 { return knix_abi::ERR_INVAL; }
     if new_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { new_addr }, knix_execution::CAN_READ) < 32 {
         return knix_abi::ERR_FAULT;
     }
@@ -389,7 +388,10 @@ fn timerfd_settime(pid: i32, memory: const knix_execution::GuestMemory&, table: 
     if knix_memory::read(pid, new_addr, raw[..]) != 32 { return knix_abi::ERR_FAULT; }
     let int_ns = knix_linux_clock::decode_duration(raw[0..16], false);
     let val_ns = knix_linux_clock::decode_duration(raw[16..32], false);
-    if int_ns < 0 || val_ns < 0 { return knix_abi::ERR_INVAL; }
+    if int_ns < 0 || val_ns < 0 || (flags & ~3) != 0 { return knix_abi::ERR_INVAL; }
+    let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
+    if desc_idx < 0 { return knix_abi::ERR_BADF; }
+    if table.descriptions[desc_idx].kind != .TimerFd { return knix_abi::ERR_INVAL; }
     refresh_timers(table, rt, now);
     if old_addr != 0 {
         if knix_execution::accessible(memory, knix_execution::GuestAddress { old_addr }, knix_execution::CAN_WRITE) < 32 {
@@ -429,6 +431,24 @@ fn timerfd_gettime(pid: i32, memory: const knix_execution::GuestMemory&, table: 
     var out: u8[32] = [0; 32];
     encode_itimerspec(out[..], rt.timers[desc_idx].interval_ms, timerfd_remaining(rt.timers[desc_idx], now));
     return if knix_memory::write(pid, cur_addr, out[..]) == 32 { 0 } else { knix_abi::ERR_FAULT };
+}
+
+fn timerfd_set_ticks(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
+                     rt: PipeRuntime&, fd_raw: u64, arg_addr: u64) -> i64 {
+    if arg_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { arg_addr }, knix_execution::CAN_READ) < 8 {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[8] = [0; 8];
+    if knix_memory::read(pid, arg_addr, raw[..]) != 8 { return knix_abi::ERR_FAULT; }
+    let ticks = knix_elf::le64(raw[..], 0);
+    if ticks == 0 { return knix_abi::ERR_INVAL; }
+    let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
+    if desc_idx < 0 { return knix_abi::ERR_BADF; }
+    if table.descriptions[desc_idx].kind != .TimerFd { return knix_abi::ERR_INVAL; }
+    rt.timers[desc_idx].expirations = ticks;
+    table.descriptions[desc_idx].timer_ready = true;
+    table.descriptions[desc_idx].timer_notifications += 1;
+    return 0;
 }
 
 fn load_iov(pid: i32, memory: const knix_execution::GuestMemory&, iov_addr: u64, count: u64,
@@ -656,7 +676,7 @@ fn try_terminal(pid: i32, memory: const knix_execution::GuestMemory&,
     let budget = min(req.length, (req.completed + knix_terminals::CAPACITY) as u64);
     while (req.completed as u64) < budget {
         if !master && tty.output_paused { break; }
-        let want = min(buf.len as u64, budget - (req.completed as u64)) as i64;
+        let want = min(buf.len, budget - (req.completed as u64)) as i64;
         let copied, fault = copy_from_guest_spans(pid, memory, spans, req.completed as u64, buf[..want]);
         var written: i64 = 0;
         for byte in buf[..copied] {

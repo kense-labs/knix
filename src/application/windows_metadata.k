@@ -252,7 +252,7 @@ fn filesystem_status(memory: const knix_execution::GuestMemory&, files: const kn
     }
     var data: u8[knix_statfs::BYTES] = [0; knix_statfs::BYTES];
     knix_statfs::encode(data[..], stats);
-    knix_win::copy_native_bytes(output, data[0], data.len as u64);
+    knix_win::copy_native_bytes(output, data[0], data.len);
     return 0;
 }
 

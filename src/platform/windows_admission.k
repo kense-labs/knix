@@ -77,7 +77,7 @@ fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     if path.len <= 0 || path.len >= PATH_CAPACITY || limit < 0 { return false; }
     for byte in path { if byte == 0 { return false; } }
     var wide: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
-    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], (wide.len - 1) as i32) <= 0 { return false; }
+    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], wide.len - 1) <= 0 { return false; }
     let file = knix_win::open_file(wide[0], READ_ACCESS, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if file == INVALID_HANDLE { return false; }
     defer knix_win::close_handle(file);

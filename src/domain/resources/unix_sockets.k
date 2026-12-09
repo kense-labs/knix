@@ -76,6 +76,8 @@ struct UnixSocket {
     keepalive: bool = false,
     sndbuf: u32 = 65536,
     rcvbuf: u32 = 65536,
+    rcvtimeo_us: i64 = 0,
+    sndtimeo_us: i64 = 0,
     so_error: i32 = 0,
     owner_pid: i32 = 1,
     owner_uid: u32 = 0,

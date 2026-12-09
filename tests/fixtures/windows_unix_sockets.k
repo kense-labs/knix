@@ -212,15 +212,15 @@ fn check_scm_rights_and_creds() -> i32 {
         var got_cred_pid: i32 = -1;
         var off: i64 = 0;
         while off + 16 <= clen {
-            let item_len = (cbytes[off] as u64) | ((cbytes[off + 1] as u64) << 8) |
+            let item_len = cbytes[off] | ((cbytes[off + 1] as u64) << 8) |
                            ((cbytes[off + 2] as u64) << 16) | ((cbytes[off + 3] as u64) << 24);
             let lvl = cbytes[off + 8] as i32;
             let typ = cbytes[off + 12] as i32;
             if lvl == 1 && typ == 1 && item_len >= 20 {
-                got_fd = ((cbytes[off + 16] as u32) | ((cbytes[off + 17] as u32) << 8) |
+                got_fd = (cbytes[off + 16] | ((cbytes[off + 17] as u32) << 8) |
                           ((cbytes[off + 18] as u32) << 16) | ((cbytes[off + 19] as u32) << 24)) as! i32;
             } else if lvl == 1 && typ == 2 && item_len >= 28 {
-                got_cred_pid = ((cbytes[off + 16] as u32) | ((cbytes[off + 17] as u32) << 8) |
+                got_cred_pid = (cbytes[off + 16] | ((cbytes[off + 17] as u32) << 8) |
                                 ((cbytes[off + 18] as u32) << 16) | ((cbytes[off + 19] as u32) << 24)) as! i32;
             }
             if item_len < 16 { break; }

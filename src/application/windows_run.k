@@ -1487,7 +1487,7 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
     var environment: u8[>..] = [];
     if live { environment.append("TERM=xterm-256color\0"); }
     let read_interp = fn[mount: const knix_workspace_files::Mount& = session.workspace](interp: const u8[:], out: u8[>..]&) -> bool {
-        return knix_workspace_files::read_whole_file(mount, interp, knix_execution::MAX_IMAGE_BYTES as i64, out);
+        return knix_workspace_files::read_whole_file(mount, interp, knix_execution::MAX_IMAGE_BYTES, out);
     };
     let prepared = knix_windows_exec::prepare_with(first, knix_windows_sfi::g_code, files, packed_args, environment[..],
                                                    read_interp, knix_policy::launch_credentials(identity));

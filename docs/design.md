@@ -645,4 +645,9 @@ provided by the deployment.
 | Offline SEV-SNP verifier | Replay independently supplied signed evidence and verify signature, challenge, measurement and policy checks. |
 
 The release decision also requires a review independent of implementation
-and performance measurements on native hardware.
+and performance measurements on native hardware. GitHub Actions CI continuously
+verifies the portable domain/ELF/architecture contracts (100% `src/domain/`
+module coverage), Linux x86-64 and AArch64 integration & musl parity suites
+under `knix`, offline SEV-SNP report + signed CRL revocation checks, OP-TEE
+TA + AArch64 runner cross-compilation, and native Windows 2025 AppContainer
+admission, runtime parity, and benchmark suites.

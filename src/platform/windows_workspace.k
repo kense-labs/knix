@@ -427,7 +427,7 @@ fn record_guest_access(workspace: const Workspace&, entry: Entry) {
 fn open_root(workspace: Workspace&, path: const u8[:]) -> bool {
     var wide: u16[32768] = [0; 32768];
     if path.len == 0 || path.len >= wide.len { return false; }
-    let count = knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], (wide.len - 1) as i32);
+    let count = knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], wide.len - 1);
     if count <= 0 { return false; }
     let root = knix_win::open_file(wide[0], READ_DATA | TRAVERSE | READ_ATTRIBUTES | posix::READ_EA | SYNCHRONIZE, SHARE_ALL,
                                   0, 3, 0x02000000 | OPEN_REPARSE_POINT, 0);
@@ -451,7 +451,7 @@ fn open_ro_root(workspace: Workspace&, guest_path: const u8[:], host_path: const
        workspace.ro_paths_len + guest_path.len + 1 > workspace.ro_paths.len { return false; }
     var wide: u16[32768] = [0; 32768];
     if host_path.len == 0 || host_path.len >= wide.len { return false; }
-    let count = knix_win::utf8_to_wide(65001, 8, host_path[0], host_path.len as i32, wide[0], (wide.len - 1) as i32);
+    let count = knix_win::utf8_to_wide(65001, 8, host_path[0], host_path.len as i32, wide[0], wide.len - 1);
     if count <= 0 { return false; }
     let root = knix_win::open_file(wide[0], READ_DATA | TRAVERSE | READ_ATTRIBUTES | posix::READ_EA | SYNCHRONIZE, SHARE_ALL,
                                   0, 3, 0x02000000 | OPEN_REPARSE_POINT, 0);
@@ -1210,8 +1210,8 @@ fn resolve_directory(workspace: const Workspace&, entry: Entry, data: u8[:]) -> 
     var root: u16[4096] = [0; 4096];
     var child: u16[4096] = [0; 4096];
     let volume_name_nt: u32 = 2;
-    var prefix = knix_win::final_path(r_handle, root[0], root.len as u32, volume_name_nt) as i64;
-    let length = knix_win::final_path(handle, child[0], child.len as u32, volume_name_nt) as i64;
+    var prefix = knix_win::final_path(r_handle, root[0], root.len, volume_name_nt) as i64;
+    let length = knix_win::final_path(handle, child[0], child.len, volume_name_nt) as i64;
     if prefix == 0 || length == 0 { return 0, protocol::NOT_FOUND; }
     if prefix >= root.len || length >= child.len { return 0, protocol::NAME_TOO_LONG; }
     if root[prefix - 1] == 92 { prefix -= 1; }
@@ -1266,7 +1266,7 @@ fn live_link_inside(workspace: const Workspace&, file: protocol::Reply, parent_i
         wide[index] = ((packet[(byte / 8) as i64] >> ((byte % 8) * 8)) & 0xffff) as u16;
     }
     var name: u8[1024] = [0; 1024];
-    let length = knix_win::wide_to_utf8(65001, 0x80, wide[0], units as i32, name[0], name.len as i32, 0, 0);
+    let length = knix_win::wide_to_utf8(65001, 0x80, wide[0], units as i32, name[0], name.len, 0, 0);
     if length <= 0 { return false; }
     let alias, problem, _ = open_component(workspace, parent, name[..(length as i64)], 0, FILE_OPEN, NON_DIRECTORY);
     if problem < 0 { return false; }

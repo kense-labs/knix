@@ -10,13 +10,13 @@ filesystem and network operations.
 | Surface | Profile covered by fixtures |
 | --- | --- |
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack, `#!` shebangs (up to 4 hops) and argument limits |
-| Process | Up to 16 guest processes (`--max-procs`) via `fork`/`vfork`/`clone`/`clone3` + controller-driven `execve`, up to 32 threads per process, virtual PID/TID/PGID/SID, `wait4`/`waitid` (`WUNTRACED`/`WCONTINUED`/`P_PIDFD`), `pidfd_open`/`pidfd_getfd`/`pidfd_send_signal`, `CLONE_PIDFD`, kernel TLS, CPU time slicing and group cleanup |
-| Signals & Job Control | Guest-local delivery, action queries, masks, pending signals, alternate stacks, `signalfd`/`signalfd4`, `SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`/`SIGCONT` job control, and handler return restoration |
-| Futex | Guest wait and wake with private keys, bitsets, PI mutexes (`FUTEX_LOCK_PI`/`PI2`/`UNLOCK_PI`/`REQUEUE_PI`) and timeout handling. Signals interrupt waits and `SA_RESTART` restarts untimed waits. Static musl and dynamic glibc fixtures exercise mutexes, condition variables, `pthread_join` and robust owner recovery |
-| File I/O & Devices | Read-only file snapshots (`--ro`), on-demand `--ro-dir` mounts, writable `noexec` `--rw /work` workspace (`O_NOFOLLOW` confined), `--stdin`, `/dev/{null,zero,full,random,urandom,ptmx,pts/*,tty}`, `/proc/self/{exe,fd}`, `sendfile`, `copy_file_range`, `flock`, `*chown*`, `*chmod*`, `utimensat`, `statx`, `memfd_create` + seals (16 MiB/fd cap, `noexec`), `close_range` |
-| IPC & Readiness | Pipes (`pipe`/`pipe2`), `poll`/`ppoll`/`select`/`pselect6`/`epoll_*` (`EPOLLET`/`EPOLLONESHOT`/nesting), `eventfd*`, `timerfd_*`, in-memory `AF_UNIX` sockets (`STREAM`/`DGRAM`/`SEQPACKET`, abstract + `/work` pathname, `SCM_RIGHTS`, `SO_PEERCRED`/`SO_PASSCRED`, `FIONREAD`), guest PTYs + `--tty` host console bridge; non-`AF_UNIX` domains denied with `-EAFNOSUPPORT` |
+| Process | Up to 16 guest processes (`--max-procs`) via `fork`/`vfork`/`clone`/`clone3` + controller-driven `execve`, up to 32 threads per process, virtual PID/TID/PGID/SID, `wait4`/`waitid` (`WUNTRACED`/`WCONTINUED`/`P_PIDFD`), `pidfd_open`/`pidfd_getfd`/`pidfd_send_signal`, `CLONE_PIDFD`, kernel TLS, CPU time slicing, `uname`/`sysinfo`, `rlimit`/`prlimit64`, and group cleanup |
+| Signals & Job Control | Guest-local delivery, action queries, masks, pending signals, alternate stacks, `signalfd`/`signalfd4`, `SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`/`SIGCONT` job control, POSIX timers (`timer_*`/`setitimer`), `rt_sigtimedwait`/`rt_sigsuspend`/`rt_sigqueueinfo`/`rt_tgsigqueueinfo`, and handler return restoration |
+| Futex | Guest wait and wake with private and cross-process `MAP_SHARED` keys, bitsets, `FUTEX_REQUEUE`/`CMP_REQUEUE`/`WAKE_OP`, `futex_waitv`, scalar futex2, PI mutexes (`FUTEX_LOCK_PI`/`PI2`/`UNLOCK_PI`/`REQUEUE_PI`), and timeout handling. Signals interrupt waits and `SA_RESTART` restarts untimed waits. Static musl and dynamic glibc fixtures exercise mutexes, condition variables, `pthread_join`, and robust owner recovery |
+| File I/O & Devices | Read-only file snapshots (`--ro`), on-demand `--ro-dir` mounts, writable `noexec` `--rw /work` workspace (`O_NOFOLLOW` confined), `--stdin`, `/dev/{null,zero,full,random,urandom,ptmx,pts/*,tty}`, `/proc/self/{exe,fd}`, `sendfile`, `copy_file_range`, cross-description advisory `flock`, `*chown*`, `*chmod*`, `utimensat`, `statx`, all 16 `*xattr*` syscalls (`user.*`/`trusted.*`, `O_PATH` aware), `memfd_create` + seals (16 MiB/fd cap, `noexec`), `close_range` |
+| IPC & Readiness | Pipes (`pipe`/`pipe2`), `poll`/`ppoll`/`select`/`pselect6`/`epoll_*` (`EPOLLET`/`EPOLLONESHOT`/nesting), `eventfd*`, `timerfd_*` (incl. `TFD_IOC_SET_TICKS`), in-memory `AF_UNIX` sockets (`STREAM`/`DGRAM`/`SEQPACKET`, abstract + `/work` pathname, `SCM_RIGHTS`, `SO_PEERCRED`/`SO_PASSCRED`, `SO_RCVTIMEO`/`SO_SNDTIMEO`, `FIONREAD`), guest PTYs + `--tty` host console bridge; non-`AF_UNIX` domains denied with `-EAFNOSUPPORT` |
 | Interpreter & Real Workloads | Granted `PT_INTERP` via `--ro` or `--ro-dir`; CI verifies unmodified host `/bin/sh`, `coreutils`, `sqlite3`, `python3` (`sqlite3`/`asyncio`/`subprocess`/`termios`), `git` (`fsck --full --strict`), and `gcc` (`cc -> cc1 -> as`) |
-| Runtime pages & Fast Path | Anonymous and file-backed private `mmap`, `mprotect`, `munmap` within dynamic `--mem-limit` (default 64 MiB, up to 256 MiB) and `--max-fds` (default 64, up to 256); strict W^X and `noexec` on `/work` & `memfd`; single-process in-worker fast-path trampoline (`linux_fast.k`) for read-only metadata/IDs/cached reads |
+| Runtime pages & Fast Path | Anonymous and file-backed `MAP_PRIVATE` & `MAP_SHARED` `mmap`, `msync`, `mprotect`, `munmap` within dynamic `--mem-limit` (default 64 MiB, up to 256 MiB) and `--max-fds` (default 64, up to 256); strict W^X and `noexec` on `/work` & `memfd`; single-process in-worker fast-path trampoline (`linux_fast.k`) for read-only metadata/IDs/cached reads |
 | Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, `SECCOMP_RET_KILL_PROCESS`, `PR_SET_NO_NEW_PRIVS`, `RLIMIT_NOFILE=0`, and `PTRACE_O_EXITKILL` |
 
 Guest execution requires 4 KiB-page Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
@@ -78,11 +78,13 @@ release gates.
 
 ## AArch64
 
-The 4 KiB-page AArch64 backend provides feature parity with the Linux x86-64 runner:
+The 4 KiB-page AArch64 backend provides full feature parity with the Linux x86-64 runner:
 `PTRACE_SYSEMU` trapping, Wave O5 fast-path trampoline, `--ro-dir`, `--rw /work`,
 `--stdin`, `--tty` + guest PTYs, multi-process `fork`/`vfork`/`clone3`/`execve`,
-`AF_UNIX` sockets (`SCM_RIGHTS`/`SO_PEERCRED`), `memfd_create` + seals, `pidfd_*`,
-`signalfd4`, job control, PI futexes, and all dynamic quotas (`--mem-limit`/`--max-fds`/`--max-procs`).
+`MAP_SHARED`/`msync`, cross-process shared & PI futexes, all 16 `*xattr*` syscalls,
+`AF_UNIX` sockets (`SCM_RIGHTS`/`SO_PEERCRED`/`SO_RCVTIMEO`/`SO_SNDTIMEO`),
+`memfd_create` + seals, cross-description `flock`, `pidfd_*`, `signalfd4`, `timerfd_*`,
+job control, POSIX timers, and all dynamic quotas (`--mem-limit`/`--max-fds`/`--max-procs`).
 CI verifies the full integration suite on `ubuntu-24.04-arm`, including unmodified host
 `/bin/sh`, `coreutils`, `sqlite3`, `python3` (`asyncio`/`subprocess`/`termios`), `git`, and `gcc`.
 
@@ -161,9 +163,19 @@ beneath it.
 `--stdin HOST_FILE` snapshots a regular host file before starting the worker
 and grants it as a forward-only descriptor 0. The input shares the 8 MiB byte
 limit with named grants. An empty snapshot supplies immediate EOF.
-`dup2`, `dup3`, and `fcntl` commands `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD`,
-`F_SETFD`, and `F_GETFL` support input redirection and restoration of an earlier
-descriptor binding. Duplicates share the underlying read cursor.
+`dup2`, `dup3`, `close_range` (including `CLOSE_RANGE_CLOEXEC`), and `fcntl`
+commands `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD`, `F_SETFD`, `F_GETFL`,
+`F_ADD_SEALS`, and `F_GET_SEALS` support descriptor redirection, sealing, and
+range cleanup. Duplicates share the underlying read cursor.
+
+The Windows worker also provides parity for `uname`, `sysinfo`, `memfd_create`
+(16 MiB/fd cap, `noexec`, `MAP_PRIVATE`/`MAP_SHARED`, seals with `EBUSY` on
+active writable mappings, `SCM_RIGHTS` transfer), cross-description advisory
+`flock`, `sendfile`, `copy_file_range`, `#!` shebang execution (up to 4 hops,
+`ELOOP` on loops, `EACCES` on `/work`), and `AF_UNIX` `SO_RCVTIMEO`/`SO_SNDTIMEO`
+blocking timeout enforcement. On Windows, dynamic x86-64 guest execution uses
+the native SFI block compiler (`windows_sfi.k`) with direct inter-block jump
+chaining and an inline read-only syscall fast path under strict W^X.
 
 `pidfd_getfd` can duplicate an open descriptor from a guest task in the same
 launch. The duplicate shares the underlying file status flags and read cursor
