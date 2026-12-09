@@ -12,12 +12,13 @@ namespace knix_windows_ready_sources;
 
 fn pending_event_poll(table: const knix_resources::DescriptorTable&, polls: const knix_event_polls::EventPolls&,
                       owner: i64, pending_signals: u64) -> bool {
-    var owners = (1 as u64) << owner;
-    while owners != 0 {
-        var nested: u64 = 0;
+    var owners = knix_resources::DescriptorBits {};
+    knix_resources::bits_set(owners, owner);
+    while knix_resources::bits_any(owners) {
+        var nested = knix_resources::DescriptorBits {};
         for watch in polls.registrations {
-            if watch.order == 0 || (owners & ((1 as u64) << watch.owner)) == 0 { continue; }
-            if watch.nested { nested |= (1 as u64) << watch.target; }
+            if watch.order == 0 || !knix_resources::bits_has(owners, watch.owner) { continue; }
+            if watch.nested { knix_resources::bits_set(nested, watch.target); }
             else if signal_visible(table, watch, pending_signals) { return true; }
         }
         owners = nested;
@@ -31,13 +32,13 @@ fn signal_visible(table: const knix_resources::DescriptorTable&, watch: knix_eve
 }
 
 // The caller has sampled these event sets and found all queued notifications stale.
-fn discard_unready(polls: knix_event_polls::EventPolls&, owners: u64) {
+fn discard_unready(polls: knix_event_polls::EventPolls&, owners: knix_resources::DescriptorBits) {
     var pending = owners;
-    while pending != 0 {
-        var nested: u64 = 0;
+    while knix_resources::bits_any(pending) {
+        var nested = knix_resources::DescriptorBits {};
         for watch, index in polls.registrations {
-            if watch.order == 0 || (pending & ((1 as u64) << watch.owner)) == 0 { continue; }
-            if watch.nested { nested |= (1 as u64) << watch.target; }
+            if watch.order == 0 || !knix_resources::bits_has(pending, watch.owner) { continue; }
+            if watch.nested { knix_resources::bits_set(nested, watch.target); }
             polls.registrations[index].order = 0;
         }
         pending = nested;

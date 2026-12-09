@@ -2,9 +2,30 @@ import domain.resources.event_counters;
 
 namespace knix_resources;
 
-let FD_LIMIT: i64 = 64;
+let DEFAULT_FD_LIMIT: i64 = 64;
+let FD_LIMIT: i64 = 256;
+let FD_WORDS: i64 = 4;
 let INVALID_FD: i64 = -1;
 let TABLE_FULL: i64 = -2;
+
+struct DescriptorBits {
+    words: u64[FD_WORDS] = [0; FD_WORDS],
+}
+
+fn bits_set(bits: DescriptorBits&, index: i64) {
+    if index >= 0 && index < FD_LIMIT {
+        bits.words[index >> 6] |= (1 as u64) << (index & 63);
+    }
+}
+
+fn bits_has(bits: const DescriptorBits&, index: i64) -> bool {
+    return index >= 0 && index < FD_LIMIT && (bits.words[index >> 6] & ((1 as u64) << (index & 63))) != 0;
+}
+
+fn bits_any(bits: const DescriptorBits&) -> bool {
+    for word in bits.words { if word != 0 { return true; } }
+    return false;
+}
 
 enum ResourceKind {
     File, Stream, Directory, Input, PipeRead, PipeWrite, TerminalMaster, TerminalSlave,
@@ -40,16 +61,16 @@ struct OpenFileDescription {
 }
 
 struct DescriptorTable {
-    entries: i64[64] = [-1; 64],
-    descriptions: OpenFileDescription[64] = [OpenFileDescription {}; 64],
-    close_on_exec: bool[64] = [false; 64],
+    entries: i64[FD_LIMIT] = [-1; FD_LIMIT],
+    descriptions: OpenFileDescription[FD_LIMIT] = [OpenFileDescription {}; FD_LIMIT],
+    close_on_exec: bool[FD_LIMIT] = [false; FD_LIMIT],
     next_identity: u64 = 1,
-    allocation_limit: i64 = FD_LIMIT,
+    allocation_limit: i64 = DEFAULT_FD_LIMIT,
 }
 
 struct DescriptorBindings {
-    entries: i64[64] = [-1; 64],
-    close_on_exec: bool[64] = [false; 64],
+    entries: i64[FD_LIMIT] = [-1; FD_LIMIT],
+    close_on_exec: bool[FD_LIMIT] = [false; FD_LIMIT],
 }
 
 fn bindings(table: const DescriptorTable&) -> DescriptorBindings {
@@ -92,7 +113,7 @@ fn slot(bindings: const DescriptorBindings&, fd: GuestFd) -> i64 {
     return binding_slot(bindings.entries, fd);
 }
 
-fn binding_slot(entries: const i64[64]&, fd: GuestFd) -> i64 {
+fn binding_slot(entries: const i64[FD_LIMIT]&, fd: GuestFd) -> i64 {
     if fd.value < 0 || fd.value >= FD_LIMIT { return INVALID_FD; }
     return entries[fd.value];
 }

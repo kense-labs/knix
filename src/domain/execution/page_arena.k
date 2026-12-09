@@ -12,7 +12,7 @@ struct RuntimeRegion {
 }
 
 struct PageArena {
-    regions: RuntimeRegion[..128] = [],
+    regions: RuntimeRegion[..256] = [],
 }
 
 struct SharedRange {
@@ -22,23 +22,23 @@ struct SharedRange {
 }
 
 struct SharedRanges {
-    entries: SharedRange[..128] = [],
+    entries: SharedRange[..256] = [],
 }
 
 fn retain_shared_ranges(current: const SharedRanges&, removed: PageRange, next: SharedRanges&) -> bool {
     for binding in current.entries {
         let pages = binding.pages;
         if !overlaps(pages, removed) {
-            if next.entries.len == 128 { return false; }
+            if next.entries.len == 256 { return false; }
             next.entries.push(binding);
             continue;
         }
         if pages.start < removed.start {
-            if next.entries.len == 128 { return false; }
+            if next.entries.len == 256 { return false; }
             next.entries.push(SharedRange { PageRange { pages.start, removed.start }, binding.lease, binding.first });
         }
         if pages.limit > removed.limit {
-            if next.entries.len == 128 { return false; }
+            if next.entries.len == 256 { return false; }
             let first = binding.first + (removed.limit - pages.start) / PAGE_SIZE;
             next.entries.push(SharedRange { PageRange { removed.limit, pages.limit }, binding.lease, first });
         }
@@ -54,10 +54,18 @@ struct GuestMemory {
     shared_ranges: SharedRanges = SharedRanges {},
     workspace_epoch: u64 = 0,
     stack_base: u64 = STACK_BASE,
+    arena_limit: u64 = DEFAULT_ARENA_BYTES,
+}
+
+fn arena_end(memory: const GuestMemory&) -> u64 {
+    let bytes = if memory.arena_limit == 0 || memory.arena_limit > MAX_ARENA_BYTES {
+        MAX_ARENA_BYTES
+    } else { memory.arena_limit };
+    return ARENA_START + bytes;
 }
 
 fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {
-    if address.value >= ARENA_START && address.value < ARENA_END {
+    if address.value >= ARENA_START && address.value < arena_end(memory) {
         var available = arena_access(memory.arena, address.value, permissions);
         for hole in memory.file_holes.regions {
             if address.value >= hole.pages.limit { continue; }
@@ -144,9 +152,10 @@ fn arena_access(arena: const PageArena&, address: u64, permissions: u32) -> u64 
     return limit - address;
 }
 
-fn arena_range(address: u64, length: u64) -> PageRange {
-    if address < ARENA_START || address >= ARENA_END || address % PAGE_SIZE != 0 ||
-       length == 0 || length > ARENA_END - address {
+fn arena_range(address: u64, length: u64, limit: u64 = ARENA_END) -> PageRange {
+    let bound = if limit > ARENA_END { ARENA_END } else { limit };
+    if address < ARENA_START || address >= bound || address % PAGE_SIZE != 0 ||
+       length == 0 || length > bound - address {
         return PageRange {};
     }
     return page_range(GuestAddress { address }, length);
@@ -159,23 +168,25 @@ fn free_range(arena: const PageArena&, range: PageRange) -> bool {
     return true;
 }
 
-fn inside_arena(range: PageRange) -> bool {
-    return range.start >= ARENA_START && range.start < range.limit && range.limit <= ARENA_END &&
+fn inside_arena(range: PageRange, limit: u64 = ARENA_END) -> bool {
+    let bound = if limit > ARENA_END { ARENA_END } else { limit };
+    return range.start >= ARENA_START && range.start < range.limit && range.limit <= bound &&
            range.start % PAGE_SIZE == 0 && range.limit % PAGE_SIZE == 0;
 }
 
-fn next_range(arena: const PageArena&, hint: u64, length: u64) -> PageRange {
-    let hinted = arena_range(hint & ~(PAGE_SIZE - 1), length);
+fn next_range(arena: const PageArena&, hint: u64, length: u64, limit: u64 = ARENA_END) -> PageRange {
+    let bound = if limit > ARENA_END { ARENA_END } else { limit };
+    let hinted = arena_range(hint & ~(PAGE_SIZE - 1), length, bound);
     if hinted.limit != 0 && free_range(arena, hinted) { return hinted; }
 
-    if length == 0 || length > ARENA_END - ARENA_START { return PageRange {}; }
+    if length == 0 || length > bound - ARENA_START { return PageRange {}; }
     let count = (length + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     var cursor = ARENA_START;
     for region in arena.regions {
         if count <= region.pages.start - cursor { return PageRange { cursor, cursor + count }; }
         cursor = region.pages.limit;
     }
-    return arena_range(cursor, count);
+    return arena_range(cursor, count, bound);
 }
 
 fn append_region(arena: PageArena&, range: PageRange, permissions: u32) -> bool {
@@ -189,13 +200,13 @@ fn append_region(arena: PageArena&, range: PageRange, permissions: u32) -> bool 
             return true;
         }
     }
-    if arena.regions.len == 128 { return false; }
+    if arena.regions.len == 256 { return false; }
     arena.regions.push(RuntimeRegion { range, permissions });
     return true;
 }
 
-fn with_mapping(current: const PageArena&, range: PageRange, permissions: u32, result: PageArena&) -> bool {
-    if !inside_arena(range) || !valid_permissions(permissions) { return false; }
+fn with_mapping(current: const PageArena&, range: PageRange, permissions: u32, result: PageArena&, limit: u64 = ARENA_END) -> bool {
+    if !inside_arena(range, limit) || !valid_permissions(permissions) { return false; }
     var inserted = false;
     for region in current.regions {
         if !inserted && range.limit <= region.pages.start {

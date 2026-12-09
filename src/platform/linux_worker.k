@@ -197,8 +197,12 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     if !prepare(abi, header[0], input, header_bytes as u64, payload, user_limit, windows) ||
        knix_host_file::close(input) < 0 { return; }
 
-    knix_seccomp::build(abi.filter, arena, arena_size, windows[..], launch_filter);
-    if !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_AS, ADDRESS_SPACE_LIMIT) ||
+    let requested_arena = header[0].arena_size;
+    if requested_arena > (arena_size as u64) || (requested_arena & PAGE_MASK) != 0 { return; }
+    let effective_arena: u32 = if requested_arena == 0 { arena_size } else { requested_arena as u32 };
+    let as_limit = max(ADDRESS_SPACE_LIMIT, (effective_arena as u64) + 128 * 1024 * 1024);
+    knix_seccomp::build(abi.filter, arena, effective_arena, windows[..], launch_filter);
+    if !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_AS, as_limit) ||
        !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_CPU, CPU_SECONDS) ||
        !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_NOFILE, 0) { return; }
     if launch_filter.len == 0 || launch_filter.len > MAX_FILTER_INSTRUCTIONS { return; }

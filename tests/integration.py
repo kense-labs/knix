@@ -278,6 +278,10 @@ def check_x86_64():
     completed = invoke("run", "--", hello, "x")
     assert completed.returncode == 42, completed
     assert completed.stdout == b"hello from knix\n" and not completed.stderr, completed
+    scaled = invoke("run", "--mem-limit", "128", "--max-fds", "128", "--max-procs", "12", "--", hello, "x")
+    assert scaled.returncode == 42 and scaled.stdout == b"hello from knix\n", scaled
+    bad_quota = invoke("run", "--mem-limit", "0", "--", hello, "x")
+    assert bad_quota.returncode == 2, bad_quota
     check_stream_outputs(b"hello from knix\n", "--", hello, "x")
 
     malformed = FIXTURES / "malformed"

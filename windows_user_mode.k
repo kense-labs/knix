@@ -21,7 +21,7 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};

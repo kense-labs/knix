@@ -2,6 +2,7 @@ import knix_core.application.file_snapshots;
 import knix_core.application.optee_deadline;
 import knix_core.application.optee_fixtures;
 import knix_core.application.optee_guest;
+import knix_core.application.resource_limit_calls;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.execution.cpu_time;
 import knix_core.domain.execution.guest_process;
@@ -296,6 +297,7 @@ fn check_contracts() {
     check_deadline_reclaim();
     check_process_groups();
     check_vfork_ownership();
+    check_dynamic_quotas();
     check_signal_queue();
     check_timer_descriptors();
     check_linux_signal_projection();
@@ -1109,4 +1111,43 @@ fn check_descriptors() {
     for i in 63 { assert(knix_resources::duplicate(table, original) == i + 1); }
     assert(knix_resources::duplicate(table, original) == knix_resources::TABLE_FULL);
     assert(knix_resources::duplicate(table, knix_resources::GuestFd { 64 }) == knix_resources::INVALID_FD);
+    table.allocation_limit = 128;
+    assert(knix_resources::duplicate(table, original) == 64);
+}
+
+fn check_dynamic_quotas() {
+    var grant = knix_limit_calls::SchedulingGrant {};
+    assert(knix_limit_calls::arena_bytes(grant) == knix_execution::DEFAULT_ARENA_BYTES);
+    assert(knix_limit_calls::fd_limit(grant) == knix_resources::DEFAULT_FD_LIMIT);
+    assert(knix_limit_calls::process_limit(grant) == knix_execution::DEFAULT_PROCESS_LIMIT);
+    assert(knix_limit_calls::grant_option(grant, "--mem-limit", "192"));
+    assert(knix_limit_calls::grant_option(grant, "--max-fds", "160"));
+    assert(knix_limit_calls::grant_option(grant, "--max-procs", "12"));
+    assert(!knix_limit_calls::grant_option(grant, "--mem-limit", "0"));
+    assert(!knix_limit_calls::grant_option(grant, "--mem-limit", "512"));
+    assert(!knix_limit_calls::grant_option(grant, "--max-fds", "4"));
+    assert(!knix_limit_calls::grant_option(grant, "--max-fds", "512"));
+    assert(!knix_limit_calls::grant_option(grant, "--max-procs", "0"));
+    assert(!knix_limit_calls::grant_option(grant, "--max-procs", "32"));
+    grant.nice = 25;
+    grant.realtime = 50;
+    grant.deadline = true;
+    let packed = knix_limit_calls::pack_grant(grant);
+    let restored, valid = knix_limit_calls::unpack_grant(packed);
+    assert(valid && restored.nice == 25 && restored.realtime == 50 && restored.deadline &&
+           restored.mem_limit_mb == 192 && restored.max_fds == 160 && restored.max_procs == 12);
+    assert(knix_limit_calls::arena_bytes(restored) == 192 * 1024 * 1024);
+    assert(knix_limit_calls::fd_limit(restored) == 160);
+    assert(knix_limit_calls::process_limit(restored) == 12);
+
+    var mem = knix_execution::GuestMemory { arena_limit: 128 * 1024 * 1024 };
+    let end = knix_execution::arena_end(mem);
+    assert(end == knix_execution::ARENA_START + 128 * 1024 * 1024);
+    assert(knix_execution::arena_range(knix_execution::ARENA_START + 96 * 1024 * 1024, 4096, end).limit != 0);
+    assert(knix_execution::arena_range(knix_execution::ARENA_START + 128 * 1024 * 1024, 4096, end).limit == 0);
+
+    var procs = knix_execution::ProcessRegistry { process_limit: 12 };
+    knix_execution::start_group(procs);
+    for slot in 1..12 { assert(knix_execution::free_process(procs) == slot); knix_execution::add_child(procs, 0, slot, slot); }
+    assert(knix_execution::free_process(procs) == -1);
 }

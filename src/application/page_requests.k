@@ -90,12 +90,13 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
                 return PageChange {}, knix_abi::ERR_INVAL;
             }
         }
+        let limit = knix_execution::arena_end(memory);
         if fixed || exclusive {
-            range = knix_execution::arena_range(address, length);
+            range = knix_execution::arena_range(address, length, limit);
             if range.limit == 0 { return PageChange {}, knix_abi::ERR_INVAL; }
             if exclusive && !knix_execution::free_range(memory.arena, range) { return PageChange {}, knix_abi::ERR_EXIST; }
         } else {
-            range = knix_execution::next_range(memory.arena, address, length);
+            range = knix_execution::next_range(memory.arena, address, length, limit);
             if range.limit == 0 { return PageChange {}, knix_abi::ERR_NOMEM; }
         }
         var available = memory.arena;
@@ -106,11 +107,11 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
                 return PageChange {}, knix_abi::ERR_NOMEM;
             }
         }
-        if !knix_execution::with_mapping(available, range, permissions, next) {
+        if !knix_execution::with_mapping(available, range, permissions, next, limit) {
             return PageChange {}, knix_abi::ERR_NOMEM;
         }
     } else {
-        range = knix_execution::arena_range(address, length);
+        range = knix_execution::arena_range(address, length, knix_execution::arena_end(memory));
         if range.limit == 0 && action == PROTECT && native_protection == 1 {
             let sealed = knix_execution::seal_image(proposed, address, length);
             if sealed.limit == 0 { return PageChange {}, knix_abi::ERR_INVAL; }

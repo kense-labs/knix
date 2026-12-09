@@ -7,7 +7,7 @@ import application.run;
 
 namespace knix_cli;
 
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
 
 fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
     let argv = args();

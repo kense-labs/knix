@@ -11,11 +11,11 @@ namespace knix_linux_startup;
 
 // The startup memfd contains this fixed header, followed by image, stack, and files.
 let MAX_MAPPINGS: i64 = 32;
-let MAX_BACKINGS: i64 = 16;
+let MAX_BACKINGS: i64 = 256;
 let INPUT_FD: i32 = 3;
 let BACKING_FD: u64 = 4;
-let MAX_IMAGE: i64 = 16 * 1024 * 1024;
-let MAX_FILE_BYTES: i64 = 8 * 1024 * 1024;
+let MAX_IMAGE: i64 = 64 * 1024 * 1024;
+let MAX_FILE_BYTES: i64 = 64 * 1024 * 1024;
 let PATH_BYTES: i64 = 4096;
 let ERR_NAME_TOO_LONG: i32 = -36;
 let ERR_NOEXEC: i32 = -8;
@@ -46,6 +46,7 @@ struct Startup {
     count: u64 = 0,
     file_bytes: u64 = 0,
     file_count: u64 = 0,
+    arena_size: u64 = 0,
     mappings: Mapping[MAX_MAPPINGS] = [Mapping {}; MAX_MAPPINGS],
     files: Backing[MAX_BACKINGS] = [Backing {}; MAX_BACKINGS],
 }

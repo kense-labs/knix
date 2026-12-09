@@ -13,7 +13,7 @@ import shim.x86_64.code_map;
 namespace knix_windows_address_spaces;
 namespace shared = knix_windows_shared_memory;
 
-let MAX_PARKED_BYTES: u64 = 384 * 1024 * 1024;
+let MAX_PARKED_BYTES: u64 = 1024 * 1024 * 1024;
 
 struct CodeBytes {
     start: i64 = 0,
@@ -132,8 +132,11 @@ fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Map
         spaces.parked_bytes += old.pages.size;
         save_code(old, code, pool);
     }
+    let preserved_arena = spaces.entries[spaces.active].memory.arena_limit;
     spaces.active = target;
-    spaces.entries[target].memory = knix_execution::GuestMemory { image: executable.program.plan, stack_base: executable.stack_base };
+    spaces.entries[target].memory = knix_execution::GuestMemory {
+        image: executable.program.plan, stack_base: executable.stack_base, arena_limit: preserved_arena,
+    };
     knix_x64_code::replace(code, knix_execution::PageRange { 0, knix_execution::USER_END }, prepared);
     code.time_slicing = prepared.time_slicing;
     return .Replaced;

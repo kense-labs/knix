@@ -4,7 +4,8 @@ import domain.execution.thread_group;
 
 namespace knix_execution;
 
-let PROCESS_LIMIT: i64 = 8;
+let DEFAULT_PROCESS_LIMIT: i64 = 8;
+let PROCESS_LIMIT: i64 = 16;
 let INIT_PID: i32 = 1;
 
 struct ProcessExit {
@@ -47,6 +48,7 @@ struct ProcessRegistry {
     entries: ProcessEntry[PROCESS_LIMIT] = [ProcessEntry {}; PROCESS_LIMIT],
     next_id: i32 = INIT_PID + 1,
     next_exec_state_id: u64 = 1,
+    process_limit: i64 = DEFAULT_PROCESS_LIMIT,
 }
 
 enum ProcessError { None, Invalid, Missing, Permission, ChildExecuted }
@@ -74,7 +76,10 @@ fn process_slot(group: const ProcessRegistry&, pid: i32) -> i64 {
 
 fn free_process(group: const ProcessRegistry&) -> i64 {
     if group.next_id >= THREAD_ID_LIMIT { return -1; }
-    for slot in 1..PROCESS_LIMIT {
+    let limit = if group.process_limit <= 0 || group.process_limit > PROCESS_LIMIT {
+        PROCESS_LIMIT
+    } else { group.process_limit };
+    for slot in 1..limit {
         if group.entries[slot].pid == 0 { return slot; }
     }
     return -1;

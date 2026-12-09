@@ -60,29 +60,31 @@ fn pending(polls: const EventPolls&, owner: i64) -> bool {
     return false;
 }
 
-fn link_targets(polls: const EventPolls&, nodes: u64, reverse: bool) -> u64 {
-    var next: u64 = 0;
+fn link_targets(polls: const EventPolls&, nodes: knix_resources::DescriptorBits, reverse: bool) -> knix_resources::DescriptorBits {
+    var next = knix_resources::DescriptorBits {};
     for watch in polls.registrations {
         if !watch.nested { continue; }
         let from = if reverse { watch.target } else { watch.owner };
         let to = if reverse { watch.owner } else { watch.target };
-        if (nodes & ((1 as u64) << from)) != 0 { next |= (1 as u64) << to; }
+        if knix_resources::bits_has(nodes, from) { knix_resources::bits_set(next, to); }
     }
     return next;
 }
 
 fn permits_nesting(polls: const EventPolls&, owner: i64, target: i64) -> bool {
-    let owner_bit = (1 as u64) << owner;
-    var descendants = (1 as u64) << target;
+    var owner_bits = knix_resources::DescriptorBits {};
+    knix_resources::bits_set(owner_bits, owner);
+    var descendants = knix_resources::DescriptorBits {};
+    knix_resources::bits_set(descendants, target);
     var below: i64 = 0;
-    while descendants != 0 {
-        if (descendants & owner_bit) != 0 { return false; }
+    while knix_resources::bits_any(descendants) {
+        if knix_resources::bits_has(descendants, owner) { return false; }
         descendants = link_targets(polls, descendants, false);
-        if descendants != 0 { below += 1; }
+        if knix_resources::bits_any(descendants) { below += 1; }
     }
-    var ancestors = link_targets(polls, owner_bit, true);
+    var ancestors = link_targets(polls, owner_bits, true);
     var above: i64 = 0;
-    while ancestors != 0 {
+    while knix_resources::bits_any(ancestors) {
         above += 1;
         ancestors = link_targets(polls, ancestors, true);
     }

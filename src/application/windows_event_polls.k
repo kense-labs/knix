@@ -162,7 +162,9 @@ fn receive(polls: knix_event_polls::EventPolls&, table: const knix_resources::De
         } else { knix_windows_ready_sources::signal_visible(table, watch, pending_signals) };
         if !ready {
             if watch.nested {
-                knix_windows_ready_sources::discard_unready(polls, (1 as u64) << watch.target);
+                var bits = knix_resources::DescriptorBits {};
+                knix_resources::bits_set(bits, watch.target);
+                knix_windows_ready_sources::discard_unready(polls, bits);
             }
             polls.registrations[index].order = 0;
             continue;

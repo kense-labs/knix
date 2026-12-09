@@ -194,7 +194,7 @@ fn sync_windows(mappings: const knix_windows_space::Mappings&, memory: const kni
     g_windows[0] = memory.stack_base;
     g_windows[1] = knix_execution::STACK_TOP - memory.stack_base;
     g_windows[2] = knix_execution::ARENA_START;
-    g_windows[3] = knix_execution::ARENA_END - knix_execution::ARENA_START;
+    g_windows[3] = knix_execution::arena_end(memory) - knix_execution::ARENA_START;
     g_windows[4] = 0;
     g_windows[5] = 0;
     g_windows[6] = 0;

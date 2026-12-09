@@ -36,7 +36,7 @@ struct Request {
     poll_address: u64 = 0,
     event_poll: i64 = -1,
     set_addresses: u64[3] = [0; 3],
-    sets: u64[3] = [0; 3],
+    sets: u64[3 * knix_resources::FD_WORDS] = [0; 3 * knix_resources::FD_WORDS],
     set_bytes: i64 = 0,
     deadline: i64 = -1,
     timeout: u64 = 0,
@@ -50,8 +50,8 @@ struct Request {
 struct Report {
     count: i64 = 0,
     events: u16[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
-    sets: u64[3] = [0; 3],
-    unready_polls: u64 = 0,
+    sets: u64[3 * knix_resources::FD_WORDS] = [0; 3 * knix_resources::FD_WORDS],
+    unready_polls: knix_resources::DescriptorBits = knix_resources::DescriptorBits {},
 }
 
 fn accepts(operation: u64) -> bool {
@@ -65,12 +65,15 @@ fn sample(request: const Request&, entries: const i64[:], table: const knix_reso
           pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
           polls: const knix_event_polls::EventPolls&, pending_signals: u64, report: Report&) {
     let select = request.kind == .Select;
-    let desired = request.sets[0] | request.sets[1] | request.sets[2];
+    let words = knix_resources::FD_WORDS;
     for index in request.count {
         var fd = index;
         var requested: u32 = 0;
+        let w = index >> 6;
+        let bit = (1 as u64) << (index & 63);
         if select {
-            if (desired & ((1 as u64) << index)) == 0 { continue; }
+            let desired = request.sets[w] | request.sets[words + w] | request.sets[2 * words + w];
+            if (desired & bit) == 0 { continue; }
         } else {
             fd = request.watchers[index].descriptor;
             requested = request.watchers[index].events;
@@ -80,7 +83,7 @@ fn sample(request: const Request&, entries: const i64[:], table: const knix_reso
         let events = if description < 0 { knix_ready_abi::POLLNVAL }
                      else { knix_windows_ready_sources::events(table, pipes, terminals, polls, description, select, pending_signals) };
         if events == 0 && description >= 0 && table.descriptions[description].kind == .EventPoll {
-            report.unready_polls |= (1 as u64) << description;
+            knix_resources::bits_set(report.unready_polls, description);
         }
         if !select {
             let matching = events & (requested | knix_ready_abi::REPORT_ALWAYS);
@@ -88,11 +91,11 @@ fn sample(request: const Request&, entries: const i64[:], table: const knix_reso
             if matching != 0 { report.count += 1; }
         } else {
             if description < 0 { report.count = knix_abi::ERR_BADF; return; }
-            let bit = (1 as u64) << index;
             let select_events: u32[3] = [knix_ready_abi::SELECT_READ, knix_ready_abi::SELECT_WRITE, knix_ready_abi::SELECT_EXCEPT];
             for direction in 3 {
-                if (request.sets[direction] & bit) != 0 && (events & select_events[direction]) != 0 {
-                    report.sets[direction] |= bit;
+                let slot = direction * words + w;
+                if (request.sets[slot] & bit) != 0 && (events & select_events[direction]) != 0 {
+                    report.sets[slot] |= bit;
                     report.count += 1;
                 }
             }
@@ -181,18 +184,22 @@ fn prepare_select(request: Request&, memory: const knix_execution::GuestMemory&,
     request.kind = .Select;
     // The Linux kernel bounds nfds by the size of the process's fd table.
     request.count = min(count as i64, knix_resources::FD_LIMIT);
-    request.set_bytes = if request.count == 0 { 0 } else { knix_ready_abi::FDSET_WORD_BYTES };
+    let words = (request.count + 63) / 64;
+    request.set_bytes = words * knix_ready_abi::FDSET_WORD_BYTES;
     if request.set_bytes != 0 {
         for direction in 3 {
             let pointer = args[direction + 1];
             request.set_addresses[direction] = pointer;
             if pointer == 0 { continue; }
-            if knix_execution::accessible(memory, knix_execution::GuestAddress { pointer }, knix_execution::CAN_READ) < knix_ready_abi::FDSET_WORD_BYTES {
+            if knix_execution::accessible(memory, knix_execution::GuestAddress { pointer }, knix_execution::CAN_READ) < (request.set_bytes as u64) {
                 return knix_abi::ERR_FAULT;
             }
-            var bytes: u8[knix_ready_abi::FDSET_WORD_BYTES] = [0; knix_ready_abi::FDSET_WORD_BYTES];
-            knix_windows_code::read(code, pointer, bytes[..]);
-            request.sets[direction] = knix_elf::le64(bytes[..], 0);
+            var bytes: u8[knix_resources::FD_WORDS * knix_ready_abi::FDSET_WORD_BYTES] =
+                [0; knix_resources::FD_WORDS * knix_ready_abi::FDSET_WORD_BYTES];
+            knix_windows_code::read(code, pointer, bytes[..request.set_bytes]);
+            for w in words {
+                request.sets[direction * knix_resources::FD_WORDS + w] = knix_elf::le64(bytes[..], w * 8);
+            }
         }
     }
     let status = prepare_timeout(request, memory, code, args[4], operation == knix_abi::SYS_SELECT, now);
@@ -270,10 +277,10 @@ fn reply(request: const Request&, report: const Report&, memory: const knix_exec
     } else if request.set_bytes != 0 {
         for pointer, direction in request.set_addresses {
             if pointer == 0 { continue; }
-            if knix_execution::accessible(memory, knix_execution::GuestAddress { pointer }, knix_execution::CAN_WRITE) < knix_ready_abi::FDSET_WORD_BYTES {
+            if knix_execution::accessible(memory, knix_execution::GuestAddress { pointer }, knix_execution::CAN_WRITE) < (request.set_bytes as u64) {
                 return knix_abi::ERR_FAULT;
             }
-            knix_win::copy_native_words(pointer, report.sets[direction], knix_ready_abi::FDSET_WORD_BYTES as u64);
+            knix_win::copy_native_words(pointer, report.sets[direction * knix_resources::FD_WORDS], request.set_bytes as u64);
         }
     }
     return report.count;

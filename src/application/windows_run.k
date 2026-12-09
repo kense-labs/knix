@@ -972,7 +972,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
 }
 
 fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::Mappings&,
-             plan: const knix_execution::LoadPlan&, sp: u64, stack_base: u64, code_map: knix_x64_code::CodeMap&,
+             plan: const knix_execution::LoadPlan&, sp: u64, stack_base: u64, arena_limit: u64, code_map: knix_x64_code::CodeMap&,
              files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64, session: guest::Session&,
              group_storage: slice_pool<u32>&, pipes: knix_pipes::Pipes&, terminals: knix_terminals::Terminals&,
              next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&) -> i64 {
@@ -980,7 +980,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
     let deadline = session.deadline;
     session.switch_at = deadline;
     var process = guest::Process { state: knix_windows_instructions::initial_state(sp), quantum_end: deadline };
-    session.spaces.entries[0].memory = knix_execution::GuestMemory { image: plan, stack_base: stack_base };
+    session.spaces.entries[0].memory = knix_execution::GuestMemory { image: plan, stack_base: stack_base, arena_limit: arena_limit };
     var banks: guest::ParkedProcess[knix_execution::PROCESS_LIMIT] = [guest::ParkedProcess {}; knix_execution::PROCESS_LIMIT];
     var codes = slice_pool<u8> {};
     var vectors = slice_pool<knix_windows_io::WriteSpan> {};
@@ -1293,7 +1293,7 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
              next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&,
              files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64,
              session: guest::Session&, group_storage: slice_pool<u32>&, pipes: knix_pipes::Pipes&,
-             terminals: knix_terminals::Terminals&, reply: u64[:]) -> i64 {
+             terminals: knix_terminals::Terminals&, arena_limit: u64, reply: u64[:]) -> i64 {
     var mappings = knix_windows_space::Mappings {};
     defer knix_windows_space::release(mappings);
     let load_error = knix_windows_space::load(mappings, executable, code_map);
@@ -1328,7 +1328,7 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
     session.deadline = if session.terminal.master >= 0 { 0x7fffffffffffffff }
                        else { knix_windows_threads::monotonic_ms() + 4000 };
     reply[3] = FAILED_GUEST_DISPATCH;
-    return dispatch(gate, mappings, executable.program.plan, executable.stack_pointer, executable.stack_base, code_map,
+    return dispatch(gate, mappings, executable.program.plan, executable.stack_pointer, executable.stack_base, arena_limit, code_map,
                     files, input, output, session, group_storage, pipes, terminals, next, next_code);
 }
 
@@ -1357,7 +1357,10 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
     var group_storage = slice_pool<u32> {};
     var session = guest::Session {};
     session.deadline_granted = scheduling.deadline;
-    var limits = knix_limits::Limits { open_files: knix_limits::Limit { knix_resources::FD_LIMIT as u64, knix_resources::FD_LIMIT as u64 } };
+    let max_fds = knix_limit_calls::fd_limit(scheduling);
+    session.table.allocation_limit = max_fds;
+    session.processes.process_limit = knix_limit_calls::process_limit(scheduling);
+    var limits = knix_limits::Limits { open_files: knix_limits::Limit { max_fds as u64, max_fds as u64 } };
     knix_limit_calls::initialize_scheduling(limits, scheduling);
     knix_execution::start_group(session.processes, limits);
     session.workspace.identity = identity;
@@ -1380,7 +1383,7 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
     var second = knix_windows_exec::Executable {};
     var second_code = knix_x64_code::CodeMap {};
     let status = run_image(first, knix_windows_sfi::g_code, second, second_code, files, input, output, session, group_storage,
-                           pipes, terminals, reply);
+                           pipes, terminals, knix_limit_calls::arena_bytes(scheduling), reply);
     if status >= 0 {
         reply[1] = status as u64;
         reply[2] = session.used;

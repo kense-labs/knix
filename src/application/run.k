@@ -111,7 +111,7 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         return 125;
     }
     let deadline = started + grants.timeout_ms;
-    let child = start_traced(program, image, stack, stack_pointer, files, deadline, machine, fork);
+    let child = start_traced(program, image, stack, stack_pointer, files, knix_limit_calls::arena_bytes(scheduling), deadline, machine, fork);
     if child < 0 {
         report_backend("cannot prepare guest process", child);
         return 125;
@@ -124,8 +124,8 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
 }
 
 fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
-                      stack_pointer: u64, files: const knix_resources::VirtualFiles&, deadline: i64,
-                      machine: u16, fork: Fork) -> i64 {
+                      stack_pointer: u64, files: const knix_resources::VirtualFiles&, arena_bytes: u64,
+                      deadline: i64, machine: u16, fork: Fork) -> i64 {
     let count = program.plan.segments.len;
     let file_count = knix_resources::snapshot_count(files);
     if count == 0 || count > knix_linux_startup::MAX_MAPPINGS || file_count > knix_linux_startup::MAX_BACKINGS {
@@ -137,6 +137,7 @@ fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u
         stack_pointer: stack_pointer,
         count: count as u64,
         file_count: file_count as u64,
+        arena_size: arena_bytes,
     };
     for i in count {
         let segment = program.plan.segments[i];
@@ -167,8 +168,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
     var buffer: u8[65536] = [0; 65536];
-    var table = knix_resources::DescriptorTable {};
-    var memory = knix_execution::GuestMemory { image: plan };
+    let max_fds = knix_limit_calls::fd_limit(scheduling);
+    var table = knix_resources::DescriptorTable { allocation_limit: max_fds };
+    var memory = knix_execution::GuestMemory { image: plan, arena_limit: knix_limit_calls::arena_bytes(scheduling) };
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
     var groups = knix_credential_store::GroupStore {};
@@ -178,7 +180,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
     var futex_vectors = knix_execution::FutexVectorStorage {};
     var actions = knix_execution::SignalActions {};
-    var limits = knix_limits::Limits {};
+    var limits = knix_limits::Limits { open_files: knix_limits::Limit { max_fds as u64, max_fds as u64 } };
     knix_limit_calls::initialize_scheduling(limits, scheduling);
     var realtime_enabled = false;
     var deadline_enabled = false;
