@@ -31,6 +31,8 @@ import domain.policy.grants;
 import domain.policy.credentials;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
+import platform.linux_fast;
+import platform.linux_kernel;
 import platform.linux_startup;
 import platform.linux_signal;
 import platform.linux_syscall;
@@ -125,26 +127,46 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         return 125;
     }
     let deadline = started + grants.timeout_ms;
-    let child = start_traced(program, image, stack, stack_pointer, files, knix_limit_calls::arena_bytes(scheduling), deadline, machine, fork);
+    var fast_base: u64 = 0;
+    var fast_map: u64 = 0;
+    let child = start_traced(program, image, stack, stack_pointer, files, knix_limit_calls::arena_bytes(scheduling),
+                             deadline, machine, fast_base, fast_map, fork);
     if child < 0 {
         report_backend("cannot prepare guest process", child);
         return 125;
     }
     let pid = child as i32;
-    let child_signals = knix_linux_trace::begin_child_notifications();
+    let child_signals = knix_linux_trace::begin_child_notifications(deadline);
     defer knix_linux_trace::end_child_notifications(child_signals);
+    defer knix_linux_startup::unmap_fast(fast_map);
     defer knix_linux_trace::stop(pid);
-    return execute(pid, deadline, plan, grants, files, ro_mounts, machine, scheduling, credentials, child_signals);
+    return execute(pid, deadline, plan, grants, files, ro_mounts, machine, scheduling, credentials,
+                   child_signals, fast_base, fast_map);
 }
 
 fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
                       stack_pointer: u64, files: const knix_resources::VirtualFiles&, arena_bytes: u64,
-                      deadline: i64, machine: u16, fork: Fork) -> i64 {
+                      deadline: i64, machine: u16, fast_base: u64&, fast_map: u64&, fork: Fork) -> i64 {
     let count = program.plan.segments.len;
     let file_count = knix_resources::snapshot_count(files);
     if count == 0 || count > knix_linux_startup::MAX_MAPPINGS || file_count > knix_linux_startup::MAX_BACKINGS {
         return knix_linux_trace::ERR_INVAL;
     }
+    var used: knix_linux_fast::Range[..(knix_linux_startup::MAX_MAPPINGS + 2)] = [];
+    var exec_anchor: u64 = 0;
+    for i in count {
+        let seg = program.plan.segments[i];
+        let pr = knix_execution::page_range(seg.address, seg.memory_size);
+        used.push(knix_linux_fast::Range { pr.start, pr.limit });
+        if (seg.permissions & knix_execution::CAN_EXEC) != 0 &&
+           (exec_anchor == 0 || pr.limit < 0x10000000) {
+            if pr.limit > exec_anchor { exec_anchor = pr.limit; }
+        }
+    }
+    used.push(knix_linux_fast::Range { knix_execution::STACK_BASE - knix_execution::PAGE_SIZE, knix_execution::STACK_TOP });
+    used.push(knix_linux_fast::Range { knix_execution::ARENA_START, knix_execution::ARENA_END });
+    fast_base = knix_linux_fast::choose_base(exec_anchor, knix_resources::snapshot_bytes(files).len as u64,
+                                             used[..], knix_execution::USER_END);
     var request = knix_linux_startup::Startup {
         stack_base: knix_execution::STACK_BASE,
         stack_size: knix_execution::STACK_SIZE,
@@ -152,6 +174,7 @@ fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u
         count: count as u64,
         file_count: file_count as u64,
         arena_size: arena_bytes,
+        fast_base: fast_base,
     };
     for i in count {
         let segment = program.plan.segments[i];
@@ -171,14 +194,85 @@ fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u
         };
     }
     return knix_linux_startup::start(request, machine == knix_elf::AARCH64, program.transfer.value, image, stack,
-                                     knix_resources::snapshot_bytes(files), deadline, fork);
+                                     knix_resources::snapshot_bytes(files), deadline, fast_map, fork);
+}
+
+fn sync_fast_ids(fast_map: u64, tid: i64, creds: knix_policy::Credentials) {
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_IDS + 0, 1);
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_IDS + 8, tid as u64);
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_IDS + 16, creds.user.real);
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_IDS + 24, creds.user.effective);
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_IDS + 32, creds.group.real);
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_IDS + 40, creds.group.effective);
+}
+
+fn sync_fast_spans(fast_map: u64, memory: const knix_execution::GuestMemory&) {
+    var count: i64 = 0;
+    let push_span = fn[fast_map: u64](count: i64&, start: u64, limit: u64) {
+        if count >= knix_linux_fast::MAX_SPANS || limit <= start { return; }
+        let off = knix_linux_fast::S_SPANS + ((count * 16) as u64);
+        knix_linux_kernel::store_u64(fast_map + off, start);
+        knix_linux_kernel::store_u64(fast_map + off + 8, limit);
+        count += 1;
+    };
+    push_span(count, knix_execution::STACK_BASE, knix_execution::STACK_TOP);
+    for seg in memory.image.segments {
+        if (seg.permissions & knix_execution::CAN_WRITE) == 0 { continue; }
+        let pr = knix_execution::page_range(seg.address, seg.memory_size);
+        push_span(count, pr.start, pr.limit);
+    }
+    for reg in memory.arena.regions {
+        if (reg.permissions & knix_execution::CAN_WRITE) == 0 { continue; }
+        push_span(count, reg.pages.start, reg.pages.limit);
+    }
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_NUM_SPANS, count as u64);
+}
+
+fn sync_fast_files(fast_map: u64, table: const knix_resources::DescriptorTable&,
+                   files: const knix_resources::VirtualFiles&, cached_fds: i64[knix_linux_fast::MAX_FILES]&) {
+    let offsets = fast_map + knix_linux_fast::PAGE_SIZE;
+    var count: i64 = 0;
+    let limit = min(table.allocation_limit, knix_resources::FD_LIMIT);
+    for fd_num in limit {
+        let desc, found = knix_resources::describe(table, knix_resources::GuestFd { fd_num });
+        if !found || desc.kind != .File || desc.references != 1 || (desc.status_flags & 0x200000) != 0 { continue; }
+        let id = knix_resources::FileId { desc.resource };
+        let foff = knix_linux_fast::S_FILES + ((count * 32) as u64);
+        knix_linux_kernel::store_u64(fast_map + foff + 0, fd_num as u64);
+        knix_linux_kernel::store_u64(fast_map + foff + 8, knix_resources::snapshot_offset(files, id) as u64);
+        knix_linux_kernel::store_u64(fast_map + foff + 16, knix_resources::file_size(files, id) as u64);
+        knix_linux_kernel::store_u64(fast_map + foff + 24, 0);
+        knix_linux_kernel::store_u64(offsets + knix_linux_fast::O_POS + ((count * 8) as u64), desc.offset);
+        knix_linux_kernel::store_u64(offsets + knix_linux_fast::O_DIRTY + ((count * 8) as u64), 0);
+        cached_fds[count] = fd_num;
+        count += 1;
+        if count == knix_linux_fast::MAX_FILES { break; }
+    }
+    for i in count..knix_linux_fast::MAX_FILES { cached_fds[i] = -1; }
+    knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_NUM_FILES, count as u64);
+}
+
+fn flush_fast_offsets(fast_map: u64, table: knix_resources::DescriptorTable&,
+                      cached_fds: const i64[knix_linux_fast::MAX_FILES]&) {
+    let offsets = fast_map + knix_linux_fast::PAGE_SIZE;
+    for i in knix_linux_fast::MAX_FILES {
+        let fd_num = cached_fds[i];
+        if fd_num < 0 { break; }
+        let dirty_addr = offsets + knix_linux_fast::O_DIRTY + ((i * 8) as u64);
+        if knix_linux_kernel::load_u64(dirty_addr) == 0 { continue; }
+        let pos = knix_linux_kernel::load_u64(offsets + knix_linux_fast::O_POS + ((i * 8) as u64));
+        knix_linux_kernel::store_u64(dirty_addr, 0);
+        if pos <= 0x7fffffffffffffff {
+            knix_resources::seek(table, knix_resources::GuestFd { fd_num }, pos);
+        }
+    }
 }
 
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
            grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
            ro_mounts: knix_ro_mount_io::HostMounts&, machine: u16,
            scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials,
-           child_signals: bool = false) -> i64 {
+           child_signals: bool = false, fast_base: u64 = 0, fast_map: u64 = 0) -> i64 {
     var process = knix_execution::GuestProcess {};
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
@@ -203,6 +297,15 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var fair_enabled = false;
     var fair_floor: i64 = 0;
     var previous_slot: i64 = -1;
+    var fast_ids_dirty = true;
+    var fast_spans_dirty = true;
+    var fast_files_dirty = true;
+    var last_fast_slot: i64 = -1;
+    var cached_fds: i64[knix_linux_fast::MAX_FILES] = [-1; knix_linux_fast::MAX_FILES];
+    if fast_map != 0 {
+        let snap = if knix_resources::snapshot_bytes(files).len > 0 { fast_base + knix_linux_fast::SNAPSHOT_OFFSET } else { 0 };
+        knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_SNAPSHOT, snap);
+    }
     knix_execution::add_thread(threads, 0, pid, 0);
     identities[0] = credentials;
     knix_io::install_streams(table, grants);
@@ -323,8 +426,30 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             let until_check = max(1, next_check - clock_ns());
             if slice == 0 || until_check < slice { slice = until_check; }
         }
+        if fast_map != 0 {
+            let can_fast = single_ready && thread.delivery == 0;
+            if can_fast {
+                if fast_ids_dirty || slot != last_fast_slot {
+                    sync_fast_ids(fast_map, thread.id, identities[slot]);
+                    fast_ids_dirty = false;
+                    last_fast_slot = slot;
+                }
+                if fast_spans_dirty {
+                    sync_fast_spans(fast_map, memory);
+                    fast_spans_dirty = false;
+                }
+                if fast_files_dirty {
+                    sync_fast_files(fast_map, table, files, cached_fds);
+                    fast_files_dirty = false;
+                }
+                knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_ENABLED, 1);
+            } else {
+                knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_ENABLED, 0);
+            }
+        }
         let event = knix_linux_trace::next(pid, target, deadline, frame[..], thread.delivery, quantum,
                                            machine == knix_elf::AARCH64, slice, child_signals, now);
+        if fast_map != 0 { flush_fast_offsets(fast_map, table, cached_fds); }
         if metered {
             let wall_elapsed = max(0, clock_ns() - wall_start);
             let cpu_end = knix_linux_trace::task_runtime(meter);
@@ -424,6 +549,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     let request = knix_identity_calls::decode_change(frame[0], frame[1], frame[2], frame[3]);
                     result = knix_identity_calls::set_ids(current, request, fn(_change: knix_policy::CredentialChange) -> i64 { return 0; });
                 }
+                fast_ids_dirty = true;
             } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
                 if deadline_task { knix_execution::yield_deadline(job); }
                 if realtime.ticket != 0 { knix_execution::append_runnable(realtime_queue, realtime); }
@@ -489,9 +615,14 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let response, status = knix_pages::apply(target, memory, table, ro_mounts, frame[..], deadline, machine);
                 result = response;
                 backend_status = status;
+                fast_spans_dirty = true;
             } else {
                 result = knix_io::dispatch(target, memory, files, ro_mounts, table, frame[..], buffer[..],
                                            output_left, deadline, machine);
+                if frame[0] != knix_abi::SYS_WRITE && frame[0] != knix_abi::SYS_WRITEV &&
+                   frame[0] != knix_abi::SYS_FSTAT && frame[0] != knix_abi::SYS_FSTATFS {
+                    fast_files_dirty = true;
+                }
             }
             if parked {
                 knix_execution::remove_runnable(realtime);

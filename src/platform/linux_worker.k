@@ -1,5 +1,6 @@
 import platform.host_file;
 import platform.linux_audit;
+import platform.linux_fast;
 import platform.linux_file;
 import platform.linux_kernel;
 import platform.linux_ptrace;
@@ -19,7 +20,9 @@ let RLIMIT_NOFILE: u64 = 7;
 let RLIMIT_AS: u64 = 9;
 let READ: u32 = 1;
 let WRITE: u32 = 2;
+let EXEC: u32 = 4;
 let MAP_FLAGS: u64 = 2 | 0x20 | 0x100000; // MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE.
+let MAP_SHARED_FIXED: u64 = 1 | 0x100000; // MAP_SHARED | MAP_FIXED_NOREPLACE.
 let SET_PARENT_DEATH_SIGNAL: u64 = 1;
 let SET_SECCOMP: u64 = 22;
 let SECCOMP_FILTER: u64 = 2;
@@ -53,6 +56,7 @@ struct SignalStack {
 let disabled_stack: SignalStack[1] = [SignalStack { flags: STACK_DISABLED }];
 var launch_filter: knix_seccomp::Instruction[..knix_seccomp::FILTER_CAPACITY] = [];
 var launch_program: FilterProgram[1] = [FilterProgram {}];
+var fast_scratch: u8[4096] = [0; 4096];
 
 extern fn get_parent_pid() -> i32 = "getppid";
 extern fn stop_runtime() = "k_rt_stop";
@@ -102,8 +106,49 @@ fn install_backing(number: u32, target: i32, source: i32, offset: u64, length: u
     return knix_host_file::close(source_fd) == 0;
 }
 
+fn patch_executable(arm64: bool, start: u64, bytes: u64, fast_base: u64) {
+    if fast_base == 0 || bytes < 8 { return; }
+    let scratch_addr = knix_linux_kernel::buffer_address(fast_scratch[..]);
+    var pos: u64 = 0;
+    while pos < bytes {
+        let count = min(fast_scratch.len as u64, bytes - pos);
+        if count < 8 { break; }
+        knix_linux_kernel::copy_bytes(scratch_addr, start + pos, count);
+        let hits = if arm64 { knix_linux_fast::patch_arm64(fast_scratch[..count as i64], start + pos, fast_base) }
+                   else { knix_linux_fast::patch_x64(fast_scratch[..count as i64], start + pos, fast_base) };
+        if hits > 0 { knix_linux_kernel::copy_bytes(start + pos, scratch_addr, count); }
+        if pos + count >= bytes { break; }
+        // Step by 4080 (4-byte aligned, 16-byte overlap so an 8-byte pattern never splits across chunks).
+        pos += 4080;
+    }
+    knix_linux_kernel::flush_icache(start, bytes);
+}
+
+fn setup_fast_region(abi: const BootstrapAbi&, arm64: bool, fast_base: u64, user_limit: u64, file_bytes: u64) -> bool {
+    if fast_base == 0 { return true; }
+    let total = knix_linux_fast::total_bytes(file_bytes);
+    if (fast_base & PAGE_MASK) != 0 || fast_base < PAGE_BYTES * 16 || fast_base > user_limit - total { return false; }
+    let code_va = fast_base + knix_linux_fast::CODE_OFFSET;
+    let state_va = fast_base + knix_linux_fast::STATE_OFFSET;
+    let offsets_va = fast_base + knix_linux_fast::OFFSETS_OFFSET;
+    let mapped_code = knix_linux_kernel::invoke(abi.filter.mmap, code_va, PAGE_BYTES, READ | WRITE, MAP_FLAGS, 0xffffffffffffffff);
+    if (mapped_code as! u64) != code_va { return false; }
+    let code_len = if arm64 { knix_linux_fast::emit_arm64(fast_scratch[..]) }
+                   else { knix_linux_fast::emit_x64(fast_scratch[..]) };
+    if code_len <= 0 { return false; }
+    knix_linux_kernel::copy_bytes(code_va, knix_linux_kernel::buffer_address(fast_scratch[..]), code_len as u64);
+    knix_linux_kernel::flush_icache(code_va, PAGE_BYTES);
+    if knix_linux_kernel::invoke(abi.filter.mprotect, code_va, PAGE_BYTES, READ | EXEC) != 0 { return false; }
+
+    let fast_fd = knix_linux_startup::FAST_FD;
+    let mapped_state = knix_linux_kernel::invoke(abi.filter.mmap, state_va, PAGE_BYTES, READ, MAP_SHARED_FIXED, fast_fd as u64, 0);
+    let mapped_offsets = knix_linux_kernel::invoke(abi.filter.mmap, offsets_va, PAGE_BYTES, READ | WRITE, MAP_SHARED_FIXED, fast_fd as u64, PAGE_BYTES);
+    if (mapped_state as! u64) != state_va || (mapped_offsets as! u64) != offsets_va { return false; }
+    return knix_host_file::close(fast_fd) == 0;
+}
+
 fn map_pages(abi: const BootstrapAbi&, input: i32, address: u64, length: u64, protection: u32,
-             destination: u64, source: u64, bytes: u64) -> bool {
+             destination: u64, source: u64, bytes: u64, arm64: bool = false, fast_base: u64 = 0) -> bool {
     if destination < address || destination - address > length ||
        bytes > length - (destination - address) { return false; }
     let mapped = knix_linux_kernel::invoke(abi.filter.mmap, address, length, READ | WRITE,
@@ -112,12 +157,16 @@ fn map_pages(abi: const BootstrapAbi&, input: i32, address: u64, length: u64, pr
     let read = fn[number: u32 = abi.pread, input: i32, destination: u64, source: u64](position: u64, size: u64) -> i64 {
         return knix_linux_kernel::invoke(number, input as u64, destination + position, size, source + position);
     };
-    return knix_host_file::transfer_all(bytes, read) &&
-           knix_linux_kernel::invoke(abi.filter.mprotect, address, length, protection) == 0;
+    if !knix_host_file::transfer_all(bytes, read) { return false; }
+    if (protection & EXEC) != 0 && fast_base != 0 {
+        patch_executable(arm64, destination, bytes, fast_base);
+    }
+    return knix_linux_kernel::invoke(abi.filter.mprotect, address, length, protection) == 0;
 }
 
 fn map_image(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startup&, input: i32,
-             image: u64, user_limit: u64, windows: knix_seccomp::Window[..knix_linux_startup::MAX_MAPPINGS]&) -> bool {
+             image: u64, user_limit: u64, windows: knix_seccomp::Window[..knix_linux_startup::MAX_MAPPINGS]&,
+             arm64: bool) -> bool {
     for i in startup.count as i64 {
         let mapping = startup.mappings[i];
         let prefix = mapping.address & PAGE_MASK;
@@ -132,7 +181,7 @@ fn map_image(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startu
         let protection = ((mapping.flags & 4) >> 2) | (mapping.flags & 2) | ((mapping.flags & 1) << 2);
         if !map_pages(abi, input, aligned, length, protection as u32, aligned,
                       image + mapping.file_offset - copied_prefix,
-                      copied_prefix + mapping.file_size) { return false; }
+                      copied_prefix + mapping.file_size, arm64, startup.fast_base) { return false; }
         if protection == (READ | WRITE) && length <= 0xffffffff && aligned >> 32 == (aligned + length - 1) >> 32 {
             windows.push(knix_seccomp::Window {
                 (aligned >> 32) as u32, aligned as! u32, length as u32,
@@ -144,7 +193,7 @@ fn map_image(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startu
 
 fn prepare(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startup&, input: i32,
            image: u64, payload: u64, user_limit: u64,
-           windows: knix_seccomp::Window[..knix_linux_startup::MAX_MAPPINGS]&) -> bool {
+           windows: knix_seccomp::Window[..knix_linux_startup::MAX_MAPPINGS]&, arm64: bool) -> bool {
     if startup.count == 0 || startup.count > knix_linux_startup::MAX_MAPPINGS as u64 ||
        startup.file_count > knix_linux_startup::MAX_BACKINGS as u64 ||
        startup.image_bytes > knix_linux_startup::MAX_IMAGE as u64 || startup.image_bytes > payload ||
@@ -155,11 +204,17 @@ fn prepare(abi: const BootstrapAbi&, startup: const knix_linux_startup::Startup&
        startup.file_bytes > knix_linux_startup::MAX_FILE_BYTES as u64 ||
        startup.file_bytes != payload - startup.image_bytes - startup.stack_bytes { return false; }
 
-    if !map_image(abi, startup, input, image, user_limit, windows) { return false; }
+    if !setup_fast_region(abi, arm64, startup.fast_base, user_limit, startup.file_bytes) { return false; }
+    if !map_image(abi, startup, input, image, user_limit, windows, arm64) { return false; }
     let stack = image + startup.image_bytes;
     if !map_pages(abi, input, startup.stack_base, startup.stack_size, READ | WRITE,
                   startup.stack_pointer, stack, startup.stack_bytes) { return false; }
     let files = stack + startup.stack_bytes;
+    if startup.fast_base != 0 && startup.file_bytes > 0 {
+        let snap_va = startup.fast_base + knix_linux_fast::SNAPSHOT_OFFSET;
+        let snap_len = knix_linux_fast::page_align(startup.file_bytes);
+        if !map_pages(abi, input, snap_va, snap_len, READ, snap_va, files, startup.file_bytes) { return false; }
+    }
     for i in startup.file_count as i64 {
         let backing = startup.files[i];
         let target = (knix_linux_startup::BACKING_FD + (i as u64)) as i32;
@@ -193,14 +248,16 @@ fn run(user_limit: u64, arena: u64, arena_size: u32) {
     };
     if !knix_host_file::transfer_all(header_bytes as u64, read) || header[0].parent != (parent as u64) { return; }
 
+    let arm64 = abi.filter.architecture == knix_linux_audit::AARCH64;
     var windows: knix_seccomp::Window[..knix_linux_startup::MAX_MAPPINGS] = [];
-    if !prepare(abi, header[0], input, header_bytes as u64, payload, user_limit, windows) ||
+    if !prepare(abi, header[0], input, header_bytes as u64, payload, user_limit, windows, arm64) ||
        knix_host_file::close(input) < 0 { return; }
 
     let requested_arena = header[0].arena_size;
     if requested_arena > arena_size || (requested_arena & PAGE_MASK) != 0 { return; }
     let effective_arena: u32 = if requested_arena == 0 { arena_size } else { requested_arena as u32 };
-    let as_limit = max(ADDRESS_SPACE_LIMIT, (effective_arena as u64) + 128 * 1024 * 1024);
+    let fast_extra = if header[0].fast_base != 0 { knix_linux_fast::total_bytes(header[0].file_bytes) } else { 0 };
+    let as_limit = max(ADDRESS_SPACE_LIMIT, (effective_arena as u64) + 128 * 1024 * 1024) + fast_extra;
     knix_seccomp::build(abi.filter, arena, effective_arena, windows[..], launch_filter);
     if !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_AS, as_limit) ||
        !knix_linux_kernel::set_limit(abi.prlimit, RLIMIT_CPU, CPU_SECONDS) ||

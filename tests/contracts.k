@@ -21,6 +21,7 @@ import knix_core.domain.resources.ro_mounts;
 import knix_core.domain.resources.virtual_files;
 import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;
+import knix_core.platform.linux_fast;
 import knix_core.platform.linux_signal;
 import knix_core.platform.linux_trace;
 import knix_core.shim.elf64;
@@ -300,6 +301,7 @@ fn check_contracts() {
     check_vfork_ownership();
     check_dynamic_quotas();
     check_ro_mounts();
+    check_linux_fast();
     check_signal_queue();
     check_timer_descriptors();
     check_linux_signal_projection();
@@ -1192,4 +1194,33 @@ fn check_ro_mounts() {
     assert(u1 == "bin" && un1 == 2);
     let u2, _ = knix_ro_mounts::next_child_component(mounts, "/usr", un1);
     assert(u2.len == 0);
+}
+
+fn check_linux_fast() {
+    let used: knix_linux_fast::Range[3] = [
+        knix_linux_fast::Range { 0x400000, 0x410000 },
+        knix_linux_fast::Range { knix_execution::STACK_BASE - 4096, knix_execution::STACK_TOP },
+        knix_linux_fast::Range { knix_execution::ARENA_START, knix_execution::ARENA_END },
+    ];
+    let base = knix_linux_fast::choose_base(0x410000, 8192, used[..], knix_execution::USER_END);
+    assert(base == 0x500000 && (base & 4095) == 0);
+
+    var x64_code: u8[1024] = [0; 1024];
+    let xlen = knix_linux_fast::emit_x64(x64_code[..]);
+    assert(xlen > 200 && xlen <= 1024 && x64_code[0] == 0xe9);
+    assert(x64_code[16] == 0x4c && x64_code[17] == 0x8b && x64_code[xlen - 3] == 0x0f && x64_code[xlen - 2] == 0x05 && x64_code[xlen - 1] == 0xc3);
+
+    var arm_code: u8[1024] = [0; 1024];
+    let alen = knix_linux_fast::emit_arm64(arm_code[..]);
+    assert(alen > 200 && alen <= 1024 && (alen & 3) == 0);
+
+    // Patching x86-64 `mov r9, [rsp+8]; syscall; ret` replaces only the first 5 bytes with `jmp rel32`.
+    var x64_seg: u8[12] = [0x90, 0x90, 0x4c, 0x8b, 0x4c, 0x24, 0x08, 0x0f, 0x05, 0xc3, 0x90, 0x90];
+    assert(knix_linux_fast::patch_x64(x64_seg[..], 0x401000, base) == 1);
+    assert(x64_seg[2] == 0xe9 && x64_seg[7] == 0x0f && x64_seg[8] == 0x05 && x64_seg[9] == 0xc3);
+
+    // Patching AArch64 `svc #0; ret` replaces only `svc #0` with `b rel26`, leaving `ret` intact.
+    var arm_seg: u8[8] = [0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6];
+    assert(knix_linux_fast::patch_arm64(arm_seg[..], 0x401000, base) == 1);
+    assert((arm_seg[3] & 0xfc) == 0x14 && arm_seg[4] == 0xc0 && arm_seg[5] == 0x03 && arm_seg[6] == 0x5f && arm_seg[7] == 0xd6);
 }

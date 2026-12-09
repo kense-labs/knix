@@ -48,9 +48,15 @@ let WAIT_ALL_THREADS: u64 = 0x40000000;
 let WAIT_NONBLOCKING: u64 = 1;
 let SIGCHLD: i32 = 17;
 let SIGCHLD_MASK: u64 = 1 << (SIGCHLD - 1);
+let SIGALRM: i32 = 14;
+let SIGALRM_MASK: u64 = 1 << (SIGALRM - 1);
+let SA_RESTORER: u64 = 0x04000000;
 let SUPPRESS_CHILD_STOPS: u64 = 1 | 2; // SA_NOCLDSTOP | SA_NOCLDWAIT.
 
 var g_session_notifications: bool = false;
+var g_alarm_armed: bool = false;
+var g_alarm_deadline: i64 = 0;
+var g_previous_alarm: knix_linux_host_signal::Action = knix_linux_host_signal::Action {};
 var g_arm64_sysemu: bool = true;
 
 fn using_arm64_sysemu() -> bool {
@@ -106,12 +112,55 @@ fn block_child_notifications() -> bool {
            (previous[0] & SIGCHLD_MASK) == 0;
 }
 
-fn begin_child_notifications() -> bool {
+fn set_real_timer(delay_ms: i64, interval_us: i64) -> i64 {
+    let sec = delay_ms / 1000;
+    let usec = (delay_ms % 1000) * 1000;
+    let value: i64[4] = [0, interval_us, sec, usec];
+    let address = knix_linux_kernel::buffer_address(bytes_of(value));
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(38, 103), 0, address, 0);
+}
+
+fn begin_child_notifications(deadline: i64 = 0) -> bool {
     g_session_notifications = block_child_notifications();
+    g_alarm_armed = false;
+    g_alarm_deadline = 0;
+    if deadline > 0 {
+        let now = knix_platform::knix_monotonic_ms();
+        if now >= 0 {
+            let x86 = knix_linux_kernel::machine() == knix_linux_kernel::X86_64;
+            let next: knix_linux_host_signal::Action[1] = [knix_linux_host_signal::Action {
+                handler: knix_linux_kernel::alarm_handler_addr(),
+                flags: if x86 { SA_RESTORER } else { 0 },
+                restorer: if x86 { knix_linux_kernel::sigreturn_addr() } else { 0 },
+            }];
+            var prev: knix_linux_host_signal::Action[1] = [knix_linux_host_signal::Action {}];
+            if knix_linux_host_signal::action(SIGALRM, knix_linux_kernel::buffer_address(bytes_of(next)),
+                                              knix_linux_kernel::buffer_address(bytes_of(prev))) == 0 {
+                let unmask: u64[1] = [SIGALRM_MASK];
+                knix_linux_host_signal::change_mask(knix_linux_host_signal::UNBLOCK,
+                                                    knix_linux_kernel::buffer_address(bytes_of(unmask)));
+                let delay = max(1, deadline - now);
+                if set_real_timer(delay, 10000) == 0 {
+                    g_previous_alarm = prev[0];
+                    g_alarm_deadline = deadline;
+                    g_alarm_armed = true;
+                } else {
+                    knix_linux_host_signal::action(SIGALRM, knix_linux_kernel::buffer_address(bytes_of(prev)));
+                }
+            }
+        }
+    }
     return g_session_notifications;
 }
 
 fn end_child_notifications(active: bool) {
+    if g_alarm_armed {
+        set_real_timer(0, 0);
+        let prev: knix_linux_host_signal::Action[1] = [g_previous_alarm];
+        knix_linux_host_signal::action(SIGALRM, knix_linux_kernel::buffer_address(bytes_of(prev)));
+        g_alarm_armed = false;
+        g_alarm_deadline = 0;
+    }
     if !active { return; }
     g_session_notifications = false;
     pause(true, 0);
@@ -157,6 +206,16 @@ fn pause(notifications: bool, duration_ns: i64) -> i64 {
 
 fn wait_until(pid: i32, deadline: i64, status: i32&, notifications: bool, slice_end_ns: i64,
               now_ms: i64 = -1) -> i32 {
+    if g_alarm_armed && slice_end_ns == 0 && deadline == g_alarm_deadline {
+        while true {
+            let observed = observe(pid, 1, status);
+            if observed == pid { return 0; }
+            if observed < 0 && observed != ERR_INTR { return observed; }
+            let current = knix_platform::knix_monotonic_ms();
+            if current < 0 { return current as i32; }
+            if current >= deadline { return ERR_TIMEDOUT; }
+        }
+    }
     var mode = notifications;
     var current_ms = now_ms;
     var observed = observe(pid, 0, status);

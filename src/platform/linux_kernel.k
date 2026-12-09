@@ -11,6 +11,12 @@ extern fn machine() -> i32 = "knix_linux_machine";
 extern fn buffer_address(buffer: const u8[:]) -> u64 = "knix_host_buffer_address";
 extern fn knix_linux_syscall(number: u32, first: u64, second: u64, third: u64,
                             fourth: u64, fifth: u64, sixth: u64) -> i64;
+extern fn load_u64(address: u64) -> u64 = "knix_linux_load_u64";
+extern fn store_u64(address: u64, value: u64) = "knix_linux_store_u64";
+extern fn copy_bytes(dst: u64, src: u64, len: u64) = "knix_linux_copy_bytes";
+extern fn flush_icache(start: u64, len: u64) = "knix_linux_flush_icache";
+extern fn alarm_handler_addr() -> u64 = "knix_linux_alarm_handler_addr";
+extern fn sigreturn_addr() -> u64 = "knix_linux_sigreturn_addr";
 
 fn number(x86_64: u32, aarch64: u32) -> u32 {
     let host = machine();

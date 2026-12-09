@@ -1,5 +1,6 @@
 import platform.host_file;
 import os;
+import platform.linux_fast;
 import platform.linux_file;
 import platform.linux_host_signal;
 import platform.linux_kernel;
@@ -13,6 +14,7 @@ namespace knix_linux_startup;
 let MAX_MAPPINGS: i64 = 32;
 let MAX_BACKINGS: i64 = 256;
 let INPUT_FD: i32 = 3;
+let FAST_FD: i32 = 4;
 let BACKING_FD: u64 = 4;
 let MAX_IMAGE: i64 = 64 * 1024 * 1024;
 let MAX_FILE_BYTES: i64 = 64 * 1024 * 1024;
@@ -47,6 +49,7 @@ struct Startup {
     file_bytes: u64 = 0,
     file_count: u64 = 0,
     arena_size: u64 = 0,
+    fast_base: u64 = 0,
     mappings: Mapping[MAX_MAPPINGS] = [Mapping {}; MAX_MAPPINGS],
     files: Backing[MAX_BACKINGS] = [Backing {}; MAX_BACKINGS],
 }
@@ -70,18 +73,30 @@ fn worker_path(path: u8[:]) -> i32 {
     return (end + 1) as i32;
 }
 
-fn setup_descriptors(input: i32) -> bool {
+fn setup_descriptors(input: i32, fast_fd: i32) -> bool {
+    var fast = fast_fd;
+    if fast == INPUT_FD {
+        let moved = knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), fast as u64, 0, (FAST_FD + 1) as u64) as i32;
+        if moved < 0 { return false; }
+        fast = moved;
+    }
     if input == INPUT_FD {
         if knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), input as u64, SET_FD_FLAGS) < 0 { return false; }
     } else if knix_linux_kernel::duplicate(input, INPUT_FD, 0) < 0 { return false; }
+    if fast >= 0 {
+        if fast == FAST_FD {
+            if knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), fast as u64, SET_FD_FLAGS) < 0 { return false; }
+        } else if knix_linux_kernel::duplicate(fast, FAST_FD, 0) < 0 { return false; }
+    }
     let close_call = knix_linux_kernel::number(3, 57);
     for fd in INPUT_FD { knix_linux_kernel::invoke(close_call, fd as u64); }
-    return knix_linux_kernel::invoke(knix_linux_kernel::number(436, 436), (INPUT_FD + 1) as u64, 0xffffffff) == 0;
+    let first_close = if fast >= 0 { (FAST_FD + 1) as u64 } else { (INPUT_FD + 1) as u64 };
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(436, 436), first_close, 0xffffffff) == 0;
 }
 
 // Between fork and exec the child uses fixed-size values and direct syscalls.
-fn exec_child(path: const u8[:], input: i32) {
-    if knix_linux_kernel::invoke(knix_linux_kernel::number(109, 154), 0, 0) < 0 || !setup_descriptors(input) ||
+fn exec_child(path: const u8[:], input: i32, fast_fd: i32) {
+    if knix_linux_kernel::invoke(knix_linux_kernel::number(109, 154), 0, 0) < 0 || !setup_descriptors(input, fast_fd) ||
        knix_linux_host_signal::clear_mask() < 0 { return; }
     for number in 1..(knix_linux_signal::SIGNALS + 1) {
         if number == knix_linux_signal::KILL || number == knix_linux_signal::STOP { continue; }
@@ -99,29 +114,63 @@ fn exec_child(path: const u8[:], input: i32) {
     knix_linux_kernel::invoke(knix_linux_kernel::number(59, 221), executable, argv, envp);
 }
 
+fn unmap_fast(fast_map: u64) {
+    if fast_map != 0 {
+        knix_linux_kernel::invoke(knix_linux_kernel::number(11, 215), fast_map, knix_linux_fast::SHARED_BYTES);
+    }
+}
+
 fn spawn<Fork>(path: const u8[:], request: const Startup&, image: const u8[:], stack: const u8[:],
-                files: const u8[:], fork: Fork) -> i32 {
+                files: const u8[:], fast_map: u64&, fork: Fork) -> i32 {
+    fast_map = 0;
     let input = knix_linux_file::memfd("knix-startup\x00");
     if input < 0 { return input; }
     defer knix_host_file::close(input);
 
+    var fast_fd: i32 = -1;
+    var mapped: u64 = 0;
+    defer { if fast_fd >= 0 { knix_host_file::close(fast_fd); } }
+    if request.fast_base != 0 {
+        fast_fd = knix_linux_file::memfd("knix-fast\x00");
+        if fast_fd < 0 { return fast_fd; }
+        if knix_linux_kernel::invoke(knix_linux_kernel::number(77, 46), fast_fd as u64, knix_linux_fast::SHARED_BYTES) < 0 {
+            return knix_linux_trace::ERR_IO;
+        }
+        let addr = knix_linux_kernel::invoke(knix_linux_kernel::number(9, 222), 0, knix_linux_fast::SHARED_BYTES,
+                                             3, 1, fast_fd as u64, 0); // PROT_READ|PROT_WRITE, MAP_SHARED
+        if addr < 0 && addr >= -4095 { return addr as i32; }
+        mapped = addr as! u64;
+    }
+
     let header: Startup[1] = [request];
     for data in [bytes_of(header), image, stack, files] {
         let written = knix_linux_file::write_all(input, data);
-        if written < 0 { return written; }
+        if written < 0 {
+            unmap_fast(mapped);
+            return written;
+        }
     }
     let sealed = knix_linux_file::add_seals(input, knix_linux_file::SNAPSHOT_SEALS);
-    if sealed < 0 { return sealed; }
+    if sealed < 0 {
+        unmap_fast(mapped);
+        return sealed;
+    }
     let pid = fork();
     if pid == 0 {
-        exec_child(path, input);
+        exec_child(path, input, fast_fd);
         exit_child(WORKER_ERROR);
     }
+    if pid < 0 {
+        unmap_fast(mapped);
+        return pid;
+    }
+    fast_map = mapped;
     return pid;
 }
 
 fn start<Fork>(request: Startup&, arm64: bool, entry: u64, image: const u8[:], stack: const u8[:],
-                files: const u8[:], deadline: i64, fork: Fork) -> i64 {
+                files: const u8[:], deadline: i64, fast_map: u64&, fork: Fork) -> i64 {
+    fast_map = 0;
     if image.len == 0 || image.len > MAX_IMAGE || files.len > MAX_FILE_BYTES || stack.len == 0 {
         return knix_linux_trace::ERR_INVAL;
     }
@@ -133,13 +182,17 @@ fn start<Fork>(request: Startup&, arm64: bool, entry: u64, image: const u8[:], s
     var path: u8[PATH_BYTES] = [0; PATH_BYTES];
     let length = worker_path(path[..]);
     if length < 0 { return length; }
-    let pid = spawn(path[..length], request, image, stack, files, fork);
+    let pid = spawn(path[..length], request, image, stack, files, fast_map, fork);
     if pid < 0 { return pid; }
 
     var status: i32 = 0;
     var result = knix_linux_trace::wait(pid, deadline, status);
     // wait has already reaped a worker that exited before reaching the trap.
-    if result == 0 && knix_linux_trace::terminated(status) { return ERR_NOEXEC; }
+    if result == 0 && knix_linux_trace::terminated(status) {
+        unmap_fast(fast_map);
+        fast_map = 0;
+        return ERR_NOEXEC;
+    }
     if result == 0 {
         if knix_linux_trace::stopped(status) && knix_linux_trace::trace_event(status) == 0 &&
            knix_linux_trace::stop_signal(status) == knix_linux_signal::TRAP &&
@@ -151,6 +204,8 @@ fn start<Fork>(request: Startup&, arm64: bool, entry: u64, image: const u8[:], s
     }
     if result < 0 {
         knix_linux_trace::stop(pid);
+        unmap_fast(fast_map);
+        fast_map = 0;
         return result;
     }
     return pid;
