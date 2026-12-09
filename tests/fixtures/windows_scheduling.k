@@ -101,7 +101,7 @@ fn fifo(words: u64) -> i32 {
     if higher == 0 { return fifo_high(words); }
     if higher < 0 { return 207; }
     let start = milliseconds();
-    for _ in 20_000 {
+    for _ in 20_000_000 {
         if read(words + PEER) != 0 || read(words + HIGH) != 0 { return 208; }
         if milliseconds() - start >= 120 { break; }
     }
@@ -133,7 +133,7 @@ fn round_robin(words: u64) -> i32 {
     }
     if child < 0 || read(words + PEER) != 0 { return 218; }
     // The scheduler has to rotate at code checkpoints while this thread makes no system calls.
-    for _ in 2_000_000 { if read(words + PEER) != 0 { break; } }
+    for _ in 200_000_000 { if read(words + PEER) != 0 { break; } }
     let elapsed = read(words + RESULT_MS);
     return if read(words + PEER) == 1 && elapsed >= 75 && elapsed < 2000 && wait_child(child) { 0 } else { 219 };
 }
