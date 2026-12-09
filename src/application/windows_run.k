@@ -88,6 +88,7 @@ enum DispatchResult { Continue, Exit, Timeout, Failure }
 // In-thread VEH fast-path state, touched by the carrier thread only while the main thread is parked.
 var g_fast_armed: bool = false;
 var g_fast_faulted: bool = false;
+var g_fast_memory_dirty: bool = true;
 var g_fast_until_ms: i64 = 0;
 var g_fast_steps: i64 = 0;
 var g_fast_memory = knix_execution::GuestMemory {};
@@ -456,6 +457,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 regs[knix_windows_gate::RIP] = next.program.transfer.value;
                 flags = 0x202;
                 trap.syscall = false;
+                g_fast_memory_dirty = true;
                 return .Continue;
             }
         } else if operation == knix_abi::SYS_WAIT4 || operation == knix_abi::SYS_WAITID {
@@ -1196,7 +1198,10 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
             }
             break;
         }
-        if trap.syscall || schedule { fast_memory_synced = false; }
+        if trap.syscall || schedule || g_fast_memory_dirty {
+            fast_memory_synced = false;
+            g_fast_memory_dirty = false;
+        }
         let now_resume = knix_windows_threads::monotonic_ms();
         let remaining = deadline - now_resume;
         if remaining <= 0 { return 124; }

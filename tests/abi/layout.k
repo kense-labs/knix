@@ -68,6 +68,7 @@ fn controller() {
                            "PTRACE_GETSIGMASK", "PTRACE_SETSIGMASK", "PTRACE_GET_SYSCALL_INFO"];
     let numbers: i64[12] = [7, 24, 0x4200, 0x4201, 0x4202, 0x4203, 0x4204, 0x4205, 0x4209, 0x420a, 0x420b, 0x420e];
     for i in numbers.len { expect(ptrace_requests[i], numbers[i]); }
+    expect("PTRACE_SYSEMU", 31);
     expect("(PTRACE_O_EXITKILL | PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXIT)", 0x100049);
     size("unsigned long", 8);
     expect("NT_PRSTATUS", 1);

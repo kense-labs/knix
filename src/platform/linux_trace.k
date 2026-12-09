@@ -29,6 +29,7 @@ struct SyscallInfo {
 }
 
 let ERR_INVAL: i32 = -22;
+let ERR_IO: i32 = -5;
 let ERR_SRCH: i32 = -3;
 let ERR_INTR: i32 = -4;
 let ERR_AGAIN: i32 = -11;
@@ -50,6 +51,7 @@ let SIGCHLD_MASK: u64 = 1 << (SIGCHLD - 1);
 let SUPPRESS_CHILD_STOPS: u64 = 1 | 2; // SA_NOCLDSTOP | SA_NOCLDWAIT.
 
 var g_session_notifications: bool = false;
+var g_arm64_sysemu: bool = true;
 
 fn stopped(status: i32) -> bool { return (status & 255) == 127; }
 fn stop_signal(status: i32) -> i32 { return (status >> 8) & 255; }
@@ -256,9 +258,15 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     let now = if now_ms >= 0 { now_ms } else { knix_platform::knix_monotonic_ms() };
     if now < 0 { return now as i32; }
     if now >= deadline { return ERR_TIMEDOUT; }
-    let operation = if arm64 { knix_ptrace::SYSCALL } else { knix_ptrace::SYSEMU };
+    let use_sysemu = !arm64 || g_arm64_sysemu;
+    var operation = if use_sysemu { knix_ptrace::SYSEMU } else { knix_ptrace::SYSCALL };
     let slice_end_ns = if slice_ns > 0 { clock_ns() + slice_ns } else { 0 };
-    let resumed = knix_ptrace::resume(pid, operation, delivery as u64);
+    var resumed = knix_ptrace::resume(pid, operation, delivery as u64);
+    if resumed == ERR_IO && arm64 && g_arm64_sysemu {
+        g_arm64_sysemu = false;
+        operation = knix_ptrace::SYSCALL;
+        resumed = knix_ptrace::resume(pid, operation, delivery as u64);
+    }
     if resumed < 0 { return resumed; }
 
     var status: i32 = 0;
@@ -302,9 +310,9 @@ fn next(group: i32, pid: i32, deadline: i64, frame: u64[:], delivery: i32, quant
     }
     frame[0] = info.number;
     for i in info.args.len { frame[i + 1] = info.args[i]; }
-    if !arm64 { return 1; }
+    if operation == knix_ptrace::SYSEMU { return 1; }
 
-    // AArch64 suppresses the kernel call at entry and reports the frame after its exit stop.
+    // Legacy pre-5.3 AArch64 fallback suppresses the kernel call at entry and waits for exit.
     result = knix_ptrace::set_syscall_number(pid, -1);
     if result < 0 { return result; }
     result = resume_syscall(pid);
