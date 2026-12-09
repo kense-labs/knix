@@ -797,6 +797,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     active_proc = -1;
                 }
             } else {
+                if target != host_group { knix_linux_trace::drain(target); }
                 cancel_thread_waits(pool.entries[proc_idx], slot, table, ro_mounts, sockets, pipe_rt, sock_rt);
                 knix_credential_store::release_groups(groups, group_storage, pool.entries[proc_idx].identities[slot].supplementary);
                 knix_execution::remove_thread(pool.entries[proc_idx].threads, slot, frame[0] as i64);
@@ -848,6 +849,9 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     knix_execution::finish_process(process, 125);
                     break;
                 }
+                if target != host_group { knix_linux_trace::drain(target); }
+            } else if target != host_group {
+                knix_linux_trace::stop_task(target);
             }
             cancel_thread_waits(pool.entries[proc_idx], slot, table, ro_mounts, sockets, pipe_rt, sock_rt);
             knix_credential_store::release_groups(groups, group_storage, pool.entries[proc_idx].identities[slot].supplementary);
