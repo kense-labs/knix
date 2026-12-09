@@ -130,3 +130,5 @@ jobs:
         run: |
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/guest_identity.k build/linux-guest-identity.elf static
           timeout 15s ./build/knix run -- ./build/linux-guest-identity.elf
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/runtime_credentials.k build/linux-runtime-credentials.elf static
+          timeout 15s ./build/knix run --uid 0 --gid 41 -- ./build/linux-runtime-credentials.elf

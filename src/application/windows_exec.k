@@ -7,6 +7,7 @@ import application.windows_workspace_files;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.policy.identity;
+import domain.policy.credentials;
 import domain.resources.virtual_files;
 import domain.resources.descriptor_table;
 import shim.elf64;
@@ -82,7 +83,7 @@ fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const 
     if !random_bytes(entropy[..]) { return STACK_ENTROPY_FAILED; }
     executable.stack.resize(size, 0);
     executable.stack_pointer = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP,
-                                                      executable.stack[..], env[..], path, identity);
+                                                      executable.stack[..], env[..], path, knix_policy::launch_credentials(identity));
     return if executable.stack_pointer == 0 { INVALID_ARGUMENTS } else { 0 };
 }
 

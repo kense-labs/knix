@@ -159,17 +159,6 @@ fn run(argv: u8[:][:], inputs: u8[:][:], stdin_path: const u8[:], live: bool,
     return reply[1] as i64;
 }
 
-fn parse_guest_id(text: const u8[:]) -> u32 {
-    let invalid = knix_workspace_transport::UNCHANGED_ID;
-    if text.len == 0 || text.len > 10 { return invalid; }
-    var value: u64 = 0;
-    for digit in text {
-        if digit < 48 || digit > 57 { return invalid; }
-        value = value * 10 + (digit - 48);
-    }
-    return if value >= invalid { invalid } else { value as u32 };
-}
-
 fn main() {
     let argv = args();
     if argv.len == 2 && argv[1] == "--admission-worker" {
@@ -196,7 +185,7 @@ fn main() {
                 workspace = argv[offset + 1];
                 offset += 2;
             } else if argv[offset] == "--uid" || argv[offset] == "--gid" {
-                let value = parse_guest_id(argv[offset + 1]);
+                let value = knix_policy::parse_guest_id(argv[offset + 1]);
                 if value == knix_workspace_transport::UNCHANGED_ID { break; }
                 if argv[offset] == "--uid" { identity.uid = value; }
                 else { identity.gid = value; }

@@ -175,7 +175,8 @@ Inspection runs on macOS and Linux. Verified guest execution runs on a
 matching Linux host with 4 KiB pages and a sibling `knix-bootstrap` binary
 from the build. Both Linux profiles cover a read-only virtual filesystem,
 static musl and explicit glibc interpreter handoff, guest signals, and pthread
-synchronization.
+synchronization. Set the virtual launch identity with `--uid UID` and `--gid GID`
+before `--`. Guest threads can change their credentials at runtime.
 
 Run the integration suite directly on a matching Linux host. Run the Windows
 admission suite as an ordinary Windows process on x64.

@@ -47,7 +47,7 @@ make check K="$(sh scripts/toolchain.sh)"
 ./build/knix run --ro /input /path/to/data -- /path/to/reader /input
 ```
 
-macOS 和 Linux 均支持 ELF 检查。已验证的 Linux 来宾执行要求宿主与来宾架构一致，使用 4 KiB 内存页，并将构建产物 `knix-bootstrap` 与 `knix` 放在同一目录下。两个 Linux 执行后端均覆盖只读虚拟文件系统、静态 musl、显式授权的 glibc 解释器交接、来宾信号及 pthread 同步。
+macOS 和 Linux 均支持 ELF 检查。已验证的 Linux 来宾执行要求宿主与来宾架构一致，使用 4 KiB 内存页，并将构建产物 `knix-bootstrap` 与 `knix` 放在同一目录下。两个 Linux 执行后端均覆盖只读虚拟文件系统、静态 musl、显式授权的 glibc 解释器交接、来宾信号及 pthread 同步。在 `--` 前使用 `--uid UID` 和 `--gid GID` 可选择虚拟启动身份。来宾线程可在运行时变更自身凭据。
 
 在同架构 Linux 宿主上直接运行集成测试。在 Windows x64 上以普通用户态进程运行准入测试。[测试环境](docs/compatibility.md#run-verification)
 

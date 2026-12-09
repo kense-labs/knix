@@ -45,8 +45,14 @@ Arguments for process creation, PID selection, pidfds and cgroups are outside
 the thread profile. The Linux worker receives the same restricted host `clone`
 call for either guest entry point.
 
-On Linux, real, effective and saved user and group IDs report the virtual
-launch identity of UID and GID 1000. `getgroups` reports an empty list.
+On Linux, `--uid` and `--gid` set the virtual launch identity and default to
+1000. Each thread has real, effective, saved and filesystem IDs. It can use
+`setuid`, `setgid`, `setreuid`, `setregid`, `setresuid`, `setresgid`,
+`setfsuid` and `setfsgid` to change those IDs according to its current guest
+credentials. Guest effective UID 0 can install up to 65,536 supplementary
+groups with `setgroups`. New threads inherit their creator's credentials and
+group list. The Linux controller applies these operations to its guest state.
+[Linux credentials implementation](https://github.com/torvalds/linux/blob/v6.14/kernel/sys.c)
 
 `set_robust_list` registers the calling thread's list and `get_robust_list`
 queries a thread in the same guest. On thread exit, the controller marks

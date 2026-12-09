@@ -1,6 +1,8 @@
 import std;
 import os;
+import slice_pool;
 import application.futex;
+import application.credential_store;
 import application.guest_io;
 import application.guest_memory;
 import application.identity_calls;
@@ -25,7 +27,7 @@ import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.execution.futex_priority;
 import domain.policy.grants;
-import domain.policy.identity;
+import domain.policy.credentials;
 import domain.resources.descriptor_table;
 import domain.resources.virtual_files;
 import platform.linux_startup;
@@ -57,7 +59,8 @@ fn unavailable() -> i64 {
 }
 
 fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], machine: i32,
-                                         scheduling: knix_limit_calls::SchedulingGrant, read: Read, fork: Fork) -> i64 {
+                                         scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
+                                         read: Read, fork: Fork) -> i64 {
     if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -71,11 +74,12 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], machi
             return 126;
         }
     }
-    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16, scheduling, read, fork);
+    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, machine as u16, scheduling, identity, read, fork);
 }
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
-                      machine: u16, scheduling: knix_limit_calls::SchedulingGrant, read: Read, fork: Fork) -> i64 {
+                      machine: u16, scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
+                      read: Read, fork: Fork) -> i64 {
     var image: u8[>..] = [];
     if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
@@ -94,7 +98,8 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         report("cannot obtain guest startup entropy");
         return 125;
     }
-    let stack_pointer = knix_stack::build_stack(argv, plan, entropy[..], stack);
+    let credentials = knix_policy::launch_credentials(identity.identity);
+    let stack_pointer = knix_stack::build_stack(argv, plan, entropy[..], stack, credentials);
     if stack_pointer == 0 {
         report("guest arguments exceed the initial stack limit");
         return 126;
@@ -113,7 +118,7 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     }
     let pid = child as i32;
     defer knix_linux_trace::stop(pid);
-    return execute(pid, deadline, plan, grants, files, machine, scheduling);
+    return execute(pid, deadline, plan, grants, files, machine, scheduling, credentials);
 }
 
 fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
@@ -154,7 +159,7 @@ fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u
 
 fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
            grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&, machine: u16,
-           scheduling: knix_limit_calls::SchedulingGrant) -> i64 {
+           scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials) -> i64 {
     var process = knix_execution::GuestProcess {};
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
@@ -163,6 +168,9 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var memory = knix_execution::GuestMemory { image: plan };
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
+    var groups = knix_credential_store::GroupStore {};
+    var group_storage = slice_pool<u32> {};
+    var identities: knix_policy::Credentials[knix_execution::THREAD_LIMIT] = [knix_policy::Credentials {}; knix_execution::THREAD_LIMIT];
     var priorities: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
         [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
     var futex_vectors = knix_execution::FutexVectorStorage {};
@@ -176,6 +184,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var fair_floor: i64 = 0;
     var previous_slot: i64 = -1;
     knix_execution::add_thread(threads, 0, pid, 0);
+    identities[0] = credentials;
     knix_io::install_streams(table, grants);
     while process.state == knix_execution::READY {
         let now = knix_platform::knix_monotonic_ms();
@@ -315,6 +324,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             if frame[1] != 0 {
                 knix_execution::finish_process(process, frame[0] as i64);
             } else {
+                knix_credential_store::release_groups(groups, group_storage, identities[slot].supplementary);
                 knix_execution::remove_thread(threads, slot, frame[0] as i64);
             }
         } else if event == 3 {
@@ -336,6 +346,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     break;
                 }
             }
+            knix_credential_store::release_groups(groups, group_storage, identities[slot].supplementary);
             knix_execution::remove_thread(threads, slot, code);
         } else {
             var result = 0;
@@ -358,6 +369,11 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     let response, status = knix_threads::clone(threads, slot, request, deadline, machine);
                     result = response;
                     backend_status = status;
+                    if status == 0 && response > 0 {
+                        let child = knix_execution::thread_slot(threads, response as u64);
+                        identities[child] = identities[slot];
+                        knix_credential_store::retain_groups(groups, identities[child].supplementary);
+                    }
                 }
             } else if frame[0] == knix_abi::SYS_ARCH_PRCTL {
                 result = arch_prctl(target, memory, frame[1], frame[2]);
@@ -367,7 +383,18 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let write = fn[target: i32](address: u64, data: const u8[:]) -> i64 {
                     return knix_memory::write(target, address, data);
                 };
-                result = knix_identity_calls::dispatch(knix_policy::Identity {}, memory, frame[0], frame[1], frame[2], frame[3], write);
+                let supplemental = knix_credential_store::group_members(groups, identities[slot].supplementary);
+                result = knix_identity_calls::query(identities[slot], supplemental, memory, frame[0], frame[1], frame[2], frame[3], write);
+            } else if knix_identity_calls::changes(frame[0]) {
+                let current: knix_policy::Credentials& = identities[slot];
+                if frame[0] == knix_abi::SYS_SETGROUPS {
+                    let read = fn[target: i32](address: u64, data: u8[:]) -> i64 { return knix_memory::read(target, address, data); };
+                    result = knix_identity_calls::set_groups(current, groups, group_storage, memory, frame[1], frame[2], read,
+                                                           fn(_members: const u32[:]) -> i64 { return 0; });
+                } else {
+                    let request = knix_identity_calls::decode_change(frame[0], frame[1], frame[2], frame[3]);
+                    result = knix_identity_calls::set_ids(current, request, fn(_change: knix_policy::CredentialChange) -> i64 { return 0; });
+                }
             } else if frame[0] == knix_abi::SYS_SCHED_YIELD {
                 if deadline_task { knix_execution::yield_deadline(job); }
                 if realtime.ticket != 0 { knix_execution::append_runnable(realtime_queue, realtime); }
