@@ -18,6 +18,14 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
     if validation < 0 || change.range.limit == 0 { return validation, 0; }
 
     if change.action == MAP && change.host_ro_slot >= 0 {
+        let slot = change.host_ro_slot;
+        if slot < 0 || slot >= knix_resources::FD_LIMIT || ro_mounts.open_fds[slot] < 0 {
+            return knix_abi::ERR_BADF, 0;
+        }
+        if !knix_ro_mount_io::is_read_only(ro_mounts, ro_mounts.open_mounts[slot]) &&
+           (change.permissions & knix_execution::CAN_EXEC) != 0 {
+            return knix_abi::ERR_ACCES, 0;
+        }
         let result, status = apply_host_ro_map(pid, ro_mounts, change, deadline, machine);
         if status < 0 { return 0, status; }
         if change.replace != 0 && result < 0 { return 0, result as i32; }
@@ -41,7 +49,10 @@ fn apply_host_ro_map(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
         return knix_abi::ERR_BADF, 0;
     }
     let host_fd = ro_mounts.open_fds[slot];
-    let file_size = ro_mounts.open_stats[slot].size;
+    var st = knix_linux_ro_mounts::HostStat {};
+    let st_rc = knix_ro_mount_io::refresh_stat(ro_mounts, slot, st);
+    if st_rc < 0 { return st_rc as i64, 0; }
+    let file_size = st.size;
     let length = change.range.limit - change.range.start;
     let native_protection = (((change.permissions & 1) << 2) | (change.permissions & 2) |
                              ((change.permissions & 4) >> 2)) as u64;

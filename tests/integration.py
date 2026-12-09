@@ -396,6 +396,205 @@ def check_real_workloads():
         assert guest.stdout == expected_prefix + b" uid=1000\n" and guest.stderr == b"", (native, guest)
 
 
+def check_rw_workspace():
+    source = FIXTURES / "rw_workspace.c"
+    binary = FIXTURES / "rw_workspace"
+    source.write_text(
+        "#define _GNU_SOURCE\n"
+        "#include <errno.h>\n"
+        "#include <fcntl.h>\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "#include <string.h>\n"
+        "#include <sys/mman.h>\n"
+        "#include <sys/stat.h>\n"
+        "#include <sys/statfs.h>\n"
+        "#include <sys/uio.h>\n"
+        "#include <unistd.h>\n"
+        "#define CHECK(cond, code) do { if (!(cond)) { fprintf(stderr, \"fail %d errno=%d\\n\", (code), errno); return (code); } } while (0)\n"
+        "int main(void) {\n"
+        "    char buf[256];\n"
+        "    CHECK(getcwd(buf, sizeof(buf)) != NULL && strcmp(buf, \"/\") == 0, 1);\n"
+        "    CHECK(chdir(\"/work\") == 0, 2);\n"
+        "    CHECK(getcwd(buf, sizeof(buf)) != NULL && strcmp(buf, \"/work\") == 0, 3);\n"
+        "    CHECK(mkdir(\"/work\", 0755) == -1 && errno == EEXIST, 4);\n"
+        "    CHECK(mkdir(\"sub/\", 0755) == 0, 5);\n"
+        "    CHECK(mkdir(\"missing/.\", 0755) == -1 && errno == ENOENT, 6);\n"
+        "    int work_fd = open(\"/work\", O_RDONLY | O_DIRECTORY | O_CLOEXEC);\n"
+        "    CHECK(work_fd >= 0, 7);\n"
+        "    CHECK(chdir(\"sub\") == 0 && getcwd(buf, sizeof(buf)) != NULL && strcmp(buf, \"/work/sub\") == 0, 8);\n"
+        "    CHECK(fchdir(work_fd) == 0 && getcwd(buf, sizeof(buf)) != NULL && strcmp(buf, \"/work\") == 0, 9);\n"
+        "    close(work_fd);\n"
+        "\n"
+        "    mode_t prev = umask(0);\n"
+        "    CHECK(prev == 0022, 10);\n"
+        "    int fd = open(\"f1\", O_CREAT | O_EXCL | O_RDWR, 0666);\n"
+        "    CHECK(fd >= 0, 11);\n"
+        "    CHECK(open(\"f1\", O_CREAT | O_EXCL | O_RDWR, 0666) == -1 && errno == EEXIST, 12);\n"
+        "    struct stat st;\n"
+        "    CHECK(fstat(fd, &st) == 0 && (st.st_mode & 0777) == 0666 && st.st_size == 0, 13);\n"
+        "    umask(0022);\n"
+        "\n"
+        "    struct iovec wiov[2] = { { (void *)\"hello \", 6 }, { (void *)\"knix\", 4 } };\n"
+        "    CHECK(writev(fd, wiov, 2) == 10, 14);\n"
+        "    CHECK(pwrite(fd, \"!\", 1, 10) == 1, 15);\n"
+        "    CHECK(lseek(fd, 0, SEEK_END) == 11, 16);\n"
+        "    CHECK(fcntl(fd, F_SETFL, O_APPEND) == 0, 17);\n"
+        "    CHECK(lseek(fd, 0, SEEK_SET) == 0, 18);\n"
+        "    CHECK(write(fd, \"\\n\", 1) == 1, 19);\n"
+        "    CHECK(fstat(fd, &st) == 0 && st.st_size == 12, 20);\n"
+        "    struct statx sx;\n"
+        "    CHECK(statx(AT_FDCWD, \"f1\", 0, STATX_BASIC_STATS, &sx) == 0 && sx.stx_size == 12, 21);\n"
+        "    struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 0, .l_len = 0 };\n"
+        "    CHECK(fcntl(fd, F_SETLK, &fl) == 0, 22);\n"
+        "    CHECK(fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type == F_UNLCK, 23);\n"
+        "    CHECK(fsync(fd) == 0 && fdatasync(fd) == 0, 24);\n"
+        "\n"
+        "    // noexec enforced on /work mmap, while PROT_READ private map sees live writes.\n"
+        "    void *bad = mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0);\n"
+        "    CHECK(bad == MAP_FAILED && errno == EACCES, 25);\n"
+        "    char *ro_map = (char *)mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);\n"
+        "    CHECK(ro_map != MAP_FAILED && memcmp(ro_map, \"hello knix!\\n\", 12) == 0, 26);\n"
+        "    munmap(ro_map, 4096);\n"
+        "\n"
+        "    CHECK(ftruncate(fd, 5) == 0 && fstat(fd, &st) == 0 && st.st_size == 5, 27);\n"
+        "    CHECK(lseek(fd, 0, SEEK_SET) == 0, 28);\n"
+        "    char p1[3] = {0}, p2[3] = {0};\n"
+        "    struct iovec riov[2] = { { p1, 2 }, { p2, 3 } };\n"
+        "    CHECK(readv(fd, riov, 2) == 5 && memcmp(p1, \"he\", 2) == 0 && memcmp(p2, \"llo\", 3) == 0, 29);\n"
+        "    close(fd);\n"
+        "    CHECK(truncate(\"/work/f1\", 10) == 0 && stat(\"f1\", &st) == 0 && st.st_size == 10, 30);\n"
+        "\n"
+        "    // chmod including 0000 -> 0644 recovery + utimensat.\n"
+        "    CHECK(chmod(\"f1\", 0000) == 0 && stat(\"f1\", &st) == 0 && (st.st_mode & 0777) == 0000, 31);\n"
+        "    CHECK(chmod(\"f1\", 0644) == 0 && stat(\"f1\", &st) == 0 && (st.st_mode & 0777) == 0644, 32);\n"
+        "    struct timespec ts[2] = { { 1700000000, 0 }, { 1700000000, 0 } };\n"
+        "    CHECK(utimensat(AT_FDCWD, \"f1\", ts, 0) == 0 && stat(\"f1\", &st) == 0 && st.st_mtim.tv_sec == 1700000000, 33);\n"
+        "    CHECK(access(\"f1\", W_OK) == 0, 34);\n"
+        "    CHECK(access(\"f1\", X_OK) == -1 && errno == EACCES, 35);\n"
+        "    struct statfs sfs;\n"
+        "    CHECK(statfs(\"/work\", &sfs) == 0 && (sfs.f_flags & 1) == 0 && (sfs.f_flags & 8) != 0, 36);\n"
+        "\n"
+        "    // Hardlinks, symlinks, dangling create, symlink escape confinement.\n"
+        "    CHECK(link(\"f1\", \"f1_hard\") == 0 && stat(\"f1\", &st) == 0 && st.st_nlink == 2, 37);\n"
+        "    CHECK(unlink(\"f1_hard\") == 0 && stat(\"f1\", &st) == 0 && st.st_nlink == 1, 38);\n"
+        "    CHECK(symlink(\"f1\", \"f1_sym\") == 0, 39);\n"
+        "    ssize_t rl = readlink(\"f1_sym\", buf, sizeof(buf));\n"
+        "    CHECK(rl == 2 && memcmp(buf, \"f1\", 2) == 0, 40);\n"
+        "    CHECK(lstat(\"f1_sym\", &st) == 0 && S_ISLNK(st.st_mode), 41);\n"
+        "    CHECK(symlink(\"created_via_link\", \"dang\") == 0, 42);\n"
+        "    int dfd = open(\"dang\", O_CREAT | O_WRONLY, 0644);\n"
+        "    CHECK(dfd >= 0 && write(dfd, \"ok\", 2) == 2, 43);\n"
+        "    close(dfd);\n"
+        "    CHECK(stat(\"created_via_link\", &st) == 0 && st.st_size == 2, 44);\n"
+        "    CHECK(symlink(\"../../../../../../etc/passwd\", \"escape\") == 0, 45);\n"
+        "    CHECK(open(\"escape\", O_RDONLY) == -1 && errno == ENOENT, 46);\n"
+        "    CHECK(open(\"escape\", O_RDWR | O_CREAT, 0644) == -1 && errno == EROFS, 47);\n"
+        "\n"
+        "    // rename / renameat2 (NOREPLACE & EXCHANGE) + rmdir.\n"
+        "    int f2 = open(\"f2\", O_CREAT | O_WRONLY, 0644);\n"
+        "    CHECK(f2 >= 0 && write(f2, \"two\", 3) == 3, 48);\n"
+        "    close(f2);\n"
+        "    CHECK(renameat2(AT_FDCWD, \"f2\", AT_FDCWD, \"f1\", RENAME_NOREPLACE) == -1 && errno == EEXIST, 49);\n"
+        "    CHECK(renameat2(AT_FDCWD, \"f2\", AT_FDCWD, \"created_via_link\", RENAME_EXCHANGE) == 0, 50);\n"
+        "    CHECK(stat(\"f2\", &st) == 0 && st.st_size == 2, 51);\n"
+        "    CHECK(rename(\"f2\", \"sub/moved\") == 0, 52);\n"
+        "    CHECK(rmdir(\"sub\") == -1 && errno == ENOTEMPTY, 53);\n"
+        "    CHECK(unlink(\"sub/moved\") == 0 && rmdir(\"sub\") == 0, 54);\n"
+        "\n"
+        "    // RO mount protections and cross-mount EXDEV.\n"
+        "    CHECK(open(\"/ro/seed\", O_WRONLY) == -1 && errno == EROFS, 55);\n"
+        "    CHECK(access(\"/ro/seed\", W_OK) == -1 && errno == EROFS, 56);\n"
+        "    CHECK(unlink(\"/ro/seed\") == -1 && errno == EROFS, 57);\n"
+        "    CHECK(mkdir(\"/ro/nope\", 0755) == -1 && errno == EROFS, 58);\n"
+        "    CHECK(rename(\"/ro/seed\", \"/work/stolen\") == -1 && errno == EXDEV, 59);\n"
+        "    CHECK(rename(\"/work/f1\", \"/ro/overwrite\") == -1 && errno == EXDEV, 60);\n"
+        "    CHECK(link(\"/ro/seed\", \"/work/hl\") == -1 && errno == EXDEV, 61);\n"
+        "\n"
+        "    printf(\"rw workspace passed\\n\");\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    subprocess.run([*CC, "-O2", source, "-o", binary], check=True)
+    dir_grants = collect_ro_dir_grants(binary)
+    if dir_grants is None:
+        return
+    with TemporaryDirectory(prefix="knix-rw-") as scratch:
+        base = Path(scratch)
+        ro_dir = base / "ro"
+        work_dir = base / "work"
+        ro_dir.mkdir()
+        work_dir.mkdir()
+        (ro_dir / "seed").write_bytes(b"seed-data\n")
+
+        guest = invoke(
+            "run", "--mem-limit", "128", "--max-fds", "128",
+            *dir_grants, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
+            "--", binary,
+        )
+        assert guest.returncode == 0 and guest.stdout == b"rw workspace passed\n" and guest.stderr == b"", guest
+        assert (work_dir / "f1").read_bytes() == b"hello\x00\x00\x00\x00\x00"
+        assert (work_dir / "created_via_link").read_bytes() == b"two"
+        assert os.readlink(work_dir / "f1_sym") == "f1"
+        assert not (work_dir / "sub").exists()
+        assert (ro_dir / "seed").read_bytes() == b"seed-data\n"
+
+        # CLI validation: duplicate --rw, missing dir, overlap with --ro-dir /work or --ro /work/x.
+        dup = invoke("run", "--rw", work_dir, "--rw", work_dir, "--", binary)
+        assert dup.returncode == 2, dup
+        for bad in (
+            ("--rw", base / "missing"),
+            ("--ro-dir", "/work", ro_dir, "--rw", work_dir),
+            ("--ro", "/work/x", ro_dir / "seed", "--rw", work_dir),
+        ):
+            rej = invoke("run", *bad, "--", binary)
+            assert rej.returncode == 126, (bad, rej)
+
+        # Real host coreutils operating on --ro-dir + --rw /work.
+        for tool_name, tool_args in (
+            ("mkdir", ("-p", "/work/tree/nested")),
+            ("cp", ("/ro/seed", "/work/tree/nested/copied")),
+            ("mv", ("/work/tree/nested/copied", "/work/tree/nested/moved")),
+        ):
+            tool = shutil.which(tool_name)
+            if tool is None:
+                continue
+            t_grants = collect_ro_dir_grants(tool)
+            if t_grants is None:
+                continue
+            res = invoke(
+                "run", "--mem-limit", "128", "--max-fds", "128",
+                *t_grants, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
+                "--", tool, *tool_args,
+            )
+            assert res.returncode == 0 and res.stderr == b"", (tool_name, res)
+        if shutil.which("mkdir") and shutil.which("cp") and shutil.which("mv"):
+            assert (work_dir / "tree" / "nested" / "moved").read_bytes() == b"seed-data\n"
+            rm_tool = shutil.which("rm")
+            if rm_tool:
+                rm_grants = collect_ro_dir_grants(rm_tool)
+                if rm_grants is not None:
+                    res = invoke(
+                        "run", "--mem-limit", "128", "--max-fds", "128",
+                        *rm_grants, "--rw", work_dir, "--", rm_tool, "-rf", "/work/tree",
+                    )
+                    assert res.returncode == 0 and res.stderr == b"", res
+                    assert not (work_dir / "tree").exists()
+
+        # Optional real SQLite workload if sqlite3 binary is present on the host runner.
+        sqlite = shutil.which("sqlite3")
+        if sqlite is not None:
+            sq_grants = collect_ro_dir_grants(sqlite)
+            if sq_grants is not None:
+                res = invoke(
+                    "run", "--mem-limit", "128", "--max-fds", "128",
+                    *sq_grants, "--rw", work_dir, "--", sqlite, "/work/test.db",
+                    "CREATE TABLE kv(k TEXT PRIMARY KEY, v INT); INSERT INTO kv VALUES('knix', 42); SELECT k, v FROM kv;",
+                )
+                assert res.returncode == 0 and res.stdout == b"knix|42\n" and res.stderr == b"", res
+                assert (work_dir / "test.db").stat().st_size > 0
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -575,4 +774,5 @@ if __name__ == "__main__":
     check_ro_dir()
     check_dynamic_glibc()
     check_real_workloads()
+    check_rw_workspace()
     print("Linux ELF runner integration passed")

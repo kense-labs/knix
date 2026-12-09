@@ -1194,6 +1194,12 @@ fn check_ro_mounts() {
     assert(u1 == "bin" && un1 == 2);
     let u2, _ = knix_ro_mounts::next_child_component(mounts, "/usr", un1);
     assert(u2.len == 0);
+
+    // Writable /work mount coexists with RO mounts and rejects overlapping paths.
+    let w_idx = knix_ro_mounts::add_mount(mounts, "/work", false);
+    assert(w_idx == 3 && !mounts.records[w_idx].read_only && mounts.records[0].read_only);
+    assert(knix_ro_mounts::add_mount(mounts, "/work/sub", true) < 0);
+    assert(knix_ro_mounts::conflicts_with_file(mounts, "/work/data"));
 }
 
 fn check_linux_fast() {

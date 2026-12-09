@@ -10,6 +10,7 @@ namespace knix_ro_mount_io;
 
 let NOT_MOUNTED: i64 = 1;
 let VIRTUAL_ANCESTOR: i64 = 2;
+let SPECIAL_LEAF: i64 = 3;
 let SYMLINK_LIMIT: i64 = 40;
 let VIRTUAL_FD: i32 = -2;
 
@@ -30,7 +31,22 @@ fn has_mounts(host: const HostMounts&) -> bool {
     return host.mounts.records.len > 0;
 }
 
-fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir: const u8[:], host_dir: const u8[:]) -> bool {
+fn is_read_only(host: const HostMounts&, mount_idx: i64) -> bool {
+    return mount_idx < 0 || mount_idx >= host.mounts.records.len || host.mounts.records[mount_idx].read_only;
+}
+
+fn refresh_stat(host: const HostMounts&, slot: i64, out: knix_linux_ro_mounts::HostStat&) -> i32 {
+    if slot < 0 || slot >= knix_resources::FD_LIMIT || host.open_fds[slot] == -1 { return knix_abi::ERR_BADF as i32; }
+    let fd = host.open_fds[slot];
+    if fd < 0 || is_read_only(host, host.open_mounts[slot]) {
+        out = host.open_stats[slot];
+        return 0;
+    }
+    return knix_linux_ro_mounts::fstat_fd(fd, out);
+}
+
+fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir: const u8[:], host_dir: const u8[:],
+       read_only: bool = true) -> bool {
     if guest_dir.len == 0 || guest_dir[0] != 47 || host_dir.len == 0 { return false; }
     var normalized: u8[>..] = [];
     if !knix_ro_mounts::normalize_mount_path(guest_dir, normalized) { return false; }
@@ -44,11 +60,12 @@ fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir:
     }
     let fd = knix_linux_ro_mounts::open_root(host_dir);
     if fd < 0 { return false; }
-    let idx = knix_ro_mounts::add_mount(host.mounts, guest_dir, true);
+    let idx = knix_ro_mounts::add_mount(host.mounts, guest_dir, read_only);
     if idx < 0 {
         knix_linux_ro_mounts::close_fd(fd);
         return false;
     }
+    if !read_only { knix_linux_ro_mounts::clear_host_umask(); }
     host.root_fds[idx] = fd;
     return true;
 }
@@ -167,19 +184,22 @@ fn reopen_mount_path(host: const HostMounts&, resolved: const u8[:], out_fd: i32
     return 0;
 }
 
-// Resolve a path against mounted read-only directories component-by-component (POSIX VFS semantics:
+// Resolve a path against mounted host directories component-by-component (POSIX VFS semantics:
 // "missing/../top" returns -ENOENT, symlinks re-resolve inside virtual "/" with zero host escape).
 // Returns 0 on success (out_fd owned by caller), NOT_MOUNTED if outside all mounts,
 // VIRTUAL_ANCESTOR if it is a synthesized parent directory of a mount, or negative Linux errno.
 fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const u8[:],
                 follow_final: bool, require_dir: bool,
                 out_fd: i32&, out_mount: i64&, out_stat: knix_linux_ro_mounts::HostStat&,
-                out_guest_path: u8[>..]&) -> i64 {
+                out_guest_path: u8[>..]&,
+                accmode: u64 = 0, create: bool = false, excl: bool = false,
+                trunc: bool = false, mode: u32 = 0) -> i64 {
     out_fd = -1;
     out_mount = -1;
     out_stat = knix_linux_ro_mounts::HostStat {};
     if !has_mounts(host) { return NOT_MOUNTED; }
     if raw_path.len == 0 || raw_path.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NOENT; }
+    let want_write = accmode != 0 || create || trunc;
     var work: u8[>..] = [];
     if raw_path[0] == 47 {
         work.append(raw_path);
@@ -224,11 +244,22 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
             }
             if cur_fd >= 0 {
                 let need_dir = !is_last || require_dir || trailing_slash;
-                let next_fd = knix_linux_ro_mounts::open_component(cur_fd, comp, need_dir);
+                let final_write = is_last && want_write;
+                let ro_mount = is_read_only(host, cur_mount);
+                if final_write && !ro_mount && trailing_slash {
+                    knix_linux_ro_mounts::close_fd(cur_fd);
+                    return knix_abi::ERR_ISDIR;
+                }
+                let next_fd = if final_write && !ro_mount {
+                    knix_linux_ro_mounts::open_component_rw(cur_fd, comp, accmode, create, excl, trunc, need_dir, mode)
+                } else {
+                    knix_linux_ro_mounts::open_component(cur_fd, comp, need_dir)
+                };
                 if next_fd < 0 {
                     let maybe_link = next_fd == knix_linux_ro_mounts::ERR_LOOP ||
                                      next_fd == knix_linux_ro_mounts::ERR_NOTDIR;
-                    if maybe_link && (!is_last || follow_final) {
+                    let can_follow = !is_last || (follow_final && !(create && excl));
+                    if maybe_link && can_follow {
                         var target: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
                         let link_len = knix_linux_ro_mounts::readlink_component(cur_fd, comp, target[..]);
                         if link_len == target.len {
@@ -258,9 +289,14 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                         }
                     }
                     knix_linux_ro_mounts::close_fd(cur_fd);
+                    if final_write && ro_mount { return knix_abi::ERR_ROFS; }
                     return next_fd;
                 }
                 knix_linux_ro_mounts::close_fd(cur_fd);
+                if final_write && ro_mount {
+                    knix_linux_ro_mounts::close_fd(next_fd);
+                    return knix_abi::ERR_ROFS;
+                }
                 cur_fd = next_fd;
                 resolved.push(47);
                 resolved.append(comp);
@@ -299,6 +335,16 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
             knix_linux_ro_mounts::close_fd(cur_fd);
             return knix_abi::ERR_ACCES;
         }
+        if want_write {
+            if is_read_only(host, cur_mount) {
+                knix_linux_ro_mounts::close_fd(cur_fd);
+                return knix_abi::ERR_ROFS;
+            }
+            if st.is_dir {
+                knix_linux_ro_mounts::close_fd(cur_fd);
+                return if create && excl { knix_abi::ERR_EXIST } else { knix_abi::ERR_ISDIR };
+            }
+        }
         if (require_dir || trailing_slash) && !st.is_dir {
             knix_linux_ro_mounts::close_fd(cur_fd);
             return knix_abi::ERR_NOTDIR;
@@ -312,6 +358,66 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
         return 0;
     }
     return knix_abi::ERR_LOOP;
+}
+
+// Resolve the parent directory of a mutating path operation without following the final leaf.
+// Trailing slashes are stripped and reported in out_trailing_slash.
+// Returns 0 (out_dir_fd owned by caller), VIRTUAL_ANCESTOR, NOT_MOUNTED, SPECIAL_LEAF (leaf is "/"/"."/".."), or errno.
+fn resolve_parent_leaf(host: const HostMounts&, base_path: const u8[:], raw_path: const u8[:],
+                       out_dir_fd: i32&, out_mount: i64&, out_leaf: u8[>..]&,
+                       out_trailing_slash: bool&) -> i64 {
+    out_dir_fd = -1;
+    out_mount = -1;
+    out_leaf.clear();
+    out_trailing_slash = false;
+    if !has_mounts(host) { return NOT_MOUNTED; }
+    if raw_path.len == 0 { return knix_abi::ERR_NOENT; }
+    if raw_path.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NAMETOOLONG; }
+    var full: u8[>..] = [];
+    if raw_path[0] == 47 {
+        full.append(raw_path);
+    } else {
+        if base_path.len == 0 || base_path[0] != 47 { full.push(47); }
+        else { full.append(base_path); }
+        if full[full.len - 1] != 47 { full.push(47); }
+        full.append(raw_path);
+    }
+    if full.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NAMETOOLONG; }
+    for b in full { if b == 0 { return knix_abi::ERR_NOENT; } }
+    var end = full.len;
+    while end > 1 && full[end - 1] == 47 {
+        out_trailing_slash = true;
+        end -= 1;
+    }
+    if end == 1 && full[0] == 47 {
+        out_leaf.push(47);
+        return SPECIAL_LEAF;
+    }
+    var split = end;
+    while split > 0 && full[split - 1] != 47 { split -= 1; }
+    let leaf = full[split..end];
+    if leaf == "." || leaf == ".." {
+        if split > 1 {
+            var p_fd: i32 = -1;
+            var p_m: i64 = -1;
+            var p_st = knix_linux_ro_mounts::HostStat {};
+            var p_res: u8[>..] = [];
+            let p_rc = resolve_open(host, "/", full[..split - 1], true, true, p_fd, p_m, p_st, p_res);
+            if p_fd >= 0 { knix_linux_ro_mounts::close_fd(p_fd); }
+            if p_rc < 0 { return p_rc; }
+        }
+        out_leaf.append(leaf);
+        return SPECIAL_LEAF;
+    }
+    var parent: u8[>..] = [];
+    if split <= 1 { parent.push(47); }
+    else { parent.append(full[..split - 1]); }
+    var st = knix_linux_ro_mounts::HostStat {};
+    var resolved_parent: u8[>..] = [];
+    let rc = resolve_open(host, "/", parent[..], true, true, out_dir_fd, out_mount, st, resolved_parent);
+    if rc != 0 { return rc; }
+    out_leaf.append(leaf);
+    return 0;
 }
 
 fn split_parent_leaf(base_path: const u8[:], raw_path: const u8[:], parent_out: u8[>..]&, leaf_out: u8[>..]&) -> bool {
@@ -381,6 +487,7 @@ fn read_whole_file(host: const HostMounts&, guest_path: const u8[:], limit: i64,
     var resolved: u8[>..] = [];
     if resolve_open(host, "/", guest_path, true, false, fd, mount_idx, st, resolved) != 0 { return false; }
     defer knix_linux_ro_mounts::close_fd(fd);
+    if !is_read_only(host, mount_idx) { return false; }
     if !st.is_reg || st.size < 0 || st.size > limit { return false; }
     out.resize(st.size, 0);
     var offset: i64 = 0;
@@ -470,23 +577,44 @@ fn rewrite_dirent_inodes(mount_idx: i64, data: u8[:]) {
     }
 }
 
-fn metadata(mount_idx: i64, st: knix_linux_ro_mounts::HostStat, guest_path: const u8[:] = "") -> knix_resources::FileMetadata {
+fn metadata(host: const HostMounts&, mount_idx: i64, st: knix_linux_ro_mounts::HostStat,
+            guest_path: const u8[:] = "") -> knix_resources::FileMetadata {
     if mount_idx < 0 {
         return knix_resources::FileMetadata { inode: ancestor_inode(guest_path), mode: 0x416d };
     }
     let ino = encode_inode(mount_idx, st.inode);
+    let dev = (mount_idx + 2) as u64;
+    let ro = is_read_only(host, mount_idx);
+    let links = if st.nlink > 0 { st.nlink } else { 1 };
+    let accessed = knix_resources::FileTime { st.atime_sec, st.atime_nsec };
+    let modified = knix_resources::FileTime { st.mtime_sec, st.mtime_nsec };
+    let changed = knix_resources::FileTime { st.ctime_sec, st.ctime_nsec };
     if st.is_dir {
-        return knix_resources::FileMetadata { inode: ino, mode: 0x416d };
+        let mode = if ro { 0x416d } else { 0x4000 | (st.mode & 0x1ff) };
+        return knix_resources::FileMetadata {
+            device: dev, inode: ino, mode: mode, links: links,
+            accessed: accessed, modified: modified, changed: changed, file_times: true,
+        };
     }
     let size = if st.size > 0 { st.size as u64 } else { 0 };
     if st.is_link {
-        return knix_resources::FileMetadata { inode: ino, mode: 0xa1ff, size: size };
+        return knix_resources::FileMetadata {
+            device: dev, inode: ino, mode: 0xa1ff, size: size, links: links,
+            accessed: accessed, modified: modified, changed: changed, file_times: true,
+        };
     }
     let exec_bit = (st.mode & 0x49) != 0;
+    let mode = if ro { (if exec_bit { 0x816d } else { 0x8124 }) } else { 0x8000 | (st.mode & 0x1ff) };
     return knix_resources::FileMetadata {
+        device: dev,
         inode: ino,
         size: size,
         blocks: (size + 511) / 512,
-        mode: if exec_bit { 0x816d } else { 0x8124 },
+        mode: mode,
+        links: links,
+        accessed: accessed,
+        modified: modified,
+        changed: changed,
+        file_times: true,
     };
 }

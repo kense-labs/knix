@@ -61,7 +61,8 @@ fn unavailable() -> i64 {
     return 125;
 }
 
-fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], machine: i32,
+fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dir: const u8[:],
+                                         machine: i32,
                                          scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
                                          read: Read, fork: Fork) -> i64 {
     if machine == 0 { return unavailable(); }
@@ -82,10 +83,14 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
     for i in ro_dirs.len / 2 {
         let guest_dir = ro_dirs[i * 2];
         let host_dir = ro_dirs[i * 2 + 1];
-        if !knix_ro_mount_io::add(ro_mounts, files, guest_dir, host_dir) {
+        if !knix_ro_mount_io::add(ro_mounts, files, guest_dir, host_dir, true) {
             report("invalid read-only directory mount");
             return 126;
         }
+    }
+    if rw_dir.len != 0 && !knix_ro_mount_io::add(ro_mounts, files, "/work", rw_dir, false) {
+        report("invalid writable workspace mount");
+        return 126;
     }
     return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, ro_mounts, machine as u16, scheduling, identity, read, fork);
 }
@@ -279,6 +284,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var buffer: u8[65536] = [0; 65536];
     let max_fds = knix_limit_calls::fd_limit(scheduling);
     var table = knix_resources::DescriptorTable { allocation_limit: max_fds };
+    var fs = knix_io::ProcessFs {};
     var memory = knix_execution::GuestMemory { image: plan, arena_limit: knix_limit_calls::arena_bytes(scheduling) };
     var output_left = grants.output_limit;
     var threads = knix_execution::ThreadGroup {};
@@ -617,7 +623,7 @@ fn execute(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 backend_status = status;
                 fast_spans_dirty = true;
             } else {
-                result = knix_io::dispatch(target, memory, files, ro_mounts, table, frame[..], buffer[..],
+                result = knix_io::dispatch(target, memory, files, ro_mounts, table, fs, frame[..], buffer[..],
                                            output_left, deadline, machine);
                 if frame[0] != knix_abi::SYS_WRITE && frame[0] != knix_abi::SYS_WRITEV &&
                    frame[0] != knix_abi::SYS_FSTAT && frame[0] != knix_abi::SYS_FSTATFS {
