@@ -85,7 +85,10 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
             return 126;
         }
     }
-    var ro_mounts = knix_ro_mount_io::HostMounts {};
+    var ro_mounts = knix_ro_mount_io::HostMounts {
+        owner_uid: identity.identity.uid,
+        owner_gid: identity.identity.gid,
+    };
     defer knix_ro_mount_io::close_all(ro_mounts);
     for i in ro_dirs.len / 2 {
         let guest_dir = ro_dirs[i * 2];

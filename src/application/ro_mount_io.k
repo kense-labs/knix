@@ -1,4 +1,5 @@
 import std;
+import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.file_metadata;
 import domain.resources.ro_mounts;
@@ -25,6 +26,8 @@ root struct HostMounts {
     dir_path_limits: i64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
     dir_paths: u8[>..] = [],
     open_dir_count: i64 = 0,
+    owner_uid: u32 = knix_policy::GUEST_UID,
+    owner_gid: u32 = knix_policy::GUEST_GID,
 }
 
 fn has_mounts(host: const HostMounts&) -> bool {
@@ -627,6 +630,8 @@ fn metadata(host: const HostMounts&, mount_idx: i64, st: knix_linux_ro_mounts::H
     let ino = encode_inode(mount_idx, st.inode);
     let dev = (mount_idx + 2) as u64;
     let ro = is_read_only(host, mount_idx);
+    let owner_uid: u32 = if ro { 0 } else { host.owner_uid };
+    let owner_gid: u32 = if ro { 0 } else { host.owner_gid };
     let links = if st.nlink > 0 { st.nlink } else { 1 };
     let accessed = knix_resources::FileTime { st.atime_sec, st.atime_nsec };
     let modified = knix_resources::FileTime { st.mtime_sec, st.mtime_nsec };
@@ -634,14 +639,14 @@ fn metadata(host: const HostMounts&, mount_idx: i64, st: knix_linux_ro_mounts::H
     if st.is_dir {
         let mode = if ro { 0x416d } else { 0x4000 | (st.mode & 0x1ff) };
         return knix_resources::FileMetadata {
-            device: dev, inode: ino, mode: mode, links: links,
+            device: dev, inode: ino, mode: mode, links: links, uid: owner_uid, gid: owner_gid,
             accessed: accessed, modified: modified, changed: changed, file_times: true,
         };
     }
     let size = if st.size > 0 { st.size as u64 } else { 0 };
     if st.is_link {
         return knix_resources::FileMetadata {
-            device: dev, inode: ino, mode: 0xa1ff, size: size, links: links,
+            device: dev, inode: ino, mode: 0xa1ff, size: size, links: links, uid: owner_uid, gid: owner_gid,
             accessed: accessed, modified: modified, changed: changed, file_times: true,
         };
     }
@@ -654,6 +659,8 @@ fn metadata(host: const HostMounts&, mount_idx: i64, st: knix_linux_ro_mounts::H
         blocks: (size + 511) / 512,
         mode: mode,
         links: links,
+        uid: owner_uid,
+        gid: owner_gid,
         accessed: accessed,
         modified: modified,
         changed: changed,
