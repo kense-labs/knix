@@ -12,9 +12,11 @@ import shim.linux_x86_64.syscall;
 namespace knix_pages;
 
 fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
-         ro_mounts: const knix_ro_mount_io::HostMounts&, frame: const u64[:], deadline: i64, machine: u16) -> i64, i32 {
+         ro_mounts: const knix_ro_mount_io::HostMounts&, frame: const u64[:], deadline: i64, machine: u16,
+         out_change: PageChange&) -> i64, i32 {
+    out_change = PageChange {};
     var proposed = knix_execution::GuestMemory {};
-    let change, validation = plan_change(memory, table, frame, proposed);
+    let change, validation = plan_change(memory, table, frame, proposed, true, true, false);
     if validation < 0 || change.range.limit == 0 { return validation, 0; }
 
     if change.action == MAP && change.host_ro_slot >= 0 {
@@ -22,14 +24,25 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
         if slot < 0 || slot >= knix_resources::FD_LIMIT || ro_mounts.open_fds[slot] < 0 {
             return knix_abi::ERR_BADF, 0;
         }
-        if !knix_ro_mount_io::is_read_only(ro_mounts, ro_mounts.open_mounts[slot]) &&
+        let mount_idx = ro_mounts.open_mounts[slot];
+        if !knix_ro_mount_io::is_read_only(ro_mounts, mount_idx) &&
            (change.permissions & knix_execution::CAN_EXEC) != 0 {
             return knix_abi::ERR_ACCES, 0;
+        }
+        if change.shared && change.writable && knix_ro_mount_io::is_read_only(ro_mounts, mount_idx) {
+            return knix_abi::ERR_ACCES, 0;
+        }
+        if change.shared && change.writable && mount_idx == knix_ro_mount_io::MEMFD_MOUNT {
+            let seals = knix_linux_ro_mounts::fcntl_cmd(ro_mounts.open_fds[slot], 1034, 0);
+            if seals >= 0 && (seals & 8) != 0 { return knix_abi::ERR_PERM, 0; }
         }
         let result, status = apply_host_ro_map(pid, ro_mounts, change, deadline, machine);
         if status < 0 { return 0, status; }
         if change.replace != 0 && result < 0 { return 0, result as i32; }
-        if result >= 0 { memory = proposed; }
+        if result >= 0 {
+            memory = proposed;
+            out_change = change;
+        }
         return result, 0;
     }
 
@@ -38,7 +51,10 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
     // A failed change can have affected some VMAs. Terminate the worker
     // instead of resuming it with a page table that may differ from ours.
     if (change.action != MAP || change.replace != 0) && result < 0 { return 0, result as i32; }
-    if result >= 0 { memory = proposed; }
+    if result >= 0 {
+        memory = proposed;
+        out_change = change;
+    }
     return result, 0;
 }
 
@@ -59,7 +75,7 @@ fn apply_host_ro_map(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
     var result: i64 = 0;
     // Map anonymous RW inside the arena (zero child fds, strict seccomp preserved), populate, then lock down.
     let status = knix_linux_calls::pages(pid, machine, MAP, change.range.start, length, 3,
-                                         -1, 0, change.replace, deadline, result);
+                                         -1, 0, change.replace, deadline, result, change.shared);
     if status < 0 || result < 0 { return result, status; }
     if file_size > 0 && change.offset < (file_size as u64) {
         let to_copy = min(length, (file_size as u64) - change.offset);
@@ -93,6 +109,6 @@ fn apply_change(pid: i32, change: PageChange, deadline: i64, machine: u16) -> i6
                              ((change.permissions & 4) >> 2)) as u64;
     var result: i64 = 0;
     let status = knix_linux_calls::pages(pid, machine, change.action, change.range.start, length, native_protection,
-                                        change.file, change.offset, change.replace, deadline, result);
+                                        change.file, change.offset, change.replace, deadline, result, change.shared);
     return result, status;
 }

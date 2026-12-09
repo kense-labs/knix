@@ -304,6 +304,25 @@ fn fcntl_cmd(fd: i32, cmd: u64, arg: u64) -> i64 {
     return knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), fd as! u64, cmd, arg);
 }
 
+fn fsetxattr_fd(fd: i32, name: const u8[:], value: const u8[:], flags: u64) -> i32 {
+    let name_addr = knix_linux_kernel::buffer_address(name);
+    let val_addr = if value.len > 0 { knix_linux_kernel::buffer_address(value) } else { 0 };
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(190, 7), fd as! u64, name_addr,
+                                     val_addr, value.len as u64, flags) as i32;
+}
+
+fn fgetxattr_fd(fd: i32, name: const u8[:], out: u8[:]) -> i64 {
+    let name_addr = knix_linux_kernel::buffer_address(name);
+    let out_addr = if out.len > 0 { knix_linux_kernel::buffer_address(out) } else { 0 };
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(193, 10), fd as! u64, name_addr,
+                                     out_addr, out.len as u64);
+}
+
+fn fremovexattr_fd(fd: i32, name: const u8[:]) -> i32 {
+    let name_addr = knix_linux_kernel::buffer_address(name);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(199, 16), fd as! u64, name_addr) as i32;
+}
+
 fn close_fd(fd: i32) {
     if fd >= 0 { knix_host_file::close(fd); }
 }

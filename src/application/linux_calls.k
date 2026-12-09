@@ -8,6 +8,7 @@ import shim.linux_x86_64.syscall;
 
 namespace knix_linux_calls;
 
+let MAP_SHARED: u64 = 0x1;
 let MAP_PRIVATE: u64 = 0x2;
 let MAP_FIXED: u64 = 0x10;
 let MAP_ANONYMOUS: u64 = 0x20;
@@ -38,7 +39,7 @@ fn rewind(pid: i32, machine: u16) -> i32 {
 }
 
 fn pages(pid: i32, machine: u16, action: i32, address: u64, length: u64, protection: u64,
-         file: i32, offset: u64, replace: i32, deadline: i64, result: i64&) -> i32 {
+         file: i32, offset: u64, replace: i32, deadline: i64, result: i64&, shared: bool = false) -> i32 {
     let mapping = action == knix_execution::MAP_PAGES;
     let in_arena = address >= knix_execution::ARENA_START && address < knix_execution::ARENA_END &&
                    length <= knix_execution::ARENA_END - address;
@@ -55,7 +56,8 @@ fn pages(pid: i32, machine: u16, action: i32, address: u64, length: u64, protect
 
     let operations = [knix_abi::SYS_MMAP, knix_abi::SYS_MPROTECT, knix_abi::SYS_MUNMAP];
     let fixed = if replace != 0 { MAP_FIXED } else { MAP_FIXED_NOREPLACE };
-    let flags = MAP_PRIVATE | fixed | (if file < 0 { MAP_ANONYMOUS } else { 0 });
+    let sharing = if shared && file < 0 { MAP_SHARED } else { MAP_PRIVATE };
+    let flags = sharing | fixed | (if file < 0 { MAP_ANONYMOUS } else { 0 });
     let fd = if file < 0 { NO_FD } else { knix_linux_startup::BACKING_FD + (file as u64) };
     let args: u64[6] = [address, length, protection, flags, fd, offset];
     let status = run(pid, machine, operations[action], args[..], deadline, result);

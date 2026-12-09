@@ -2487,6 +2487,311 @@ int main(void) {
                 assert r_df.returncode == 0 and b"/work" in r_df.stdout, r_df
 
 
+def check_wave_o15():
+    """Verify Wave O15: MAP_SHARED (anon, /dev/zero, /work, memfd), msync, cross-process futexes + robust death, and 16 xattr syscalls."""
+    src = r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/futex.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <sys/xattr.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef SYS_setxattrat
+#define SYS_setxattrat 463
+#define SYS_getxattrat 464
+#define SYS_listxattrat 465
+#define SYS_removexattrat 466
+#endif
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#define F_SEAL_WRITE 0x0008
+#endif
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 1U
+#define MFD_ALLOW_SEALING 2U
+#endif
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000
+#endif
+
+struct xattr_args_abi {
+    uint64_t value;
+    uint32_t size;
+    uint32_t flags;
+};
+
+static void fail(int code) {
+    fprintf(stderr, "o15 fail %d (errno=%d)\n", code, errno);
+    _exit(code);
+}
+
+static long futex_call(uint32_t *uaddr, int op, uint32_t val, const struct timespec *ts, uint32_t *uaddr2, uint32_t val3) {
+    return syscall(SYS_futex, uaddr, op, val, ts, uaddr2, val3);
+}
+
+static void test_anon_and_devzero_shared(void) {
+    uint32_t *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) fail(1);
+    p[0] = 0;
+    p[1024] = 0;
+
+    if (msync(p, 0, MS_SYNC) != 0) fail(2);
+    if (msync((char *)p + 1, 4096, MS_SYNC) != -1 || errno != EINVAL) fail(3);
+    if (msync(p, 4096, MS_ASYNC | MS_SYNC) != -1 || errno != EINVAL) fail(4);
+    if (msync(p, 4096, 8) != -1 || errno != EINVAL) fail(5);
+    if (msync(p, 8192, MS_SYNC) != 0) fail(6);
+    if (mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_ANONYMOUS, -1, 0) != MAP_FAILED || errno != EACCES) fail(7);
+
+    pid_t pid = fork();
+    if (pid < 0) fail(8);
+    if (pid == 0) {
+        p[0] = 1;
+        futex_call(&p[0], FUTEX_WAKE, 1, NULL, NULL, 0);
+        if (futex_call(&p[1024], FUTEX_WAIT_BITSET, 0, NULL, NULL, 0x4) != 0) _exit(9);
+        p[1024] = 0x55aa1234U;
+        _exit(0);
+    }
+    struct timespec ts = { .tv_sec = 2, .tv_nsec = 0 };
+    while (p[0] == 0) {
+        long r = futex_call(&p[0], FUTEX_WAIT, 0, &ts, NULL, 0);
+        if (r < 0 && errno != EAGAIN) fail(10);
+    }
+    // Wrong bitset and private wake must not wake shared waiter.
+    if (futex_call(&p[1024], FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0) != 0) fail(11);
+    if (futex_call(&p[1024], FUTEX_WAKE_BITSET, 1, NULL, NULL, 0x2) != 0) fail(12);
+    int woken = 0;
+    for (int i = 0; i < 100 && !woken; i++) {
+        long w = futex_call(&p[1024], FUTEX_WAKE_BITSET, 1, NULL, NULL, 0x4);
+        if (w == 1) { woken = 1; break; }
+        struct timespec sl = { 0, 5000000 };
+        nanosleep(&sl, NULL);
+    }
+    if (!woken) fail(13);
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) fail(14);
+    if (p[1024] != 0x55aa1234U) fail(15);
+    if (munmap(p, 8192) != 0) fail(16);
+    if (msync(p, 4096, MS_SYNC) != -1 || errno != ENOMEM) fail(17);
+
+    // /dev/zero MAP_SHARED
+    int zfd = open("/dev/zero", O_RDWR);
+    if (zfd < 0) fail(18);
+    uint32_t *zp = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, zfd, 0);
+    close(zfd);
+    if (zp == MAP_FAILED) fail(19);
+    pid = fork();
+    if (pid < 0) fail(20);
+    if (pid == 0) {
+        zp[0] = 0xfeedfaceU;
+        _exit(0);
+    }
+    if (waitpid(pid, &st, 0) != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) fail(21);
+    if (zp[0] != 0xfeedfaceU) fail(22);
+    munmap(zp, 4096);
+}
+
+static void test_file_and_memfd_shared(void) {
+    int fd = open("/work/shared-o15.bin", O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0 || ftruncate(fd, 8192) != 0) fail(30);
+
+    // O_RDONLY fd mapped MAP_SHARED|PROT_READ must reject mprotect escalation to PROT_WRITE.
+    int rfd = open("/work/shared-o15.bin", O_RDONLY);
+    if (rfd < 0) fail(31);
+    void *rp = mmap(NULL, 4096, PROT_READ, MAP_SHARED, rfd, 0);
+    if (rp == MAP_FAILED) fail(32);
+    if (mprotect(rp, 4096, PROT_READ | PROT_WRITE) != -1 || errno != EACCES) fail(33);
+    if (mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, rfd, 0) != MAP_FAILED || errno != EACCES) fail(34);
+    if (mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0) != MAP_FAILED || errno != EACCES) fail(35);
+
+    uint32_t *a = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    uint32_t *b = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 4096);
+    if (a == MAP_FAILED || b == MAP_FAILED) fail(36);
+
+    // Map write -> pread & msync & RO view coherence.
+    memcpy(a, "KNIX-MAP-SYNC", 13);
+    if (msync(a, 4096, MS_SYNC) != 0) fail(37);
+    char buf[32] = {0};
+    if (pread(fd, buf, 13, 0) != 13 || memcmp(buf, "KNIX-MAP-SYNC", 13) != 0) fail(38);
+    if (memcmp(rp, "KNIX-MAP-SYNC", 13) != 0) fail(39);
+
+    // pwrite -> live MAP_SHARED view coherence.
+    if (pwrite(fd, "FROM-PWRITE!!", 13, 0) != 13) fail(40);
+    if (memcmp(a, "FROM-PWRITE!!", 13) != 0 || memcmp(rp, "FROM-PWRITE!!", 13) != 0) fail(41);
+
+    // Cross-process shared futex + robust owner death across aliased file offsets.
+    a[0] = 0;
+    a[1024] = 0;
+    pid_t pid = fork();
+    if (pid < 0) fail(42);
+    if (pid == 0) {
+        struct robust_list_head head;
+        struct robust_list node;
+        node.next = &head.list;
+        head.list.next = &node;
+        head.futex_offset = (long)((char *)&a[1024] - (char *)&node);
+        head.list_op_pending = NULL;
+        if (syscall(SYS_set_robust_list, &head, sizeof(head)) != 0) _exit(43);
+        a[1024] = FUTEX_WAITERS | (uint32_t)getpid();
+        a[0] = 1;
+        futex_call(&a[0], FUTEX_WAKE, 1, NULL, NULL, 0);
+        struct timespec sl = { 0, 80000000 };
+        nanosleep(&sl, NULL);
+        _exit(11);
+    }
+    struct timespec ts = { .tv_sec = 2, .tv_nsec = 0 };
+    while (a[0] == 0) {
+        long r = futex_call(&a[0], FUTEX_WAIT, 0, &ts, NULL, 0);
+        if (r < 0 && errno != EAGAIN) fail(44);
+    }
+    long w = futex_call(&b[0], FUTEX_WAIT, FUTEX_WAITERS | (uint32_t)pid, &ts, NULL, 0);
+    if (w != 0) fail(45);
+    if (b[0] != (FUTEX_WAITERS | FUTEX_OWNER_DIED)) fail(46);
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 11) fail(47);
+
+    // Truncating zeroes tail in live mapping.
+    if (ftruncate(fd, 4096) != 0) fail(48);
+    if (b[0] != 0) fail(49);
+    munmap(a, 8192);
+    munmap(b, 4096);
+    munmap(rp, 4096);
+    close(rfd);
+    close(fd);
+
+    // memfd MAP_SHARED + F_SEAL_WRITE EBUSY / EPERM enforcement.
+    int mfd = (int)syscall(SYS_memfd_create, "shared-mfd", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (mfd < 0 || ftruncate(mfd, 4096) != 0) fail(50);
+    char *mp = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+    if (mp == MAP_FAILED) fail(51);
+    memcpy(mp, "MEMFD-SHARED", 12);
+    if (fcntl(mfd, F_ADD_SEALS, F_SEAL_WRITE) != -1 || errno != EBUSY) fail(52);
+    if (msync(mp, 4096, MS_SYNC) != 0) fail(53);
+    memset(buf, 0, sizeof(buf));
+    if (pread(mfd, buf, 12, 0) != 12 || memcmp(buf, "MEMFD-SHARED", 12) != 0) fail(54);
+    munmap(mp, 4096);
+    if (fcntl(mfd, F_ADD_SEALS, F_SEAL_WRITE) != 0) fail(55);
+    if (mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0) != MAP_FAILED || errno != EPERM) fail(56);
+    // Read-only MAP_SHARED on sealed memfd still succeeds.
+    char *mro = mmap(NULL, 4096, PROT_READ, MAP_SHARED, mfd, 0);
+    if (mro == MAP_FAILED || memcmp(mro, "MEMFD-SHARED", 12) != 0) fail(57);
+    munmap(mro, 4096);
+    close(mfd);
+}
+
+static void test_xattrs(int phase) {
+    const char *file = "/work/o15-xa.bin";
+    const char *alias = "/work/o15-xa-alias.bin";
+    const char *linkp = "/work/o15-xa-link";
+    const char *dirp = "/work/o15-xa-dir";
+    char buf[128];
+
+    if (phase == 1) {
+        int fd = open(file, O_CREAT | O_RDWR | O_TRUNC, 0644);
+        if (fd < 0) fail(60);
+        if (fsetxattr(fd, "user.Tag", "val1", 4, XATTR_CREATE) != 0) fail(61);
+        if (setxattr(file, "user.Tag", "x", 1, XATTR_CREATE) != -1 || errno != EEXIST) fail(62);
+        if (setxattr(file, "user.tag", "", 0, XATTR_REPLACE) != -1 || errno != ENODATA) fail(63);
+        if (setxattr(file, "user.tag", "val2", 4, XATTR_CREATE) != 0) fail(64);
+        memset(buf, 0, sizeof(buf));
+        if (fgetxattr(fd, "user.Tag", buf, sizeof(buf)) != 4 || memcmp(buf, "val1", 4) != 0) fail(65);
+        if (getxattr(file, "user.Tag", buf, 3) != -1 || errno != ERANGE) fail(66);
+        if (flistxattr(fd, buf, sizeof(buf)) != 18 || memcmp(buf, "user.Tag\0user.tag\0", 18) != 0) fail(67);
+
+        if (link(file, alias) != 0 || symlink("o15-xa.bin", linkp) != 0 || mkdir(dirp, 0755) != 0) fail(68);
+        if (lsetxattr(dirp, "user.dir", "d", 1, 0) != 0 || lgetxattr(dirp, "user.dir", buf, sizeof(buf)) != 1 ||
+            lremovexattr(dirp, "user.dir") != 0 || rmdir(dirp) != 0) fail(69);
+        if (getxattr(linkp, "user.Tag", buf, sizeof(buf)) != 4) fail(70);
+        if (llistxattr(linkp, buf, sizeof(buf)) != 0 ||
+            lgetxattr(linkp, "user.Tag", buf, sizeof(buf)) != -1 || errno != ENODATA ||
+            lsetxattr(linkp, "user.Tag", "x", 1, 0) != -1 || errno != EPERM ||
+            lremovexattr(linkp, "user.Tag") != -1 || errno != EPERM) fail(71);
+
+        // *xattrat + O_PATH -> EBADF
+        struct xattr_args_abi set_a = { .value = (uint64_t)(uintptr_t)"atval", .size = 5, .flags = XATTR_REPLACE };
+        if (syscall(SYS_setxattrat, fd, "", AT_EMPTY_PATH, "user.tag", &set_a, sizeof(set_a)) != 0) fail(72);
+        memset(buf, 0, sizeof(buf));
+        struct xattr_args_abi get_a = { .value = (uint64_t)(uintptr_t)buf, .size = sizeof(buf), .flags = 0 };
+        if (syscall(SYS_getxattrat, AT_FDCWD, alias, 0, "user.tag", &get_a, sizeof(get_a)) != 5 ||
+            memcmp(buf, "atval", 5) != 0) fail(73);
+        if (syscall(SYS_listxattrat, fd, "", AT_EMPTY_PATH, buf, sizeof(buf)) != 18) fail(74);
+        if (syscall(SYS_removexattrat, AT_FDCWD, alias, 0, "user.tag") != 0) fail(75);
+        int pfd = open(alias, O_PATH);
+        if (pfd < 0) fail(76);
+        if (fgetxattr(pfd, "user.Tag", buf, sizeof(buf)) != -1 || errno != EBADF) fail(77);
+        if (syscall(SYS_getxattrat, pfd, "", AT_EMPTY_PATH, "user.Tag", &get_a, sizeof(get_a)) != -1 || errno != EBADF) fail(78);
+        close(pfd);
+
+        // memfd xattrs + read-only grant EROFS
+        int mfd = (int)syscall(SYS_memfd_create, "xa-mfd", MFD_CLOEXEC);
+        if (mfd < 0 || fsetxattr(mfd, "user.m", "ok", 2, 0) != 0 ||
+            fgetxattr(mfd, "user.m", buf, sizeof(buf)) != 2 || memcmp(buf, "ok", 2) != 0) fail(79);
+        close(mfd);
+        if (setxattr("/granted.txt", "user.Tag", "no", 2, 0) != -1 || errno != EROFS) fail(80);
+        if (getxattr("/granted.txt", "user.Tag", buf, sizeof(buf)) != -1 || errno != ENODATA) fail(81);
+        close(fd);
+    } else if (phase == 2) {
+        // Root phase (--uid 0): trusted.* namespace
+        if (geteuid() != 0) fail(82);
+        if (setxattr(alias, "trusted.sec", "root", 4, XATTR_CREATE) != 0) fail(83);
+        memset(buf, 0, sizeof(buf));
+        if (getxattr(alias, "trusted.sec", buf, sizeof(buf)) != 4 || memcmp(buf, "root", 4) != 0) fail(84);
+        if (listxattr(alias, buf, sizeof(buf)) != 21 || memcmp(buf, "trusted.sec\0user.Tag\0", 21) != 0) fail(85);
+    } else if (phase == 3) {
+        // Non-owner phase (--uid 4243): trusted hidden, user.* read-only (EACCES on write)
+        if (getxattr(alias, "trusted.sec", buf, sizeof(buf)) != -1 || errno != ENODATA) fail(86);
+        if (setxattr(alias, "trusted.sec", "x", 1, 0) != -1 || errno != EPERM) fail(87);
+        if (setxattr(alias, "user.Tag", "x", 1, 0) != -1 || errno != EACCES) fail(88);
+        if (getxattr(alias, "user.Tag", buf, sizeof(buf)) != 4 || memcmp(buf, "val1", 4) != 0) fail(89);
+        if (listxattr(alias, buf, sizeof(buf)) != 9 || memcmp(buf, "user.Tag\0", 9) != 0) fail(90);
+    }
+}
+
+int main(int argc, char **argv) {
+    int phase = (argc > 1) ? atoi(argv[1]) : 1;
+    if (phase == 1) {
+        test_anon_and_devzero_shared();
+        test_file_and_memfd_shared();
+    }
+    test_xattrs(phase);
+    printf("wave o15 phase %d passed\n", phase);
+    return 0;
+}
+"""
+    mounts = ["--ro-dir", "/usr", "/usr"]
+    for d in ("/lib", "/lib64", "/bin"):
+        if os.path.isdir(d):
+            mounts.extend(("--ro-dir", d, d))
+
+    with TemporaryDirectory(prefix="knix-o15-", dir=str(BUILD)) as scratch:
+        c_path = Path(scratch) / "o15.c"
+        bin_path = Path(scratch) / "o15"
+        work_dir = Path(scratch) / "work"
+        snap = Path(scratch) / "snap.txt"
+        work_dir.mkdir()
+        snap.write_bytes(b"snapshot")
+        c_path.write_text(src)
+        subprocess.run([*CC, "-Wall", "-Wextra", "-Werror", "-O2", c_path, "-o", bin_path], check=True)
+        r1 = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                    *mounts, "--ro", "/granted.txt", snap, "--rw", work_dir, "--", bin_path, "1")
+        assert r1.returncode == 0 and r1.stdout == b"wave o15 phase 1 passed\n" and r1.stderr == b"", r1
+        r2 = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                    *mounts, "--rw", work_dir, "--uid", "0", "--gid", "0", "--", bin_path, "2")
+        assert r2.returncode == 0 and r2.stdout == b"wave o15 phase 2 passed\n" and r2.stderr == b"", r2
+        r3 = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                    *mounts, "--rw", work_dir, "--uid", "4243", "--gid", "702", "--", bin_path, "3")
+        assert r3.returncode == 0 and r3.stdout == b"wave o15 phase 3 passed\n" and r3.stderr == b"", r3
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -2675,4 +2980,5 @@ if __name__ == "__main__":
     check_wave_o12()
     check_wave_o13()
     check_wave_o14()
+    check_wave_o15()
     print("Linux ELF runner integration passed")

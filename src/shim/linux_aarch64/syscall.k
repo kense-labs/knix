@@ -8,6 +8,18 @@ struct Syscall {
 }
 
 let CALLS = [
+    Syscall { 5, knix_abi::SYS_SETXATTR },
+    Syscall { 6, knix_abi::SYS_LSETXATTR },
+    Syscall { 7, knix_abi::SYS_FSETXATTR },
+    Syscall { 8, knix_abi::SYS_GETXATTR },
+    Syscall { 9, knix_abi::SYS_LGETXATTR },
+    Syscall { 10, knix_abi::SYS_FGETXATTR },
+    Syscall { 11, knix_abi::SYS_LISTXATTR },
+    Syscall { 12, knix_abi::SYS_LLISTXATTR },
+    Syscall { 13, knix_abi::SYS_FLISTXATTR },
+    Syscall { 14, knix_abi::SYS_REMOVEXATTR },
+    Syscall { 15, knix_abi::SYS_LREMOVEXATTR },
+    Syscall { 16, knix_abi::SYS_FREMOVEXATTR },
     Syscall { 17, knix_abi::SYS_GETCWD },
     Syscall { 19, knix_abi::SYS_EVENTFD2 },
     Syscall { 20, knix_abi::SYS_EPOLL_CREATE1 },
@@ -152,6 +164,7 @@ let CALLS = [
     Syscall { 221, knix_abi::SYS_EXECVE },
     Syscall { 222, knix_abi::SYS_MMAP },
     Syscall { 226, knix_abi::SYS_MPROTECT },
+    Syscall { 227, knix_abi::SYS_MSYNC },
     Syscall { 240, knix_abi::SYS_RT_TGSIGQUEUEINFO },
     Syscall { 242, knix_abi::SYS_ACCEPT4 },
     Syscall { 260, knix_abi::SYS_WAIT4 },
@@ -175,6 +188,10 @@ let CALLS = [
     Syscall { 454, knix_abi::SYS_FUTEX_WAKE },
     Syscall { 455, knix_abi::SYS_FUTEX_WAIT },
     Syscall { 456, knix_abi::SYS_FUTEX_REQUEUE },
+    Syscall { 463, knix_abi::SYS_SETXATTRAT },
+    Syscall { 464, knix_abi::SYS_GETXATTRAT },
+    Syscall { 465, knix_abi::SYS_LISTXATTRAT },
+    Syscall { 466, knix_abi::SYS_REMOVEXATTRAT },
 ];
 
 fn operation(number: u64) -> u64 {

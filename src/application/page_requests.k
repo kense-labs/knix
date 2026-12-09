@@ -78,8 +78,15 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
             if !found || (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return PageChange {}, knix_abi::ERR_BADF; }
             if !shared && description.kind == .File {
                 file = description.resource as i32;
-            } else if !shared && description.kind == .HostRoFile {
+            } else if description.kind == .HostRoFile && (!shared || workspace_files) {
                 if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 1 { return PageChange {}, knix_abi::ERR_ACCES; }
+                writable = (description.status_flags & knix_workspace_abi::O_ACCMODE) == 2;
+                if shared && !writable && (permissions & knix_execution::CAN_WRITE) != 0 {
+                    return PageChange {}, knix_abi::ERR_ACCES;
+                }
+                if shared && (permissions & knix_execution::CAN_EXEC) != 0 {
+                    return PageChange {}, knix_abi::ERR_ACCES;
+                }
                 host_ro_slot = description.resource;
             } else if zero || (workspace_files && description.kind == .WorkspaceFile) {
                 if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 1 ||

@@ -4,6 +4,7 @@ namespace knix_ptrace;
 
 let TRACEME: u32 = 0;
 let PEEKDATA: u32 = 2;
+let POKEDATA: u32 = 5;
 let POKEUSER: u32 = 6;
 let CONT: u32 = 7;
 let GETREGS: u32 = 12;
@@ -43,6 +44,10 @@ fn peek_word(pid: i32, address: u64) -> u64, i64 {
     var result: u64[1] = [0];
     let status = with_data(PEEKDATA, pid, address, bytes_of(result));
     return result[0], status;
+}
+
+fn poke_word(pid: i32, address: u64, value: u64) -> i32 {
+    return call(POKEDATA, pid, address, value) as i32;
 }
 
 fn resume(pid: i32, operation: u32, delivery: u64) -> i32 {

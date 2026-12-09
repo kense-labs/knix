@@ -57,9 +57,18 @@ jobs:
           timeout 10s ./build/linux-futex-requeue-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_wake_op.k build/linux-futex-wake-op-x86-64.elf static
           timeout 10s ./build/linux-futex-wake-op-x86-64.elf
-          temp=$(mktemp -d)
+          temp=$(mktemp -d ./build/o15-XXXXXX)
           trap 'rm -rf -- "$temp"' EXIT
           timeout 10s ./build/linux-futex-wake-op-x86-64.elf "$temp/wake-op.bin"
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_shared_futex.k build/linux-shared-futex-x86-64.elf static
+          timeout 15s ./build/knix run -- ./build/linux-shared-futex-x86-64.elf
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-shared-futex-x86-64.elf workspace
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_xattrs.k build/linux-xattrs-x86-64.elf static
+          printf 'guest snapshot' > "$temp/snap.txt"
+          timeout 15s ./build/knix run --rw "$temp" --ro /granted.txt "$temp/snap.txt" -- ./build/linux-xattrs-x86-64.elf
+          timeout 15s ./build/knix run --rw "$temp" --uid 0 --gid 0 -- ./build/linux-xattrs-x86-64.elf root check
+          timeout 15s ./build/knix run --rw "$temp" --uid 4243 --gid 702 -- ./build/linux-xattrs-x86-64.elf user outside check
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-xattrs-x86-64.elf persist
       - name: Verify Linux vector futex waits
         if: runner.os == 'Linux'
         run: |
@@ -86,6 +95,8 @@ jobs:
           timeout 10s ./build/linux-futex-pi.elf dead-shared
           timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf
           timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf owner
+          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf shared
+          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf dead-shared
       - name: Verify PI futex condition requeue and handoff
         if: runner.os == 'Linux'
         run: |
@@ -98,6 +109,7 @@ jobs:
           done
           for mode in shared partial idle; do
             timeout 10s ./build/linux-futex-pi-requeue.elf "$mode"
+            timeout 15s ./build/knix run -- ./build/linux-futex-pi-requeue.elf "$mode"
           done
       - name: Verify scheduling ranges and interval against the Linux kernel
         if: runner.os == 'Linux'

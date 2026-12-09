@@ -43,6 +43,7 @@ let MFD_ALLOW_SEALING: u64 = 2;
 let MFD_NOEXEC_SEAL: u64 = 8;
 let MFD_EXEC: u64 = 16;
 let O_APPEND: u64 = 0x400;
+let O_PATH: u64 = 0x200000;
 let AT_REMOVEDIR: u64 = 0x200;
 let AT_SYMLINK_FOLLOW: u64 = 0x400;
 let FIONBIO: u64 = 0x5421;
@@ -533,6 +534,10 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
 
     let description, found = knix_resources::describe(table, fd);
     if !found { return knix_abi::ERR_BADF; }
+    if (description.status_flags & O_PATH) != 0 &&
+       call != knix_abi::SYS_FSTAT && call != knix_abi::SYS_FSTATFS && call != knix_abi::SYS_FCNTL {
+        return knix_abi::ERR_BADF;
+    }
     if call == knix_abi::SYS_FLOCK {
         // shortcut: advisory flock accepted as non-blocking no-op within sandbox; track lock table if multi-process flock contention is needed.
         let op = (frame[2] & 0xffffffff) & ~4;
@@ -565,6 +570,9 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if cmd == F_GETFD { return if knix_resources::get_close_on_exec(table, fd) { 1 } else { 0 }; }
         if cmd == F_SETFD { knix_resources::set_close_on_exec(table, fd, (arg & 1) != 0); return 0; }
         if cmd == F_GETFL { return description.status_flags as i64; }
+        if (description.status_flags & O_PATH) != 0 && cmd != F_DUPFD && cmd != F_DUPFD_CLOEXEC {
+            return knix_abi::ERR_BADF;
+        }
         if cmd == F_SETFL {
             let next = (description.status_flags & ~(O_APPEND | O_NONBLOCK)) | (arg & (O_APPEND | O_NONBLOCK));
             knix_resources::set_status_flags(table, fd, next);
@@ -930,17 +938,18 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
            sockets: const knix_unix_sockets::UnixSockets&,
            directory: u64, address: u64, flags: u64, mode_raw: u64,
            buffer: u8[:], machine: u16) -> i64 {
-    let accmode = flags & 3;
-    if accmode == 3 { return knix_abi::ERR_INVAL; }
+    let is_path_only = (flags & O_PATH) != 0;
+    let accmode = if is_path_only { 0 } else { flags & 3 };
+    if !is_path_only && accmode == 3 { return knix_abi::ERR_INVAL; }
     let require_directory = directory_flag(machine);
     let nofollow = nofollow_flag(machine);
     let largefile: u64 = if machine == knix_elf::AARCH64 { 0x20000 } else { 0x8000 };
     let allowed = 0x3 | 0x40 | 0x80 | O_NOCTTY | 0x200 | O_APPEND | O_NONBLOCK | 0x1000 | 0x40000 | 0x100000 |
-                  largefile | require_directory | nofollow | O_CLOEXEC;
+                  O_PATH | largefile | require_directory | nofollow | O_CLOEXEC;
     if (flags & ~allowed) != 0 { return knix_abi::ERR_INVAL; }
-    let create = (flags & 0x40) != 0;
-    let excl = (flags & 0x80) != 0;
-    let trunc = (flags & 0x200) != 0;
+    let create = !is_path_only && (flags & 0x40) != 0;
+    let excl = !is_path_only && (flags & 0x80) != 0;
+    let trunc = !is_path_only && (flags & 0x200) != 0;
     let want_write = accmode != 0 || create || trunc;
     if create && (flags & require_directory) != 0 { return knix_abi::ERR_INVAL; }
 
@@ -948,7 +957,7 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
     if length < 0 { return length; }
     let path = buffer[..length];
     let cloexec = (flags & O_CLOEXEC) != 0;
-    let status_flags = flags & ~(O_CLOEXEC | O_NOCTTY | 0x40 | 0x80 | 0x200);
+    let status_flags = if is_path_only { O_PATH } else { flags & ~(O_CLOEXEC | O_NOCTTY | 0x40 | 0x80 | 0x200) };
     let eff_mode = ((mode_raw & 0x1ff) as u32) & ~fs.umask;
 
     if knix_ro_mount_io::has_mounts(ro_mounts) {
