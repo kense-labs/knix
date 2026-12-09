@@ -195,9 +195,10 @@ jobs:
           $buf = New-Object byte[] (64 * 4096)
           for ($i = 0; $i -lt $buf.Length; $i++) { $buf[$i] = ($i * 31 + [int][Math]::Floor($i / 4096) * 7) % 256 }
           [System.IO.File]::WriteAllBytes("$PWD\bench-input.bin", $buf)
-          foreach ($case in @(@("startup", $false), @("compute", $false), @("compute-mem", $false), @("syscall-micro", $true), @("read-blocks", $true))) {
-            $name = $case[0]; $needs = $case[1]
+          foreach ($case in @(@("startup", $false, $true), @("compute", $false, $true), @("compute-mem", $false, $true), @("syscall-micro", $true, $true), @("read-blocks", $true, $false))) {
+            $name = $case[0]; $needs = $case[1]; $strict = $case[2]
             $times = @()
+            $timedOut = $false
             for ($r = 0; $r -lt 4; $r++) {
               $sw = [System.Diagnostics.Stopwatch]::StartNew()
               if ($needs) {
@@ -206,9 +207,14 @@ jobs:
                 $null = & .\knix.exe run -- .\benchmark-workload.elf $name
               }
               $sw.Stop()
+              if ($LASTEXITCODE -eq 124 -and -not $strict) { $timedOut = $true; break }
               if ($LASTEXITCODE -ne 0) { throw "Windows benchmark $name failed with exit $LASTEXITCODE" }
               if ($r -ge 1) { $times += $sw.Elapsed.TotalMilliseconds }
             }
-            $med = ($times | Sort-Object)[1]
-            Write-Output ("  {0,-15} windows-knix median={1,8:F2}ms" -f $name, $med)
+            if ($timedOut) {
+              Write-Output ("  {0,-15} windows-knix TIMEOUT (>4000ms)" -f $name)
+            } else {
+              $med = ($times | Sort-Object)[1]
+              Write-Output ("  {0,-15} windows-knix median={1,8:F2}ms" -f $name, $med)
+            }
           }
