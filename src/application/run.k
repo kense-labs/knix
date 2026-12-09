@@ -946,6 +946,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 if target != host_group { knix_linux_trace::drain(target); }
                 cancel_thread_waits(pool.entries[proc_idx], slot, table, ro_mounts, sockets, pipe_rt, sock_rt);
                 knix_credential_store::release_groups(groups, group_storage, pool.entries[proc_idx].identities[slot].supplementary);
+                if thread.id != self_vpid { knix_resources::set_pidfd_state(table, thread.id, .Reaped); }
                 knix_execution::remove_thread(pool.entries[proc_idx].threads, slot, frame[0] as i64);
                 if pool.entries[proc_idx].threads.active == 0 {
                     knix_linux_shared::on_process_clear(shared_maps, pool, proc_idx, true);
@@ -1016,6 +1017,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             }
             cancel_thread_waits(pool.entries[proc_idx], slot, table, ro_mounts, sockets, pipe_rt, sock_rt);
             knix_credential_store::release_groups(groups, group_storage, pool.entries[proc_idx].identities[slot].supplementary);
+            if thread.id != self_vpid { knix_resources::set_pidfd_state(table, thread.id, .Reaped); }
             knix_execution::remove_thread(pool.entries[proc_idx].threads, slot, code);
             if pool.entries[proc_idx].threads.active == 0 {
                 knix_linux_shared::on_process_clear(shared_maps, pool, proc_idx, true);
@@ -1136,8 +1138,11 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 }
             } else if frame[0] == knix_abi::SYS_CLONE || frame[0] == knix_abi::SYS_CLONE3 {
                 let request, validation = knix_threads::decode_clone(target, pool.entries[proc_idx].memory, frame[..]);
+                let want_tpidfd = validation == 0 && (request.flags & knix_threads::CLONE_PIDFD) != 0;
                 if validation < 0 {
                     result = validation;
+                } else if want_tpidfd && knix_resources::next_fd(table) < 0 {
+                    result = knix_abi::ERR_MFILE;
                 } else if !knix_execution::scheduling_can_clone(thread.scheduling) {
                     result = knix_abi::ERR_AGAIN;
                 } else {
@@ -1148,6 +1153,10 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                         let child = knix_execution::thread_slot(pool.entries[proc_idx].threads, response as u64);
                         pool.entries[proc_idx].identities[child] = pool.entries[proc_idx].identities[slot];
                         knix_credential_store::retain_groups(groups, pool.entries[proc_idx].identities[child].supplementary);
+                        if want_tpidfd {
+                            let t_pfd = knix_linux_procs::open_pidfd(table, response as i32, knix_process_abi::PIDFD_THREAD);
+                            if t_pfd >= 0 { knix_futex::write_word(target, request.pidfd, t_pfd as u32); }
+                        }
                     }
                 }
             } else if frame[0] == knix_abi::SYS_ARCH_PRCTL {

@@ -82,10 +82,10 @@ fn check_flock() -> i32 {
     return 0;
 }
 
-fn monotonic_ms() -> i64 {
+fn monotonic_ns() -> u64 {
     var ts: u64[2] = [0, 0];
     call(knix_abi::SYS_CLOCK_GETTIME, 1, address(bytes_of(ts)));
-    return (ts[0] as i64) * 1000 + ((ts[1] as i64) / 1_000_000);
+    return ts[0] * 1_000_000_000 + ts[1];
 }
 
 fn check_socket_timeouts() -> i32 {
@@ -115,20 +115,20 @@ fn check_socket_timeouts() -> i32 {
        glen[0] != 16 || got_tv[0] != 0 || got_tv[1] != 50_000 { return 94; }
 
     var rbuf: u8[8] = [0; 8];
-    let t0 = monotonic_ms();
+    let t0 = monotonic_ns();
     let rrc = call(knix_abi::SYS_RECVFROM, sv[0] as u64, address(rbuf[..]), 8, 0, 0, 0);
-    let dt_r = monotonic_ms() - t0;
-    if rrc != knix_abi::ERR_AGAIN || dt_r < 30 { return 95; }
+    let t0_end = monotonic_ns();
+    if rrc != knix_abi::ERR_AGAIN || t0_end < t0 || t0_end - t0 < 30_000_000 { return 95; }
 
     // Fill the 64 KiB stream buffer, then verify blocking sendto enforces SO_SNDTIMEO.
     var chunk: u8[4096] = [42; 4096];
     for _ in 16 {
         if call(knix_abi::SYS_SENDTO, sv[0] as u64, address(chunk[..]), 4096, 0, 0, 0) != 4096 { return 96; }
     }
-    let t1 = monotonic_ms();
+    let t1 = monotonic_ns();
     let src = call(knix_abi::SYS_SENDTO, sv[0] as u64, address(chunk[..]), 4096, 0, 0, 0);
-    let dt_s = monotonic_ms() - t1;
-    if src != knix_abi::ERR_AGAIN || dt_s < 30 { return 97; }
+    let t1_end = monotonic_ns();
+    if src != knix_abi::ERR_AGAIN || t1_end < t1 || t1_end - t1 < 30_000_000 { return 97; }
 
     let zero_tv: i64[2] = [0, 0];
     if call(knix_abi::SYS_SETSOCKOPT, sv[0] as u64, 1, 20, address(bytes_of(zero_tv)), 16) != 0 { return 98; }

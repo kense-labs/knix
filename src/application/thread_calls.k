@@ -10,6 +10,7 @@ import shim.linux_x86_64.syscall;
 namespace knix_threads;
 
 let SHARE_VM: u64 = 0x100;
+let CLONE_PIDFD: u64 = 0x1000;
 let SHARED: u64 = 0x50f00;
 let VFORK: u64 = 0x4000;
 let SET_TLS: u64 = 0x80000;
@@ -50,11 +51,14 @@ fn decode_clone(pid: i32, memory: const knix_execution::GuestMemory&, frame: con
 }
 
 fn decode_request<Read>(memory: const knix_execution::GuestMemory&, frame: const u64[:], read: Read) -> CloneRequest, i64 {
-    var request = CloneRequest { frame[1], frame[2], frame[3], frame[4], frame[5] };
+    var request = CloneRequest { frame[1], frame[2], frame[3], frame[4], frame[5],
+                                 if (frame[1] & CLONE_PIDFD) != 0 { frame[3] } else { 0 } };
     if frame[0] == knix_abi::SYS_CLONE3 {
         let decoded, status = decode_clone3(memory, frame[1], frame[2], read);
         if status < 0 { return decoded, status; }
         request = decoded;
+    } else if (request.flags & CLONE_PIDFD) != 0 && (request.flags & (PARENT_SET | DETACHED)) != 0 {
+        return CloneRequest {}, knix_abi::ERR_INVAL;
     }
     return request, validate_clone(memory, request);
 }
@@ -100,6 +104,7 @@ fn stack_pointer(args: const Clone3Arguments&) -> u64, bool {
 fn thread_clone3(args: const Clone3Arguments&) -> CloneRequest, i64 {
     let pointer, valid = stack_pointer(args);
     if (args.flags & DETACHED) != 0 || args.exit_signal != 0 || args.set_tid != 0 || args.set_tid_size != 0 ||
+       ((args.flags & CLONE_PIDFD) != 0 && (args.flags & PARENT_SET) != 0 && args.pidfd == args.parent_tid) ||
        !valid || pointer == 0 { return CloneRequest {}, knix_abi::ERR_INVAL; }
     // The declared range can contain guard pages. Validation checks the initial stack pointer.
     return CloneRequest { args.flags, pointer, args.parent_tid, args.child_tid, args.tls, args.pidfd }, 0;
@@ -124,11 +129,12 @@ fn clone(group: knix_execution::ThreadGroup&, slot: i64, request: CloneRequest, 
 fn validate_clone(memory: const knix_execution::GuestMemory&, request: CloneRequest) -> i64 {
     let flags = request.flags;
     if (flags & SHARED) != SHARED ||
-       (flags & ~(SHARED | SET_TLS | PARENT_SET | CHILD_CLEAR | DETACHED | CHILD_SET)) != 0 {
+       (flags & ~(SHARED | CLONE_PIDFD | SET_TLS | PARENT_SET | CHILD_CLEAR | DETACHED | CHILD_SET)) != 0 {
         return knix_abi::ERR_INVAL;
     }
     let stack = request.stack_pointer;
     if stack == 0 || stack >= knix_execution::USER_END || !writable(memory, stack - 1, 1) ||
+       ((flags & CLONE_PIDFD) != 0 && !writable(memory, request.pidfd, 4)) ||
        ((flags & SET_TLS) != 0 && request.tls != 0 && !writable(memory, request.tls, 1)) ||
        ((flags & PARENT_SET) != 0 && !writable(memory, request.parent_tid, 4)) ||
        ((flags & (CHILD_SET | CHILD_CLEAR)) != 0 && !writable(memory, request.child_tid, 4)) {

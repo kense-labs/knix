@@ -51,6 +51,7 @@ struct PipeWait {
     expires: i64 = -1,
     observed: i64 = 0,
     writable_minimum: i64 = 1,
+    event_value: u64 = knix_event_counters::INVALID_VALUE,
 }
 
 struct TtySignalNotice {
@@ -240,11 +241,14 @@ fn remove_sigfd_at(box: SignalFdBox&, index: i64) {
 
 fn find_sigfd_match(box: const SignalFdBox&, mask: u64) -> i64 {
     var best: i64 = -1;
+    var best_private = false;
     var best_num: i32 = 65;
     for item, idx in box.pending {
         if item.number <= 0 || (item.number as u64) > knix_execution::SIGNAL_COUNT { continue; }
         if (knix_execution::signal_bit(item.number) & mask) == 0 { continue; }
-        if item.number < best_num {
+        let priv = !item.process_directed;
+        if best < 0 || (priv && !best_private) || (priv == best_private && item.number < best_num) {
+            best_private = priv;
             best_num = item.number;
             best = idx;
         }
@@ -393,29 +397,31 @@ fn timerfd_settime(pid: i32, memory: const knix_execution::GuestMemory&, table: 
     if desc_idx < 0 { return knix_abi::ERR_BADF; }
     if table.descriptions[desc_idx].kind != .TimerFd { return knix_abi::ERR_INVAL; }
     refresh_timers(table, rt, now);
-    if old_addr != 0 {
-        if knix_execution::accessible(memory, knix_execution::GuestAddress { old_addr }, knix_execution::CAN_WRITE) < 32 {
-            return knix_abi::ERR_FAULT;
-        }
-        var old_raw: u8[32] = [0; 32];
-        encode_itimerspec(old_raw[..], rt.timers[desc_idx].interval_ms, timerfd_remaining(rt.timers[desc_idx], now));
-        if knix_memory::write(pid, old_addr, old_raw[..]) != 32 { return knix_abi::ERR_FAULT; }
-    }
+    let old_interval = rt.timers[desc_idx].interval_ms;
+    let old_rem = timerfd_remaining(rt.timers[desc_idx], now);
     let t: TimerState& = rt.timers[desc_idx];
     t.expirations = 0;
     table.descriptions[desc_idx].timer_ready = false;
     if val_ns == 0 {
         t.active = false;
         t.interval_ms = 0;
-        return 0;
+    } else {
+        let val_ms = knix_linux_clock::ceil_milliseconds(val_ns);
+        let int_ms = if int_ns > 0 { max(1, knix_linux_clock::ceil_milliseconds(int_ns)) } else { 0 };
+        let cur = if t.clock_id == 0 { time_ns() / knix_linux_clock::NANOS_PER_MILLISECOND } else { now };
+        t.active = true;
+        t.interval_ms = int_ms;
+        t.next_ms = if (flags & 1) != 0 { val_ms } else { cur + min(val_ms, MAX_TIME - cur) };
+        refresh_timers(table, rt, now);
     }
-    let val_ms = knix_linux_clock::ceil_milliseconds(val_ns);
-    let int_ms = if int_ns > 0 { max(1, knix_linux_clock::ceil_milliseconds(int_ns)) } else { 0 };
-    let cur = if t.clock_id == 0 { time_ns() / knix_linux_clock::NANOS_PER_MILLISECOND } else { now };
-    t.active = true;
-    t.interval_ms = int_ms;
-    t.next_ms = if (flags & 1) != 0 { val_ms } else { cur + min(val_ms, MAX_TIME - cur) };
-    refresh_timers(table, rt, now);
+    if old_addr != 0 {
+        if knix_execution::accessible(memory, knix_execution::GuestAddress { old_addr }, knix_execution::CAN_WRITE) < 32 {
+            return knix_abi::ERR_FAULT;
+        }
+        var old_raw: u8[32] = [0; 32];
+        encode_itimerspec(old_raw[..], old_interval, old_rem);
+        if knix_memory::write(pid, old_addr, old_raw[..]) != 32 { return knix_abi::ERR_FAULT; }
+    }
     return 0;
 }
 
@@ -464,9 +470,13 @@ fn load_iov(pid: i32, memory: const knix_execution::GuestMemory&, iov_addr: u64,
     if knix_memory::read(pid, iov_addr, raw[..]) != bytes { return knix_abi::ERR_FAULT; }
     for i in count as i64 {
         let off = i * IOV_SIZE;
+        let addr = knix_elf::le64(raw[..], off);
         let size = knix_elf::le64(raw[..], off + 8);
         if size > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
-        spans.push(PipeSpan { knix_elf::le64(raw[..], off), size });
+        if size > 0 && (addr >= knix_execution::USER_END || size > knix_execution::USER_END - addr) {
+            return knix_abi::ERR_FAULT;
+        }
+        spans.push(PipeSpan { addr, size });
     }
     return 0;
 }
@@ -503,20 +513,27 @@ fn submit_pipe(pid: i32, group_pid: i32, proc_idx: i64, thread_slot: i64, memory
     if wslot < 0 { return knix_abi::ERR_AGAIN, -1; }
     var length = min(arg2, MAX_RW_COUNT);
     var vec_count: i64 = 0;
-    if call == knix_abi::SYS_WRITEV || call == knix_abi::SYS_READV {
+    let is_vec = call == knix_abi::SYS_WRITEV || call == knix_abi::SYS_READV;
+    if is_vec {
         var spans: PipeSpan[>..] = [];
         let rc = load_iov(pid, memory, arg1, arg2, spans);
         if rc < 0 { return rc, -1; }
         length = save_spans(rt, wslot, spans[..]);
         vec_count = spans.len;
+        if length == 0 { return 0, -1; }
+    } else if arg2 > 0 && (arg1 >= knix_execution::USER_END || arg2 > knix_execution::USER_END - arg1) {
+        return knix_abi::ERR_FAULT, -1;
     }
-    if (file.kind == .EventCounter || file.kind == .TimerFd) && length < 8 {
+    if (file.kind == .TimerFd || (file.kind == .EventCounter && reading)) && length < 8 {
         return knix_abi::ERR_INVAL, -1;
     }
     if file.kind == .SignalFd && length < (knix_x64_signal_fd::RECORD_SIZE as u64) {
         return knix_abi::ERR_INVAL, -1;
     }
-    if length == 0 { return 0, -1; }
+    if length == 0 {
+        if file.kind == .EventCounter { return knix_abi::ERR_INVAL, -1; }
+        return 0, -1;
+    }
     knix_resources::retain_description(table, desc_idx);
     rt.waits[wslot] = PipeWait {
         active: true,
@@ -724,22 +741,36 @@ fn try_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
         if req.operation == knix_abi::SYS_READ || req.operation == knix_abi::SYS_READV {
             if file.event_counter.count == 0 { return if nonblock { knix_abi::ERR_AGAIN } else { WAIT }; }
             var out: u8[8] = [0; 8];
-            let peek = if file.event_counter.semaphore { 1 } else { file.event_counter.count };
-            knix_stat::put_field(out[..], 0, peek, 8);
-            if write_to_guest_spans(pid, memory, spans, out[..]) != 8 { return knix_abi::ERR_FAULT; }
-            knix_event_counters::take(file.event_counter);
-            return 8;
+            let taken = knix_event_counters::take(file.event_counter);
+            knix_stat::put_field(out[..], 0, taken, 8);
+            return if write_to_guest_spans(pid, memory, spans, out[..]) == 8 { 8 } else { knix_abi::ERR_FAULT };
         }
-        var raw: u8[8] = [0; 8];
-        let got, fault = copy_from_guest_spans(pid, memory, spans, 0, raw[..]);
-        if fault || got != 8 { return knix_abi::ERR_FAULT; }
-        let val = knix_elf::le64(raw[..], 0);
-        if val == knix_event_counters::INVALID_VALUE { return knix_abi::ERR_INVAL; }
-        if !knix_event_counters::has_room(file.event_counter, val) {
-            return if nonblock { knix_abi::ERR_AGAIN } else { WAIT };
+        for idx in (req.completed / 8)..spans.len {
+            let span = spans[idx];
+            let captured = req.event_value != knix_event_counters::INVALID_VALUE;
+            if !captured {
+                if span.size != 8 { return if req.completed != 0 { req.completed } else { knix_abi::ERR_INVAL }; }
+                if knix_execution::accessible(memory, knix_execution::GuestAddress { span.address }, knix_execution::CAN_READ) < 8 {
+                    return if req.completed != 0 { req.completed } else { knix_abi::ERR_FAULT };
+                }
+                var raw: u8[8] = [0; 8];
+                if knix_memory::read(pid, span.address, raw[..]) != 8 {
+                    return if req.completed != 0 { req.completed } else { knix_abi::ERR_FAULT };
+                }
+                let val = knix_elf::le64(raw[..], 0);
+                if val == knix_event_counters::INVALID_VALUE {
+                    return if req.completed != 0 { req.completed } else { knix_abi::ERR_INVAL };
+                }
+                req.event_value = val;
+            }
+            if !knix_event_counters::try_add(file.event_counter, req.event_value) {
+                if captured || !nonblock { return WAIT; }
+                return if req.completed != 0 { req.completed } else { knix_abi::ERR_AGAIN };
+            }
+            req.event_value = knix_event_counters::INVALID_VALUE;
+            req.completed += 8;
         }
-        knix_event_counters::try_add(file.event_counter, val);
-        return 8;
+        return req.completed;
     }
 
     if file.kind == .TimerFd {
@@ -747,10 +778,10 @@ fn try_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
         if t.expirations == 0 { return if nonblock { knix_abi::ERR_AGAIN } else { WAIT }; }
         var out: u8[8] = [0; 8];
         knix_stat::put_field(out[..], 0, t.expirations, 8);
-        if write_to_guest_spans(pid, memory, spans, out[..]) != 8 { return knix_abi::ERR_FAULT; }
         t.expirations = 0;
         file.timer_ready = false;
-        return 8;
+        let copied = write_to_guest_spans(pid, memory, spans, out[..]);
+        return if copied <= 0 { knix_abi::ERR_FAULT } else { copied };
     }
 
     if file.kind == .SignalFd {
@@ -764,12 +795,12 @@ fn try_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
                 return if nonblock { knix_abi::ERR_AGAIN } else { WAIT };
             }
             let sig_item = rt.sigfds[req.proc_idx].pending[idx];
+            remove_sigfd_at(rt.sigfds[req.proc_idx], idx);
             var record: u8[knix_x64_signal_fd::RECORD_SIZE] = [0; knix_x64_signal_fd::RECORD_SIZE];
             knix_x64_signal_fd::write_record(record[..], sig_item);
             if write_to_guest_spans(pid, memory, spans, record[..], total_bytes as u64) != width {
                 return if total_bytes == 0 { knix_abi::ERR_FAULT } else { total_bytes };
             }
-            remove_sigfd_at(rt.sigfds[req.proc_idx], idx);
             total_bytes += width;
         }
         return total_bytes;
@@ -851,7 +882,7 @@ fn fd_events(table: const knix_resources::DescriptorTable&, pipes: const knix_pi
                (if closed || input_ended { knix_ready_abi::POLLHUP } else { 0 });
     }
     if file.kind == .EventPoll {
-        return if knix_event_polls::pending(rt.polls, desc_idx) { knix_ready_abi::READABLE } else { 0 };
+        return if pending_event_poll(table, rt.polls, desc_idx, sigfd_pending_mask(rt, proc_idx)) { knix_ready_abi::READABLE } else { 0 };
     }
     if file.kind == .SignalFd {
         return if (file.signal_mask & sigfd_pending_mask(rt, proc_idx)) != 0 { knix_ready_abi::READABLE } else { 0 };
@@ -910,6 +941,40 @@ fn fd_generations(table: const knix_resources::DescriptorTable&, pipes: const kn
     return 0, 0;
 }
 
+fn signal_visible(table: const knix_resources::DescriptorTable&, watch: knix_event_polls::Registration,
+                  pending_signals: u64) -> bool {
+    return watch.signal_group == 0 || (table.descriptions[watch.target].signal_mask & pending_signals) != 0;
+}
+
+fn pending_event_poll(table: const knix_resources::DescriptorTable&, polls: const knix_event_polls::EventPolls&,
+                      owner: i64, pending_signals: u64) -> bool {
+    var owners = knix_resources::DescriptorBits {};
+    knix_resources::bits_set(owners, owner);
+    while knix_resources::bits_any(owners) {
+        var nested = knix_resources::DescriptorBits {};
+        for watch in polls.registrations {
+            if watch.order == 0 || !knix_resources::bits_has(owners, watch.owner) { continue; }
+            if watch.nested { knix_resources::bits_set(nested, watch.target); }
+            else if signal_visible(table, watch, pending_signals) { return true; }
+        }
+        owners = nested;
+    }
+    return false;
+}
+
+fn discard_unready(polls: knix_event_polls::EventPolls&, owners: knix_resources::DescriptorBits) {
+    var pending = owners;
+    while knix_resources::bits_any(pending) {
+        var nested = knix_resources::DescriptorBits {};
+        for watch, index in polls.registrations {
+            if watch.order == 0 || !knix_resources::bits_has(pending, watch.owner) { continue; }
+            if watch.nested { knix_resources::bits_set(nested, watch.target); }
+            polls.registrations[index].order = 0;
+        }
+        pending = nested;
+    }
+}
+
 fn refresh_polls(rt: PipeRuntime&, table: const knix_resources::DescriptorTable&,
                  pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
                  sockets: const knix_unix_sockets::UnixSockets&) {
@@ -917,11 +982,24 @@ fn refresh_polls(rt: PipeRuntime&, table: const knix_resources::DescriptorTable&
     knix_event_polls::purge(rt.polls, table);
     var nested = false;
     for watch, index in rt.polls.registrations {
-        if watch.nested { nested = true; }
-        else {
-            let p_idx = if watch.signal_group > 0 { (watch.signal_group - 1) as i64 } else { 0 };
-            let ev = fd_events(table, pipes, terminals, sockets, rt, watch.target, p_idx);
-            let r_gen, w_gen = fd_generations(table, pipes, terminals, sockets, rt, watch.target, p_idx);
+        if watch.nested { nested = true; continue; }
+        if !watch.enabled { continue; }
+        if watch.signal_group != 0 {
+            let p_idx = (watch.signal_group - 1) as i64;
+            if p_idx >= 0 && p_idx < knix_execution::PROCESS_LIMIT &&
+               rt.sigfds[p_idx].arrivals != watch.seen_reads {
+                rt.polls.registrations[index].seen_reads = rt.sigfds[p_idx].arrivals;
+                knix_event_polls::notify(rt.polls, index, knix_ready_abi::READABLE);
+            }
+            continue;
+        }
+        let ev = fd_events(table, pipes, terminals, sockets, rt, watch.target, 0);
+        let r_gen, w_gen = fd_generations(table, pipes, terminals, sockets, rt, watch.target, 0);
+        if table.descriptions[watch.target].kind == .EventCounter {
+            let wake = (if r_gen != watch.seen_reads { knix_ready_abi::POLLIN } else { 0 }) |
+                       (if w_gen != watch.seen_writes { knix_ready_abi::POLLOUT } else { 0 });
+            knix_event_polls::refresh(rt.polls, index, ev, 0, 0, r_gen, w_gen, wake);
+        } else {
             knix_event_polls::refresh(rt.polls, index, ev, knix_ready_abi::READABLE, knix_ready_abi::WRITABLE, r_gen, w_gen);
         }
     }
@@ -976,7 +1054,7 @@ fn epoll_ctl(pid: i32, proc_idx: i64, memory: const knix_execution::GuestMemory&
     let interest = knix_elf::le32(raw[..width], 0);
     if (interest & knix_ready_abi::EPOLL_EXCLUSIVE) != 0 { return knix_abi::ERR_INVAL; }
     let nested = kind == .EventPoll;
-    let watch = knix_event_polls::Registration {
+    var watch = knix_event_polls::Registration {
         owner: owner, owner_identity: table.descriptions[owner].identity,
         descriptor: descriptor, target: target, target_identity: table.descriptions[target].identity,
         nested: nested,
@@ -984,16 +1062,32 @@ fn epoll_ctl(pid: i32, proc_idx: i64, memory: const knix_execution::GuestMemory&
         edge: (interest & knix_ready_abi::EPOLL_EDGE) != 0,
         oneshot: (interest & knix_ready_abi::EPOLL_ONESHOT) != 0,
         data: knix_elf::le64(raw[..width], data_off),
-        signal_group: if kind == .SignalFd { (proc_idx + 1) as i32 } else { 0 },
     };
+    if kind == .SignalFd {
+        watch.signal_group = (proc_idx + 1) as i32;
+        watch.seen_reads = rt.sigfds[proc_idx].arrivals;
+        if idx >= 0 {
+            let old = rt.polls.registrations[idx];
+            watch.signal_group = old.signal_group;
+            watch.seen_reads = old.seen_reads;
+            watch.current = old.current & watch.interest;
+            if watch.current != 0 { watch.order = old.order; }
+            else { watch.order = 0; }
+        }
+    }
+    var installed = idx;
     if op == knix_ready_abi::EPOLL_CTL_ADD {
         if idx >= 0 { return knix_abi::ERR_EXIST; }
         if rt.polls.registrations.len == knix_event_polls::WATCH_LIMIT { return knix_abi::ERR_NOSPC; }
         if nested && !knix_event_polls::permits_nesting(rt.polls, owner, target) { return knix_abi::ERR_LOOP; }
+        installed = rt.polls.registrations.len;
         rt.polls.registrations.push(watch);
     } else {
         if idx < 0 { return knix_abi::ERR_NOENT; }
         rt.polls.registrations[idx] = watch;
+    }
+    if kind == .SignalFd && signal_visible(table, watch, sigfd_pending_mask(rt, proc_idx)) {
+        knix_event_polls::notify(rt.polls, installed, knix_ready_abi::READABLE);
     }
     refresh_polls(rt, table, pipes, terminals, sockets);
     return 0;
@@ -1111,12 +1205,24 @@ fn deliver_ready(pid: i32, memory: const knix_execution::GuestMemory&, table: co
     }
     // EventPoll delivery (respects x86-64 12B vs AArch64 16B struct epoll_event ABI).
     let width, data_off = epoll_layout(machine);
+    let pending_sigs = sigfd_pending_mask(rt, req.proc_idx);
     let through = rt.polls.sequence;
     var count: i64 = 0;
     while count < req.count {
         let idx = knix_event_polls::next(rt.polls, req.event_poll, through);
         if idx < 0 { break; }
         let watch = rt.polls.registrations[idx];
+        let ready = if watch.nested { pending_event_poll(table, rt.polls, watch.target, pending_sigs) }
+                    else { signal_visible(table, watch, pending_sigs) };
+        if !ready {
+            if watch.nested {
+                var bits = knix_resources::DescriptorBits {};
+                knix_resources::bits_set(bits, watch.target);
+                discard_unready(rt.polls, bits);
+            }
+            rt.polls.registrations[idx].order = 0;
+            continue;
+        }
         var raw: u8[16] = [0; 16];
         knix_stat::put_field(raw[..width], 0, watch.current, 4);
         knix_stat::put_field(raw[..width], data_off, watch.data, 8);
@@ -1133,7 +1239,9 @@ fn deliver_ready(pid: i32, memory: const knix_execution::GuestMemory&, table: co
 fn ready_now(req: const ReadyWait&, table: const knix_resources::DescriptorTable&,
              pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
              sockets: const knix_unix_sockets::UnixSockets&, rt: const PipeRuntime&) -> bool {
-    if req.kind == .EventPoll { return knix_event_polls::pending(rt.polls, req.event_poll); }
+    if req.kind == .EventPoll {
+        return pending_event_poll(table, rt.polls, req.event_poll, sigfd_pending_mask(rt, req.proc_idx));
+    }
     var report = ReadyReport {};
     sample_ready(req, table, pipes, terminals, sockets, rt, report);
     return report.count != 0;

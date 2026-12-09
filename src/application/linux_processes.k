@@ -495,6 +495,24 @@ fn write_rusage_record(pid: i32, memory: const knix_execution::GuestMemory&, add
 }
 
 // Returns >= 0 on completion, -4096 if must wait, negative errno on error.
+fn write_waitid_info(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64,
+                     signo: u32, code: u32, cpid: i32, uid: u32, status: u32) -> i64 {
+    if addr == 0 { return 0; }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 28 {
+        return knix_abi::ERR_FAULT;
+    }
+    var head: u8[12] = [0; 12];
+    var body: u8[12] = [0; 12];
+    knix_stat::put_field(head[..], 0, signo, 4);
+    knix_stat::put_field(head[..], 8, code, 4);
+    knix_stat::put_field(body[..], 0, cpid as! u64, 4);
+    knix_stat::put_field(body[..], 4, uid, 4);
+    knix_stat::put_field(body[..], 8, status, 4);
+    if knix_memory::write(pid, addr, head[..]) != 12 ||
+       knix_memory::write(pid, addr + 16, body[..]) != 12 { return knix_abi::ERR_FAULT; }
+    return 0;
+}
+
 fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix_execution::ProcessRegistry&,
             pool: ProcessPool&, table: knix_resources::DescriptorTable&, parent_idx: i64,
             caller_uid: u32, wait: const ChildWait&) -> i64 {
@@ -503,15 +521,18 @@ fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix
     let ready_idx, event, has_any = knix_execution::find_child(registry, parent_vpid, wait.selector,
                                                                (wait.options & WUNTRACED) != 0,
                                                                (wait.options & WCONTINUED) != 0, exited_opt);
-    if !has_any { return knix_abi::ERR_CHILD; }
+    if !has_any {
+        if wait.is_waitid {
+            let wrc = write_waitid_info(pid, memory, wait.status_addr, 0, 0, 0, 0, 0);
+            if wrc < 0 { return wrc; }
+        }
+        return knix_abi::ERR_CHILD;
+    }
     if ready_idx < 0 {
         if (wait.options & WNOHANG) != 0 || wait.nonblocking {
-            if wait.is_waitid && wait.status_addr != 0 {
-                if knix_execution::accessible(memory, knix_execution::GuestAddress { wait.status_addr }, knix_execution::CAN_WRITE) < 128 {
-                    return knix_abi::ERR_FAULT;
-                }
-                let zeros: u8[128] = [0; 128];
-                if knix_memory::write(pid, wait.status_addr, zeros[..]) != 128 { return knix_abi::ERR_FAULT; }
+            if wait.is_waitid {
+                let wrc = write_waitid_info(pid, memory, wait.status_addr, 0, 0, 0, 0, 0);
+                if wrc < 0 { return wrc; }
             }
             return if (wait.options & WNOHANG) != 0 { 0 } else { knix_abi::ERR_AGAIN };
         }
@@ -521,24 +542,6 @@ fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix
     let child_usage = if event == .Exited { pool.entries[ready_idx].final_cpu }
                       else { knix_execution::sum_cpu(sample_process_cpu(pool.entries[ready_idx]), pool.entries[ready_idx].children_cpu) };
     if wait.is_waitid {
-        if wait.status_addr != 0 {
-            if knix_execution::accessible(memory, knix_execution::GuestAddress { wait.status_addr }, knix_execution::CAN_WRITE) < 128 {
-                return knix_abi::ERR_FAULT;
-            }
-            let code = if event == .Stopped { CLD_STOPPED }
-                       else if event == .Continued { CLD_CONTINUED }
-                       else if child.status.signaled { CLD_KILLED } else { CLD_EXITED };
-            let st_val = if event == .Stopped { child.stop_report }
-                         else if event == .Continued { knix_execution::SIG_CONT as u32 }
-                         else { child.status.value };
-            var info: u8[128] = [0; 128];
-            knix_stat::put_field(info[..], 0, 17, 4);
-            knix_stat::put_field(info[..], 8, code, 4);
-            knix_stat::put_field(info[..], 16, child.pid as! u64, 4);
-            knix_stat::put_field(info[..], 20, caller_uid, 4);
-            knix_stat::put_field(info[..], 24, st_val, 4);
-            if knix_memory::write(pid, wait.status_addr, info[..]) != 128 { return knix_abi::ERR_FAULT; }
-        }
         if (wait.options & WNOWAIT) == 0 {
             if event == .Exited {
                 pool.entries[parent_idx].children_cpu = knix_execution::sum_cpu(pool.entries[parent_idx].children_cpu, child_usage);
@@ -546,6 +549,14 @@ fn try_reap(pid: i32, memory: const knix_execution::GuestMemory&, registry: knix
             }
             knix_execution::collect_child(registry, ready_idx, event);
         }
+        let code = if event == .Stopped { CLD_STOPPED }
+                   else if event == .Continued { CLD_CONTINUED }
+                   else if child.status.signaled { CLD_KILLED } else { CLD_EXITED };
+        let st_val = if event == .Stopped { child.stop_report }
+                     else if event == .Continued { knix_execution::SIG_CONT as u32 }
+                     else { child.status.value };
+        let irc = write_waitid_info(pid, memory, wait.status_addr, 17, code, child.pid, caller_uid, st_val);
+        if irc < 0 { return irc; }
         let rrc = write_rusage_record(pid, memory, wait.rusage_addr, child_usage);
         return if rrc < 0 { rrc } else { 0 };
     }
@@ -594,7 +605,10 @@ fn submit_wait(pid: i32, memory: const knix_execution::GuestMemory&, registry: k
             if !found || file.kind != .PidFd { return knix_abi::ERR_BADF, false; }
             w.selector = knix_execution::ProcessSelector { .Id, file.resource };
             w.nonblocking = (file.status_flags & knix_io::O_NONBLOCK) != 0;
-        } else { return knix_abi::ERR_INVAL, false; }
+        } else {
+            let irc = write_waitid_info(pid, memory, frame[3], 0, 0, 0, 0, 0);
+            return (if irc < 0 { irc } else { knix_abi::ERR_INVAL }), false;
+        }
         w.is_waitid = true;
         w.options = opts;
         w.status_addr = frame[3];
@@ -779,7 +793,8 @@ fn finish_child_process(registry: knix_execution::ProcessRegistry&, pool: Proces
     close_all_fds(child, table, ro_mounts, sockets);
     stop_workers(child);
     child.alive = false;
-    pipe_rt.sigfds[child_idx] = knix_linux_pipes::SignalFdBox {};
+    pipe_rt.sigfds[child_idx].pending.clear();
+    pipe_rt.sigfds[child_idx].has_fd = false;
     knix_linux_timers::reset_process(timer_rt, child_idx);
     let parent_vpid = registry.entries[child_idx].parent;
     knix_execution::exit_child(registry, child_idx, status);
@@ -916,7 +931,7 @@ fn pidfd_open(registry: const knix_execution::ProcessRegistry&, pool: const Proc
     } else {
         let owner, _ = find_thread_owner(pool, pid);
         if owner < 0 { return knix_abi::ERR_SRCH; }
-        if (flags & knix_process_abi::PIDFD_THREAD) == 0 { return knix_abi::ERR_INVAL; }
+        if (flags & knix_process_abi::PIDFD_THREAD) == 0 { return knix_abi::ERR_NOENT; }
     }
     return open_pidfd(table, pid, flags, state);
 }
