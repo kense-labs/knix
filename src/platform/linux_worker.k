@@ -111,7 +111,7 @@ fn patch_executable(arm64: bool, start: u64, bytes: u64, fast_base: u64) {
     let scratch_addr = knix_linux_kernel::buffer_address(fast_scratch[..]);
     var pos: u64 = 0;
     while pos < bytes {
-        let count = min(fast_scratch.len as u64, bytes - pos);
+        let count = min(fast_scratch.len, bytes - pos);
         if count < 8 { break; }
         knix_linux_kernel::copy_bytes(scratch_addr, start + pos, count);
         let hits = if arm64 { knix_linux_fast::patch_arm64(fast_scratch[..count as i64], start + pos, fast_base) }

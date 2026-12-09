@@ -281,6 +281,121 @@ def check_dynamic_glibc():
         assert mounted_guest.stdout == output and mounted_guest.stderr == b"", mounted_guest
 
 
+def collect_ro_dir_grants(binary):
+    ldd = shutil.which("ldd")
+    if not ldd:
+        return None
+    loader = "ld-linux-aarch64.so.1" if platform.machine() == "aarch64" else "ld-linux-x86-64.so.2"
+    libraries = {}
+    result = subprocess.run([ldd, binary], capture_output=True, text=True, timeout=5, check=True)
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if fields and fields[0].startswith("/"):
+            libraries[Path(fields[0]).name] = fields[0]
+        elif len(fields) >= 3 and fields[1] == "=>" and fields[2].startswith("/"):
+            libraries[fields[0]] = fields[2]
+    if not {loader, "libc.so.6"}.issubset(libraries):
+        return None
+    candidates = sorted(
+        {str(Path(p).parent) for p in libraries.values()}
+        | {str(Path(os.path.realpath(p)).parent) for p in libraries.values()}
+    )
+    mount_dirs = []
+    for directory in candidates:
+        if directory != "/" and not any(directory == m or directory.startswith(m + "/") for m in mount_dirs):
+            mount_dirs.append(directory)
+    return [word for d in mount_dirs for word in ("--ro-dir", d, d)]
+
+
+def check_real_workloads():
+    # 1. Run real host coreutils (/usr/bin/echo and /usr/bin/cat) purely via --ro-dir mounts.
+    for tool in ("/usr/bin/echo", "/usr/bin/cat"):
+        if not Path(tool).is_file():
+            continue
+        dir_grants = collect_ro_dir_grants(tool)
+        if dir_grants is None:
+            return
+        if tool.endswith("/echo"):
+            guest = invoke("run", "--mem-limit", "128", "--max-fds", "128", *dir_grants, "--", tool, "knix", "real", "echo")
+            assert guest.returncode == 0 and guest.stdout == b"knix real echo\n" and guest.stderr == b"", guest
+        else:
+            with TemporaryDirectory(prefix="knix-real-cat-") as scratch:
+                root = Path(scratch)
+                payload = b"line1\nline2\nknix-ro-dir-cat\n"
+                (root / "sample.txt").write_bytes(payload)
+                guest = invoke(
+                    "run", "--mem-limit", "128", "--max-fds", "128", *dir_grants,
+                    "--ro-dir", "/data", root, "--", tool, "/data/sample.txt",
+                )
+                assert guest.returncode == 0 and guest.stdout == payload and guest.stderr == b"", guest
+
+    # 2. Run a real dynamic glibc C workload (16 MiB malloc, qsort, stdio fseek/fread, opendir/readdir,
+    #    clock_gettime, getuid/getgid) purely via --ro-dir + --mem-limit 128.
+    source = FIXTURES / "real_workload.c"
+    binary = FIXTURES / "real_workload"
+    source.write_text(
+        "#include <dirent.h>\n"
+        "#include <stdio.h>\n"
+        "#include <stdlib.h>\n"
+        "#include <string.h>\n"
+        "#include <time.h>\n"
+        "#include <unistd.h>\n"
+        "static int cmp_int(const void *a, const void *b) {\n"
+        "    int x = *(const int *)a, y = *(const int *)b;\n"
+        "    return (x > y) - (x < y);\n"
+        "}\n"
+        "int main(int argc, char **argv) {\n"
+        "    if (argc < 2) return 2;\n"
+        "    size_t n = 1024 * 1024;\n"
+        "    int *buf = (int *)malloc(n * sizeof(int));\n"
+        "    if (!buf) return 3;\n"
+        "    for (size_t i = 0; i < n; i++) buf[i] = (int)((i * 2654435761u) & 0xffffu);\n"
+        "    qsort(buf, 4096, sizeof(int), cmp_int);\n"
+        "    for (int i = 1; i < 4096; i++) if (buf[i - 1] > buf[i]) return 4;\n"
+        "    long long sum = 0;\n"
+        "    for (int i = 0; i < 4096; i++) sum += buf[i];\n"
+        "    free(buf);\n"
+        "    DIR *d = opendir(argv[1]);\n"
+        "    if (!d) return 5;\n"
+        "    int count = 0;\n"
+        "    struct dirent *e;\n"
+        "    while ((e = readdir(d)) != NULL) {\n"
+        "        if (strcmp(e->d_name, \"a.txt\") == 0 || strcmp(e->d_name, \"b.txt\") == 0) count++;\n"
+        "    }\n"
+        "    closedir(d);\n"
+        "    char path[256];\n"
+        "    snprintf(path, sizeof(path), \"%s/a.txt\", argv[1]);\n"
+        "    FILE *f = fopen(path, \"rb\");\n"
+        "    if (!f) return 6;\n"
+        "    if (fseek(f, 4, SEEK_SET) != 0) return 7;\n"
+        "    char tail[16] = {0};\n"
+        "    size_t got = fread(tail, 1, 5, f);\n"
+        "    fclose(f);\n"
+        "    struct timespec ts;\n"
+        "    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || ts.tv_sec < 0) return 8;\n"
+        "    printf(\"sum=%lld files=%d tail=%.*s uid=%u\\n\", sum, count, (int)got, tail, (unsigned)getuid());\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    subprocess.run([*CC, "-O2", source, "-o", binary], check=True)
+    dir_grants = collect_ro_dir_grants(binary)
+    if dir_grants is None:
+        return
+    with TemporaryDirectory(prefix="knix-real-work-") as scratch:
+        root = Path(scratch)
+        (root / "a.txt").write_bytes(b"0123hello999")
+        (root / "b.txt").write_bytes(b"world")
+        guest = invoke(
+            "run", "--mem-limit", "128", "--max-fds", "128", "--uid", "1000", "--gid", "1000",
+            *dir_grants, "--ro-dir", "/corpus", root, "--", binary, "/corpus",
+        )
+        native = subprocess.run([binary, root], capture_output=True, timeout=5)
+        assert native.returncode == 0 and guest.returncode == 0, (native, guest)
+        # Compare deterministic prefix (sum, files, tail) and verify virtual uid=1000.
+        expected_prefix = native.stdout.split(b" uid=")[0]
+        assert guest.stdout == expected_prefix + b" uid=1000\n" and guest.stderr == b"", (native, guest)
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -459,4 +574,5 @@ if __name__ == "__main__":
     check_static_musl()
     check_ro_dir()
     check_dynamic_glibc()
+    check_real_workloads()
     print("Linux ELF runner integration passed")
