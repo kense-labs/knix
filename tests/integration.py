@@ -1803,13 +1803,13 @@ static void test_pidfd(void) {
         if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) _exit(54);
         close(rdy[1]);
         char ch = 0;
-        (void)read(go[0], &ch, 1);
+        if (read(go[0], &ch, 1) < 0) _exit(54);
         _exit(0);
     }
     close(rdy[1]);
     close(go[0]);
     char dummy = 0;
-    (void)read(rdy[0], &dummy, 1);
+    if (read(rdy[0], &dummy, 1) != 0) fail(55);
     close(rdy[0]);
     int pfd2 = (int)syscall(SYS_pidfd_open, c2, 0);
     if (pfd2 < 0) fail(55);
@@ -1881,7 +1881,7 @@ static void test_job_control(void) {
     close(rdy[1]);
     close(go[0]);
     char dummy = 0;
-    (void)read(rdy[0], &dummy, 1);
+    if (read(rdy[0], &dummy, 1) != 0) fail(82);
     close(rdy[0]);
 
     if (kill(c1, SIGSTOP) != 0) fail(83);
@@ -1906,7 +1906,7 @@ static void test_job_control(void) {
         _exit(0);
     }
     close(rdy2[1]);
-    (void)read(rdy2[0], &dummy, 1);
+    if (read(rdy2[0], &dummy, 1) != 0) fail(91);
     close(rdy2[0]);
     if (kill(c2, SIGSTOP) != 0) fail(92);
     if (waitpid(c2, &st, WUNTRACED) != c2 || !WIFSTOPPED(st)) fail(93);
