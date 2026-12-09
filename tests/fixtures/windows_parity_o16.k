@@ -39,10 +39,13 @@ fn check_uname_and_sysinfo() -> i32 {
 }
 
 fn check_close_range() -> i32 {
-    let f1 = call(knix_abi::SYS_OPENAT, CWD, address("/granted.txt\0"), 0, 0);
-    let f2 = call(knix_abi::SYS_DUP, f1 as u64);
-    let f3 = call(knix_abi::SYS_DUP, f1 as u64);
-    if f1 < 0 || f2 != f1 + 1 || f3 != f1 + 2 { return 20; }
+    let f0 = call(knix_abi::SYS_OPENAT, CWD, address("/granted.txt\0"), 0, 0);
+    if f0 < 0 { return 20; }
+    let f1 = call(knix_abi::SYS_FCNTL, f0 as u64, 0, 10);
+    let f2 = call(knix_abi::SYS_FCNTL, f0 as u64, 0, 11);
+    let f3 = call(knix_abi::SYS_FCNTL, f0 as u64, 0, 12);
+    call(knix_abi::SYS_CLOSE, f0 as u64);
+    if f1 != 10 || f2 != 11 || f3 != 12 { return 20; }
     if call(knix_abi::SYS_CLOSE_RANGE, (f3 as u64), (f1 as u64), 0) != knix_abi::ERR_INVAL ||
        call(knix_abi::SYS_CLOSE_RANGE, (f1 as u64), (f3 as u64), 8) != knix_abi::ERR_INVAL {
         return 21;
@@ -165,14 +168,14 @@ fn check_memfd() -> i32 {
     var byte: u8[1] = [65];
     var iov: u64[2] = [address(byte[..]), 1];
     var cbuf: u8[24] = [0; 24];
-    let hdr_len: u64 = 20;
-    let sol_sock: u32 = 1;
-    let scm_rights: u32 = 1;
-    let send_fd = mfd2 as u32;
-    knix_fixture_copy_memory(address(cbuf[..]), address(bytes_of([hdr_len])), 8);
-    knix_fixture_copy_memory(address(cbuf[..]) + 8, address(bytes_of([sol_sock])), 4);
-    knix_fixture_copy_memory(address(cbuf[..]) + 12, address(bytes_of([scm_rights])), 4);
-    knix_fixture_copy_memory(address(cbuf[..]) + 16, address(bytes_of([send_fd])), 4);
+    let v_len: u64[1] = [20];
+    let v_sol: u32[1] = [1];
+    let v_scm: u32[1] = [1];
+    let v_fd: u32[1] = [mfd2 as u32];
+    knix_fixture_copy_memory(address(cbuf[..]), address(bytes_of(v_len)), 8);
+    knix_fixture_copy_memory(address(cbuf[..]) + 8, address(bytes_of(v_sol)), 4);
+    knix_fixture_copy_memory(address(cbuf[..]) + 12, address(bytes_of(v_scm)), 4);
+    knix_fixture_copy_memory(address(cbuf[..]) + 16, address(bytes_of(v_fd)), 4);
     var msg: u64[7] = [0, 0, address(bytes_of(iov)), 1, address(cbuf[..]), 20, 0];
     if call(knix_abi::SYS_SENDMSG, sv[0] as u64, address(bytes_of(msg)), 0) != 1 { return 66; }
     call(knix_abi::SYS_CLOSE, sv[0] as u64);
