@@ -161,7 +161,8 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
          table: const knix_resources::DescriptorTable&, files: const knix_resources::VirtualFiles&,
          frame: const u64[:], mount: const knix_workspace_files::Mount&, backings: shared::Backings&) -> i64, bool {
     var proposed = knix_execution::GuestMemory {};
-    let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount), true);
+    let ws_exec = knix_workspace_files::installed(mount) && mount.ro_mounts.records.len > 0;
+    let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount), true, ws_exec);
     if validation < 0 || change.range.limit == 0 { return validation, true; }
 
     let range = change.range;
@@ -217,9 +218,14 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
         let backed = if snapshot || workspace { knix_execution::page_range(knix_execution::GuestAddress {}, data.len as u64).limit }
                      else { length };
         if executable {
-            if !snapshot { return knix_abi::ERR_ACCES, true; }
-            let file = knix_resources::file_bytes(files, id, 0, knix_resources::MAX_FILE_BYTES);
-            if !prepare_executable(file, change, addition) { return knix_abi::ERR_ACCES, true; }
+            if snapshot {
+                let file = knix_resources::file_bytes(files, id, 0, knix_resources::MAX_FILE_BYTES);
+                if !prepare_executable(file, change, addition) { return knix_abi::ERR_ACCES, true; }
+            } else if workspace && knix_workspace_files::is_ro_token(mount, change.workspace) {
+                var full: u8[>..] = [];
+                let fstatus = knix_workspace_files::load_mapping(mount, change.workspace, 0, knix_resources::MAX_FILE_BYTES as u64, full);
+                if fstatus < 0 || !prepare_executable(full[..], change, addition) { return knix_abi::ERR_ACCES, true; }
+            } else { return knix_abi::ERR_ACCES, true; }
         }
         if remaining + addition.regions.len > knix_execution::MAX_SEGMENTS ||
            !with_holes(memory.file_holes, change, backed, proposed.file_holes) { return knix_abi::ERR_NOMEM, true; }

@@ -648,6 +648,72 @@ fn check_mapped_library(knix: const u8[:], program_template: const u8[:], librar
            check(knix, "run", program_path, 99, "", grant, "/library.so");
 }
 
+fn check_ro_dir(knix: const u8[:], program_template: const u8[:], library_template: const u8[:], files_program: const u8[:]) -> bool {
+    var directory: u8[>..] = [];
+    var program: u8[>..] = [];
+    var library: u8[>..] = [];
+    if !temp_dir(directory) || !read_file(program_template, program) || !read_file(library_template, library) { return false; }
+    let root = str(directory[..], "/knix-ro-dir-", getpid(), "-", random_seed());
+    let sub = str(root, "/sub");
+    var root_wide: u16[32768] = [0; 32768];
+    var sub_wide: u16[32768] = [0; 32768];
+    let security = knix_win::SecurityAttributes {};
+    if knix_win::utf8_to_wide(65001, 8, root[0], root.len as i32, root_wide[0], (root_wide.len - 1) as i32) == 0 ||
+       knix_win::utf8_to_wide(65001, 8, sub[0], sub.len as i32, sub_wide[0], (sub_wide.len - 1) as i32) == 0 ||
+       knix_win::create_directory(root_wide[0], security) == 0 { return false; }
+    defer knix_win::remove_directory(root_wide[0]);
+    if knix_win::create_directory(sub_wide[0], security) == 0 { return false; }
+    defer knix_win::remove_directory(sub_wide[0]);
+
+    let input_file = str(root, "/input");
+    let top_file = str(root, "/top");
+    let one_file = str(sub, "/one");
+    let two_file = str(sub, "/two");
+    let lib_file = str(sub, "/lib.so");
+    let probe_path = str(directory[..], "/knix-ro-probe-", getpid(), "-", random_seed(), ".elf");
+    defer delete_file(input_file);
+    defer delete_file(top_file);
+    defer delete_file(one_file);
+    defer delete_file(two_file);
+    defer delete_file(lib_file);
+    defer delete_file(probe_path);
+
+    let program_text = entry_segment(program[..]);
+    let library_text = entry_segment(library[..]);
+    if !write_file(input_file, "abcdef") || !write_file(top_file, "a") ||
+       !write_file(one_file, "a") || !write_file(two_file, "a") ||
+       !replace_text(library[..], library_text, "\xb8\x2a\x00\x00\x00\xc3") || !add_standalone_interpreter(library) {
+        return false;
+    }
+    knix_stat::put_field(library[..], 24, 0, 8);
+    if !write_file(lib_file, library[..]) { return false; }
+
+    // 1. Nested --ro-dir read/pread/seek/dup/fstat without --rw (broker-only RO mode + virtual ancestor /a).
+    let grant = str("--ro-dir\0/a/b\0", root, "\0");
+    if !check_output(knix, files_program, "file contracts passed\n", 0, grant, "/a/b/input") { return false; }
+
+    // 2. Directory listing, traversal, missing/../top -> ENOENT, and statfs over --ro-dir.
+    if !check_output(knix, beside(program_template, "directories-x86-64.elf"), "guest directory snapshots passed\n",
+                     42, str("--ro-dir\0/a/tree\0", root, "\0"), "/a/tree") { return false; }
+
+    // 3. Executable .so mmap(PROT_READ | PROT_EXEC) inside a --ro-dir subdirectory.
+    var code: u8[>..] = [];
+    mapped_call(code, library_text.file_offset, false);
+    if !replace_text(program[..], program_text, code[..]) || !write_file(probe_path, program[..]) ||
+       !check(knix, "run", probe_path, 42, "", grant, "/a/b/sub/lib.so") { return false; }
+
+    // 4. Write open on --ro-dir must fail with -EROFS (-30).
+    let rofs_probe = "\x48\x8b\x74\x24\x10\xb8\x01\x01\x00\x00\xbf\x9c\xff\xff\xff\xba\x01\x00\x00\x00\x45\x31\xd2\x0f\x05\x48\x83\xf8\xe2\x75\x07\xbf\x2a\x00\x00\x00\xeb\x05\xbf\x63\x00\x00\x00\xb8\x3c\x00\x00\x00\x0f\x05\x0f\x0b";
+    if !replace_text(program[..], program_text, rofs_probe) || !write_file(probe_path, program[..]) ||
+       !check(knix, "run", probe_path, 42, "", grant, "/a/b/top") { return false; }
+
+    // 5. Overlapping --ro-dir / --ro / --rw / /dev mounts must be rejected with exit 126.
+    return check(knix, "run", program_template, 126, "", str(grant, "--ro-dir\0/a/b/c\0", sub, "\0"), "") &&
+           check(knix, "run", program_template, 126, "", str(grant, "--ro\0/a/b/x\0", top_file, "\0"), "") &&
+           check(knix, "run", program_template, 126, "", str("--rw\0", root, "\0--ro-dir\0/work\0", sub, "\0"), "") &&
+           check(knix, "run", program_template, 126, "", str("--ro-dir\0/dev/sub\0", root, "\0"), "");
+}
+
 fn check_guest_stops(knix: const u8[:], input: const u8[:]) -> bool {
     var image: u8[>..] = [];
     var directory: u8[>..] = [];
@@ -825,6 +891,7 @@ fn main() {
        !check_deadline_inheritance(knix, argv[2]) || !check_guest_identity(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "shared-futex-x86-64.elf"), 0, "", "", "") ||
        !check_snapshot(knix, argv[7]) || !check_directories(knix, argv[2]) || !check_workspace(knix, argv[2]) ||
+       !check_ro_dir(knix, argv[2], argv[6], argv[7]) ||
        !check_pages(knix, argv[2]) || !check_mapped_library(knix, argv[2], argv[6]) ||
        !check_deferred_code(knix, argv[2]) || !check_vector_memory(knix, argv[2]) ||
        !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 42, "", "", "") ||

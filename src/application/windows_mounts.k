@@ -2,6 +2,7 @@ import std;
 import application.windows_workspace_files;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
+import domain.resources.ro_mounts;
 import domain.resources.virtual_files;
 import platform.windows_workspace_transport;
 import shim.linux_stat;
@@ -53,13 +54,22 @@ fn install(files: knix_resources::VirtualFiles&, mount: const knix_workspace_fil
     append(mountinfo, mounts, Entry { 2, 1, DEV_DEVICE, "/dev", "tmpfs", "tmpfs", "ro,nosuid,noexec", "ro" });
     append(mountinfo, mounts, Entry { 3, 2, PTS_DEVICE, "/dev/pts", "devpts", "devpts", "ro,nosuid,noexec", "ro" });
     append(mountinfo, mounts, Entry { 4, 1, PROC_DEVICE, "/proc", "proc", "proc", "ro,nosuid,nodev,noexec", "ro" });
-    if knix_workspace_files::installed(mount) {
+    if knix_workspace_files::has_workspace(mount) {
         let volume, status = knix_workspace_files::volume(mount, 0, "", true, true);
         let kind = if volume.kind == protocol::VOLUME_NTFS { "ntfs" } else if volume.kind == protocol::VOLUME_FAT { "vfat" }
                    else if volume.kind == protocol::VOLUME_EXFAT { "exfat" } else { "none" };
         let id = if status == 0 { volume.identity } else { knix_workspace_files::stat(mount, 0, "", true, true).device };
         let options = if volume.read_only { "ro,nosuid,nodev,noexec" } else { "rw,nosuid,nodev,noexec" };
         append(mountinfo, mounts, Entry { WORK_ID, 1, id, "/work", kind, "workspace", options, if volume.read_only { "ro" } else { "rw" } });
+    }
+    for i in mount.ro_mounts.records.len {
+        let token = protocol::RO_TOKEN_BASE + (i as u64);
+        let volume, status = knix_workspace_files::volume(mount, token, "", true, true);
+        let kind = if volume.kind == protocol::VOLUME_NTFS { "ntfs" } else if volume.kind == protocol::VOLUME_FAT { "vfat" }
+                   else if volume.kind == protocol::VOLUME_EXFAT { "exfat" } else { "none" };
+        let id = if status == 0 { volume.identity } else { knix_workspace_files::stat(mount, token, "", true, true).device };
+        let mpath = knix_ro_mounts::mount_path(mount.ro_mounts, i);
+        append(mountinfo, mounts, Entry { WORK_ID + 1 + (i as u64), 1, id, mpath, kind, "ro-dir", "ro,nosuid,nodev", "ro" });
     }
     knix_resources::add_runtime_file(files, "/proc/self/mountinfo", mountinfo[..]);
     knix_resources::add_runtime_file(files, "/proc/self/mounts", mounts[..]);

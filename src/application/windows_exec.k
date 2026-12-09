@@ -10,6 +10,7 @@ import domain.policy.identity;
 import domain.policy.credentials;
 import domain.resources.virtual_files;
 import domain.resources.descriptor_table;
+import platform.windows_workspace_transport;
 import shim.elf64;
 import shim.initial_stack;
 import shim.linux_x86_64.syscall;
@@ -41,10 +42,11 @@ fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
     return start == packed.len;
 }
 
-fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
-           packed_args: u8[:], packed_env: u8[:], credentials: knix_policy::Credentials = knix_policy::Credentials {},
-           path: const u8[:] = "", stack_limit: u64 = knix_execution::STACK_SIZE) -> u64 {
-    let problem = knix_program::plan_program(executable.image, files, knix_elf::X86_64, executable.program);
+fn prepare_with<ReadInterp>(executable: Executable&, code: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
+                            packed_args: u8[:], packed_env: u8[:], read_interp: ReadInterp,
+                            credentials: knix_policy::Credentials = knix_policy::Credentials {},
+                            path: const u8[:] = "", stack_limit: u64 = knix_execution::STACK_SIZE) -> u64 {
+    let problem = knix_program::plan_program_with(executable.image, files, knix_elf::X86_64, executable.program, read_interp);
     if problem != 0 { return problem as u64; }
     let plan = executable.program.plan;
     code.regions.clear();
@@ -85,6 +87,14 @@ fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const 
     executable.stack_pointer = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP,
                                                       executable.stack[..], env[..], path, credentials);
     return if executable.stack_pointer == 0 { INVALID_ARGUMENTS } else { 0 };
+}
+
+fn prepare(executable: Executable&, code: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
+           packed_args: u8[:], packed_env: u8[:], credentials: knix_policy::Credentials = knix_policy::Credentials {},
+           path: const u8[:] = "", stack_limit: u64 = knix_execution::STACK_SIZE) -> u64 {
+    return prepare_with(executable, code, files, packed_args, packed_env,
+                        fn(_p: const u8[:], _out: u8[>..]&) -> bool { return false; },
+                        credentials, path, stack_limit);
 }
 
 fn capture_vector(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
@@ -135,12 +145,17 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     if problem < 0 { return problem; }
     defer knix_workspace_files::close_directory(mount, location.owned);
     let entry = location.entry;
+    var from_ro = false;
     if entry.kind == .WorkspaceDirectory {
         let status = knix_workspace_files::stat(mount, entry.resource as u64, path[location.start..location.end], true, location.require_directory);
-        return if status.result < 0 { status.result } else { knix_abi::ERR_ACCES };
-    }
-    if entry.kind != .File { return knix_abi::ERR_ACCES; }
-    if entry.resource < 0 { return knix_abi::ERR_NOENT; }
+        if status.result < 0 { return status.result; }
+        if (status.attributes & knix_workspace_transport::MOUNT_READ_ONLY) == 0 ||
+           (status.attributes & knix_workspace_transport::DIRECTORY) != 0 {
+            return knix_abi::ERR_ACCES;
+        }
+        from_ro = true;
+    } else if entry.kind != .File { return knix_abi::ERR_ACCES; }
+    else if entry.resource < 0 { return knix_abi::ERR_NOENT; }
 
     var args: u8[>..] = [];
     var environment: u8[>..] = [];
@@ -155,7 +170,17 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     if env_status < 0 { return env_status; }
 
     executable.image.clear();
-    executable.image.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
-                                                       0, knix_execution::MAX_IMAGE_BYTES));
-    return errno(prepare(executable, prepared_code, files, args[..], environment[..], credentials, original[..length], stack_limit));
+    if from_ro {
+        if !knix_workspace_files::read_at(mount, entry.resource as u64, path[location.start..location.end],
+                                          knix_execution::MAX_IMAGE_BYTES as i64, executable.image) {
+            return knix_abi::ERR_NOEXEC;
+        }
+    } else {
+        executable.image.append(knix_resources::file_bytes(files, knix_resources::FileId { entry.resource },
+                                                           0, knix_execution::MAX_IMAGE_BYTES));
+    }
+    let read_interp = fn[mount: const knix_workspace_files::Mount&](interp: const u8[:], out: u8[>..]&) -> bool {
+        return knix_workspace_files::read_whole_file(mount, interp, knix_execution::MAX_IMAGE_BYTES as i64, out);
+    };
+    return errno(prepare_with(executable, prepared_code, files, args[..], environment[..], read_interp, credentials, original[..length], stack_limit));
 }

@@ -25,7 +25,8 @@ struct PageChange {
 }
 
 fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
-               frame: const u64[:], proposed: knix_execution::GuestMemory&, workspace_files: bool = false, anonymous_shared: bool = false) -> PageChange, i64 {
+               frame: const u64[:], proposed: knix_execution::GuestMemory&, workspace_files: bool = false,
+               anonymous_shared: bool = false, workspace_exec: bool = false) -> PageChange, i64 {
     proposed = memory;
     let address = frame[1];
     let length = frame[2];
@@ -81,7 +82,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
                 host_ro_slot = description.resource;
             } else if zero || (workspace_files && description.kind == .WorkspaceFile) {
                 if (description.status_flags & knix_workspace_abi::O_ACCMODE) == 1 ||
-                   (permissions & knix_execution::CAN_EXEC) != 0 { return PageChange {}, knix_abi::ERR_ACCES; }
+                   ((permissions & knix_execution::CAN_EXEC) != 0 && (zero || shared || !workspace_exec)) { return PageChange {}, knix_abi::ERR_ACCES; }
                 writable = (description.status_flags & knix_workspace_abi::O_ACCMODE) == 2;
                 if shared && !writable && (permissions & knix_execution::CAN_WRITE) != 0 {
                     return PageChange {}, knix_abi::ERR_ACCES;

@@ -7,6 +7,7 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
+import domain.resources.ro_mounts;
 import domain.resources.virtual_files;
 import domain.resources.workspace;
 import platform.windows_workspace_transport;
@@ -41,7 +42,22 @@ fn read_path(memory: const knix_execution::GuestMemory&, code: const knix_x64_co
 fn root() -> knix_resources::PathEntry { return knix_resources::PathEntry { .Directory, 0 }; }
 
 fn is_directory(kind: knix_resources::ResourceKind) -> bool {
-    return kind == .Directory || kind == .DeviceDirectory || kind == .WorkspaceDirectory;
+    return kind == .Directory || kind == .DeviceDirectory || kind == .WorkspaceDirectory || kind == .HostRoDir;
+}
+
+fn ancestor_path(mount: const workspace::Mount&, resource: i64) -> const u8[:] {
+    let m = resource / knix_resources::MAX_PATH;
+    let len = resource % knix_resources::MAX_PATH;
+    return knix_ro_mounts::mount_path(mount.ro_mounts, m)[..len];
+}
+
+fn find_ancestor_resource(mounts: const knix_ro_mounts::RoMounts&, prefix: const u8[:]) -> i64 {
+    for i in mounts.records.len {
+        if knix_resources::descendant(knix_ro_mounts::mount_path(mounts, i), prefix) {
+            return i * knix_resources::MAX_PATH + prefix.len;
+        }
+    }
+    return -1;
 }
 
 fn directory_fd(table: const knix_resources::DescriptorTable&, fd: u64) -> knix_resources::PathEntry, i64 {
@@ -80,16 +96,66 @@ fn builtin(entry: knix_resources::PathEntry, name: const u8[:], mounted: bool) -
     return knix_resources::PathEntry {};
 }
 
-fn child(files: const knix_resources::VirtualFiles&, entry: knix_resources::PathEntry, name: const u8[:],
-         mounted: bool) -> knix_resources::PathEntry {
-    let special = builtin(entry, name, mounted);
+fn virtual_dir_path(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&,
+                    entry: knix_resources::PathEntry) -> const u8[:] {
+    if entry.kind == .DeviceDirectory { return device_path(entry); }
+    if entry.kind == .HostRoDir { return ancestor_path(mount, entry.resource); }
+    return knix_resources::directory_path(files, knix_resources::DirectoryId { entry.resource });
+}
+
+fn mount_child(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&,
+               entry: knix_resources::PathEntry, name: const u8[:]) -> knix_resources::PathEntry {
+    if mount.ro_mounts.records.len == 0 || (entry.kind != .Directory && entry.kind != .HostRoDir) {
+        return knix_resources::PathEntry {};
+    }
+    let prefix = virtual_dir_path(files, mount, entry);
+    var full: u8[>..] = [];
+    full.append(prefix);
+    full.push(47);
+    full.append(name);
+    let m_idx, rel_start = knix_ro_mounts::match_normalized(mount.ro_mounts, full[..]);
+    if m_idx >= 0 && rel_start == full.len {
+        return knix_resources::PathEntry { .WorkspaceDirectory, (knix_workspace_transport::RO_TOKEN_BASE + (m_idx as u64)) as i64 };
+    }
+    let anc = find_ancestor_resource(mount.ro_mounts, full[..]);
+    if anc >= 0 {
+        if entry.kind == .Directory {
+            let existing = knix_resources::child_entry(files, knix_resources::DirectoryId { entry.resource }, name);
+            if existing.resource >= 0 { return existing; }
+        }
+        return knix_resources::PathEntry { .HostRoDir, anc };
+    }
+    return knix_resources::PathEntry {};
+}
+
+fn child(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&,
+         entry: knix_resources::PathEntry, name: const u8[:]) -> knix_resources::PathEntry {
+    let special = builtin(entry, name, workspace::has_workspace(mount));
     if special.kind != .File { return special; }
+    let ro_entry = mount_child(files, mount, entry, name);
+    if ro_entry.kind != .File || ro_entry.resource >= 0 { return ro_entry; }
+    if entry.kind == .HostRoDir { return knix_resources::PathEntry {}; }
     let directory = if entry.kind == .DeviceDirectory { snapshot_device_directory(files, entry) } else { entry.resource };
     if directory < 0 { return knix_resources::PathEntry {}; }
     return knix_resources::child_entry(files, knix_resources::DirectoryId { directory }, name);
 }
 
-fn virtual_parent(files: const knix_resources::VirtualFiles&, entry: knix_resources::PathEntry) -> knix_resources::PathEntry {
+fn virtual_parent_of_path(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&,
+                          path: const u8[:]) -> knix_resources::PathEntry {
+    var end = path.len;
+    while end > 0 && path[end - 1] != 47 { end -= 1; }
+    if end <= 1 { return root(); }
+    let prefix = path[..end - 1];
+    let existing, status = knix_resources::resolve_path(files, knix_resources::DirectoryId {}, prefix);
+    if status == .Found && existing.kind == .Directory { return existing; }
+    let anc = find_ancestor_resource(mount.ro_mounts, prefix);
+    if anc >= 0 { return knix_resources::PathEntry { .HostRoDir, anc }; }
+    return root();
+}
+
+fn virtual_parent(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&,
+                  entry: knix_resources::PathEntry) -> knix_resources::PathEntry {
+    if entry.kind == .HostRoDir { return virtual_parent_of_path(files, mount, ancestor_path(mount, entry.resource)); }
     if entry.kind == .DeviceDirectory {
         return if entry.resource == knix_devices::DEV { root() }
                else { knix_resources::PathEntry { .DeviceDirectory, knix_devices::DEV } };
@@ -101,10 +167,19 @@ fn virtual_parent(files: const knix_resources::VirtualFiles&, entry: knix_resour
     return knix_resources::PathEntry { .Directory, directory.value };
 }
 
-fn workspace_parent(mount: const workspace::Mount&, token: u64) -> knix_resources::PathEntry, i64 {
+fn workspace_parent(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&,
+                    token: u64) -> knix_resources::PathEntry, i64 {
     let reply = workspace::parent_directory(mount, token);
     if reply.result < 0 { return root(), reply.result; }
-    if (reply.attributes & knix_workspace_transport::DIRECTORY) == 0 { return root(), 0; }
+    if (reply.attributes & knix_workspace_transport::DIRECTORY) == 0 {
+        if reply.links > 0 {
+            let m_idx = (reply.links - 1) as i64;
+            if m_idx >= 0 && m_idx < mount.ro_mounts.records.len {
+                return virtual_parent_of_path(files, mount, knix_ro_mounts::mount_path(mount.ro_mounts, m_idx)), 0;
+            }
+        }
+        return root(), 0;
+    }
     return knix_resources::PathEntry { .WorkspaceDirectory, reply.result }, 0;
 }
 
@@ -147,11 +222,13 @@ fn locate(files: const knix_resources::VirtualFiles&, mount: const workspace::Mo
         var temporary: u64 = 0;
         if name == ".." {
             if entry.kind == .WorkspaceDirectory {
-                let parent, problem = workspace_parent(mount, entry.resource as u64);
+                let parent, problem = workspace_parent(files, mount, entry.resource as u64);
                 if problem < 0 { return Location {}, problem; }
                 next = parent;
-                if next.kind == .WorkspaceDirectory { temporary = next.resource as u64; }
-            } else { next = virtual_parent(files, entry); }
+                if next.kind == .WorkspaceDirectory && (next.resource as u64) >= knix_workspace_transport::DYNAMIC_TOKEN_BASE {
+                    temporary = next.resource as u64;
+                }
+            } else { next = virtual_parent(files, mount, entry); }
         } else if entry.kind == .WorkspaceDirectory {
             var tail = end;
             while tail < size && path[tail] == 47 { tail += 1; }
@@ -189,7 +266,7 @@ fn locate(files: const knix_resources::VirtualFiles&, mount: const workspace::Mo
             next = knix_resources::PathEntry { .WorkspaceDirectory, token };
             temporary = token as u64;
         } else {
-            next = child(files, entry, name, workspace::installed(mount));
+            next = child(files, mount, entry, name);
             if next.kind == .File && next.resource < 0 && end != size { return Location {}, knix_abi::ERR_NOENT; }
             if end != size && !is_directory(next.kind) { return Location {}, knix_abi::ERR_NOTDIR; }
         }
@@ -205,7 +282,7 @@ fn change_directory(mount: workspace::Mount&, cwd: knix_resources::PathEntry&, e
                     name: const u8[:] = "") -> i64 {
     if !is_directory(entry.kind) { return knix_abi::ERR_NOTDIR; }
     var next = entry;
-    if entry.kind == .WorkspaceDirectory && (entry.resource != 0 || name.len != 0) {
+    if entry.kind == .WorkspaceDirectory && ((entry.resource as u64) >= knix_workspace_transport::DYNAMIC_TOKEN_BASE || name.len != 0) {
         let token = workspace::open_directory(mount, entry.resource as u64, name, true);
         if token < 0 { return token; }
         if !workspace::hold_directory(mount, token as u64) {

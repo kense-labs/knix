@@ -6,7 +6,7 @@ let MAX_FILES: i64 = 256;
 let MAX_PATH: i64 = 4096;
 let MAX_FILE_BYTES: i64 = 64 * 1024 * 1024;
 let MAX_RUNTIME_FILES: i64 = 3;
-let MAX_RUNTIME_BYTES: i64 = 2048;
+let MAX_RUNTIME_BYTES: i64 = 8192;
 
 struct FileId {
     value: i64 = -1,
@@ -192,6 +192,7 @@ fn next_entry(files: const VirtualFiles&, directory: DirectoryId, offset: u64) -
 }
 
 fn inode(kind: ResourceKind, resource: i64) -> u64 {
+    if kind == .HostRoDir { return 0x5ff000000 + (resource as u64); }
     if kind == .PidFd { return 0x400000000 + (resource as u64); }
     if kind == .DeviceDirectory { return 0x300000000 + (resource as u64); }
     if kind == .Character { return 0x300000100 + (resource as u64); }

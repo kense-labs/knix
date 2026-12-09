@@ -9,6 +9,7 @@ import domain.policy.credentials;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.file_metadata;
+import domain.resources.ro_mounts;
 import domain.resources.workspace;
 import platform.windows_api;
 import platform.windows_workspace_transport;
@@ -34,9 +35,40 @@ struct Mount {
     synced_owners: u64 = 0xffffffffffffffff,
     synced_group_generation: u64 = 0xffffffffffffffff,
     link: knix_workspace_transport::Link = knix_workspace_transport::Link {},
+    has_work: bool = false,
+    ro_mounts: knix_ro_mounts::RoMounts = knix_ro_mounts::RoMounts {},
     tokens: u64[knix_resources::FD_LIMIT] = [0; knix_resources::FD_LIMIT],
+    ro_tokens: bool[knix_resources::FD_LIMIT] = [false; knix_resources::FD_LIMIT],
     working_directories: DirectoryHold[knix_execution::PROCESS_LIMIT + 1] =
         [DirectoryHold {}; knix_execution::PROCESS_LIMIT + 1],
+}
+
+fn init_mounts(mount: Mount&) -> bool {
+    if !installed(mount) { return true; }
+    var buf: u8[4096] = [0; 4096];
+    var request = protocol::request(protocol::LIST_MOUNTS);
+    request.count = buf.len;
+    let reply = call(mount.link, request, "", buf[..]);
+    if reply.result < 0 { return false; }
+    mount.has_work = reply.attributes != 0;
+    var start: i64 = 0;
+    for i in reply.result {
+        if buf[i] != 0 { continue; }
+        if i > start && knix_ro_mounts::add_mount(mount.ro_mounts, buf[start..i], true) < 0 { return false; }
+        start = i + 1;
+    }
+    return true;
+}
+
+fn has_workspace(mount: const Mount&) -> bool { return installed(mount) && mount.has_work; }
+
+fn is_ro_token(mount: const Mount&, token: u64) -> bool {
+    if token >= protocol::RO_TOKEN_BASE && token < protocol::DYNAMIC_TOKEN_BASE { return true; }
+    if token == 0 { return false; }
+    for i in mount.tokens.len {
+        if mount.tokens[i] == token { return mount.ro_tokens[i]; }
+    }
+    return false;
 }
 
 fn publish_credentials(mount: Mount&, credentials: knix_policy::Credentials) -> i64 {
@@ -172,14 +204,23 @@ fn open_directory(mount: const Mount&, token: u64, path: const u8[:], anchor: bo
 }
 
 fn close_directory(mount: const Mount&, token: u64) {
-    if token != 0 { command(mount.link, protocol::request(protocol::CLOSE, token)); }
+    if token >= protocol::DYNAMIC_TOKEN_BASE { command(mount.link, protocol::request(protocol::CLOSE, token)); }
+}
+
+fn directory_path_info(mount: const Mount&, token: u64, path: u8[:]) -> i64, i64 {
+    if token == 0 { return 0, -1; }
+    if token >= protocol::RO_TOKEN_BASE && token < protocol::DYNAMIC_TOKEN_BASE {
+        return 0, (token - protocol::RO_TOKEN_BASE) as i64;
+    }
+    var request = protocol::request(protocol::GET_PATH, token);
+    request.count = path.len as u64;
+    let reply = call(mount.link, request, "", path);
+    return reply.result, (reply.links as i64) - 1;
 }
 
 fn directory_path(mount: const Mount&, token: u64, path: u8[:]) -> i64 {
-    if token == 0 { return 0; }
-    var request = protocol::request(protocol::GET_PATH, token);
-    request.count = path.len as u64;
-    return call(mount.link, request, "", path).result;
+    let size, _ = directory_path_info(mount, token, path);
+    return size;
 }
 
 fn parent_directory(mount: const Mount&, token: u64) -> protocol::Reply {
@@ -187,7 +228,7 @@ fn parent_directory(mount: const Mount&, token: u64) -> protocol::Reply {
 }
 
 fn hold_directory(mount: Mount&, token: u64) -> bool {
-    if token == 0 { return true; }
+    if token < protocol::DYNAMIC_TOKEN_BASE { return true; }
     for hold, index in mount.working_directories {
         if hold.token == token {
             mount.working_directories[index].references += 1;
@@ -204,7 +245,7 @@ fn hold_directory(mount: Mount&, token: u64) -> bool {
 }
 
 fn release_directory(mount: Mount&, token: u64) {
-    if token == 0 { return; }
+    if token < protocol::DYNAMIC_TOKEN_BASE { return; }
     for hold, index in mount.working_directories {
         if hold.token != token { continue; }
         if hold.references > 1 { mount.working_directories[index].references -= 1; }
@@ -247,8 +288,10 @@ fn open_file(mount: Mount&, table: knix_resources::DescriptorTable&, token: u64,
                else { knix_resources::ResourceKind.WorkspaceFile };
     let file = knix_resources::open_resource(table, kind, reply.result, (flags & knix_workspace_abi::O_CLOEXEC) != 0,
         flags & ~(knix_workspace_abi::O_CLOEXEC | knix_workspace_abi::O_CREAT | knix_workspace_abi::O_TRUNC | knix_workspace_abi::O_EXCL));
-    if file >= 0 { mount.tokens[slot] = reply.result as u64; }
-    else { command(mount.link, protocol::request(protocol::CLOSE, reply.result as u64)); }
+    if file >= 0 {
+        mount.tokens[slot] = reply.result as u64;
+        mount.ro_tokens[slot] = (reply.attributes & protocol::MOUNT_READ_ONLY) != 0;
+    } else { command(mount.link, protocol::request(protocol::CLOSE, reply.result as u64)); }
     return knix_io::fd_result(file);
 }
 
@@ -266,8 +309,40 @@ fn reap(mount: Mount&, table: const knix_resources::DescriptorTable&) {
         if !live {
             command(mount.link, protocol::request(protocol::CLOSE, token));
             mount.tokens[slot] = 0;
+            mount.ro_tokens[slot] = false;
         }
     }
+}
+
+fn read_at(mount: const Mount&, token: u64, rel: const u8[:], limit: i64, out: u8[>..]&) -> bool {
+    out.clear();
+    if !installed(mount) { return false; }
+    var request = protocol::request(protocol::OPEN, token);
+    request.path_length = rel.len as u64;
+    request.count = request.path_length;
+    request.flags = protocol::ACCESS_READ;
+    let opened = command(mount.link, request, rel);
+    if opened.result < 0 || (opened.attributes & protocol::DIRECTORY) != 0 || opened.size > (limit as u64) {
+        if opened.result >= 0 { close_directory(mount, opened.result as u64); }
+        return false;
+    }
+    let opened_token = opened.result as u64;
+    defer close_directory(mount, opened_token);
+    if load_mapping(mount, opened_token, 0, opened.size, out) < 0 {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
+fn read_whole_file(mount: const Mount&, guest_path: const u8[:], limit: i64, out: u8[>..]&) -> bool {
+    out.clear();
+    if !installed(mount) || mount.ro_mounts.records.len == 0 { return false; }
+    var normalized: u8[>..] = [];
+    if !knix_ro_mounts::normalize_absolute(guest_path, normalized) { return false; }
+    let idx, rel_start = knix_ro_mounts::match_normalized(mount.ro_mounts, normalized[..]);
+    if idx < 0 || rel_start >= normalized.len { return false; }
+    return read_at(mount, protocol::RO_TOKEN_BASE + (idx as u64), normalized[rel_start..], limit, out);
 }
 
 fn query(mount: const Mount&, operation: u64, token: u64, path: const u8[:], by_path: bool,

@@ -196,7 +196,7 @@ fn virtual_filesystem(files: const knix_resources::VirtualFiles&, entry: knix_re
     if device == knix_windows_mounts::PROC_DEVICE {
         return knix_statfs::Statistics { magic: knix_statfs::PROC, flags: virtual_flags | knix_statfs::NO_DEV };
     }
-    if entry.kind == .File || entry.kind == .Directory { return knix_io::snapshot_filesystem(files); }
+    if entry.kind == .File || entry.kind == .Directory || entry.kind == .HostRoDir { return knix_io::snapshot_filesystem(files); }
     if device == knix_windows_mounts::PTS_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::DEVPTS, flags: virtual_flags }; }
     if device == knix_windows_mounts::DEV_DEVICE { return knix_statfs::Statistics { magic: knix_statfs::TMPFS, flags: virtual_flags }; }
     if entry.kind == .PidFd { return knix_statfs::Statistics { magic: knix_statfs::PIDFS }; }
@@ -215,7 +215,9 @@ fn filesystem_status(memory: const knix_execution::GuestMemory&, files: const kn
         let magic = if volume.kind == protocol::VOLUME_NTFS { knix_statfs::NTFS }
                     else if volume.kind == protocol::VOLUME_FAT { knix_statfs::MSDOS }
                     else if volume.kind == protocol::VOLUME_EXFAT { knix_statfs::EXFAT } else { 0 };
-        let flags = knix_statfs::VALID | knix_statfs::NO_SUID | knix_statfs::NO_DEV | knix_statfs::NO_EXEC;
+        let ro_mount = workspace::is_ro_token(mount, entry.resource as u64);
+        let flags = knix_statfs::VALID | knix_statfs::NO_SUID | knix_statfs::NO_DEV |
+                    (if ro_mount { knix_statfs::READ_ONLY } else { knix_statfs::NO_EXEC });
         stats = knix_statfs::Statistics {
             magic: magic, block_size: volume.allocation_unit, blocks: volume.blocks, free: volume.free,
             available: volume.available, identity: volume.identity, name_limit: volume.name_limit,
@@ -251,7 +253,7 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
                                       location.require_directory, query.argument, query.extra);
         if native.result < 0 || query.operation != protocol::STAT { return native.result; }
         file = workspace::file_metadata(native);
-        file.mount_id = knix_windows_mounts::WORK_ID;
+        file.mount_id = knix_windows_mounts::WORK_ID + ((native.attributes >> 16) & 0xff);
     } else {
         if by_path && knix_resources::is_terminal(entry.kind) {
             let _, status = knix_windows_terminals::stat_device(terminals, entry.resource);

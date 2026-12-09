@@ -14,6 +14,7 @@ import domain.execution.process_group;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
 import domain.resources.pipes;
+import domain.resources.ro_mounts;
 import domain.resources.terminals;
 import domain.resources.virtual_files;
 import domain.resources.workspace;
@@ -84,19 +85,24 @@ fn getcwd(memory: const knix_execution::GuestMemory&, files: const knix_resource
     var buffer: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     var length: i64 = 0;
     if cwd.kind == .WorkspaceDirectory {
-        let prefix = "/work";
-        for byte, index in prefix { buffer[index] = byte; }
-        let size = workspace::directory_path(mount, cwd.resource as u64, buffer[prefix.len + 1..buffer.len - 1]);
+        var rel: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+        let size, r_idx = workspace::directory_path_info(mount, cwd.resource as u64, rel[..]);
         if size < 0 { return size; }
+        let prefix = if r_idx >= 0 && r_idx < mount.ro_mounts.records.len {
+            knix_ro_mounts::mount_path(mount.ro_mounts, r_idx)
+        } else { "/work" };
+        if prefix.len + (if size > 0 { 1 + size } else { 0 }) >= buffer.len { return knix_abi::ERR_NAMETOOLONG; }
+        for byte, index in prefix { buffer[index] = byte; }
         length = prefix.len;
         if size > 0 {
             buffer[length] = 47;
+            for i in size { buffer[length + 1 + i] = rel[i]; }
             length += size + 1;
         }
     } else {
-        let name = if cwd.kind == .DeviceDirectory { paths::device_path(cwd) } else {
-            knix_resources::directory_path(files, knix_resources::DirectoryId { cwd.resource })
-        };
+        let name = if cwd.kind == .DeviceDirectory { paths::device_path(cwd) }
+                   else if cwd.kind == .HostRoDir { paths::ancestor_path(mount, cwd.resource) }
+                   else { knix_resources::directory_path(files, knix_resources::DirectoryId { cwd.resource }) };
         for byte, index in name { buffer[index] = byte; }
         length = name.len;
         if length == 0 {
@@ -256,6 +262,7 @@ fn synthetic_entries(entry: knix_resources::PathEntry) -> i64 {
     if entry.kind == .DeviceDirectory {
         return if entry.resource == knix_devices::DEV { 3 + knix_devices::MINORS.len } else { 1 + knix_resources::FD_LIMIT };
     }
+    if entry.kind == .HostRoDir { return 0; }
     return if entry.resource == 0 { 2 } else { 0 };
 }
 
@@ -287,9 +294,17 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
                   description: knix_resources::OpenFileDescription, address: u64, length: u64) -> i64 {
     if !paths::is_directory(description.kind) { return knix_abi::ERR_NOTDIR; }
     let directory = knix_resources::PathEntry { description.kind, description.resource };
-    let snapshot = if directory.kind == .DeviceDirectory { paths::snapshot_device_directory(files, directory) } else { directory.resource };
+    let snapshot = if directory.kind == .DeviceDirectory { paths::snapshot_device_directory(files, directory) }
+                   else if directory.kind == .HostRoDir { -1 }
+                   else { directory.resource };
     let first_snapshot = (synthetic_entries(directory) + 2) as u64;
-    let mounted = workspace::installed(mount);
+    let first_ro_mount = first_snapshot + (knix_resources::directory_end(files) as u64);
+    let mounted = workspace::has_workspace(mount);
+    let dir_vpath = if directory.kind == .HostRoDir { paths::ancestor_path(mount, directory.resource) }
+                    else if directory.kind == .Directory {
+                        let p = knix_resources::directory_path(files, knix_resources::DirectoryId { directory.resource });
+                        if p.len == 0 { "/" } else { p }
+                    } else { "" };
     let writable = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_WRITE);
     let capacity = min(length, MAX_IO);
     var offset = description.offset;
@@ -303,21 +318,39 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
         if offset == 0 { name.append("."); }
         else if offset == 1 {
             name.append("..");
-            entry = paths::virtual_parent(files, directory);
+            entry = paths::virtual_parent(files, mount, directory);
         } else if offset < first_snapshot {
             let index = (offset - 2) as i64;
             if directory.kind == .DeviceDirectory { name.append(device_member(terminals, directory.resource, index, digits[..])); }
             else { name.append(if index == 0 { "dev" } else if mounted { knix_workspace::MOUNT } else { "" }); }
             if name.len != 0 { entry = paths::builtin(directory, name[..], mounted); }
-        } else {
-            if snapshot < 0 { break; }
+        } else if offset < first_ro_mount {
+            if snapshot < 0 {
+                if mount.ro_mounts.records.len == 0 { break; }
+                offset = first_ro_mount;
+                continue;
+            }
             let member, component, cookie =
                 knix_resources::next_entry(files, knix_resources::DirectoryId { snapshot }, offset - first_snapshot + 2);
-            if member.resource < 0 { break; }
+            if member.resource < 0 {
+                if mount.ro_mounts.records.len == 0 || dir_vpath.len == 0 { break; }
+                offset = first_ro_mount;
+                continue;
+            }
             next = cookie - 2 + first_snapshot;
             if paths::builtin(directory, component, mounted).kind == .File {
                 entry = member;
                 name.append(component);
+            }
+        } else {
+            if mount.ro_mounts.records.len == 0 || dir_vpath.len == 0 { break; }
+            let m_child, nxt = knix_ro_mounts::next_child_component(mount.ro_mounts, dir_vpath, (offset - first_ro_mount) as i64);
+            if m_child.len == 0 { break; }
+            next = first_ro_mount + (nxt as u64);
+            if (snapshot < 0 || knix_resources::child_entry(files, knix_resources::DirectoryId { snapshot }, m_child).resource < 0) &&
+               paths::builtin(directory, m_child, mounted).kind == .File {
+                entry = paths::mount_child(files, mount, directory, m_child);
+                name.append(m_child);
             }
         }
         if name.len == 0 {
@@ -329,7 +362,7 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
         if size > writable - used { return if used == 0 { knix_abi::ERR_FAULT } else { used as i64 }; }
         var inode = knix_resources::inode(entry.kind, entry.resource);
         if entry.kind == .WorkspaceDirectory {
-            let about = workspace::stat(mount, 0, "", true, true);
+            let about = workspace::stat(mount, entry.resource as u64, "", true, true);
             if about.result < 0 { return if used == 0 { about.result } else { used as i64 }; }
             inode = about.inode;
         }
@@ -551,9 +584,9 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         if copied > 0 { knix_resources::seek(table, fd, description.offset + (copied as u64)); }
         return copied;
     }
-    if description.kind == .Directory || description.kind == .DeviceDirectory {
+    if description.kind == .Directory || description.kind == .DeviceDirectory || description.kind == .HostRoDir {
         if operation == knix_abi::SYS_LSEEK {
-            let extra = synthetic_entries(knix_resources::PathEntry { description.kind, description.resource });
+            let extra = synthetic_entries(knix_resources::PathEntry { description.kind, description.resource }) + mount.ro_mounts.records.len;
             return knix_io::seek_file(table, fd, description.offset, knix_resources::directory_end(files) + extra, arg1, arg2 & 0xffffffff);
         }
         return knix_abi::ERR_ISDIR;

@@ -94,7 +94,7 @@ fn metadata(files: const knix_resources::VirtualFiles&, description: knix_resour
         file.size = knix_resources::file_size(files, knix_resources::FileId { description.resource }) as u64;
         file.blocks = (file.size + 511) / 512;
         file.mode = 0x8124;
-    } else if description.kind == .Directory || description.kind == .DeviceDirectory { file.mode = 0x416d; }
+    } else if description.kind == .Directory || description.kind == .DeviceDirectory || description.kind == .HostRoDir { file.mode = 0x416d; }
     else if description.kind == .Character { file.mode = 0x21b6; }
     else if description.kind == .Input { file.mode = 0x1100; }
     else if knix_resources::is_pipe(description.kind) { file.mode = 0x1180; }

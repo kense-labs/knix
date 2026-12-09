@@ -1338,15 +1338,6 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
            scheduling: knix_limit_calls::SchedulingGrant, reply: u64[:]) {
     let live = terminal.mutex != 0;
     knix_x64_code::reset(knix_windows_sfi::g_code);
-    var environment: u8[>..] = [];
-    if live { environment.append("TERM=xterm-256color\0"); }
-    let prepared = knix_windows_exec::prepare(first, knix_windows_sfi::g_code, files, packed_args, environment[..],
-                                              knix_policy::launch_credentials(identity));
-    if prepared != 0 {
-        if prepared == knix_windows_exec::STACK_ENTROPY_FAILED { reply[3] = FAILED_INITIAL_STACK; }
-        else { reply[0] = prepared; }
-        return;
-    }
     reply[1] = 125;
     reply[3] = FAILED_STREAM_MAPPING;
     let writable = workspace.request != 0;
@@ -1369,6 +1360,21 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
         session.workspace.link = knix_workspace_transport::Link {
             output + knix_windows_admission::output_mapping_size(live, false), workspace
         };
+        if !knix_workspace_files::init_mounts(session.workspace) { return; }
+    }
+    var environment: u8[>..] = [];
+    if live { environment.append("TERM=xterm-256color\0"); }
+    let read_interp = fn[mount: const knix_workspace_files::Mount& = session.workspace](interp: const u8[:], out: u8[>..]&) -> bool {
+        return knix_workspace_files::read_whole_file(mount, interp, knix_execution::MAX_IMAGE_BYTES as i64, out);
+    };
+    let prepared = knix_windows_exec::prepare_with(first, knix_windows_sfi::g_code, files, packed_args, environment[..],
+                                                   read_interp, knix_policy::launch_credentials(identity));
+    if prepared != 0 {
+        reply[1] = 0;
+        reply[3] = 0;
+        if prepared == knix_windows_exec::STACK_ENTROPY_FAILED { reply[1] = 125; reply[3] = FAILED_INITIAL_STACK; }
+        else { reply[0] = prepared; }
+        return;
     }
     knix_windows_mounts::install(files, session.workspace);
     var pipes = knix_pipes::Pipes {};

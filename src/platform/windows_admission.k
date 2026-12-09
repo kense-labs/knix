@@ -460,12 +460,19 @@ fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:]
 }
 
 fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
-       timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64) -> i64, const u8[:] {
+       timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
+       ro_dirs: u8[:][:] = []) -> i64, const u8[:] {
     let writable = workspace_path.len != 0;
     var workspace = knix_windows_workspace::Workspace { identity: identity };
     defer knix_windows_workspace::release(workspace);
     if writable && !knix_windows_workspace::open_root(workspace, workspace_path) { return 5, "opening writable workspace"; }
-    let size = output_mapping_size(live, writable);
+    for i in ro_dirs.len / 2 {
+        if !knix_windows_workspace::open_ro_root(workspace, ro_dirs[i * 2], ro_dirs[i * 2 + 1]) {
+            return 5, "opening read-only directory mount";
+        }
+    }
+    let broker = writable || workspace.ro_count > 0;
+    let size = output_mapping_size(live, broker);
     let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
     if section == 0 { return win_error(), "creating guest output section"; }
     defer knix_win::close_handle(section);
@@ -488,11 +495,11 @@ fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u6
         if live_view != 0 { knix_win::unmap_view(live_view); }
     }
     let security = knix_win::SecurityAttributes { inherit: 1 };
-    if live || writable {
+    if live || broker {
         live_view = knix_win::map_view(section, FILE_MAP_WRITE, 0, 0, size);
         if live_view == 0 { return win_error(), "mapping worker transport"; }
     }
-    if writable {
+    if broker {
         workspace_link.base = live_view + output_mapping_size(live, false);
         workspace_link.events.request = knix_win::create_inherited_event(security, 0, 0, 0);
         workspace_link.events.reply = knix_win::create_inherited_event(security, 0, 0, 0);
