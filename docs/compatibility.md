@@ -9,14 +9,15 @@ filesystem and network operations.
 
 | Surface | Profile covered by fixtures |
 | --- | --- |
-| ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack and argument limits |
-| Process | Up to 32 threads in one guest process through `clone` or `clone3`, virtual PID and TIDs, kernel TLS, CPU time slicing, thread exit and group cleanup |
-| Signals | Guest-local delivery, action queries, masks, pending signals and alternate stacks. Linux restores the interrupted context when a handler returns |
-| Futex | Guest wait and wake with private keys, bitsets and timeout handling. Signals interrupt waits and `SA_RESTART` restarts untimed waits. Static musl and dynamic glibc fixtures exercise mutexes, condition variables, `pthread_join` and non-PI robust owner recovery |
-| File I/O | Read-only file snapshots, descriptor-relative `openat` and `newfstatat`, `getdents64`, `read`, `pread64`, `write`, `close`, `dup`, `lseek` and `fstat` |
-| Interpreter | A granted `PT_INTERP` image receives control with `AT_ENTRY` and `AT_BASE`. An x86-64 glibc fixture loads an explicitly granted libc, applies relocations and sets RELRO and TLS |
-| Runtime pages | Anonymous and sealed file-backed private `mmap`, `mprotect` and `munmap` within a 64 MiB guest arena. Write-and-execute permissions are rejected and page protections are enforced by Linux |
-| Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, and worker termination after controller death |
+| ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack, `#!` shebangs (up to 4 hops) and argument limits |
+| Process | Up to 16 guest processes (`--max-procs`) via `fork`/`vfork`/`clone`/`clone3` + controller-driven `execve`, up to 32 threads per process, virtual PID/TID/PGID/SID, `wait4`/`waitid` (`WUNTRACED`/`WCONTINUED`/`P_PIDFD`), `pidfd_open`/`pidfd_getfd`/`pidfd_send_signal`, `CLONE_PIDFD`, kernel TLS, CPU time slicing and group cleanup |
+| Signals & Job Control | Guest-local delivery, action queries, masks, pending signals, alternate stacks, `signalfd`/`signalfd4`, `SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`/`SIGCONT` job control, and handler return restoration |
+| Futex | Guest wait and wake with private keys, bitsets, PI mutexes (`FUTEX_LOCK_PI`/`PI2`/`UNLOCK_PI`/`REQUEUE_PI`) and timeout handling. Signals interrupt waits and `SA_RESTART` restarts untimed waits. Static musl and dynamic glibc fixtures exercise mutexes, condition variables, `pthread_join` and robust owner recovery |
+| File I/O & Devices | Read-only file snapshots (`--ro`), on-demand `--ro-dir` mounts, writable `noexec` `--rw /work` workspace (`O_NOFOLLOW` confined), `--stdin`, `/dev/{null,zero,full,random,urandom,ptmx,pts/*,tty}`, `/proc/self/{exe,fd}`, `sendfile`, `copy_file_range`, `flock`, `*chown*`, `*chmod*`, `utimensat`, `statx`, `memfd_create` + seals (16 MiB/fd cap, `noexec`), `close_range` |
+| IPC & Readiness | Pipes (`pipe`/`pipe2`), `poll`/`ppoll`/`select`/`pselect6`/`epoll_*` (`EPOLLET`/`EPOLLONESHOT`/nesting), `eventfd*`, `timerfd_*`, in-memory `AF_UNIX` sockets (`STREAM`/`DGRAM`/`SEQPACKET`, abstract + `/work` pathname, `SCM_RIGHTS`, `SO_PEERCRED`/`SO_PASSCRED`, `FIONREAD`), guest PTYs + `--tty` host console bridge; non-`AF_UNIX` domains denied with `-EAFNOSUPPORT` |
+| Interpreter & Real Workloads | Granted `PT_INTERP` via `--ro` or `--ro-dir`; CI verifies unmodified host `/bin/sh`, `coreutils`, `sqlite3`, `python3` (`sqlite3`/`asyncio`/`subprocess`/`termios`), `git` (`fsck --full --strict`), and `gcc` (`cc -> cc1 -> as`) |
+| Runtime pages & Fast Path | Anonymous and file-backed private `mmap`, `mprotect`, `munmap` within dynamic `--mem-limit` (default 64 MiB, up to 256 MiB) and `--max-fds` (default 64, up to 256); strict W^X and `noexec` on `/work` & `memfd`; single-process in-worker fast-path trampoline (`linux_fast.k`) for read-only metadata/IDs/cached reads |
+| Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, `SECCOMP_RET_KILL_PROCESS`, `PR_SET_NO_NEW_PRIVS`, `RLIMIT_NOFILE=0`, and `PTRACE_O_EXITKILL` |
 
 Guest execution requires 4 KiB-page Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
 seccomp and procfs. Use a dedicated Linux host for guest validation. The worker
@@ -39,11 +40,10 @@ also verifies that `.` and `..` lead the snapshot. Conflicting grants such as
 `/data` and `/data/input` fail at launch.
 
 The K controller reads the versioned `clone3` argument block from guest memory,
-validates the stack range and creates a thread in the same guest address space.
-The profile covers TLS setup, virtual TID writes and clear-on-exit wakeups.
-Arguments for process creation, PID selection, pidfds and cgroups are outside
-the thread profile. The Linux worker receives the same restricted host `clone`
-call for either guest entry point.
+validates the stack range, and supports both in-process threads (`CLONE_THREAD`) and
+multi-process creation (`fork`/`vfork`/`clone`/`clone3` with `CLONE_PIDFD`). Process
+creation enforces `--max-procs`, preserves strict seccomp/no-new-privs/zero-fd confinement
+in child workers, and re-enforces `/work` `noexec` on controller-driven `execve`.
 
 On Linux, `--uid` and `--gid` set the virtual launch identity and default to
 1000. Each thread has real, effective, saved and filesystem IDs. It can use
@@ -67,7 +67,9 @@ Private priority-inheritance mutexes support `FUTEX_LOCK_PI`, `FUTEX_LOCK_PI2`,
 `FUTEX_TRYLOCK_PI` and `FUTEX_UNLOCK_PI` with transfer on owner thread exit.
 `FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI` move private condition
 waiters to a PI mutex with their original absolute deadlines. Job control
-is planned.
+(`SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`/`SIGCONT`, `wait4(WUNTRACED|WCONTINUED)`,
+`waitid(P_PIDFD|WSTOPPED|WCONTINUED)` and guest PTY foreground process groups) is
+verified on both x86-64 and AArch64.
 Linux guests start under `SCHED_OTHER` and can select `SCHED_BATCH` or
 `SCHED_IDLE`. The CPU placement and fair scheduling calls below apply to
 the Linux backends.
@@ -76,12 +78,13 @@ release gates.
 
 ## AArch64
 
-The 4 KiB-page AArch64 backend starts little-endian ELF programs. The
-verified profile covers initial arguments and BSS, read-only file grants,
-directory enumeration and metadata, private mappings and protection faults,
-denied network access, deadlines and controller crash cleanup. Static musl and
-dynamic glibc fixtures exercise ELF TLS. The glibc fixture uses explicit read grants for its
-interpreter and libc.
+The 4 KiB-page AArch64 backend provides feature parity with the Linux x86-64 runner:
+`PTRACE_SYSEMU` trapping, Wave O5 fast-path trampoline, `--ro-dir`, `--rw /work`,
+`--stdin`, `--tty` + guest PTYs, multi-process `fork`/`vfork`/`clone3`/`execve`,
+`AF_UNIX` sockets (`SCM_RIGHTS`/`SO_PEERCRED`), `memfd_create` + seals, `pidfd_*`,
+`signalfd4`, job control, PI futexes, and all dynamic quotas (`--mem-limit`/`--max-fds`/`--max-procs`).
+CI verifies the full integration suite on `ubuntu-24.04-arm`, including unmodified host
+`/bin/sh`, `coreutils`, `sqlite3`, `python3` (`asyncio`/`subprocess`/`termios`), `git`, and `gcc`.
 
 The worker suppresses guest syscalls at the Linux entry stop and awaits the
 matching exit stop. K validates page changes before the worker applies them.
@@ -755,6 +758,11 @@ through the master, erases a character, and checks that Bash runs the
 corrected command and exits with status 42. For a live Bash session,
 reuse the same loader and library grants, add `--tty` before `--`, and run
 `-- bash.elf --noprofile --norc -i`.
+
+The Windows user-mode target also supports:
+- Pure-K native SFI CodeCache translation (`src/shim/x86_64/sfi_emit.k`) preserving W^X and AppContainer boundaries.
+- On-demand read-only directory mounts (`--ro-dir GUEST_DIR HOST_DIR`) backed by shared page sections, plus dynamic quotas (`--mem-limit`, `--max-fds`, `--max-procs`).
+- In-memory `AF_UNIX` sockets (`STREAM`/`DGRAM`/`SEQPACKET`, abstract namespace + `/work` bound pathnames, `SCM_RIGHTS`, `SO_PEERCRED`/`SO_PASSCRED`, `FIONREAD`, `POLLRDHUP`, `epoll`/`EPOLLET`) reusing `src/domain/resources/unix_sockets.k`, with non-`AF_UNIX` domains denied (`-EAFNOSUPPORT`), and `clock_getres` + monotonic/coarse clocks.
 
 `make windows-admission-test K="$(sh scripts/toolchain.sh)"` builds the K test
 runner and the ELF fixtures. On Windows, run these commands from the directory

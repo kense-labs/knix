@@ -33,6 +33,10 @@ fn reply(pid: i32, machine: u16, value: i64, restart_call: u64 = knix_abi::SYS_F
     return knix_linux_syscall::reply(pid, arm64, value, restart);
 }
 
+fn rewind(pid: i32, machine: u16) -> i32 {
+    return knix_linux_syscall::rewind(pid, machine == knix_elf::AARCH64);
+}
+
 fn pages(pid: i32, machine: u16, action: i32, address: u64, length: u64, protection: u64,
          file: i32, offset: u64, replace: i32, deadline: i64, result: i64&) -> i32 {
     let mapping = action == knix_execution::MAP_PAGES;

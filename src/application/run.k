@@ -10,6 +10,7 @@ import application.linux_calls;
 import application.linux_pipes;
 import application.linux_processes;
 import application.linux_sockets;
+import application.linux_terminals;
 import application.file_calls;
 import application.page_calls;
 import application.program_image;
@@ -35,6 +36,7 @@ import domain.policy.grants;
 import domain.policy.credentials;
 import domain.resources.descriptor_table;
 import domain.resources.pipes;
+import domain.resources.terminals;
 import domain.resources.unix_sockets;
 import domain.resources.virtual_files;
 import platform.linux_fast;
@@ -43,6 +45,7 @@ import platform.linux_startup;
 import platform.linux_signal;
 import platform.linux_syscall;
 import platform.linux_trace;
+import platform.linux_tty;
 import platform.native;
 import shim.elf64;
 import shim.initial_stack;
@@ -71,7 +74,7 @@ fn unavailable() -> i64 {
 fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dir: const u8[:],
                                          stdin_file: const u8[:], machine: i32,
                                          scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
-                                         read: Read, fork: Fork) -> i64 {
+                                         read: Read, fork: Fork, use_tty: bool = false) -> i64 {
     if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -111,11 +114,11 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
         }
         has_stdin = true;
     }
-    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, ro_mounts, has_stdin, stdin_bytes[..], machine as u16, scheduling, identity, read, fork);
+    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, ro_mounts, has_stdin, stdin_bytes[..], use_tty, machine as u16, scheduling, identity, read, fork);
 }
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
-                      ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:], machine: u16,
+                      ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:], use_tty: bool, machine: u16,
                       scheduling: knix_limit_calls::SchedulingGrant,
                       identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork) -> i64 {
     var image: u8[>..] = [];
@@ -163,7 +166,7 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     let pid = child as i32;
     let child_signals = knix_linux_trace::begin_child_notifications(deadline);
     defer knix_linux_trace::end_child_notifications(child_signals);
-    return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, argv[0], machine, scheduling, credentials,
+    return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, use_tty, argv[0], machine, scheduling, credentials,
                    child_signals, fast_base, fast_map, fork);
 }
 
@@ -496,7 +499,7 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
 fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                  grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
                  ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:],
-                 exe_path: const u8[:], machine: u16,
+                 use_tty: bool, exe_path: const u8[:], machine: u16,
                  scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials,
                  child_signals: bool, fast_base: u64, fast_map: u64, fork: Fork) -> i64 {
     var process = knix_execution::GuestProcess {};
@@ -510,9 +513,16 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     fs.stdin_data.append(stdin_bytes);
     var pipes = knix_pipes::Pipes {};
     var pipe_rt = knix_linux_pipes::PipeRuntime {};
+    var terminals = knix_terminals::Terminals {};
+    var host_tty = knix_linux_tty::HostTty {};
+    var host_tty_idx: i64 = -1;
     var sockets = knix_unix_sockets::UnixSockets {};
     var sock_rt = knix_linux_sockets::SocketRuntime {};
     var output_left = grants.output_limit;
+    defer {
+        knix_linux_terminals::flush_host_tty(host_tty, terminals, output_left, deadline);
+        knix_linux_tty::close_host_tty(host_tty);
+    }
     var groups = knix_credential_store::GroupStore {};
     var group_storage = slice_pool<u32> {};
     var priorities: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
@@ -539,8 +549,12 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     knix_execution::add_thread(pool.entries[0].threads, 0, pid, 0);
     knix_linux_procs::set_proc_exe(pool.entries[0], exe_path);
     knix_linux_procs::sync_fs_in(pool.entries[0], fs);
-    if has_stdin { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0, false, 0); }
-    knix_io::install_streams(table, grants);
+    if use_tty {
+        host_tty_idx = knix_linux_terminals::attach_host_tty(host_tty, terminals, table, registry.entries[0]);
+    } else {
+        if has_stdin { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0, false, 0); }
+        knix_io::install_streams(table, grants);
+    }
     pool.entries[0].bindings = knix_resources::bindings(table);
 
     var active_proc: i64 = 0;
@@ -582,17 +596,23 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 break;
             }
             switch_process(pool, table, fs, active_proc, p_i);
+            let k_vpid = registry.entries[p_i].pid;
+            let k_sid = registry.entries[p_i].sid;
             cancel_process_waits(pool.entries[p_i], table, ro_mounts, sockets, pipe_rt, sock_rt, groups, group_storage, false);
             pool.entries[p_i].bindings = knix_resources::bindings(table);
             knix_linux_procs::finish_child_process(registry, pool, p_i,
                                                    knix_execution::ProcessExit { value: 9, signaled: true },
                                                    table, ro_mounts, sockets, pipe_rt);
+            knix_linux_terminals::on_process_exit(terminals, table, registry, pool, pipe_rt, k_vpid, k_sid, -1, host_tty_idx);
             active_proc = -1;
         }
         if killed_root { break; }
+        if host_tty.active {
+            knix_linux_terminals::service_host_tty(host_tty, terminals, registry, pool, table, pipe_rt, active_proc, output_left, deadline);
+        }
         let multi_proc = knix_linux_procs::active_count(pool) > 1;
         let p0_slot = if pool.entries[0].previous_slot >= 0 { pool.entries[0].previous_slot } else { 0 };
-        let single_ready = !multi_proc && pool.entries[0].alive &&
+        let single_ready = !multi_proc && !host_tty.active && pool.entries[0].alive &&
                            !registry.entries[0].stopped && !registry.entries[0].kill_pending &&
                            pool.entries[0].threads.active == 1 &&
                            pool.entries[0].threads.entries[p0_slot].id != 0 &&
@@ -634,9 +654,10 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     switch_process(pool, table, fs, active_proc, p_i);
                     let pw = knix_linux_pipes::wake_waiters(p_i, pool.entries[p_i].host_pid, pool.entries[p_i].threads,
                                                             pool.entries[p_i].actions, pool.entries[p_i].memory, table,
-                                                            pipes, sockets, pipe_rt, pool.entries[p_i].pipe_wait,
+                                                            pipes, terminals, sockets, pipe_rt, pool.entries[p_i].pipe_wait,
                                                             pool.entries[p_i].ready_wait, pool.entries[p_i].reply_restart,
                                                             now, machine);
+                    knix_linux_terminals::drain_pipe_notices(registry, pool, table, pipe_rt, p_i);
                     if pw < 0 { wake_err = pw; break; }
                 }
             }
@@ -731,7 +752,11 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             let restart = if pool.entries[proc_idx].reply_restart[slot] != 0 { pool.entries[proc_idx].reply_restart[slot] }
                           else { knix_futex::restart_call(thread.reply_futex) };
             pool.entries[proc_idx].reply_restart[slot] = 0;
-            let reply = knix_linux_calls::reply(target, machine, thread.reply, restart);
+            let reply = if thread.reply == knix_linux_terminals::RESTART_DIRECT {
+                knix_linux_calls::rewind(target, machine)
+            } else {
+                knix_linux_calls::reply(target, machine, thread.reply, restart)
+            };
             if reply < 0 {
                 report_backend("cannot wake guest thread", reply);
                 knix_execution::finish_process(process, 125);
@@ -822,11 +847,14 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     knix_execution::finish_process(process, frame[0] as i64);
                 } else {
                     let sig_val = if frame[0] > 128 { (frame[0] - 128) as u32 } else { 9 };
+                    let ex_vpid = registry.entries[proc_idx].pid;
+                    let ex_sid = registry.entries[proc_idx].sid;
                     cancel_process_waits(pool.entries[proc_idx], table, ro_mounts, sockets, pipe_rt, sock_rt, groups, group_storage, false);
                     pool.entries[proc_idx].bindings = knix_resources::bindings(table);
                     knix_linux_procs::finish_child_process(registry, pool, proc_idx,
                                                            knix_execution::ProcessExit { value: sig_val, signaled: true },
                                                            table, ro_mounts, sockets, pipe_rt);
+                    knix_linux_terminals::on_process_exit(terminals, table, registry, pool, pipe_rt, ex_vpid, ex_sid, -1, host_tty_idx);
                     active_proc = -1;
                 }
             } else {
@@ -835,10 +863,13 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 knix_credential_store::release_groups(groups, group_storage, pool.entries[proc_idx].identities[slot].supplementary);
                 knix_execution::remove_thread(pool.entries[proc_idx].threads, slot, frame[0] as i64);
                 if proc_idx != 0 && pool.entries[proc_idx].threads.active == 0 {
+                    let ex_vpid = registry.entries[proc_idx].pid;
+                    let ex_sid = registry.entries[proc_idx].sid;
                     pool.entries[proc_idx].bindings = knix_resources::bindings(table);
                     knix_linux_procs::finish_child_process(registry, pool, proc_idx,
                                                            knix_execution::ProcessExit { value: (frame[0] & 255) as u32, signaled: false },
                                                            table, ro_mounts, sockets, pipe_rt);
+                    knix_linux_terminals::on_process_exit(terminals, table, registry, pool, pipe_rt, ex_vpid, ex_sid, -1, host_tty_idx);
                     active_proc = -1;
                 }
             }
@@ -847,11 +878,14 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 knix_execution::finish_process(process, frame[0] as i64);
             } else {
                 let sig_val = if frame[0] > 128 { (frame[0] - 128) as u32 } else { 9 };
+                let ex_vpid = registry.entries[proc_idx].pid;
+                let ex_sid = registry.entries[proc_idx].sid;
                 cancel_process_waits(pool.entries[proc_idx], table, ro_mounts, sockets, pipe_rt, sock_rt, groups, group_storage, false);
                 pool.entries[proc_idx].bindings = knix_resources::bindings(table);
                 knix_linux_procs::finish_child_process(registry, pool, proc_idx,
                                                        knix_execution::ProcessExit { value: sig_val, signaled: true },
                                                        table, ro_mounts, sockets, pipe_rt);
+                knix_linux_terminals::on_process_exit(terminals, table, registry, pool, pipe_rt, ex_vpid, ex_sid, -1, host_tty_idx);
                 active_proc = -1;
             }
         } else if event == 4 {
@@ -861,11 +895,14 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             if proc_idx == 0 {
                 knix_execution::finish_process(process, code);
             } else {
+                let ex_vpid = registry.entries[proc_idx].pid;
+                let ex_sid = registry.entries[proc_idx].sid;
                 cancel_process_waits(pool.entries[proc_idx], table, ro_mounts, sockets, pipe_rt, sock_rt, groups, group_storage, false);
                 pool.entries[proc_idx].bindings = knix_resources::bindings(table);
                 knix_linux_procs::finish_child_process(registry, pool, proc_idx,
                                                        knix_execution::ProcessExit { value: (code & 255) as u32, signaled: false },
                                                        table, ro_mounts, sockets, pipe_rt);
+                knix_linux_terminals::on_process_exit(terminals, table, registry, pool, pipe_rt, ex_vpid, ex_sid, -1, host_tty_idx);
                 active_proc = -1;
             }
         } else if frame[0] == knix_abi::SYS_EXIT {
@@ -890,10 +927,13 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_credential_store::release_groups(groups, group_storage, pool.entries[proc_idx].identities[slot].supplementary);
             knix_execution::remove_thread(pool.entries[proc_idx].threads, slot, code);
             if proc_idx != 0 && pool.entries[proc_idx].threads.active == 0 {
+                let ex_vpid = registry.entries[proc_idx].pid;
+                let ex_sid = registry.entries[proc_idx].sid;
                 pool.entries[proc_idx].bindings = knix_resources::bindings(table);
                 knix_linux_procs::finish_child_process(registry, pool, proc_idx,
                                                        knix_execution::ProcessExit { value: (code & 255) as u32, signaled: false },
                                                        table, ro_mounts, sockets, pipe_rt);
+                knix_linux_terminals::on_process_exit(terminals, table, registry, pool, pipe_rt, ex_vpid, ex_sid, -1, host_tty_idx);
                 active_proc = -1;
             }
         } else {
@@ -914,10 +954,13 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = do_execve(pool, registry, files, ro_mounts, table, fs, sockets, pipe_rt, sock_rt,
                                    groups, group_storage, proc_idx, slot, target, frame[1], frame[2], frame[3],
                                    arena_bytes, deadline, machine, fork, exec_replaced);
-                if exec_replaced && proc_idx == 0 {
-                    fast_ids_dirty = true;
-                    fast_spans_dirty = true;
-                    fast_files_dirty = true;
+                if exec_replaced {
+                    knix_linux_terminals::reap_terminals(terminals, table, registry, pool, pipe_rt, proc_idx, host_tty_idx);
+                    if proc_idx == 0 {
+                        fast_ids_dirty = true;
+                        fast_spans_dirty = true;
+                        fast_files_dirty = true;
+                    }
                 }
             } else if frame[0] == knix_abi::SYS_WAIT4 || frame[0] == knix_abi::SYS_WAITID {
                 let response, waits = knix_linux_procs::submit_wait(target, pool.entries[proc_idx].memory, registry,
@@ -1118,7 +1161,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_linux_pipes::epoll_create(table, frame[0], frame[1]);
                 if proc_idx == 0 { fast_files_dirty = true; }
             } else if frame[0] == knix_abi::SYS_EPOLL_CTL {
-                result = knix_linux_pipes::epoll_ctl(target, proc_idx, pool.entries[proc_idx].memory, table, pipes, sockets, pipe_rt,
+                result = knix_linux_pipes::epoll_ctl(target, proc_idx, pool.entries[proc_idx].memory, table, pipes, terminals, sockets, pipe_rt,
                                                      frame[1], frame[2] & 0xffffffff, frame[3], frame[4], machine);
             } else if frame[0] == knix_abi::SYS_EVENTFD || frame[0] == knix_abi::SYS_EVENTFD2 {
                 result = knix_linux_pipes::eventfd_create(table, frame[0], frame[1], frame[2]);
@@ -1134,7 +1177,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                                                            frame[1], frame[2], now);
             } else if knix_linux_pipes::is_readiness_call(frame[0]) {
                 let response, wslot = knix_linux_pipes::submit_readiness(target, proc_idx, slot, pool.entries[proc_idx].memory,
-                                                                         table, pipes, sockets, pipe_rt,
+                                                                         table, pipes, terminals, sockets, pipe_rt,
                                                                          frame[0], frame[..], now, machine);
                 result = response;
                 if wslot >= 0 { pool.entries[proc_idx].ready_wait[slot] = wslot; parked = true; }
@@ -1145,12 +1188,45 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = response;
                 if wslot >= 0 { pool.entries[proc_idx].sock_wait[slot] = wslot; parked = true; }
                 if proc_idx == 0 { fast_files_dirty = true; }
-            } else if frame[0] == knix_abi::SYS_IOCTL && (frame[2] & 0xffffffff) == knix_linux_sockets::FIONREAD {
-                let fion_res, handled = knix_linux_sockets::fionread_ioctl(target, pool.entries[proc_idx].memory, table, sockets, frame[1], frame[3]);
-                if handled {
-                    result = fion_res;
+            } else if frame[0] == knix_abi::SYS_IOCTL {
+                let ioctl_req = frame[2] & 0xffffffff;
+                let ioctl_fd = knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 };
+                let ioctl_desc, ioctl_ok = knix_resources::describe(table, ioctl_fd);
+                if ioctl_req == knix_io::FIOCLEX || ioctl_req == knix_io::FIONCLEX || ioctl_req == knix_io::FIONBIO {
+                    result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs,
+                                               terminals, registry.entries[proc_idx], sockets,
+                                               pool.entries[proc_idx].identities[slot],
+                                               frame[..], buffer[..], output_left, deadline, machine);
+                } else if ioctl_ok && knix_resources::is_terminal(ioctl_desc.kind) {
+                    let job = knix_linux_terminals::check_job_control(target, registry, pool, table, pipe_rt, terminals,
+                                                                      proc_idx, ioctl_desc, frame[0], ioctl_req);
+                    if job == knix_abi::RESTART_SYSCALL || job == knix_linux_terminals::RESTART_DIRECT {
+                        pool.entries[proc_idx].threads.entries[slot].reply = job;
+                        pool.entries[proc_idx].threads.entries[slot].reply_pending = true;
+                        pool.entries[proc_idx].reply_restart[slot] = frame[0];
+                        parked = true;
+                    } else if job < 0 {
+                        result = job;
+                    } else {
+                        let io_res, tty_ev = knix_linux_terminals::ioctl(target, pool.entries[proc_idx].memory, terminals,
+                                                                         table, registry, proc_idx, ioctl_fd, ioctl_req, frame[3], machine);
+                        result = io_res;
+                        knix_linux_terminals::deliver_event(registry, pool, table, pipe_rt, proc_idx, tty_ev);
+                        if proc_idx == 0 { fast_files_dirty = true; }
+                    }
+                } else if ioctl_req == knix_linux_sockets::FIONREAD {
+                    let fion_res, handled = knix_linux_sockets::fionread_ioctl(target, pool.entries[proc_idx].memory, table, sockets, frame[1], frame[3]);
+                    if handled {
+                        result = fion_res;
+                    } else {
+                        result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs,
+                                                   terminals, registry.entries[proc_idx], sockets,
+                                                   pool.entries[proc_idx].identities[slot],
+                                                   frame[..], buffer[..], output_left, deadline, machine);
+                    }
                 } else {
-                    result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs, sockets,
+                    result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs,
+                                               terminals, registry.entries[proc_idx], sockets,
                                                pool.entries[proc_idx].identities[slot],
                                                frame[..], buffer[..], output_left, deadline, machine);
                 }
@@ -1158,10 +1234,24 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let pipe_desc = knix_linux_pipes::pipe_endpoint(table, frame[0], frame[1]);
                 let sock_desc = if pipe_desc < 0 { knix_linux_sockets::socket_io_endpoint(table, frame[0], frame[1]) } else { -1 };
                 if pipe_desc >= 0 {
-                    let response, wslot = knix_linux_pipes::submit_pipe(target, host_group, proc_idx, slot, pool.entries[proc_idx].memory,
-                                                                        table, pipes, pipe_rt, pipe_desc, frame[0], frame[2], frame[3], now);
-                    result = response;
-                    if wslot >= 0 { pool.entries[proc_idx].pipe_wait[slot] = wslot; parked = true; }
+                    let job = if table.descriptions[pipe_desc].kind == .TerminalSlave {
+                        knix_linux_terminals::check_job_control(target, registry, pool, table, pipe_rt, terminals,
+                                                                proc_idx, table.descriptions[pipe_desc], frame[0], 0)
+                    } else { 0 };
+                    if job == knix_abi::RESTART_SYSCALL || job == knix_linux_terminals::RESTART_DIRECT {
+                        pool.entries[proc_idx].threads.entries[slot].reply = job;
+                        pool.entries[proc_idx].threads.entries[slot].reply_pending = true;
+                        pool.entries[proc_idx].reply_restart[slot] = frame[0];
+                        parked = true;
+                    } else if job < 0 {
+                        result = job;
+                    } else {
+                        let response, wslot = knix_linux_pipes::submit_pipe(target, host_group, proc_idx, slot, pool.entries[proc_idx].memory,
+                                                                            table, pipes, terminals, pipe_rt, pipe_desc, frame[0], frame[2], frame[3], now);
+                        knix_linux_terminals::drain_pipe_notices(registry, pool, table, pipe_rt, proc_idx);
+                        result = response;
+                        if wslot >= 0 { pool.entries[proc_idx].pipe_wait[slot] = wslot; parked = true; }
+                    }
                 } else if sock_desc >= 0 {
                     let response, wslot = knix_linux_sockets::submit_io(target, host_group, proc_idx, slot, pool.entries[proc_idx].memory,
                                                                         table, ro_mounts, sockets, sock_rt,
@@ -1170,9 +1260,14 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     result = response;
                     if wslot >= 0 { pool.entries[proc_idx].sock_wait[slot] = wslot; parked = true; }
                 } else {
-                    result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs, sockets,
+                    result = knix_io::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs,
+                                               terminals, registry.entries[proc_idx], sockets,
                                                pool.entries[proc_idx].identities[slot],
                                                frame[..], buffer[..], output_left, deadline, machine);
+                    if frame[0] == knix_abi::SYS_CLOSE || frame[0] == knix_abi::SYS_CLOSE_RANGE ||
+                       frame[0] == knix_abi::SYS_DUP2 || frame[0] == knix_abi::SYS_DUP3 {
+                        knix_linux_terminals::reap_terminals(terminals, table, registry, pool, pipe_rt, proc_idx, host_tty_idx);
+                    }
                     if proc_idx == 0 && frame[0] != knix_abi::SYS_WRITE && frame[0] != knix_abi::SYS_WRITEV &&
                        frame[0] != knix_abi::SYS_FSTAT && frame[0] != knix_abi::SYS_FSTATFS {
                         fast_files_dirty = true;

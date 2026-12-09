@@ -7,7 +7,7 @@ import application.run;
 
 namespace knix_cli;
 
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
 
 fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
     let argv = args();
@@ -22,6 +22,7 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
         var ro_dirs: u8[:][>..] = [];
         var rw_dir: const u8[:] = "";
         var stdin_file: const u8[:] = "";
+        var use_tty = false;
         var scheduling = knix_limit_calls::SchedulingGrant {};
         var identity = knix_identity_calls::IdentityGrant {};
         while i + 1 < argv.len {
@@ -36,7 +37,10 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
             } else if argv[i] == "--rw" && rw_dir.len == 0 && argv[i + 1].len != 0 {
                 rw_dir = argv[i + 1];
                 i += 2;
-            } else if argv[i] == "--stdin" && stdin_file.len == 0 && argv[i + 1].len != 0 {
+            } else if argv[i] == "--tty" && !use_tty && stdin_file.len == 0 {
+                use_tty = true;
+                i += 1;
+            } else if argv[i] == "--stdin" && !use_tty && stdin_file.len == 0 && argv[i + 1].len != 0 {
                 stdin_file = argv[i + 1];
                 i += 2;
             } else if argv[i] == "--sched-deadline" {
@@ -49,7 +53,7 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
             else { break; }
         }
         if i + 1 < argv.len && argv[i] == "--" {
-            return run(argv[i + 1..], inputs[..], ro_dirs[..], rw_dir, stdin_file, scheduling, identity);
+            return run(argv[i + 1..], inputs[..], ro_dirs[..], rw_dir, stdin_file, use_tty, scheduling, identity);
         }
     }
     write_stderr(USAGE);
@@ -58,16 +62,16 @@ fn dispatch<Read, Run>(read: Read, run: Run) -> i64 {
 
 fn main_cli<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
     let run = fn[machine: i32, read: Read, fork: Fork](argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:],
-                                                       rw_dir: const u8[:], stdin_file: const u8[:],
+                                                       rw_dir: const u8[:], stdin_file: const u8[:], use_tty: bool,
                                                        scheduling: knix_limit_calls::SchedulingGrant,
                                                        identity: knix_identity_calls::IdentityGrant) -> i64 {
-        return knix_run::run_with_standard_streams(argv, inputs, ro_dirs, rw_dir, stdin_file, machine, scheduling, identity, read, fork);
+        return knix_run::run_with_standard_streams(argv, inputs, ro_dirs, rw_dir, stdin_file, machine, scheduling, identity, read, fork, use_tty);
     };
     return dispatch(read, run);
 }
 
 fn inspect_cli<Read>(read: Read) -> i64 {
-    let run = fn(_argv: u8[:][:], _inputs: u8[:][:], _ro_dirs: u8[:][:], _rw_dir: const u8[:], _stdin_file: const u8[:],
+    let run = fn(_argv: u8[:][:], _inputs: u8[:][:], _ro_dirs: u8[:][:], _rw_dir: const u8[:], _stdin_file: const u8[:], _use_tty: bool,
                  _scheduling: knix_limit_calls::SchedulingGrant,
                  _identity: knix_identity_calls::IdentityGrant) -> i64 {
         return knix_run::unavailable();

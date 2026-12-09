@@ -70,6 +70,21 @@ fn reply(pid: i32, arm64: bool, value: i64, restart: i32) -> i32 {
     return knix_ptrace::write_registers(pid, arm64, registers);
 }
 
+fn rewind(pid: i32, arm64: bool) -> i32 {
+    var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
+    let read = knix_ptrace::read_registers(pid, arm64, registers);
+    if read < 0 { return read; }
+    if arm64 {
+        if registers[ARM_INSTRUCTION] < 4 { return knix_linux_trace::ERR_PROTO; }
+        registers[ARM_INSTRUCTION] -= 4;
+    } else {
+        if registers[X86_INSTRUCTION] < 2 { return knix_linux_trace::ERR_PROTO; }
+        registers[X86_INSTRUCTION] -= 2;
+        registers[X86_RETURN] = registers[X86_ORIGINAL_CALL];
+    }
+    return knix_ptrace::write_registers(pid, arm64, registers);
+}
+
 fn set_fs(pid: i32, address: u64) -> i32 {
     var registers: u64[REGISTER_WORDS] = [0; REGISTER_WORDS];
     let read = knix_ptrace::read_registers(pid, false, registers);

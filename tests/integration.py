@@ -1937,6 +1937,260 @@ int main(void) {
         assert res.returncode == 0 and res.stdout == b"wave o12 passed\n" and res.stderr == b"", res
 
 
+def check_wave_o13():
+    """Verify Wave O13: Linux PTY (/dev/ptmx, /dev/pts/N, /dev/tty, termios, winsize, job control) and --tty."""
+    src = r"""
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
+
+#ifndef TIOCGPTPEER
+#define TIOCGPTPEER 0x5441
+#endif
+
+static volatile sig_atomic_t got_int = 0;
+static volatile sig_atomic_t got_winch = 0;
+static volatile sig_atomic_t got_hup = 0;
+static void on_int(int s) { (void)s; got_int = 1; }
+static void on_winch(int s) { (void)s; got_winch = 1; }
+static void on_hup(int s) { (void)s; got_hup = 1; }
+static void fail(int c) { _exit(c); }
+
+static void test_pty_basic(void) {
+    int master = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+    if (master < 0) fail(1);
+    if (isatty(master) != 1) fail(2);
+    int ptn = -1;
+    if (ioctl(master, TIOCGPTN, &ptn) != 0 || ptn != 0) fail(3);
+    int lck = -1;
+    if (ioctl(master, TIOCGPTLCK, &lck) != 0 || lck != 1) fail(4);
+
+    char spath[32];
+    snprintf(spath, sizeof(spath), "/dev/pts/%d", ptn);
+    errno = 0;
+    if (open(spath, O_RDWR | O_NOCTTY) != -1 || errno != EIO) fail(5);
+    lck = 0;
+    if (ioctl(master, TIOCSPTLCK, &lck) != 0) fail(6);
+
+    DIR *d = opendir("/dev/pts");
+    if (!d) fail(7);
+    int saw0 = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, "0") == 0) saw0 = 1;
+    }
+    closedir(d);
+    if (!saw0) fail(8);
+
+    int slave = open(spath, O_RDWR | O_NOCTTY);
+    if (slave < 0 || isatty(slave) != 1) fail(9);
+    const char *tn = ttyname(slave);
+    if (!tn || strcmp(tn, "/dev/pts/0") != 0) fail(10);
+    struct statfs sfs;
+    if (fstatfs(slave, &sfs) != 0 || (unsigned long)sfs.f_type != 0x1cd1UL) fail(11);
+    errno = 0;
+    if (lseek(slave, 0, SEEK_CUR) != -1 || errno != ESPIPE) fail(12);
+
+    int peer = ioctl(master, TIOCGPTPEER, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (peer < 0 || (fcntl(peer, F_GETFD) & FD_CLOEXEC) == 0) fail(13);
+    close(peer);
+
+    if (write(master, "ab\x7f""c\n", 5) != 5) fail(14);
+    int avail = 0;
+    if (ioctl(slave, FIONREAD, &avail) != 0 || avail != 3) fail(15);
+    char buf[64] = {0};
+    if (read(slave, buf, sizeof(buf)) != 3 || memcmp(buf, "ac\n", 3) != 0) fail(16);
+    memset(buf, 0, sizeof(buf));
+    if (read(master, buf, sizeof(buf)) != 8 || memcmp(buf, "ab\b \bc\r\n", 8) != 0) fail(17);
+
+    if (write(slave, "hi\n", 3) != 3) fail(18);
+    memset(buf, 0, sizeof(buf));
+    if (read(master, buf, sizeof(buf)) != 4 || memcmp(buf, "hi\r\n", 4) != 0) fail(19);
+
+    struct termios tio;
+    if (tcgetattr(slave, &tio) != 0) fail(20);
+    tio.c_lflag &= (tcflag_t)~(ICANON | ECHO | ISIG);
+    tio.c_cc[VMIN] = 0;
+    tio.c_cc[VTIME] = 1;
+    if (tcsetattr(slave, TCSANOW, &tio) != 0) fail(21);
+    if (read(slave, buf, sizeof(buf)) != 0) fail(22);
+
+    if (write(master, "xy", 2) != 2) fail(23);
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0) fail(24);
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, slave, &ev) != 0) fail(25);
+    struct epoll_event out;
+    if (epoll_wait(ep, &out, 1, 500) != 1 || (out.events & EPOLLIN) == 0) fail(26);
+    if (read(slave, buf, 2) != 2 || memcmp(buf, "xy", 2) != 0) fail(27);
+
+    struct winsize ws = { .ws_row = 40, .ws_col = 120, .ws_xpixel = 0, .ws_ypixel = 0 };
+    if (ioctl(master, TIOCSWINSZ, &ws) != 0) fail(28);
+    struct winsize ws2;
+    memset(&ws2, 0, sizeof(ws2));
+    if (ioctl(slave, TIOCGWINSZ, &ws2) != 0 || ws2.ws_row != 40 || ws2.ws_col != 120) fail(29);
+
+    close(master);
+    struct pollfd pfd = { .fd = slave, .events = POLLIN };
+    if (poll(&pfd, 1, 0) != 1 || (pfd.revents & POLLHUP) == 0) fail(30);
+    if (read(slave, buf, sizeof(buf)) != 0) fail(31);
+    close(ep);
+    close(slave);
+}
+
+static void test_pty_job_control(void) {
+    int master = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+    if (master < 0) fail(40);
+    int lck = 0;
+    if (ioctl(master, TIOCSPTLCK, &lck) != 0) fail(41);
+    int ptn = -1;
+    if (ioctl(master, TIOCGPTN, &ptn) != 0) fail(42);
+    char spath[32];
+    snprintf(spath, sizeof(spath), "/dev/pts/%d", ptn);
+
+    pid_t sess = fork();
+    if (sess < 0) fail(43);
+    if (sess == 0) {
+        if (setsid() != getpid()) _exit(44);
+        int slave = open(spath, O_RDWR);
+        if (slave < 0) _exit(45);
+        int ctty = open("/dev/tty", O_RDWR);
+        if (ctty < 0) _exit(46);
+        close(ctty);
+        if (tcgetpgrp(slave) != getpgrp()) _exit(47);
+
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = on_winch;
+        if (sigaction(SIGWINCH, &sa, NULL) != 0) _exit(48);
+        sa.sa_handler = on_int;
+        if (sigaction(SIGINT, &sa, NULL) != 0) _exit(49);
+        sa.sa_handler = on_hup;
+        if (sigaction(SIGHUP, &sa, NULL) != 0) _exit(50);
+
+        struct winsize ws = { .ws_row = 33, .ws_col = 99, .ws_xpixel = 0, .ws_ypixel = 0 };
+        if (ioctl(master, TIOCSWINSZ, &ws) != 0) _exit(51);
+        if (!got_winch) _exit(52);
+
+        if (write(master, "\x03", 1) != 1) _exit(53);
+        if (!got_int) _exit(54);
+
+        int rdy[2];
+        if (pipe(rdy) != 0) _exit(55);
+        pid_t bg = fork();
+        if (bg < 0) _exit(56);
+        if (bg == 0) {
+            close(master);
+            close(rdy[0]);
+            if (setpgid(0, 0) != 0) _exit(57);
+            close(rdy[1]);
+            char line[32] = {0};
+            ssize_t n = read(slave, line, sizeof(line));
+            if (n != 6 || memcmp(line, "fg-ok\n", 6) != 0) _exit(58);
+            _exit(44);
+        }
+        close(rdy[1]);
+        char dummy = 0;
+        if (read(rdy[0], &dummy, 1) != 0) _exit(59);
+        close(rdy[0]);
+
+        int st = 0;
+        if (waitpid(bg, &st, WUNTRACED) != bg || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGTTIN) _exit(60);
+        if (tcsetpgrp(slave, bg) != 0) _exit(61);
+        if (write(master, "fg-ok\n", 6) != 6) _exit(62);
+        if (kill(-bg, SIGCONT) != 0) _exit(63);
+        if (waitpid(bg, &st, 0) != bg || !WIFEXITED(st) || WEXITSTATUS(st) != 44) _exit(64);
+
+        if (tcsetpgrp(slave, getpgrp()) != 0) _exit(65);
+        close(master);
+        if (!got_hup) _exit(66);
+        close(slave);
+        _exit(0);
+    }
+    close(master);
+    int st = 0;
+    if (waitpid(sess, &st, 0) != sess || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        fail(WIFEXITED(st) ? WEXITSTATUS(st) : 69);
+    }
+}
+
+int main(void) {
+    test_pty_basic();
+    test_pty_job_control();
+    puts("wave o13 passed");
+    return 0;
+}
+"""
+    mounts = ["--ro-dir", "/usr", "/usr"]
+    for d in ("/lib", "/lib64", "/bin"):
+        if os.path.isdir(d):
+            mounts.extend(("--ro-dir", d, d))
+
+    with TemporaryDirectory(prefix="knix-o13-") as scratch:
+        c_path = Path(scratch) / "o13.c"
+        bin_path = Path(scratch) / "o13"
+        c_path.write_text(src)
+        subprocess.run([*CC, "-Wall", "-Wextra", "-Werror", "-O2", c_path, "-o", bin_path], check=True)
+        res = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                     *mounts, "--", bin_path)
+        assert res.returncode == 0 and res.stdout == b"wave o13 passed\n" and res.stderr == b"", res
+
+        # Verify --tty and --stdin are mutually exclusive.
+        dummy_in = Path(scratch) / "in.txt"
+        dummy_in.write_bytes(b"x\n")
+        bad = invoke("run", "--tty", "--stdin", dummy_in, "--", bin_path)
+        assert bad.returncode == 2, bad
+
+        # Verify --tty host bridge with real unmodified /bin/sh and /usr/bin/python3.
+        sh_which = shutil.which("sh")
+        if sh_which is not None:
+            sh_exe = os.path.realpath(sh_which)
+            if sh_exe.startswith("/usr/"):
+                tty_sh = subprocess.run(
+                    [KNIX, "run", "--tty", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                     *mounts, "--", sh_exe],
+                    input=b"echo KNIX_TTY_SH_OK\nexit 0\n",
+                    capture_output=True,
+                    timeout=10,
+                )
+                assert tty_sh.returncode == 0 and b"KNIX_TTY_SH_OK\r\n" in tty_sh.stdout, tty_sh
+
+        py_which = shutil.which("python3")
+        if py_which is not None:
+            py_exe = os.path.realpath(py_which)
+            if py_exe.startswith("/usr/"):
+                py_code = (
+                    "import os, termios\n"
+                    "assert os.isatty(0) and os.isatty(1) and os.isatty(2)\n"
+                    "assert os.ttyname(0) == '/dev/pts/0'\n"
+                    "assert len(termios.tcgetattr(0)) == 7\n"
+                    "print('KNIX_TTY_PY_OK')\n"
+                )
+                tty_py = subprocess.run(
+                    [KNIX, "run", "--tty", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "8",
+                     *mounts, "--", py_exe, "-I", "-B", "-c", py_code],
+                    input=b"",
+                    capture_output=True,
+                    timeout=15,
+                )
+                assert tty_py.returncode == 0 and b"KNIX_TTY_PY_OK\r\n" in tty_py.stdout, tty_py
+
+
 def check_ro_dir():
     with TemporaryDirectory(prefix="knix-ro-dir-") as scratch:
         root = Path(scratch)
@@ -2123,4 +2377,5 @@ if __name__ == "__main__":
     check_multiprocess()
     check_git_and_toolchains()
     check_wave_o12()
+    check_wave_o13()
     print("Linux ELF runner integration passed")
