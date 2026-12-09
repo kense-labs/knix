@@ -149,7 +149,7 @@ fn reopen_mount_path(host: const HostMounts&, resolved: const u8[:], out_fd: i32
     let check = if resolved.len == 0 { "/" } else { resolved };
     let mount_idx, rel_start = knix_ro_mounts::match_normalized(host.mounts, check);
     if mount_idx < 0 { return 0; }
-    var cur_fd = knix_linux_ro_mounts::dup_cloexec(host.root_fds[mount_idx]);
+    var cur_fd = knix_linux_ro_mounts::reopen_dir(host.root_fds[mount_idx]);
     if cur_fd < 0 { return cur_fd; }
     let rel = check[rel_start..];
     var start: i64 = 0;
@@ -270,7 +270,7 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                 resolved.append(comp);
                 let mount_idx, rel_start = knix_ro_mounts::match_normalized(host.mounts, resolved[..]);
                 if mount_idx >= 0 && rel_start == resolved.len {
-                    let dup_fd = knix_linux_ro_mounts::dup_cloexec(host.root_fds[mount_idx]);
+                    let dup_fd = knix_linux_ro_mounts::reopen_dir(host.root_fds[mount_idx]);
                     if dup_fd < 0 { return dup_fd; }
                     cur_fd = dup_fd;
                     cur_mount = mount_idx;

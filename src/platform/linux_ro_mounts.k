@@ -88,9 +88,13 @@ fn readlink_component(dirfd: i32, name: const u8[:], out: u8[:]) -> i64 {
                                      dirfd as! u64, name_addr, out_addr, out.len as u64);
 }
 
-fn dup_cloexec(fd: i32) -> i32 {
-    return knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25),
-                                     fd as! u64, F_DUPFD_CLOEXEC, 3) as i32;
+fn reopen_dir(dirfd: i32) -> i32 {
+    let dot: u8[2] = [46, 0];
+    let flags = knix_linux_kernel::CLOSE_ON_EXEC | knix_linux_file::NONBLOCK |
+                knix_linux_file::NO_CONTROLLING_TTY | dir_flag();
+    let address = knix_linux_kernel::buffer_address(dot[..]);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(257, 56),
+                                     dirfd as! u64, address, flags) as i32;
 }
 
 fn fstat_fd(fd: i32, out: HostStat&) -> i32 {
