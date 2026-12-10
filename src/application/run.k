@@ -1509,6 +1509,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     if wslot >= 0 { pool.entries[proc_idx].sock_wait[slot] = wslot; parked = true; }
                 } else if frame[0] == knix_abi::SYS_FLOCK ||
                           (frame[0] == knix_abi::SYS_FCNTL && knix_file_locks::is_record_cmd(frame[2] & 0xffffffff)) {
+                    fs.self_pid = self_vpid;
                     var lwait = knix_file_locks::LockWait {};
                     let lrc = knix_io::handle_file_lock(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs,
                                                         frame[0], frame[..], lwait);
