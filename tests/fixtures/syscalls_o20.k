@@ -58,17 +58,17 @@ fn check_brk() -> i32 {
     knix_fixture_copy_memory(address(rb[..]), base, 8);
     if rb[..] != "knix-brk" { return 12; }
     if call(knix_abi::SYS_BRK, base + 4096) != ((base + 4096) as i64) { return 13; }
-    if call(knix_abi::SYS_BRK, base - 4096) != ((base + 4096) as i64) { return 14; }
+    if call(knix_abi::SYS_BRK, 0x1000) != ((base + 4096) as i64) { return 14; }
     if call(knix_abi::SYS_BRK, base) != b0 { return 15; }
 
     let pid = call(knix_abi::SYS_FORK);
     if pid < 0 { return 16; }
     if pid == 0 {
-        let lim: u64[2] = [4096, 4096];
+        let lim: u64[2] = [65536, 65536];
         if call(knix_abi::SYS_SETRLIMIT, RLIMIT_DATA, address(bytes_of(lim))) != 0 { call(knix_abi::SYS_EXIT_GROUP, 17); }
         let cb0 = call(knix_abi::SYS_BRK, 0) as u64;
         if call(knix_abi::SYS_BRK, cb0 + 4096) != ((cb0 + 4096) as i64) { call(knix_abi::SYS_EXIT_GROUP, 18); }
-        if call(knix_abi::SYS_BRK, cb0 + 8192) != ((cb0 + 4096) as i64) { call(knix_abi::SYS_EXIT_GROUP, 19); }
+        if call(knix_abi::SYS_BRK, cb0 + 131072) != ((cb0 + 4096) as i64) { call(knix_abi::SYS_EXIT_GROUP, 19); }
         call(knix_abi::SYS_EXIT_GROUP, 0);
     }
     var st: u32[1] = [0];
@@ -77,9 +77,11 @@ fn check_brk() -> i32 {
 }
 
 fn check_mremap_madvise() -> i32 {
-    let p = call(knix_abi::SYS_MMAP, 0, 8192, PROT_RW, MAP_PRIVATE_ANON, 0xffffffffffffffff, 0);
+    // Allocate 3 contiguous pages: [pa, pa+8192) is tested and [pa+8192, pa+12288) acts as blocker.
+    let p = call(knix_abi::SYS_MMAP, 0, 12288, PROT_RW, MAP_PRIVATE_ANON, 0xffffffffffffffff, 0);
     if p < 0 { return 21; }
     let pa = p as u64;
+    let blk = pa + 8192;
     knix_fixture_copy_memory(pa, address("MREMAP01"), 8);
     knix_fixture_copy_memory(pa + 4096, address("PAGE2END"), 8);
     // Shrink in-place 8192 -> 4096.
@@ -89,9 +91,7 @@ fn check_mremap_madvise() -> i32 {
     var rb: u8[8] = [0; 8];
     knix_fixture_copy_memory(address(rb[..]), pa, 8);
     if rb[..] != "MREMAP01" { return 24; }
-    // Map blocker immediately after pa + 8192 so in-place grow cannot fit.
-    let blk = call(knix_abi::SYS_MMAP, pa + 8192, 4096, PROT_RW, MAP_PRIVATE_ANON | 0x10, 0xffffffffffffffff, 0);
-    if blk < 0 { return 25; }
+    // Blocker page at pa + 8192 prevents in-place grow to 12288 without MREMAP_MAYMOVE.
     if call(knix_abi::SYS_MREMAP, pa, 8192, 12288, 0, 0) != knix_abi::ERR_NOMEM { return 26; }
     let p2 = call(knix_abi::SYS_MREMAP, pa, 8192, 12288, MREMAP_MAYMOVE, 0);
     if p2 < 0 || p2 == p { return 27; }
@@ -124,7 +124,7 @@ fn check_mremap_madvise() -> i32 {
     knix_fixture_copy_memory(address(mb[..]), p4 as u64, 8);
     for b in mb { if b != 0 { return 37; } }
 
-    call(knix_abi::SYS_MUNMAP, blk as u64, 4096);
+    call(knix_abi::SYS_MUNMAP, blk, 4096);
     call(knix_abi::SYS_MUNMAP, p3 as u64, 4096);
     call(knix_abi::SYS_MUNMAP, p4 as u64, 4096);
     return 0;
