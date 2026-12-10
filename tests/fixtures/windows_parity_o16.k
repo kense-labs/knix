@@ -404,11 +404,14 @@ fn check_wave_o18() -> i32 {
     if mid < 0 { call(knix_abi::SYS_CLOSE, done_pipe[1] as u64); return 115; }
     if mid == 0 {
         call(knix_abi::SYS_CLOSE, done_pipe[0] as u64);
+        var sync_pipe: i32[2] = [-1, -1];
+        if call(knix_abi::SYS_PIPE2, address(bytes_of(sync_pipe)), 0) != 0 { call(knix_abi::SYS_EXIT_GROUP, 1); }
         let mask: u64[1] = [(1 as u64) << 9]; // SIGUSR1 (10)
         if call(knix_abi::SYS_RT_SIGPROCMASK, 0, address(bytes_of(mask)), 0, 8) != 0 { call(knix_abi::SYS_EXIT_GROUP, 1); }
         let grand = call(knix_abi::SYS_FORK);
         if grand < 0 { call(knix_abi::SYS_EXIT_GROUP, 2); }
         if grand == 0 {
+            call(knix_abi::SYS_CLOSE, sync_pipe[0] as u64);
             if call(knix_abi::SYS_PRCTL, 1, 10, 0, 0) != 0 { call(knix_abi::SYS_EXIT_GROUP, 3); }
             let sfd = call(knix_abi::SYS_SIGNALFD4, 0xffffffffffffffff, address(bytes_of(mask)), 8, 0);
             if sfd < 0 { call(knix_abi::SYS_EXIT_GROUP, 4); }
@@ -423,16 +426,17 @@ fn check_wave_o18() -> i32 {
             var clink: u8[256] = [0; 256];
             if call(knix_abi::SYS_READLINK, address(cp[..]), address(clink[..]), 255) <= 0 { call(knix_abi::SYS_EXIT_GROUP, 5); }
             // Notify middle parent we armed pdeathsig, then wait for SIGUSR1 via signalfd.
-            call(knix_abi::SYS_WRITE, pfd[1] as u64, address("R"), 1);
+            call(knix_abi::SYS_WRITE, sync_pipe[1] as u64, address("R"), 1);
             var srec: u32[32] = [0; 32];
             let got = call(knix_abi::SYS_READ, sfd as u64, address(bytes_of(srec)), 128);
             let ok_byte = if got == 128 && srec[0] == 10 { "P" } else { "F" };
             call(knix_abi::SYS_WRITE, done_pipe[1] as u64, address(ok_byte), 1);
             call(knix_abi::SYS_EXIT_GROUP, 0);
         }
+        call(knix_abi::SYS_CLOSE, sync_pipe[1] as u64);
         call(knix_abi::SYS_CLOSE, done_pipe[1] as u64);
         var ready: u8[1] = [0];
-        call(knix_abi::SYS_READ, pfd[0] as u64, address(ready[..]), 1);
+        if call(knix_abi::SYS_READ, sync_pipe[0] as u64, address(ready[..]), 1) != 1 { call(knix_abi::SYS_EXIT_GROUP, 6); }
         call(knix_abi::SYS_EXIT_GROUP, 0);
     }
     call(knix_abi::SYS_CLOSE, done_pipe[1] as u64);

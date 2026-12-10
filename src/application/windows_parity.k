@@ -684,7 +684,7 @@ fn format_dec_u64(val: u64, out: u8[24]&) -> i64 {
 // Returns: 0 = not handled, 2 = /proc/self/fd dir, 3 = exe symlink, 4 = fd/N symlink.
 fn match_proc_special(path: const u8[:], self_pid: i32, out_fd: i64&) -> i64 {
     out_fd = -1;
-    if path.len < 13 || path[0] != 47 { return 0; }
+    if path.len < 10 || path[0] != 47 { return 0; }
     var pid_buf: u8[24] = [0; 24];
     let pid_len = format_dec_u64(if self_pid > 0 { self_pid as u64 } else { 1 }, pid_buf);
     var pid_prefix: u8[32] = [0; 32];
