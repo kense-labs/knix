@@ -786,6 +786,13 @@ fn cleanup_process_robust(maps: const SharedMapTable&, pool: knix_linux_procs::P
     }
 }
 
+fn has_shared_overlap(maps: const SharedMapTable&, proc_idx: i64, start: u64, limit: u64) -> bool {
+    for r in maps.regions {
+        if r.active && r.proc_idx == proc_idx && r.start < limit && start < r.limit { return true; }
+    }
+    return false;
+}
+
 fn pre_io_sync(maps: const SharedMapTable&, pool: const knix_linux_procs::ProcessPool&,
                table: const knix_resources::DescriptorTable&, ro_mounts: const knix_ro_mount_io::HostMounts&,
                frame: const u64[:]) -> i64 {
@@ -812,8 +819,11 @@ fn pre_io_sync(maps: const SharedMapTable&, pool: const knix_linux_procs::Proces
         return 0;
     }
     if call == knix_abi::SYS_READ || call == knix_abi::SYS_PREAD64 || call == knix_abi::SYS_READV ||
+       call == knix_abi::SYS_PREADV || call == knix_abi::SYS_PREADV2 ||
        call == knix_abi::SYS_WRITE || call == knix_abi::SYS_PWRITE64 || call == knix_abi::SYS_WRITEV ||
-       call == knix_abi::SYS_FTRUNCATE || call == knix_abi::SYS_FSYNC || call == knix_abi::SYS_FDATASYNC ||
+       call == knix_abi::SYS_PWRITEV || call == knix_abi::SYS_PWRITEV2 ||
+       call == knix_abi::SYS_FTRUNCATE || call == knix_abi::SYS_FALLOCATE ||
+       call == knix_abi::SYS_FSYNC || call == knix_abi::SYS_FDATASYNC ||
        call == knix_abi::SYS_SENDFILE || call == knix_abi::SYS_COPY_FILE_RANGE {
         let fd_arg = if call == knix_abi::SYS_SENDFILE { frame[2] } else { frame[1] };
         let desc, found = knix_resources::describe(table, knix_resources::GuestFd { (fd_arg & 0xffffffff) as i64 });
@@ -843,7 +853,9 @@ fn post_io_sync(maps: const SharedMapTable&, pool: const knix_linux_procs::Proce
     if maps.file_region_count == 0 || result < 0 { return; }
     let call = frame[0];
     if call == knix_abi::SYS_WRITE || call == knix_abi::SYS_PWRITE64 || call == knix_abi::SYS_WRITEV ||
-       call == knix_abi::SYS_FTRUNCATE || call == knix_abi::SYS_SENDFILE || call == knix_abi::SYS_COPY_FILE_RANGE {
+       call == knix_abi::SYS_PWRITEV || call == knix_abi::SYS_PWRITEV2 ||
+       call == knix_abi::SYS_FTRUNCATE || call == knix_abi::SYS_FALLOCATE ||
+       call == knix_abi::SYS_SENDFILE || call == knix_abi::SYS_COPY_FILE_RANGE {
         let fd_arg = if call == knix_abi::SYS_COPY_FILE_RANGE { frame[3] } else { frame[1] };
         let desc, found = knix_resources::describe(table, knix_resources::GuestFd { (fd_arg & 0xffffffff) as i64 });
         if found && desc.kind == .HostRoFile && desc.resource >= 0 && desc.resource < knix_resources::FD_LIMIT {

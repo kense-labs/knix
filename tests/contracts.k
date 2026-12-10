@@ -41,6 +41,7 @@ import knix_core.platform.linux_signal;
 import knix_core.platform.linux_trace;
 import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
+import knix_core.shim.linux_resource_limits;
 import knix_core.shim.optee;
 import knix_core.shim.sev_snp.report;
 import knix_core.shim.x86_64.code_map;
@@ -402,6 +403,45 @@ fn check_contracts() {
     let locked_dec = knix_x64_user::decode("\xf0\x41\xff\x4e\x08");
     assert(locked_dec.length == 5 && locked_dec.op == .Decrement && locked_dec.intercept);
     assert(knix_x64_user::decode("\xf0\x83\x38\x01").length == 0);
+    // Wave O20 x86-64 ISA expansion: wide mul/imul, bswap, popcnt, cmpxchg16b, movbe, crc32
+    let mul_mem = knix_x64_user::decode("\x48\xf7\x27");
+    assert(mul_mem.length == 3 && mul_mem.op == .WideMultiply && mul_mem.intercept && mul_mem.src.width == 8);
+    let imul_mem = knix_x64_user::decode("\x48\xf7\x2f");
+    assert(imul_mem.length == 3 && imul_mem.op == .SignedWideMultiply && imul_mem.intercept && imul_mem.src.width == 8);
+    let bswap_ok = knix_x64_user::decode("\x48\x0f\xc8");
+    assert(bswap_ok.length == 3 && !bswap_ok.intercept);
+    assert(knix_x64_user::decode("\x48\x0f\xcc").length == 0); // bswap rsp rejected
+    let pop_reg = knix_x64_user::decode("\xf3\x48\x0f\xb8\xc1");
+    assert(pop_reg.length == 5 && pop_reg.op == .PopCount && pop_reg.intercept && pop_reg.dst.width == 8);
+    let pop_mem = knix_x64_user::decode("\xf3\x0f\xb8\x07");
+    assert(pop_mem.length == 4 && pop_mem.op == .PopCount && pop_mem.intercept && pop_mem.src.location == .Memory);
+    let cx16 = knix_x64_user::decode("\xf0\x48\x0f\xc7\x0f");
+    assert(cx16.length == 5 && cx16.op == .CompareExchange16 && cx16.intercept && cx16.dst.width == 16);
+    assert(knix_x64_user::decode("\xf0\x48\x0f\xc7\xc8").length == 0); // register form invalid
+    let movbe_ld = knix_x64_user::decode("\x48\x0f\x38\xf0\x07");
+    assert(movbe_ld.length == 5 && movbe_ld.op == .MoveBigEndian && movbe_ld.intercept && !movbe_ld.store);
+    let movbe_st = knix_x64_user::decode("\x66\x0f\x38\xf1\x07");
+    assert(movbe_st.length == 5 && movbe_st.op == .MoveBigEndian && movbe_st.intercept && movbe_st.store && movbe_st.dst.width == 2);
+    let crc_q = knix_x64_user::decode("\xf2\x48\x0f\x38\xf1\x07");
+    assert(crc_q.length == 6 && crc_q.op == .Crc32 && crc_q.intercept && crc_q.src.width == 8);
+    let crc_w = knix_x64_user::decode("\xf2\x66\x0f\x38\xf1\x07");
+    assert(crc_w.length == 6 && crc_w.op == .Crc32 && crc_w.intercept && crc_w.src.width == 2);
+    let crc_b = knix_x64_user::decode("\xf2\x0f\x38\xf0\xc1");
+    assert(crc_b.length == 5 && crc_b.op == .Crc32 && crc_b.intercept && crc_b.src.width == 1);
+    let wlo1, whi1, wov1 = knix_x64_user::wide_multiply(8, 0xffffffffffffffff, 0xffffffffffffffff, false);
+    assert(wlo1 == 1 && whi1 == 0xfffffffffffffffe && wov1);
+    let wlo2, whi2, wov2 = knix_x64_user::wide_multiply(8, 0x8000000000000000, 0xffffffffffffffff, true);
+    assert(wlo2 == 0x8000000000000000 && whi2 == 0 && wov2);
+    let wlo3, whi3, wov3 = knix_x64_user::wide_multiply(8, 0xfffffffffffffffd, 5, true);
+    assert(wlo3 == 0xfffffffffffffff1 && whi3 == 0xffffffffffffffff && !wov3);
+    assert(knix_x64_user::byte_swap(0x1122334455667788, 8) == 0x8877665544332211);
+    assert(knix_x64_user::byte_swap(0x12345678, 4) == 0x78563412);
+    assert(knix_x64_user::byte_swap(0x1234, 2) == 0x3412);
+    // Castagnoli CRC32C of "123456789" (init=0xffffffff, final=~crc) == 0xe3069283.
+    var crc_acc: u32 = 0xffffffff;
+    crc_acc = knix_x64_user::crc32_step(crc_acc, 0x3837363534333231, 8);
+    crc_acc = knix_x64_user::crc32_step(crc_acc, 0x39, 1);
+    assert((~crc_acc) == 0xe3069283);
     var process = knix_execution::GuestProcess {};
     assert(!knix_execution::finish_process(process, 1));
     assert(knix_execution::start_process(process));
@@ -1438,6 +1478,29 @@ fn check_domain_modules() {
     assert(knix_limits::change(limits, .FileSize, knix_limits::Limit { 4096, 8192 }) == .None);
     assert(knix_limits::current(limits, .FileSize).soft == 4096 && knix_limits::current(limits, .FileSize).hard == 8192);
     assert(knix_limits::change(limits, .FileSize, knix_limits::Limit { 4096, 16384 }) == .Permission);
+    assert(knix_limits::current(limits, .Cpu).soft == knix_limits::INFINITY);
+    assert(knix_limits::current(limits, .Data).soft == knix_limits::INFINITY);
+    assert(knix_limits::current(limits, .Processes).soft == 16);
+    assert(knix_limits::current(limits, .MemoryLock).soft == 65536);
+    assert(knix_limits::current(limits, .AddressSpace).soft == knix_limits::INFINITY);
+    assert(knix_limits::change(limits, .AddressSpace, knix_limits::Limit { 1048576, 2097152 }) == .None);
+    assert(knix_limits::current(limits, .AddressSpace).soft == 1048576);
+    assert(knix_limits::change(limits, .Data, knix_limits::Limit { 65536, 65536 }) == .None);
+    assert(knix_limits::current(limits, .Data).soft == 65536);
+    assert(knix_limits::change(limits, .Processes, knix_limits::Limit { 2, 4 }) == .None);
+    assert(knix_limits::current(limits, .Processes).soft == 2);
+    let r_cpu, ok_cpu = knix_limit_abi::resource(0);
+    let r_data, ok_data = knix_limit_abi::resource(2);
+    let r_nproc, ok_nproc = knix_limit_abi::resource(6);
+    let r_mlock, ok_mlock = knix_limit_abi::resource(8);
+    let r_as, ok_as = knix_limit_abi::resource(9);
+    assert(ok_cpu && r_cpu == .Cpu && ok_data && r_data == .Data && ok_nproc && r_nproc == .Processes);
+    assert(ok_mlock && r_mlock == .MemoryLock && ok_as && r_as == .AddressSpace);
+    var brk_mem = knix_execution::GuestMemory {};
+    let brk_base = knix_execution::default_brk_base(brk_mem);
+    assert(brk_base > knix_execution::ARENA_START && brk_base < knix_execution::arena_end(brk_mem));
+    assert(brk_base % knix_execution::PAGE_SIZE == 0);
+    assert(knix_execution::total_mapped_bytes(brk_mem) == knix_execution::STACK_SIZE);
 
     // domain.policy.identity & domain.policy.credentials
     assert(knix_policy::parse_guest_id("0") == 0);

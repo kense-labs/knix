@@ -483,6 +483,14 @@ fn start_sigtimedwait(pid: i32, rt: TimerSignalRuntime&, proc_idx: i64, slot: i6
     return 0, true;
 }
 
+fn start_pause(pid: i32, rt: TimerSignalRuntime&, proc_idx: i64, slot: i64) -> i64, bool {
+    var saved: u64 = 0;
+    if knix_ptrace::get_mask(pid, saved) < 0 { return knix_abi::ERR_IO, false; }
+    ensure(rt, proc_idx);
+    rt.entries[proc_idx].suspend[slot] = SuspendState { active: true, saved_mask: saved, temp_mask: saved };
+    return 0, true;
+}
+
 fn start_sigsuspend(pid: i32, rt: TimerSignalRuntime&, proc_idx: i64, slot: i64,
                     memory: const knix_execution::GuestMemory&, mask_addr: u64, sigsetsize: u64) -> i64, bool {
     if sigsetsize != 8 { return knix_abi::ERR_INVAL, false; }

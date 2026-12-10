@@ -55,6 +55,9 @@ struct GuestMemory {
     workspace_epoch: u64 = 0,
     stack_base: u64 = STACK_BASE,
     arena_limit: u64 = DEFAULT_ARENA_BYTES,
+    brk_base: u64 = 0,
+    brk_current: u64 = 0,
+    brk_mapped_end: u64 = 0,
 }
 
 fn arena_end(memory: const GuestMemory&) -> u64 {
@@ -62,6 +65,22 @@ fn arena_end(memory: const GuestMemory&) -> u64 {
         MAX_ARENA_BYTES
     } else { memory.arena_limit };
     return ARENA_START + bytes;
+}
+
+fn arena_mapped_bytes(arena: const PageArena&) -> u64 {
+    var total: u64 = 0;
+    for region in arena.regions { total += region.pages.limit - region.pages.start; }
+    return total;
+}
+
+fn total_mapped_bytes(memory: const GuestMemory&) -> u64 {
+    return memory.image.mapped_bytes + (STACK_TOP - memory.stack_base) + arena_mapped_bytes(memory.arena);
+}
+
+fn default_brk_base(memory: const GuestMemory&) -> u64 {
+    let bytes = arena_end(memory) - ARENA_START;
+    let half = ((bytes / 2) & ~(PAGE_SIZE - 1));
+    return ARENA_START + (if half >= PAGE_SIZE { half } else { 0 });
 }
 
 fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {

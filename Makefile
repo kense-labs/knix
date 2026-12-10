@@ -174,6 +174,9 @@ windows-admission-test: windows-user-mode
 	$(K) run tests/fixtures/windows_divide.k $(KFLAGS) > build/windows-user-mode/divide-x86-64.S
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		build/windows-user-mode/divide-x86-64.S -o build/windows-user-mode/divide-x86-64.elf
+	$(K) run tests/fixtures/windows_isa_o20.k $(KFLAGS) > build/windows-user-mode/isa-o20-x86-64.S
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		build/windows-user-mode/isa-o20-x86-64.S -o build/windows-user-mode/isa-o20-x86-64.elf
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_workspace_pages.k build/windows-user-mode/workspace-pages-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
@@ -184,6 +187,8 @@ windows-admission-test: windows-user-mode
 		python3 tests/fixtures/build.py tests/fixtures/windows_parity_o16.k build/windows-user-mode/parity-o16-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/file_locks.k build/windows-user-mode/file-locks-x86-64.elf static
+	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
+		python3 tests/fixtures/build.py tests/fixtures/syscalls_o20.k build/windows-user-mode/syscalls-o20-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/exec_request.k build/windows-user-mode/exec-request-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \

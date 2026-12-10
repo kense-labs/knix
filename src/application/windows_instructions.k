@@ -304,7 +304,8 @@ fn cpu_id(regs: u64[:]) {
         regs[knix_windows_gate::RCX] = 0x6c65746e;
     } else if leaf == 1 {
         regs[knix_windows_gate::RAX] = 0x600;
-        // FPU, TSC, CX8, CMOV, MMX, FXSR, SSE and SSE2.
+        // Advertise CMPXCHG16B (13), MOVBE (22), POPCNT (23) alongside baseline FPU/TSC/CX8/CMOV/MMX/FXSR/SSE/SSE2.
+        regs[knix_windows_gate::RCX] = (1 << 13) | (1 << 22) | (1 << 23);
         regs[knix_windows_gate::RDX] = 0x07808111;
     } else if leaf == 0x80000000 {
         regs[knix_windows_gate::RAX] = 0x80000001;
@@ -397,6 +398,48 @@ fn reset_fx(state: State&, context: u64) {
     restore_fx(state, context, bytes[..]);
 }
 
+fn wide_multiply(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_x64_user::Instruction,
+                 regs: u64[:], next_ip: u64, factor: u64, flags: u64&) -> bool {
+    let width = insn.src.width;
+    let low = knix_windows_gate::RAX;
+    let high = knix_windows_gate::RDX;
+    let lo, hi, ovf = knix_x64_user::wide_multiply(width, regs[low], factor, insn.op == .SignedWideMultiply);
+    flags &= ~0x801;
+    if ovf { flags |= 0x801; }
+    if width == 1 {
+        let ax = knix_x64_user::Operand { location: .Register, width: 2, reg: low };
+        return move_to(memory, state, ax, regs, next_ip, lo | (hi << 8));
+    }
+    let lo_reg = knix_x64_user::Operand { location: .Register, width: width, reg: low };
+    let hi_reg = knix_x64_user::Operand { location: .Register, width: width, reg: high };
+    return move_to(memory, state, lo_reg, regs, next_ip, lo) &&
+           move_to(memory, state, hi_reg, regs, next_ip, hi);
+}
+
+fn compare_exchange16(memory: const knix_execution::GuestMemory&, state: State&, code: const knix_x64_code::CodeMap&,
+                      insn: knix_x64_user::Instruction, regs: u64[:], next_ip: u64, flags: u64&) -> bool {
+    let address = knix_x64_user::effective_address(insn.dst, regs, next_ip, state.fs_base);
+    if (address & 15) != 0 {
+        state.fault = knix_execution::SynchronousFault { number: 11, code: 128, vector: 13 };
+        return false;
+    }
+    if !check_access(memory, state, address, 16, knix_execution::CAN_WRITE) { return false; }
+    var raw: u8[16] = [0; 16];
+    knix_windows_code::read(code, address, raw[..]);
+    let lo = knix_x64_user::unsigned_imm(raw[..8], 8);
+    let hi = knix_x64_user::unsigned_imm(raw[8..], 8);
+    if lo == regs[knix_windows_gate::RAX] && hi == regs[knix_windows_gate::RDX] {
+        let replacement: u64[2] = [regs[knix_windows_gate::RBX], regs[knix_windows_gate::RCX]];
+        knix_win::copy_native_words(address, replacement[0], 16);
+        flags |= 0x40;
+    } else {
+        regs[knix_windows_gate::RAX] = lo;
+        regs[knix_windows_gate::RDX] = hi;
+        flags &= ~0x40;
+    }
+    return true;
+}
+
 fn divide(memory: const knix_execution::GuestMemory&, state: State&, insn: knix_x64_user::Instruction,
            regs: u64[:], next_ip: u64, divisor: u64) -> bool {
     let width = insn.src.width;
@@ -426,6 +469,9 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     if insn.op == .StringDirection { state.backward = insn.store; return true; }
     if insn.op == .Exchange || insn.op == .ExchangeAdd || insn.op == .CompareExchange {
         return exchange(memory, state, code, insn, regs, next_ip, flags);
+    }
+    if insn.op == .CompareExchange16 {
+        return compare_exchange16(memory, state, code, insn, regs, next_ip, flags);
     }
     if insn.op == .FxState { return fx_state(memory, state, code, insn, regs, next_ip, context); }
     if insn.op == .FpuControl && insn.store {
@@ -491,7 +537,30 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
         flags &= ~0x40;
         return move_to(memory, state, insn.dst, regs, next_ip, if insn.store { bits - 1 - count } else { count });
     }
+    if insn.op == .PopCount {
+        let bits = insn.src.width * 8;
+        let masked = source & knix_x64_user::mask(insn.src.width);
+        var count: u64 = 0;
+        for b in bits as i64 {
+            if ((masked >> b) & 1) != 0 { count += 1; }
+        }
+        flags = (flags & ~0x8d5) | (if masked == 0 { 0x40 } else { 0 });
+        return move_to(memory, state, insn.dst, regs, next_ip, count);
+    }
+    if insn.op == .MoveBigEndian {
+        let swapped = knix_x64_user::byte_swap(source, insn.src.width);
+        return move_to(memory, state, insn.dst, regs, next_ip, swapped);
+    }
+    if insn.op == .Crc32 {
+        let acc = (regs[insn.dst.reg] & 0xffffffff) as u32;
+        let next_crc = knix_x64_user::crc32_step(acc, source, insn.src.width) as u64;
+        let dst_op = knix_x64_user::Operand { location: .Register, width: 8, reg: insn.dst.reg };
+        return move_to(memory, state, dst_op, regs, next_ip, next_crc);
+    }
     if insn.op == .Move { return move_to(memory, state, insn.dst, regs, next_ip, source); }
+    if insn.op == .WideMultiply || insn.op == .SignedWideMultiply {
+        return wide_multiply(memory, state, insn, regs, next_ip, source, flags);
+    }
     if insn.op == .Divide || insn.op == .SignedDivide { return divide(memory, state, insn, regs, next_ip, source); }
     if insn.op == .MultiplyImmediate {
         let result = knix_x64_user::evaluate(.Multiply, insn.dst.width, source, insn.immediate, flags);

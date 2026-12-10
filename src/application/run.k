@@ -436,6 +436,11 @@ fn do_fork(pool: knix_linux_procs::ProcessPool&, registry: knix_execution::Proce
            groups: knix_credential_store::GroupStore&, proc_idx: i64, slot: i64,
            target: i32, pclone: knix_linux_procs::ProcessClone, deadline: i64, machine: u16,
            parked: bool&, backend_status: i32&) -> i64 {
+    var live_procs: u64 = 0;
+    for pe in registry.entries {
+        if pe.pid != 0 && !pe.exited { live_procs += 1; }
+    }
+    if live_procs >= pool.entries[proc_idx].limits.processes.soft { return knix_abi::ERR_AGAIN; }
     let child_idx = knix_execution::free_process(registry);
     if child_idx < 0 { return knix_abi::ERR_AGAIN; }
     let want_pidfd = (pclone.flags & knix_linux_procs::CLONE_PIDFD) != 0;
@@ -511,11 +516,18 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
                    group_storage: slice_pool<u32>&, proc_idx: i64, slot: i64, target: i32,
                    path_addr: u64, argv_addr: u64, envp_addr: u64,
                    arena_bytes: u64, deadline: i64, machine: u16, fork: Fork,
-                   replaced: bool&) -> i64 {
+                   replaced: bool&, is_execveat: bool = false, dirfd: u64 = 0, exec_flags: u64 = 0) -> i64 {
     replaced = false;
     var raw_path: u8[>..] = [];
     let plen = knix_linux_procs::read_cstring(target, pool.entries[proc_idx].memory, path_addr, knix_resources::MAX_PATH, raw_path);
     if plen < 0 { return plen; }
+    if is_execveat {
+        var resolved_at: u8[>..] = [];
+        let rrc = knix_io::resolve_execveat_path(files, ro_mounts, table, fs, dirfd, raw_path[..], exec_flags, resolved_at);
+        if rrc < 0 { return rrc; }
+        raw_path.clear();
+        raw_path.append(resolved_at[..]);
+    }
     var arg_text: u8[>..] = [];
     var arg_starts: i64[>..] = [];
     var arg_lens: i64[>..] = [];
@@ -638,9 +650,13 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     var priorities: knix_execution::PriorityThread[knix_execution::THREAD_LIMIT] =
         [knix_execution::PriorityThread {}; knix_execution::THREAD_LIMIT];
     var futex_vectors = knix_execution::FutexVectorStorage {};
-    var init_limits = knix_limits::Limits { open_files: knix_limits::Limit { max_fds as u64, max_fds as u64 } };
+    let proc_limit_val = knix_limit_calls::process_limit(scheduling);
+    var init_limits = knix_limits::Limits {
+        processes: knix_limits::Limit { proc_limit_val as u64, proc_limit_val as u64 },
+        open_files: knix_limits::Limit { max_fds as u64, max_fds as u64 },
+    };
     knix_limit_calls::initialize_scheduling(init_limits, scheduling);
-    var registry = knix_execution::ProcessRegistry { process_limit: knix_limit_calls::process_limit(scheduling) };
+    var registry = knix_execution::ProcessRegistry { process_limit: proc_limit_val };
     knix_execution::start_group(registry, init_limits);
 
     var pool = knix_linux_procs::ProcessPool {};
@@ -1120,13 +1136,18 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     result = do_fork(pool, registry, table, fs, pipe_rt, timer_rt, shared_maps, groups, proc_idx, slot, target, pclone,
                                      deadline, machine, parked, backend_status);
                 }
-            } else if frame[0] == knix_abi::SYS_EXECVE {
+            } else if frame[0] == knix_abi::SYS_EXECVE || frame[0] == knix_abi::SYS_EXECVEAT {
                 if shared_maps.file_region_count > 0 {
                     knix_linux_shared::sync_process_file_maps(shared_maps, pool, proc_idx);
                 }
+                let is_at = frame[0] == knix_abi::SYS_EXECVEAT;
                 result = do_execve(pool, registry, files, ro_mounts, table, fs, sockets, pipe_rt, sock_rt,
-                                   groups, group_storage, proc_idx, slot, target, frame[1], frame[2], frame[3],
-                                   arena_bytes, deadline, machine, fork, exec_replaced);
+                                   groups, group_storage, proc_idx, slot, target,
+                                   if is_at { frame[2] } else { frame[1] },
+                                   if is_at { frame[3] } else { frame[2] },
+                                   if is_at { frame[4] } else { frame[3] },
+                                   arena_bytes, deadline, machine, fork, exec_replaced,
+                                   is_at, if is_at { frame[1] } else { 0 }, if is_at { frame[5] & 0xffffffff } else { 0 });
                 if exec_replaced {
                     knix_linux_shared::on_process_clear(shared_maps, pool, proc_idx, false);
                     knix_linux_timers::on_exec(timer_rt, proc_idx);
@@ -1161,6 +1182,10 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             } else if frame[0] == knix_abi::SYS_RT_SIGSUSPEND {
                 let response, waits = knix_linux_timers::start_sigsuspend(target, timer_rt, proc_idx, slot,
                                                                           pool.entries[proc_idx].memory, frame[1], frame[2]);
+                result = response;
+                parked = waits;
+            } else if frame[0] == knix_abi::SYS_PAUSE {
+                let response, waits = knix_linux_timers::start_pause(target, timer_rt, proc_idx, slot);
                 result = response;
                 parked = waits;
             } else if knix_linux_timers::accepts_timer(frame[0]) {
@@ -1378,7 +1403,10 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_random_calls::getrandom(pool.entries[proc_idx].memory, frame[1], frame[2], frame[3], write);
             } else if frame[0] == knix_abi::SYS_MMAP || frame[0] == knix_abi::SYS_MPROTECT ||
                       frame[0] == knix_abi::SYS_MUNMAP {
-                let pre_err = knix_linux_shared::pre_page_call(shared_maps, pool, proc_idx, frame[..]);
+                let as_soft = pool.entries[proc_idx].limits.address_space.soft;
+                let over_as = frame[0] == knix_abi::SYS_MMAP && frame[2] > 0 &&
+                    (frame[2] > as_soft || knix_execution::total_mapped_bytes(pool.entries[proc_idx].memory) > as_soft - frame[2]);
+                let pre_err = if over_as { knix_abi::ERR_NOMEM } else { knix_linux_shared::pre_page_call(shared_maps, pool, proc_idx, frame[..]) };
                 if pre_err < 0 {
                     result = pre_err;
                 } else {
@@ -1394,8 +1422,44 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     }
                     if proc_idx == 0 { fast_spans_dirty = true; }
                 }
+            } else if frame[0] == knix_abi::SYS_BRK {
+                let response, status = knix_pages::apply_brk(target, pool.entries[proc_idx].memory, frame[1],
+                                                             pool.entries[proc_idx].limits.data.soft,
+                                                             pool.entries[proc_idx].limits.address_space.soft,
+                                                             deadline, machine);
+                result = response;
+                backend_status = status;
+                if proc_idx == 0 { fast_spans_dirty = true; }
+            } else if frame[0] == knix_abi::SYS_MREMAP {
+                let is_sh = knix_linux_shared::has_shared_overlap(shared_maps, proc_idx, frame[1], frame[1] + frame[2]);
+                let response, status = knix_pages::apply_mremap(target, pool.entries[proc_idx].memory, frame[..],
+                                                                pool.entries[proc_idx].limits.address_space.soft,
+                                                                deadline, machine, is_sh);
+                result = response;
+                backend_status = status;
+                if proc_idx == 0 { fast_spans_dirty = true; }
+            } else if frame[0] == knix_abi::SYS_MADVISE {
+                let is_sh_fn = fn[shared_maps: const knix_linux_shared::SharedMapTable&, proc_idx: i64](page_addr: u64) -> bool {
+                    return knix_linux_shared::has_shared_overlap(shared_maps, proc_idx, page_addr, page_addr + knix_execution::PAGE_SIZE);
+                };
+                result = knix_pages::apply_madvise(target, pool.entries[proc_idx].memory, frame[1], frame[2], frame[3] & 0xffffffff, is_sh_fn);
             } else if frame[0] == knix_abi::SYS_MSYNC {
                 result = knix_linux_shared::handle_msync(shared_maps, pool, proc_idx, frame[1], frame[2], frame[3] & 0xffffffff);
+            } else if frame[0] == knix_abi::SYS_SYNC {
+                if shared_maps.file_region_count > 0 { knix_linux_shared::sync_process_file_maps(shared_maps, pool, proc_idx); }
+                result = 0;
+            } else if frame[0] == knix_abi::SYS_SPLICE {
+                fs.self_pid = self_vpid;
+                result = knix_io::handle_splice(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs, pipes, frame[..], buffer[..]);
+                if result == knix_abi::ERR_PIPE {
+                    knix_linux_procs::deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, proc_idx, slot, proc_idx,
+                                                             knix_execution::PendingSignal { number: 13, code: 0 });
+                }
+                if fs.sigxfsz_hit {
+                    fs.sigxfsz_hit = false;
+                    knix_linux_procs::deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, proc_idx, slot, proc_idx,
+                                                             knix_execution::PendingSignal { number: 25, code: 128 });
+                }
             } else if knix_linux_xattrs::accepts(frame[0]) {
                 result = knix_linux_xattrs::dispatch(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs,
                                                      terminals, pool.entries[proc_idx].identities[slot], xattr_store, frame[..]);

@@ -91,6 +91,16 @@ jobs:
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/file_locks.k build/linux-file-locks-x86-64.elf static
           timeout 10s ./build/linux-file-locks-x86-64.elf native
           timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-file-locks-x86-64.elf
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/syscalls_o20.k build/linux-syscalls-o20-x86-64.elf static
+          timeout 15s ./build/knix run --rw "$temp" --ro /tools/o20-self ./build/linux-syscalls-o20-x86-64.elf -- ./build/linux-syscalls-o20-x86-64.elf
+          "$(sh scripts/toolchain.sh)" run tests/fixtures/windows_isa_o20.k --offline > build/linux-isa-o20-x86-64.S
+          cc -nostdlib -static -no-pie -Wl,-e,_start build/linux-isa-o20-x86-64.S -o build/linux-isa-o20-x86-64.elf
+          rc=0
+          timeout 10s ./build/linux-isa-o20-x86-64.elf || rc=$?
+          [ "$rc" -eq 42 ]
+          rc=0
+          timeout 15s ./build/knix run -- ./build/linux-isa-o20-x86-64.elf || rc=$?
+          [ "$rc" -eq 42 ]
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_limits.k build/linux-limits-x86-64.elf static
           timeout 15s ./build/knix run -- ./build/linux-limits-x86-64.elf
           timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-limits-x86-64.elf file

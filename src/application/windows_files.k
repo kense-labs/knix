@@ -44,6 +44,119 @@ let F_SETFL: u64 = 4;
 let F_DUPFD_CLOEXEC: u64 = 1030;
 let F_GETPIPE_SZ: u64 = 1032;
 
+fn path_escapes_beneath(path: const u8[:]) -> bool {
+    if path.len > 0 && path[0] == 47 { return true; }
+    var depth: i64 = 0;
+    var i: i64 = 0;
+    while i < path.len {
+        while i < path.len && path[i] == 47 { i += 1; }
+        let start = i;
+        while i < path.len && path[i] != 47 { i += 1; }
+        let seg = path[start..i];
+        if seg.len == 0 || seg == "." { continue; }
+        if seg == ".." {
+            if depth == 0 { return true; }
+            depth -= 1;
+        } else { depth += 1; }
+    }
+    return false;
+}
+
+fn clamp_in_root(path: const u8[:], out: u8[knix_resources::MAX_PATH]&) -> i64 {
+    var seg_starts: i64[..64] = [];
+    var seg_lens: i64[..64] = [];
+    var i: i64 = 0;
+    while i < path.len {
+        while i < path.len && path[i] == 47 { i += 1; }
+        let start = i;
+        while i < path.len && path[i] != 47 { i += 1; }
+        let seg = path[start..i];
+        if seg.len == 0 || seg == "." { continue; }
+        if seg == ".." {
+            if seg_starts.len > 0 { seg_starts.pop(); seg_lens.pop(); }
+        } else if seg_starts.len < 64 {
+            seg_starts.push(start);
+            seg_lens.push(seg.len);
+        }
+    }
+    if seg_starts.len == 0 { out[0] = 46; return 1; }
+    var pos: i64 = 0;
+    for idx in seg_starts.len {
+        if idx > 0 && pos < out.len { out[pos] = 47; pos += 1; }
+        let s = seg_starts[idx];
+        let l = seg_lens[idx];
+        for j in l {
+            if pos < out.len { out[pos] = path[s + j]; pos += 1; }
+        }
+    }
+    return pos;
+}
+
+fn open_at2(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
+            table: knix_resources::DescriptorTable&, terminals: knix_terminals::Terminals&,
+            sockets: const knix_unix_sockets::UnixSockets&,
+            caller: knix_execution::ProcessEntry&, mount: workspace::Mount&, cwd: knix_resources::PathEntry, mask: u32,
+            directory: u64, path_addr: u64, how_addr: u64, how_size: u64) -> i64 {
+    if how_size < 24 || how_size > 4096 { return knix_abi::ERR_INVAL; }
+    if how_addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { how_addr }, knix_execution::CAN_READ) < how_size {
+        return knix_abi::ERR_FAULT;
+    }
+    var how_raw: u8[24] = [0; 24];
+    knix_windows_code::read(code, how_addr, how_raw[..]);
+    if how_size > 24 {
+        var extra: u8[64] = [0; 64];
+        var off: u64 = 24;
+        while off < how_size {
+            let chunk = min(how_size - off, 64) as i64;
+            knix_windows_code::read(code, how_addr + off, extra[..chunk]);
+            for b in extra[..chunk] { if b != 0 { return knix_abi::ERR_2BIG; } }
+            off += chunk as u64;
+        }
+    }
+    let flags = knix_elf::le64(how_raw[..], 0);
+    let mode = knix_elf::le64(how_raw[..], 8);
+    let resolve = knix_elf::le64(how_raw[..], 16);
+    if (resolve & ~0x3f) != 0 { return knix_abi::ERR_INVAL; }
+    if (flags & knix_workspace_abi::O_CREAT) == 0 && mode != 0 { return knix_abi::ERR_INVAL; }
+    if (mode & ~0xfff) != 0 { return knix_abi::ERR_INVAL; }
+    if (resolve & 0x18) == 0x18 { return knix_abi::ERR_INVAL; }
+    var buffer: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    var length = paths::read_path(memory, code, path_addr, buffer[..]);
+    if length < 0 { return length; }
+    if (resolve & 0x08) != 0 && path_escapes_beneath(buffer[..length]) { return knix_abi::ERR_XDEV; }
+    if (resolve & 0x10) != 0 {
+        var clamped: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+        let clen = clamp_in_root(buffer[..length], clamped);
+        for i in clen { buffer[i] = clamped[i]; }
+        length = clen;
+    }
+    if (resolve & 0x02) != 0 {
+        var pfd: i64 = -1;
+        let pk = knix_windows_parity::match_proc_special(buffer[..length], caller.pid, pfd);
+        if pk == 3 || pk == 4 { return knix_abi::ERR_LOOP; }
+    }
+    var eff_flags = flags;
+    if (resolve & 0x04) != 0 {
+        eff_flags |= knix_workspace_abi::O_NOFOLLOW;
+        var cur: i64 = 0;
+        while cur < length {
+            while cur < length && buffer[cur] == 47 { cur += 1; }
+            while cur < length && buffer[cur] != 47 { cur += 1; }
+            if cur == 0 { continue; }
+            let loc, prob = paths::locate(files, mount, table, cwd, directory, buffer[..], cur, .Preserve);
+            if prob == 0 {
+                defer workspace::close_directory(mount, loc.owned);
+                if loc.entry.kind == .WorkspaceDirectory {
+                    let st = workspace::stat(mount, loc.entry.resource as u64, buffer[loc.start..loc.end], loc.start < loc.end, false);
+                    if st.result == 0 && (st.attributes & knix_workspace_transport::SYMBOLIC_LINK) != 0 { return knix_abi::ERR_LOOP; }
+                }
+            }
+        }
+    }
+    return open_at_bytes(files, table, terminals, sockets, caller, mount, cwd, directory,
+                         buffer[..], length, eff_flags, mode & 0xfff & ~(mask as u64));
+}
+
 fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
            table: knix_resources::DescriptorTable&, terminals: knix_terminals::Terminals&,
            sockets: const knix_unix_sockets::UnixSockets&,
@@ -52,6 +165,14 @@ fn open_at(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     var buffer: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     let length = paths::read_path(memory, code, address, buffer[..]);
     if length < 0 { return length; }
+    return open_at_bytes(files, table, terminals, sockets, caller, mount, cwd, directory, buffer[..], length, argument, mode);
+}
+
+fn open_at_bytes(files: const knix_resources::VirtualFiles&,
+                 table: knix_resources::DescriptorTable&, terminals: knix_terminals::Terminals&,
+                 sockets: const knix_unix_sockets::UnixSockets&,
+                 caller: knix_execution::ProcessEntry&, mount: workspace::Mount&, cwd: knix_resources::PathEntry,
+                 directory: u64, buffer: u8[:], length: i64, argument: u64, mode: u64) -> i64 {
     let path_only = (argument & knix_workspace_abi::O_PATH) != 0;
     let flags_in = if path_only { argument & knix_workspace_abi::PATH_FLAGS } else { argument & 0xffffffff };
     let exclusive = (flags_in & (knix_workspace_abi::O_CREAT | knix_workspace_abi::O_EXCL)) ==
@@ -454,8 +575,20 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
         return open_at(memory, code, files, table, terminals, sockets, caller, mount, cwd, knix_io::AT_FDCWD, arg0, arg1,
                        arg2 & 0xfff & ~(mask as u64));
     }
+    if operation == knix_abi::SYS_CREAT {
+        return open_at(memory, code, files, table, terminals, sockets, caller, mount, cwd, knix_io::AT_FDCWD, arg0, 0x241,
+                       arg1 & 0xfff & ~(mask as u64));
+    }
     if operation == knix_abi::SYS_OPENAT {
         return open_at(memory, code, files, table, terminals, sockets, caller, mount, cwd, arg0, arg1, arg2, arg3 & 0xfff & ~(mask as u64));
+    }
+    if operation == knix_abi::SYS_OPENAT2 {
+        return open_at2(memory, code, files, table, terminals, sockets, caller, mount, cwd, mask, arg0, arg1, arg2, arg3);
+    }
+    if operation == knix_abi::SYS_SYNC { return 0; }
+    if operation == knix_abi::SYS_SYNCFS {
+        let _, ok = knix_resources::describe(table, knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 });
+        return if ok { 0 } else { knix_abi::ERR_BADF };
     }
     if operation == knix_abi::SYS_UMASK {
         let previous = mask;

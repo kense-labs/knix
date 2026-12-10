@@ -8,8 +8,8 @@ let RSP: i64 = 4;
 enum Flow { Next, Branch, Jump, Call, Return, IndirectJump, IndirectCall, Syscall, Fault }
 enum Op {
     None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate, Multiply, MultiplyImmediate,
-    Divide, SignedDivide, Exchange, ExchangeAdd, CompareExchange, Increment, Decrement,
-    BitTest, BitSet, BitReset, BitComplement, BitScan, CountZeros,
+    WideMultiply, SignedWideMultiply, Divide, SignedDivide, Exchange, ExchangeAdd, CompareExchange, CompareExchange16, Increment, Decrement,
+    BitTest, BitSet, BitReset, BitComplement, BitScan, CountZeros, PopCount, MoveBigEndian, Crc32,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes, VectorAnd,
     VectorAndNot, VectorOr, VectorXor, VectorAddQwords, VectorSubtractQwords,
     ScalarFloatMove, ScalarFloatMath, ScalarFloatCompare, ScalarFromInteger, ScalarToInteger,
@@ -198,18 +198,17 @@ fn decode(input: const u8[:]) -> Instruction {
     var fs = false;
     var word = false;
     var locked = false;
-    while offset < code.len && (code[offset] == 0x66 || code[offset] == 0x64 || code[offset] == 0xf0) {
+    var repeat: u8 = 0;
+    while offset < code.len && (code[offset] == 0x66 || code[offset] == 0x64 || code[offset] == 0xf0 ||
+                                ((code[offset] == 0xf2 || code[offset] == 0xf3) && repeat == 0)) {
         if code[offset] == 0x66 { word = true; }
         else if code[offset] == 0x64 { fs = true; }
-        else {
+        else if code[offset] == 0xf0 {
             if locked { return Instruction {}; }
             locked = true;
+        } else {
+            repeat = code[offset];
         }
-        offset += 1;
-    }
-    var repeat: u8 = 0;
-    if offset < code.len && (code[offset] == 0xf2 || code[offset] == 0xf3) {
-        repeat = code[offset];
         offset += 1;
     }
     // NOTRACK is accepted only on indirect transfers, which still go through the K target check.
@@ -226,7 +225,8 @@ fn decode(input: const u8[:]) -> Instruction {
     if notrack && opcode != 0xff { return Instruction {}; }
     let exchange = opcode == 0x86 || opcode == 0x87;
     let locked_exchange = opcode == 0x0f && offset < code.len &&
-                          (code[offset] == 0xb0 || code[offset] == 0xb1 || code[offset] == 0xc0 || code[offset] == 0xc1);
+                          (code[offset] == 0xb0 || code[offset] == 0xb1 || code[offset] == 0xc0 || code[offset] == 0xc1 ||
+                           (code[offset] == 0xc7 && (rex & 8) != 0 && !word && offset + 1 < code.len && ((code[offset + 1] >> 3) & 7) == 1));
     let locked_arithmetic = (opcode < 0x38 && (opcode & 7) <= 1) ||
                             ((opcode == 0x80 || opcode == 0x81 || opcode == 0x83) &&
                              offset < code.len && (code[offset] & 0x38) != 0x38);
@@ -249,8 +249,11 @@ fn decode(input: const u8[:]) -> Instruction {
                              dst: if load { register(0, width, true) } else { dst },
                              src: if store { register(0, width, true) } else { src }, intercept: true, repeated: repeat != 0 };
     }
-    let count_zeros = repeat == 0xf3 && opcode == 0x0f && offset < code.len && (code[offset] == 0xbc || code[offset] == 0xbd);
-    if repeat != 0 && (opcode != 0x0f || ((word || fs) && !count_zeros)) { return Instruction {}; }
+    let count_zeros = repeat == 0xf3 && opcode == 0x0f && offset < code.len &&
+                      (code[offset] == 0xbc || code[offset] == 0xbd || code[offset] == 0xb8);
+    let crc32_prefix = repeat == 0xf2 && opcode == 0x0f && offset + 1 < code.len &&
+                       code[offset] == 0x38 && (code[offset + 1] == 0xf0 || code[offset + 1] == 0xf1);
+    if repeat != 0 && (opcode != 0x0f || ((word || fs) && !count_zeros && !crc32_prefix)) { return Instruction {}; }
     if !fs && repeat == 0 && (opcode == 0x98 || opcode == 0x99) { return Instruction { length: offset }; }
     if !fs && !word && repeat == 0 && rex == 0 && (opcode == 0xfc || opcode == 0xfd) {
         return Instruction { length: 1, op: .StringDirection, intercept: true, store: opcode == 0xfd };
@@ -305,6 +308,38 @@ fn decode(input: const u8[:]) -> Instruction {
             if second == 0x31 { return Instruction { length: offset, op: .ReadClock, intercept: true }; }
             if second >= 0x80 && second <= 0x8f { return relative(code, offset, 4, .Branch); }
         }
+        if !fs && !word && repeat == 0 && !locked && second >= 0xc8 && second <= 0xcf {
+            let breg = (second & 7) + ((rex & 1) as i64) * 8;
+            return if breg != RSP { Instruction { length: offset } } else { Instruction {} };
+        }
+        if second == 0x38 && !locked && offset < code.len {
+            let third = code[offset];
+            offset += 1;
+            if (third == 0xf0 || third == 0xf1) && offset < code.len {
+                let grp = (code[offset] >> 3) & 7;
+                if repeat == 0xf2 {
+                    let dst_w: u64 = if (rex & 8) != 0 { 8 } else { 4 };
+                    let src_w: u64 = if third == 0xf0 { 1 } else if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
+                    let dst_r = register(grp + (((rex >> 2) & 1) as i64) * 8, dst_w, true);
+                    let src_op = next_operand(code, offset, rex, src_w, fs);
+                    if src_op.location == .None || touches_stack(dst_r) { return Instruction {}; }
+                    return Instruction { length: offset, op: .Crc32, dst: dst_r, src: src_op, intercept: true };
+                }
+                if repeat == 0 {
+                    let reg_op = register(grp + (((rex >> 2) & 1) as i64) * 8, width, rex != 0);
+                    let mem_op = next_operand(code, offset, rex, width, fs);
+                    if mem_op.location != .Memory || touches_stack(reg_op) { return Instruction {}; }
+                    let store = third == 0xf1;
+                    return Instruction {
+                        length: offset, op: .MoveBigEndian,
+                        dst: if store { mem_op } else { reg_op },
+                        src: if store { reg_op } else { mem_op },
+                        store: store, intercept: true,
+                    };
+                }
+            }
+            return Instruction {};
+        }
     }
     if offset == code.len { return Instruction {}; }
     if count_zeros {
@@ -312,6 +347,9 @@ fn decode(input: const u8[:]) -> Instruction {
         let source = next_operand(code, offset, rex, width, fs);
         if source.location == .None { return Instruction {}; }
         let dst = register(group + (((rex >> 2) & 1) as i64) * 8, width, rex != 0);
+        if second == 0xb8 {
+            return Instruction { length: offset, op: .PopCount, dst: dst, src: source, intercept: true };
+        }
         return Instruction { length: offset, op: .CountZeros, dst: dst, src: source, store: second == 0xbd, intercept: true };
     }
     if opcode == 0x0f && !locked {
@@ -386,6 +424,10 @@ fn decode(input: const u8[:]) -> Instruction {
         let op = if exchange { Op.Exchange } else if compare_exchange { Op.CompareExchange } else { Op.ExchangeAdd };
         return Instruction { length: offset, op: op, dst: rm, src: reg, intercept: memory };
     }
+    if opcode == 0x0f && second == 0xc7 && group == 1 && (rex & 8) != 0 && !word && rm.location == .Memory {
+        rm.width = 16;
+        return Instruction { length: offset, op: .CompareExchange16, dst: rm, intercept: true };
+    }
     if increment_group {
         let op = if group == 0 { Op.Increment } else { Op.Decrement };
         return Instruction { length: offset, op: op, dst: rm, src: rm, intercept: memory_or_stack(rm) };
@@ -397,8 +439,9 @@ fn decode(input: const u8[:]) -> Instruction {
     if (opcode == 0xf6 || opcode == 0xf7) && group >= 4 && !memory_or_stack(rm) {
         return Instruction { length: offset };
     }
-    if (opcode == 0xf6 || opcode == 0xf7) && group >= 6 {
-        let op = if group == 6 { Op.Divide } else { Op.SignedDivide };
+    if (opcode == 0xf6 || opcode == 0xf7) && group >= 4 {
+        let op = if group == 4 { Op.WideMultiply } else if group == 5 { Op.SignedWideMultiply }
+                 else if group == 6 { Op.Divide } else { Op.SignedDivide };
         return Instruction { length: offset, op: op, src: rm, intercept: true };
     }
     if opcode == 0x0f && (second == 0xbc || second == 0xbd) {
@@ -534,6 +577,78 @@ fn effective_address(operand: Operand, registers: const u64[:], next_ip: u64, fs
 
 fn mask(width: u64) -> u64 {
     return 0xffffffffffffffff >> (64 - width * 8);
+}
+
+fn mul_u64_wide(a: u64, b: u64) -> u64, u64 {
+    let a0 = a & 0xffffffff;
+    let a1 = a >> 32;
+    let b0 = b & 0xffffffff;
+    let b1 = b >> 32;
+    let p00 = a0 * b0;
+    let p01 = a0 * b1;
+    let p10 = a1 * b0;
+    let p11 = a1 * b1;
+    let mid = (p00 >> 32) + (p01 & 0xffffffff) + (p10 & 0xffffffff);
+    let lo = (p00 & 0xffffffff) | (mid << 32);
+    let hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    return lo, hi;
+}
+
+fn wide_multiply(width: u64, lhs: u64, rhs: u64, signed: bool) -> u64, u64, bool {
+    let bits = mask(width);
+    let a = lhs & bits;
+    let b = rhs & bits;
+    let sign = (1 as u64) << (width * 8 - 1);
+    if width < 8 {
+        if !signed {
+            let prod = a * b;
+            let lo = prod & bits;
+            let hi = (prod >> (width * 8)) & bits;
+            return lo, hi, hi != 0;
+        }
+        let sa = sign_extend(a, width) as! i64;
+        let sb = sign_extend(b, width) as! i64;
+        let prod = (sa * sb) as! u64;
+        let lo = prod & bits;
+        let hi = (prod >> (width * 8)) & bits;
+        let expect_hi: u64 = if (lo & sign) != 0 { bits } else { 0 };
+        return lo, hi, hi != expect_hi;
+    }
+    if !signed {
+        let lo, hi = mul_u64_wide(a, b);
+        return lo, hi, hi != 0;
+    }
+    let a_neg = (a & sign) != 0;
+    let b_neg = (b & sign) != 0;
+    let ua = if a_neg { 0 - a } else { a };
+    let ub = if b_neg { 0 - b } else { b };
+    var lo, hi = mul_u64_wide(ua, ub);
+    if a_neg != b_neg {
+        lo = 0 - lo;
+        hi = ~hi + (if lo == 0 { 1 } else { 0 });
+    }
+    let expect_hi: u64 = if (lo & sign) != 0 { 0xffffffffffffffff } else { 0 };
+    return lo, hi, hi != expect_hi;
+}
+
+fn byte_swap(val: u64, width: u64) -> u64 {
+    var out: u64 = 0;
+    for i in width as i64 {
+        let b = (val >> (i * 8)) & 0xff;
+        out |= b << (((width as i64) - 1 - i) * 8);
+    }
+    return out;
+}
+
+fn crc32_step(acc: u32, data: u64, width: u64) -> u32 {
+    var crc = acc;
+    for byte_idx in width as i64 {
+        crc ^= ((data >> (byte_idx * 8)) & 0xff) as u32;
+        for _ in 8 {
+            crc = if (crc & 1) != 0 { (crc >> 1) ^ 0x82f63b78 } else { crc >> 1 };
+        }
+    }
+    return crc;
 }
 
 fn divide(width: u64, upper: u64, lower: u64, divisor: u64, signed: bool) -> u64, u64, bool {

@@ -224,6 +224,9 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     if !check(knix, "run", parity_o16, 126, "", "--cwd\0/no-such-dir\0", "") { return false; }
     defer delete_file(str(path, "/o19-locks.bin"));
     if !check(knix, "run", beside(fixture, "file-locks-x86-64.elf"), 0, "", grant, "") { return false; }
+    let o20 = beside(fixture, "syscalls-o20-x86-64.elf");
+    let o20_grants = str(grant, "--ro\0/tools/o20-self\0", o20, "\0");
+    if !check(knix, "run", o20, 0, "", o20_grants, "") { return false; }
     return true;
 }
 
@@ -923,6 +926,8 @@ fn main() {
        !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 139, "", "", "fault") ||
        !check(knix, "run", beside(argv[2], "sse-x86-64.elf"), 136, "", "", "unmasked\0exception") ||
        !check_atomic_memory(knix, argv[2]) || !check_memory_multiply(knix, argv[2]) || !check_division(knix, argv[2]) ||
+       !check(knix, "run", beside(argv[2], "isa-o20-x86-64.elf"), 42, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "isa-o20-x86-64.elf"), 139, "", "", "unaligned") ||
        !check_fx_state(knix, argv[2]) ||
        !check_guest_stops(knix, argv[2]) { exit(1); }
     print("Windows AppContainer ELF admission and execution passed");

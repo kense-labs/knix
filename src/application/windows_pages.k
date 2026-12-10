@@ -261,3 +261,233 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
     memory = proposed;
     return if change.action == knix_pages::MAP { range.start as i64 } else { 0 }, true;
 }
+
+fn has_shared_overlap(memory: const knix_execution::GuestMemory&, start: u64, limit: u64) -> bool {
+    let probe = knix_execution::PageRange { start, limit };
+    for b in memory.shared_ranges.entries {
+        if knix_execution::overlaps(b.pages, probe) { return true; }
+    }
+    return false;
+}
+
+fn apply_brk(memory: knix_execution::GuestMemory&, req_addr: u64, data_limit: u64, as_limit: u64) -> i64, bool {
+    let page = knix_execution::PAGE_SIZE;
+    if memory.brk_base == 0 {
+        let base = knix_execution::default_brk_base(memory);
+        memory.brk_base = base;
+        memory.brk_current = base;
+        memory.brk_mapped_end = base;
+    }
+    if req_addr == 0 || req_addr == memory.brk_current { return memory.brk_current as i64, true; }
+    let limit = knix_execution::arena_end(memory);
+    if req_addr < memory.brk_base || req_addr > limit || (req_addr - memory.brk_base) > data_limit {
+        return memory.brk_current as i64, true;
+    }
+    let new_end = (req_addr + page - 1) & ~(page - 1);
+    if new_end < req_addr || new_end > limit { return memory.brk_current as i64, true; }
+    if new_end > memory.brk_mapped_end {
+        let grow = knix_execution::PageRange { memory.brk_mapped_end, new_end };
+        let delta = grow.limit - grow.start;
+        if !knix_execution::free_range(memory.arena, grow) { return memory.brk_current as i64, true; }
+        let mapped = knix_execution::total_mapped_bytes(memory);
+        if delta > as_limit || mapped > as_limit - delta { return memory.brk_current as i64, true; }
+        var next = knix_execution::PageArena {};
+        if !knix_execution::with_mapping(memory.arena, grow, knix_execution::CAN_READ | knix_execution::CAN_WRITE, next, limit) {
+            return memory.brk_current as i64, true;
+        }
+        if !knix_windows_page_reservation::commit(grow.start, delta) { return 0, false; }
+        memory.arena = next;
+        memory.brk_mapped_end = new_end;
+        memory.brk_current = req_addr;
+        return memory.brk_current as i64, true;
+    }
+    if new_end < memory.brk_mapped_end {
+        let shrink = knix_execution::PageRange { new_end, memory.brk_mapped_end };
+        var next = knix_execution::PageArena {};
+        if !knix_execution::with_page_change(memory.arena, shrink, 0, true, next) {
+            return memory.brk_current as i64, true;
+        }
+        if !knix_windows_page_reservation::clear(shrink.start, shrink.limit) { return 0, false; }
+        memory.arena = next;
+        memory.brk_mapped_end = new_end;
+        memory.brk_current = req_addr;
+        return memory.brk_current as i64, true;
+    }
+    memory.brk_current = req_addr;
+    return memory.brk_current as i64, true;
+}
+
+fn apply_mremap(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
+                old_addr: u64, old_size: u64, new_size: u64, flags: u64, new_addr: u64,
+                as_limit: u64) -> i64, bool {
+    let page = knix_execution::PAGE_SIZE;
+    if old_addr % page != 0 || (flags & ~7) != 0 || old_size == 0 || new_size == 0 {
+        return knix_abi::ERR_INVAL, true;
+    }
+    let maymove = (flags & 1) != 0;
+    let fixed = (flags & 2) != 0;
+    let dontunmap = (flags & 4) != 0;
+    if (fixed || dontunmap) && !maymove { return knix_abi::ERR_INVAL, true; }
+    let limit = knix_execution::arena_end(memory);
+    let old_range = knix_execution::arena_range(old_addr, old_size, limit);
+    if old_range.limit == 0 || knix_execution::arena_access(memory.arena, old_range.start, 0) < old_range.limit - old_range.start {
+        return knix_abi::ERR_FAULT, true;
+    }
+    let old_len = old_range.limit - old_range.start;
+    if new_size > limit - knix_execution::ARENA_START { return knix_abi::ERR_NOMEM, true; }
+    let new_len = (new_size + page - 1) & ~(page - 1);
+    if new_len < new_size { return knix_abi::ERR_NOMEM, true; }
+    if dontunmap && old_len != new_len { return knix_abi::ERR_INVAL, true; }
+    let perms = knix_execution::page_permissions(memory.arena, old_range.start);
+    if !fixed && !dontunmap && new_len == old_len { return old_addr as i64, true; }
+    if !fixed && !dontunmap && new_len < old_len {
+        let tail = knix_execution::PageRange { old_range.start + new_len, old_range.limit };
+        var next = knix_execution::PageArena {};
+        var holes = knix_execution::PageArena {};
+        let remaining = knix_x64_code::count_after_removal(code, tail);
+        if remaining < 0 { return knix_abi::ERR_ACCES, true; }
+        if !knix_execution::with_page_change(memory.arena, tail, 0, true, next) ||
+           !with_holes(memory.file_holes, knix_pages::PageChange { action: knix_pages::UNMAP, range: tail }, 0, holes) {
+            return knix_abi::ERR_NOMEM, true;
+        }
+        var sh = knix_execution::SharedRanges {};
+        if !knix_execution::retain_shared_ranges(memory.shared_ranges, tail, sh) { return knix_abi::ERR_NOMEM, true; }
+        if !knix_windows_page_reservation::clear(tail.start, tail.limit) { return 0, false; }
+        if remaining != code.regions.len {
+            let empty = knix_x64_code::CodeMap { time_slicing: code.time_slicing };
+            knix_x64_code::replace(code, tail, empty);
+        }
+        memory.arena = next;
+        memory.file_holes = holes;
+        memory.shared_ranges = sh;
+        return old_addr as i64, true;
+    }
+    // shortcut: moving shared file/anonymous mappings is rejected with EINVAL; anonymous private mappings support full in-place/move/fixed/dontunmap.
+    if has_shared_overlap(memory, old_range.start, old_range.limit) { return knix_abi::ERR_INVAL, true; }
+    if (perms & knix_execution::CAN_EXEC) != 0 { return knix_abi::ERR_ACCES, true; }
+    let mapped = knix_execution::total_mapped_bytes(memory);
+    if !fixed && !dontunmap && new_len > old_len && old_range.limit <= limit && new_len - old_len <= limit - old_range.limit {
+        let grow = knix_execution::PageRange { old_range.limit, old_range.start + new_len };
+        let delta = grow.limit - grow.start;
+        if knix_execution::free_range(memory.arena, grow) {
+            if delta > as_limit || mapped > as_limit - delta { return knix_abi::ERR_NOMEM, true; }
+            var next = knix_execution::PageArena {};
+            if knix_execution::with_mapping(memory.arena, grow, perms, next, limit) {
+                if !knix_windows_page_reservation::commit(grow.start, delta) || !protect(grow, perms) { return 0, false; }
+                memory.arena = next;
+                return old_addr as i64, true;
+            }
+        }
+    }
+    if !maymove { return knix_abi::ERR_NOMEM, true; }
+    var dst_range = knix_execution::PageRange {};
+    if fixed {
+        dst_range = knix_execution::arena_range(new_addr, new_len, limit);
+        if dst_range.limit == 0 || knix_execution::overlaps(old_range, dst_range) { return knix_abi::ERR_INVAL, true; }
+        if knix_x64_code::count_after_removal(code, dst_range) < 0 { return knix_abi::ERR_ACCES, true; }
+    } else {
+        dst_range = knix_execution::next_range(memory.arena, 0, new_len, limit);
+        if dst_range.limit == 0 { return knix_abi::ERR_NOMEM, true; }
+    }
+    let add_bytes: u64 = if dontunmap { new_len } else if new_len > old_len { new_len - old_len } else { 0 };
+    if add_bytes > as_limit || mapped > as_limit - add_bytes { return knix_abi::ERR_NOMEM, true; }
+    var after = memory.arena;
+    var holes = memory.file_holes;
+    var sh = memory.shared_ranges;
+    if !dontunmap {
+        var cleared = knix_execution::PageArena {};
+        var ch = knix_execution::PageArena {};
+        if !knix_execution::with_page_change(after, old_range, 0, true, cleared) ||
+           !with_holes(holes, knix_pages::PageChange { action: knix_pages::UNMAP, range: old_range }, 0, ch) {
+            return knix_abi::ERR_NOMEM, true;
+        }
+        after = cleared;
+        holes = ch;
+    }
+    if fixed {
+        var cleared = knix_execution::PageArena {};
+        var ch = knix_execution::PageArena {};
+        var next_sh = knix_execution::SharedRanges {};
+        if !knix_execution::with_page_change(after, dst_range, 0, true, cleared) ||
+           !with_holes(holes, knix_pages::PageChange { action: knix_pages::UNMAP, range: dst_range }, 0, ch) ||
+           !knix_execution::retain_shared_ranges(sh, dst_range, next_sh) {
+            return knix_abi::ERR_NOMEM, true;
+        }
+        after = cleared;
+        holes = ch;
+        sh = next_sh;
+        if !knix_windows_page_reservation::clear(dst_range.start, dst_range.limit) { return 0, false; }
+        let rem = knix_x64_code::count_after_removal(code, dst_range);
+        if rem >= 0 && rem != code.regions.len {
+            let empty = knix_x64_code::CodeMap { time_slicing: code.time_slicing };
+            knix_x64_code::replace(code, dst_range, empty);
+        }
+    }
+    var next = knix_execution::PageArena {};
+    if !knix_execution::with_mapping(after, dst_range, perms, next, limit) { return knix_abi::ERR_NOMEM, true; }
+    if !knix_windows_page_reservation::commit(dst_range.start, new_len) { return 0, false; }
+    let copy_len = min(old_len, new_len);
+    var buf: u8[4096] = [0; 4096];
+    var off: u64 = 0;
+    while off < copy_len {
+        let chunk = min(copy_len - off, 4096) as i64;
+        if (perms & knix_execution::CAN_READ) != 0 &&
+           knix_execution::arena_access(memory.file_holes, old_range.start + off, 0) == 0 {
+            knix_win::read_native_bytes(buf[0], old_range.start + off, chunk as u64);
+            knix_win::copy_native_bytes(dst_range.start + off, buf[0], chunk as u64);
+        }
+        off += chunk as u64;
+    }
+    if !protect(dst_range, perms) { return 0, false; }
+    if !dontunmap {
+        if !knix_windows_page_reservation::clear(old_range.start, old_range.limit) { return 0, false; }
+    } else if (perms & knix_execution::CAN_WRITE) != 0 {
+        var zeros: u8[4096] = [0; 4096];
+        var zoff: u64 = 0;
+        while zoff < old_len {
+            let chunk = min(old_len - zoff, 4096) as i64;
+            knix_win::copy_native_bytes(old_range.start + zoff, zeros[0], chunk as u64);
+            zoff += chunk as u64;
+        }
+    }
+    memory.arena = next;
+    memory.file_holes = holes;
+    memory.shared_ranges = sh;
+    return dst_range.start as i64, true;
+}
+
+fn apply_madvise(memory: const knix_execution::GuestMemory&, addr: u64, length: u64, advice: u64) -> i64 {
+    let page = knix_execution::PAGE_SIZE;
+    if addr % page != 0 { return knix_abi::ERR_INVAL; }
+    let valid = advice <= 4 || advice == 8 || (advice >= 10 && advice <= 23);
+    if !valid { return knix_abi::ERR_INVAL; }
+    if length == 0 { return 0; }
+    if length > knix_execution::USER_END || addr > knix_execution::USER_END - length { return knix_abi::ERR_NOMEM; }
+    let aligned = (length + page - 1) & ~(page - 1);
+    if aligned < length { return knix_abi::ERR_NOMEM; }
+    let limit = knix_execution::arena_end(memory);
+    let in_arena = addr >= knix_execution::ARENA_START && addr < limit;
+    if in_arena {
+        let rng = knix_execution::arena_range(addr, aligned, limit);
+        if rng.limit == 0 || knix_execution::arena_access(memory.arena, rng.start, 0) < rng.limit - rng.start {
+            return knix_abi::ERR_NOMEM;
+        }
+        if advice == 4 {
+            var zeros: u8[4096] = [0; 4096];
+            var cur = rng.start;
+            while cur < rng.limit {
+                if !has_shared_overlap(memory, cur, cur + page) &&
+                   knix_execution::arena_access(memory.file_holes, cur, 0) == 0 &&
+                   knix_execution::arena_access(memory.arena, cur, knix_execution::CAN_WRITE) >= page {
+                    knix_win::copy_native_bytes(cur, zeros[0], page);
+                }
+                cur += page;
+            }
+        }
+        return 0;
+    }
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, 0) < length {
+        return knix_abi::ERR_NOMEM;
+    }
+    return 0;
+}

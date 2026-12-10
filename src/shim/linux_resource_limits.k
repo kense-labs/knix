@@ -10,10 +10,15 @@ let SIGXFSZ: u64 = 25;
 
 fn resource(number: u64) -> knix_limits::Resource, bool {
     let id = number & 0xffffffff;
+    if id == 0 { return .Cpu, true; }
     if id == 1 { return .FileSize, true; }
+    if id == 2 { return .Data, true; }
     if id == 3 { return .Stack, true; }
     if id == 4 { return .Core, true; }
+    if id == 6 { return .Processes, true; }
     if id == 7 { return .OpenFiles, true; }
+    if id == 8 { return .MemoryLock, true; }
+    if id == 9 { return .AddressSpace, true; }
     if id == 13 { return .Nice, true; }
     if id == 14 { return .RealtimePriority, true; }
     return .FileSize, false;

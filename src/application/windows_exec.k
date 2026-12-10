@@ -155,11 +155,11 @@ fn parse_shebang(image: const u8[:], interp: u8[>..]&, opt_arg: u8[>..]&) -> boo
 
 fn load_exec_file(files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
                   table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry,
-                  raw_path: const u8[:], out: u8[>..]&) -> i64 {
+                  raw_path: const u8[:], out: u8[>..]&, dirfd: u64 = knix_io::AT_FDCWD) -> i64 {
     if raw_path.len == 0 || raw_path.len >= knix_resources::MAX_PATH { return knix_abi::ERR_NOENT; }
     var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     for i in raw_path.len { path[i] = raw_path[i]; }
-    let location, problem = knix_windows_paths::locate(files, mount, table, cwd, knix_io::AT_FDCWD, path[..], raw_path.len);
+    let location, problem = knix_windows_paths::locate(files, mount, table, cwd, dirfd, path[..], raw_path.len);
     if problem < 0 { return problem; }
     defer knix_workspace_files::close_directory(mount, location.owned);
     let entry = location.entry;
@@ -184,11 +184,40 @@ fn load_exec_file(files: const knix_resources::VirtualFiles&, mount: const knix_
     return 0;
 }
 
+fn load_exec_fd(files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
+                table: const knix_resources::DescriptorTable&, dirfd: u64,
+                out: u8[>..]&, out_path: u8[>..]&) -> i64 {
+    let desc, found = knix_resources::describe(table, knix_resources::GuestFd { (dirfd & 0xffffffff) as i64 });
+    if !found { return knix_abi::ERR_BADF; }
+    out.clear();
+    out_path.clear();
+    if desc.kind == .File {
+        out.append(knix_resources::file_bytes(files, knix_resources::FileId { desc.resource },
+                                              0, knix_execution::MAX_IMAGE_BYTES));
+        let p = knix_resources::file_path(files, knix_resources::FileId { desc.resource });
+        out_path.append(if p.len != 0 { p } else { "/exec" });
+        return 0;
+    }
+    if desc.kind == .WorkspaceFile {
+        if !knix_workspace_files::is_ro_token(mount, desc.resource as u64) { return knix_abi::ERR_ACCES; }
+        let st = knix_workspace_files::stat(mount, desc.resource as u64, "", false, false);
+        if st.result < 0 { return st.result; }
+        if st.size > (knix_execution::MAX_IMAGE_BYTES as u64) { return knix_abi::ERR_NOMEM; }
+        let lrc = knix_workspace_files::load_mapping(mount, desc.resource as u64, 0, st.size, out);
+        if lrc < 0 { return lrc; }
+        out_path.append("/exec");
+        return 0;
+    }
+    return knix_abi::ERR_ACCES;
+}
+
 fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
            table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry, pathname: u64, argv: u64, env: u64,
            executable: Executable&, prepared_code: knix_x64_code::CodeMap&, stack_limit: u64,
-           credentials: knix_policy::Credentials) -> i64 {
+           credentials: knix_policy::Credentials,
+           is_execveat: bool = false, dirfd: u64 = knix_io::AT_FDCWD, exec_flags: u64 = 0) -> i64 {
+    if is_execveat && (exec_flags & ~0x1100) != 0 { return knix_abi::ERR_INVAL; }
     var original: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     let length = knix_windows_paths::read_path(memory, code, pathname, original[..]);
     if length < 0 { return length; }
@@ -206,8 +235,14 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
 
     var cur_path: u8[>..] = [];
     cur_path.append(original[..length]);
+    let empty_fd = is_execveat && (exec_flags & 0x1000) != 0 && length == 0;
     for depth in 4 {
-        let rc = load_exec_file(files, mount, table, cwd, cur_path[..], executable.image);
+        let rc = if depth == 0 && empty_fd {
+            load_exec_fd(files, mount, table, dirfd, executable.image, cur_path)
+        } else {
+            load_exec_file(files, mount, table, cwd, cur_path[..], executable.image,
+                           if depth == 0 && is_execveat { dirfd } else { knix_io::AT_FDCWD })
+        };
         if rc < 0 { return rc; }
         var interp: u8[>..] = [];
         var opt_arg: u8[>..] = [];

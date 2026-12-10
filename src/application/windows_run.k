@@ -347,9 +347,15 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             trap.departed = true;
             if threads.group.active == 0 { return terminate(trap, status as u32); }
             result = 0;
-        } else if operation == knix_abi::SYS_EXECVE {
-            result = knix_windows_exec::replace(memory, code_map, files, session.workspace, table, process.cwd, arg0, arg1, arg2,
-                                                 next, next_code, caller.limits.stack.soft, process.credentials[slot]);
+        } else if operation == knix_abi::SYS_EXECVE || operation == knix_abi::SYS_EXECVEAT {
+            let is_at = operation == knix_abi::SYS_EXECVEAT;
+            result = knix_windows_exec::replace(memory, code_map, files, session.workspace, table, process.cwd,
+                                                 if is_at { arg1 } else { arg0 },
+                                                 if is_at { arg2 } else { arg1 },
+                                                 if is_at { regs[knix_windows_gate::R10] } else { arg2 },
+                                                 next, next_code, caller.limits.stack.soft, process.credentials[slot],
+                                                 is_at, if is_at { arg0 } else { knix_io::AT_FDCWD },
+                                                 if is_at { regs[knix_windows_gate::R8] & 0xffffffff } else { 0 });
             let old_space = session.spaces.active;
             var next_space = old_space;
             if result == 0 {
@@ -638,6 +644,11 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if operation == knix_abi::SYS_RT_SIGSUSPEND {
             result = knix_windows_signals::suspend(memory, code_map, signals, arg0, arg1);
             trap.parked = result == 0;
+        } else if operation == knix_abi::SYS_PAUSE {
+            signals.saved_mask = signals.blocked;
+            signals.suspended = true;
+            trap.parked = true;
+            result = 0;
         } else if operation == knix_abi::SYS_RT_SIGQUEUEINFO || operation == knix_abi::SYS_RT_TGSIGQUEUEINFO {
             let directed = operation == knix_abi::SYS_RT_TGSIGQUEUEINFO;
             let tgid = (arg0 & 0xffffffff) as! i32;
@@ -740,6 +751,26 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             } else {
                 result = lrc;
                 if result == 0 { session.switch_at = 0; }
+            }
+        } else if operation == knix_abi::SYS_FALLOCATE {
+            result = knix_windows_parity::handle_fallocate(session.workspace, session.memfds, session.backings, table,
+                                                           arg0, arg1, arg2, regs[knix_windows_gate::R10], caller.limits.file_size.soft);
+        } else if operation == knix_abi::SYS_FADVISE64 {
+            result = knix_windows_parity::handle_fadvise(table, arg0, arg1, arg2, regs[knix_windows_gate::R10]);
+        } else if operation == knix_abi::SYS_PREADV || operation == knix_abi::SYS_PWRITEV ||
+                  operation == knix_abi::SYS_PREADV2 || operation == knix_abi::SYS_PWRITEV2 {
+            result = knix_windows_parity::handle_positional_vectors(memory, code_map, files, session.workspace, session.memfds,
+                                                                    session.backings, table, output, used, operation, arg0, arg1, arg2,
+                                                                    regs[knix_windows_gate::R10], regs[knix_windows_gate::R9],
+                                                                    caller.limits.file_size.soft, session.output_limit);
+        } else if operation == knix_abi::SYS_SPLICE {
+            result = knix_windows_parity::handle_splice(memory, code_map, files, session.workspace, session.memfds,
+                                                        session.backings, table, pipes, arg0, arg1, arg2,
+                                                        regs[knix_windows_gate::R10], regs[knix_windows_gate::R8],
+                                                        regs[knix_windows_gate::R9], caller.limits.file_size.soft);
+            if result == knix_abi::ERR_PIPE {
+                knix_windows_signals::queue(signals, actions, knix_windows_io::SIGPIPE as u64,
+                                            false, pid, process.credentials[slot].user.real, process.signal_arrivals);
             }
         } else if operation == knix_abi::SYS_SENDFILE {
             result = knix_windows_parity::copy_between_fds(memory, code_map, files, session.workspace, session.memfds,
@@ -1023,7 +1054,11 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             if status == 0 && !knix_execution::scheduling_can_clone(threads.group.entries[slot].scheduling) {
                 result = knix_abi::ERR_AGAIN;
             } else if status == 0 && new_process {
-                let child = knix_execution::free_process(session.processes);
+                var live_procs: u64 = 0;
+                for pe in session.processes.entries {
+                    if pe.pid != 0 && !pe.exited { live_procs += 1; }
+                }
+                let child = if live_procs >= caller.limits.processes.soft { -1 } else { knix_execution::free_process(session.processes) };
                 result = knix_abi::ERR_AGAIN;
                 if child >= 0 {
                     let response, consistent = guest::fork_process(trap, process, session, banks[child], child, mappings,
@@ -1105,22 +1140,44 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             if result == knix_abi::ERR_TIMEDOUT { return .Timeout; }
         } else if operation == knix_abi::SYS_MSYNC {
             result = knix_windows_pages::sync(memory, session.workspace, session.backings, arg0, arg1, arg2);
-        } else if knix_pages::is_page_call(operation) {
-            let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
-                                 regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
-            if operation == knix_abi::SYS_MMAP { guest::reap_shared(session, threads.group, banks); }
-            let response, consistent = knix_windows_pages::apply(memory, code_map, table, files, frame[..],
-                                                                 session.workspace, session.backings, session.memfds);
+        } else if operation == knix_abi::SYS_BRK {
+            let response, consistent = knix_windows_pages::apply_brk(memory, arg0, caller.limits.data.soft, caller.limits.address_space.soft);
             if !consistent { return .Failure; }
-            // A syscall can remove or replace its own executable mapping.
-            if !knix_x64_code::permits_entry(code_map, ip + 2) ||
-               knix_execution::accessible(memory, knix_execution::GuestAddress { ip + 2 }, knix_execution::CAN_EXEC) == 0 {
-                return terminate(trap, 11, true);
-            }
-            if response >= 0 { knix_windows_sfi::g_flush_pending = true; }
             result = response;
-            if operation != knix_abi::SYS_MPROTECT {
-                guest::reap_shared(session, process.threads.group, banks);
+            knix_windows_sfi::g_flush_pending = true;
+            g_fast_memory_dirty = true;
+        } else if operation == knix_abi::SYS_MREMAP {
+            let response, consistent = knix_windows_pages::apply_mremap(memory, code_map, arg0, arg1, arg2,
+                                                                        regs[knix_windows_gate::R10], regs[knix_windows_gate::R8],
+                                                                        caller.limits.address_space.soft);
+            if !consistent { return .Failure; }
+            if response >= 0 { knix_windows_sfi::g_flush_pending = true; g_fast_memory_dirty = true; }
+            result = response;
+        } else if operation == knix_abi::SYS_MADVISE {
+            result = knix_windows_pages::apply_madvise(memory, arg0, arg1, arg2 & 0xffffffff);
+        } else if knix_pages::is_page_call(operation) {
+            let as_soft = caller.limits.address_space.soft;
+            let over_as = operation == knix_abi::SYS_MMAP && arg1 > 0 &&
+                (arg1 > as_soft || knix_execution::total_mapped_bytes(memory) > as_soft - arg1);
+            if over_as {
+                result = knix_abi::ERR_NOMEM;
+            } else {
+                let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
+                                     regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
+                if operation == knix_abi::SYS_MMAP { guest::reap_shared(session, threads.group, banks); }
+                let response, consistent = knix_windows_pages::apply(memory, code_map, table, files, frame[..],
+                                                                     session.workspace, session.backings, session.memfds);
+                if !consistent { return .Failure; }
+                // A syscall can remove or replace its own executable mapping.
+                if !knix_x64_code::permits_entry(code_map, ip + 2) ||
+                   knix_execution::accessible(memory, knix_execution::GuestAddress { ip + 2 }, knix_execution::CAN_EXEC) == 0 {
+                    return terminate(trap, 11, true);
+                }
+                if response >= 0 { knix_windows_sfi::g_flush_pending = true; }
+                result = response;
+                if operation != knix_abi::SYS_MPROTECT {
+                    guest::reap_shared(session, process.threads.group, banks);
+                }
             }
         } else {
             let proc_res, proc_handled = knix_windows_parity::handle_proc_special(memory, code_map, files, session.memfds, table, pid,
@@ -1571,8 +1628,12 @@ fn execute(first: knix_windows_exec::Executable&, packed_args: u8[:], files: kni
     session.deadline_granted = scheduling.deadline;
     let max_fds = knix_limit_calls::fd_limit(scheduling);
     session.table.allocation_limit = max_fds;
-    session.processes.process_limit = knix_limit_calls::process_limit(scheduling);
-    var limits = knix_limits::Limits { open_files: knix_limits::Limit { max_fds as u64, max_fds as u64 } };
+    let proc_lim = knix_limit_calls::process_limit(scheduling);
+    session.processes.process_limit = proc_lim;
+    var limits = knix_limits::Limits {
+        processes: knix_limits::Limit { proc_lim as u64, proc_lim as u64 },
+        open_files: knix_limits::Limit { max_fds as u64, max_fds as u64 },
+    };
     knix_limit_calls::initialize_scheduling(limits, scheduling);
     knix_execution::start_group(session.processes, limits);
     session.workspace.identity = identity;
