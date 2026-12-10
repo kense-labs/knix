@@ -10,13 +10,13 @@ filesystem and network operations.
 | Surface | Profile covered by fixtures |
 | --- | --- |
 | ELF | Little-endian x86-64 fixed and position-independent images, bounded load segments, BSS, non-executable stack, `#!` shebangs (up to 4 hops) and argument limits |
-| Process | Up to 16 guest processes (`--max-procs`) via `fork`/`vfork`/`clone`/`clone3` + controller-driven `execve`, up to 32 threads per process, virtual PID/TID/PGID/SID, `wait4`/`waitid` (`WUNTRACED`/`WCONTINUED`/`P_PIDFD`), `pidfd_open`/`pidfd_getfd`/`pidfd_send_signal`, `CLONE_PIDFD`, kernel TLS, CPU time slicing, `uname`/`sysinfo`, `rlimit`/`prlimit64`, and group cleanup |
-| Signals & Job Control | Guest-local delivery, action queries, masks, pending signals, alternate stacks, `signalfd`/`signalfd4`, `SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`/`SIGCONT` job control, POSIX timers (`timer_*`/`setitimer`), `rt_sigtimedwait`/`rt_sigsuspend`/`rt_sigqueueinfo`/`rt_tgsigqueueinfo`, and handler return restoration |
+| Process | Up to 16 guest processes (`--max-procs`) via `fork`/`vfork`/`clone`/`clone3` + controller-driven `execve`/`execveat` (`AT_EMPTY_PATH`, relative `dirfd`), up to 32 threads per process, virtual PID/TID/PGID/SID, `wait4`/`waitid` (`WUNTRACED`/`WCONTINUED`/`P_PIDFD`), `pidfd_open`/`pidfd_getfd`/`pidfd_send_signal`, `CLONE_PIDFD`, kernel TLS, CPU time slicing, `uname`/`sysinfo`, `rlimit`/`prlimit64` (`CPU`/`FSIZE`/`DATA`/`STACK`/`CORE`/`NPROC`/`NOFILE`/`MEMLOCK`/`AS`/`NICE`/`RTPRIO`), CLI `--cwd`/`--env`/`--timeout`/`--output-limit`, and group cleanup |
+| Signals & Job Control | Guest-local delivery, action queries, masks, pending signals, alternate stacks, `signalfd`/`signalfd4`, `SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`/`SIGCONT` job control, POSIX timers (`timer_*`/`setitimer`), `pause`, `rt_sigtimedwait`/`rt_sigsuspend`/`rt_sigqueueinfo`/`rt_tgsigqueueinfo`, and handler return restoration |
 | Futex | Guest wait and wake with private and cross-process `MAP_SHARED` keys, bitsets, `FUTEX_REQUEUE`/`CMP_REQUEUE`/`WAKE_OP`, `futex_waitv`, scalar futex2, PI mutexes (`FUTEX_LOCK_PI`/`PI2`/`UNLOCK_PI`/`REQUEUE_PI`), and timeout handling. Signals interrupt waits and `SA_RESTART` restarts untimed waits. Static musl and dynamic glibc fixtures exercise mutexes, condition variables, `pthread_join`, and robust owner recovery |
-| File I/O & Devices | Read-only file snapshots (`--ro`), on-demand `--ro-dir` mounts, writable `noexec` `--rw /work` workspace (`O_NOFOLLOW` confined), `--stdin`, `/dev/{null,zero,full,random,urandom,ptmx,pts/*,tty}`, `/proc/self/{exe,fd}`, `sendfile`, `copy_file_range`, cross-description advisory `flock`, `*chown*`, `*chmod*`, `utimensat`, `statx`, all 16 `*xattr*` syscalls (`user.*`/`trusted.*`, `O_PATH` aware), `memfd_create` + seals (16 MiB/fd cap, `noexec`), `close_range` |
+| File I/O & Devices | Read-only file snapshots (`--ro`), on-demand `--ro-dir` mounts, writable `noexec` `--rw /work` workspace (`O_NOFOLLOW` confined), `--stdin`, `/dev/{null,zero,full,random,urandom,ptmx,pts/*,tty}`, `/proc/self/{exe,fd}`, `creat`, `openat2` (`RESOLVE_BENEATH`/`RESOLVE_IN_ROOT`/`RESOLVE_NO_SYMLINKS`/`RESOLVE_NO_MAGICLINKS`), `preadv`/`pwritev`/`preadv2`/`pwritev2` (`RWF_APPEND`), `fallocate` (`FALLOC_FL_KEEP_SIZE`), `fadvise64`, `sync`/`syncfs`, `splice`, `sendfile`, `copy_file_range`, cross-description blocking/non-blocking `flock` and POSIX/OFD byte-range record locks (`F_GETLK`/`F_SETLK`/`F_SETLKW`/`F_OFD_*` with `EDEADLK` cycle detection), `*chown*`, `*chmod*`, `utimensat`, `statx`, all 16 `*xattr*` syscalls (`user.*`/`trusted.*`, `O_PATH` aware), `memfd_create` + seals (16 MiB/fd cap, `noexec`), `close_range` |
 | IPC & Readiness | Pipes (`pipe`/`pipe2`), `poll`/`ppoll`/`select`/`pselect6`/`epoll_*` (`EPOLLET`/`EPOLLONESHOT`/nesting), `eventfd*`, `timerfd_*` (incl. `TFD_IOC_SET_TICKS`), in-memory `AF_UNIX` sockets (`STREAM`/`DGRAM`/`SEQPACKET`, abstract + `/work` pathname, `SCM_RIGHTS`, `SO_PEERCRED`/`SO_PASSCRED`, `SO_RCVTIMEO`/`SO_SNDTIMEO`, `FIONREAD`), guest PTYs + `--tty` host console bridge; non-`AF_UNIX` domains denied with `-EAFNOSUPPORT` |
 | Interpreter & Real Workloads | Granted `PT_INTERP` via `--ro` or `--ro-dir`; CI verifies unmodified host `/bin/sh`, `coreutils`, `sqlite3`, `python3` (`sqlite3`/`asyncio`/`subprocess`/`termios`), `git` (`fsck --full --strict`), and `gcc` (`cc -> cc1 -> as`) |
-| Runtime pages & Fast Path | Anonymous and file-backed `MAP_PRIVATE` & `MAP_SHARED` `mmap`, `msync`, `mprotect`, `munmap` within dynamic `--mem-limit` (default 64 MiB, up to 256 MiB) and `--max-fds` (default 64, up to 256); strict W^X and `noexec` on `/work` & `memfd`; single-process in-worker fast-path trampoline (`linux_fast.k`) for read-only metadata/IDs/cached reads |
+| Runtime pages & Fast Path | `brk`, anonymous and file-backed `MAP_PRIVATE` & `MAP_SHARED` `mmap`, `mremap` (shrink/grow-in-place/`MREMAP_MAYMOVE`/`MREMAP_FIXED`/`MREMAP_DONTUNMAP`), `madvise` (`MADV_DONTNEED` zeroing private pages), `msync`, `mprotect`, `munmap` within dynamic `--mem-limit` (default 64 MiB, up to 256 MiB) and `--max-fds` (default 64, up to 256); strict W^X and `noexec` on `/work` & `memfd`; single-process in-worker fast-path trampoline (`linux_fast.k`) for read-only metadata/IDs/cached reads |
 | Limits | Worker address-space and CPU limits, combined output quota, deadline for writes to blocked pipes, `SECCOMP_RET_KILL_PROCESS`, `PR_SET_NO_NEW_PRIVS`, `RLIMIT_NOFILE=0`, and `PTRACE_O_EXITKILL` |
 
 Guest execution requires 4 KiB-page Linux x86-64 with `PTRACE_SYSEMU`, `close_range`,
@@ -168,14 +168,23 @@ commands `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_GETFD`, `F_SETFD`, `F_GETFL`,
 `F_ADD_SEALS`, and `F_GET_SEALS` support descriptor redirection, sealing, and
 range cleanup. Duplicates share the underlying read cursor.
 
-The Windows worker also provides parity for `uname`, `sysinfo`, `memfd_create`
-(16 MiB/fd cap, `noexec`, `MAP_PRIVATE`/`MAP_SHARED`, seals with `EBUSY` on
-active writable mappings, `SCM_RIGHTS` transfer), cross-description advisory
-`flock`, `sendfile`, `copy_file_range`, `#!` shebang execution (up to 4 hops,
-`ELOOP` on loops, `EACCES` on `/work`), and `AF_UNIX` `SO_RCVTIMEO`/`SO_SNDTIMEO`
-blocking timeout enforcement. On Windows, dynamic x86-64 guest execution uses
-the native SFI block compiler (`windows_sfi.k`) with direct inter-block jump
-chaining and an inline read-only syscall fast path under strict W^X.
+The Windows worker also provides parity for `uname`, `sysinfo`, `brk`, `mremap`
+(in-place shrink/grow, `MREMAP_MAYMOVE`, `MREMAP_FIXED`, `MREMAP_DONTUNMAP`),
+`madvise` (`MADV_DONTNEED` zeroing private mappings), `pause`, `creat`, `openat2`
+(`RESOLVE_BENEATH`/`RESOLVE_IN_ROOT`/`RESOLVE_NO_SYMLINKS`/`RESOLVE_NO_MAGICLINKS`),
+`execveat` (`AT_EMPTY_PATH` and relative `dirfd`, preserving `/work` & `memfd` `noexec`),
+`preadv`/`pwritev`/`preadv2`/`pwritev2`, `fallocate`, `fadvise64`, `sync`/`syncfs`,
+`splice`, `memfd_create` (16 MiB/fd cap, `noexec`, `MAP_PRIVATE`/`MAP_SHARED`,
+seals with `EBUSY` on active writable mappings, `SCM_RIGHTS` transfer),
+cross-description blocking/non-blocking advisory `flock`, POSIX `F_GETLK`/`F_SETLK`/`F_SETLKW`
+and Linux `F_OFD_*` byte-range record locks (including `EDEADLK` cycle detection
+and POSIX close-any-fd release), `sendfile`, `copy_file_range`, `#!` shebang
+execution (up to 4 hops, `ELOOP` on loops, `EACCES` on `/work`), and `AF_UNIX`
+`SO_RCVTIMEO`/`SO_SNDTIMEO` blocking timeout enforcement. On Windows, dynamic
+x86-64 guest execution uses the native SFI block compiler (`windows_sfi.k`) with
+direct inter-block jump chaining, an inline read-only syscall fast path under
+strict W^X, and emulation/passthrough for 1-operand memory `mul`/`imul`, `bswap`,
+`popcnt`, `lock cmpxchg16b`, `movbe`, and `crc32`.
 
 `pidfd_getfd` can duplicate an open descriptor from a guest task in the same
 launch. The duplicate shares the underlying file status flags and read cursor
@@ -207,16 +216,20 @@ their file identity through rename and unlink. A rename between the workspace
 and the snapshot namespace returns `EXDEV`.
 
 The Windows guest supports `getrlimit`, `setrlimit`, and `prlimit64` for
-`RLIMIT_NOFILE`, `RLIMIT_STACK`, `RLIMIT_FSIZE`, and `RLIMIT_CORE`. The
-defaults are 64 descriptors, a 1 MiB stack, unlimited file size, and zero
-core size. A process may lower its hard limits and set soft limits up to the
-current hard limits. Existing descriptors remain usable after lowering the
-descriptor ceiling. A lower stack limit applies on the next `execve` to
-startup argument storage and the page-rounded initial stack. File writes
-can complete partially at the limit. Writes starting at or beyond the
-limit and truncate requests that grow the file above it queue `SIGXFSZ`
-and return `EFBIG` if the process handles or ignores the signal. Shrinking
-a workspace file remains possible above the current file-size limit.
+`RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_DATA`, `RLIMIT_STACK`, `RLIMIT_CORE`,
+`RLIMIT_NPROC`, `RLIMIT_NOFILE`, `RLIMIT_MEMLOCK`, `RLIMIT_AS`, `RLIMIT_NICE`,
+and `RLIMIT_RTPRIO`. The defaults are 64 descriptors (configurable via `--max-fds`),
+a 1 MiB stack, unlimited file/data/address-space/CPU size, 64 KiB memlock, zero
+core size, and process cap matching `--max-procs`. A process may lower its hard
+limits and set soft limits up to the current hard limits. Existing descriptors
+remain usable after lowering the descriptor ceiling, `RLIMIT_DATA` caps `brk`,
+`RLIMIT_AS` caps `mmap`/`brk`/`mremap`, and `RLIMIT_NPROC` caps `fork`/`clone`.
+A lower stack limit applies on the next `execve` to startup argument storage and
+the page-rounded initial stack. File writes can complete partially at the limit.
+Writes starting at or beyond the limit and truncate or `fallocate` requests that
+grow the file above it queue `SIGXFSZ` and return `EFBIG` if the process handles
+or ignores the signal. Shrinking a workspace file remains possible above the
+current file-size limit.
 [Linux getrlimit(2)](https://man7.org/linux/man-pages/man2/getrlimit.2.html)
 
 `symlink` and `symlinkat` persist a guest link under `/work`. `readlink` and
@@ -922,3 +935,11 @@ the `zig-sev-guest` fixture at commit `e45ae879e12836e1729242d1ca76acfa134fe0af`
 `tests/snp/revocation.py` generates a local fixture hierarchy to exercise
 fresh, expired and revoking signed CRLs.
 [Public GCP evidence](https://untrustsecurity.com/evidence/)
+
+## Explicit scope boundaries
+
+The following capabilities are intentionally outside Knix's confinement model:
+- **macOS guest execution**: `knix_darwin.k` provides ELF `inspect`, portable domain/file contracts, and offline `snp-verify`; there is no macOS Linux-VM guest runner.
+- **Host networking**: non-`AF_UNIX` socket domains (`AF_INET`, `AF_INET6`, `AF_NETLINK`, etc.) remain denied with `-EAFNOSUPPORT` by design.
+- **Zero-fd Linux workers**: Linux workers retain `RLIMIT_NOFILE=0` and zero open host descriptors, so Linux `vfork` uses copy-on-write with a blocked parent until `execve`/`exit` and file-backed `MAP_SHARED` synchronizes across syscall boundaries rather than passing host file descriptors into workers.
+- **Blocking `splice` & moving shared mappings**: `splice` transfers immediately available pipe/file bytes (returning `EAGAIN` if a pipe is empty/full), and `mremap` rejects moving shared file/anonymous mappings while supporting full in-place/move/`MREMAP_FIXED`/`MREMAP_DONTUNMAP` on anonymous private mappings.

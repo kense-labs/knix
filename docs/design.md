@@ -12,11 +12,14 @@ original test programs in this project.
 - **Guest execution** owns process state, the runnable thread group, futex
   queues, exit statuses and address mappings. The controller translates
   native task IDs to guest IDs before returning them.
-- **Virtual resources** owns guest descriptor entries and shared open-file
-  descriptions. Multiple descriptors can refer to one open file description,
-  and share its file offset or directory cursor. The guest directory tree
-  consists of the root and the parent paths of the read-only snapshots.
-  The resource context resolves directory-relative paths within this tree.
+- **Virtual resources** owns guest descriptor entries, shared open-file
+  descriptions, and advisory lock tables (`file_locks.k`: POSIX `F_GETLK`/`F_SETLK`/`F_SETLKW`,
+  Linux `F_OFD_*` byte-range locks with `EDEADLK` wait-graph cycle detection,
+  and unified blocking/non-blocking `flock`). Multiple descriptors can refer to
+  one open file description, and share its file offset or directory cursor. The
+  guest directory tree consists of the root and the parent paths of the
+  read-only snapshots. The resource context resolves directory-relative paths
+  within this tree.
 - **Isolation policy** owns the launch-time grant set. Standard streams and
   future virtual resources are authorized separately.
 
@@ -245,11 +248,15 @@ the same open descriptions, so file offsets and pipe or terminal endpoints are s
 Child exit releases those references and records a status for the parent to
 collect with `wait4`. [Linux fork(2)](https://man7.org/linux/man-pages/man2/fork.2.html)
 
-The process registry owns the resource limits shared by a process's threads.
-Each child receives a copy of its parent's limits and keeps it across
-`execve`. The dispatcher applies the selected process's descriptor ceiling
-when it restores descriptor bindings. Image preparation uses that process's
-stack limit when placing startup data and committing the initial stack.
+The process registry owns the resource limits shared by a process's threads
+(`RLIMIT_CPU`, `RLIMIT_FSIZE`, `RLIMIT_DATA`, `RLIMIT_STACK`, `RLIMIT_CORE`,
+`RLIMIT_NPROC`, `RLIMIT_NOFILE`, `RLIMIT_MEMLOCK`, `RLIMIT_AS`, `RLIMIT_NICE`,
+and `RLIMIT_RTPRIO`). Each child receives a copy of its parent's limits and
+keeps it across `execve`/`execveat`. The dispatcher applies the selected
+process's descriptor ceiling when it restores descriptor bindings, enforces
+`RLIMIT_DATA` on `brk`, `RLIMIT_AS` on `mmap`/`brk`/`mremap`, and
+`RLIMIT_NPROC` on `fork`/`clone`. Image preparation uses that process's stack
+limit when placing startup data and committing the initial stack.
 
 The worker samples native guest-thread CPU counters at task switches, exits,
 and CPU usage queries. It charges each interval to the guest thread and process
