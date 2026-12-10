@@ -14,6 +14,7 @@ let F_SEAL_GROW: u64 = 4;
 let F_SEAL_WRITE: u64 = 8;
 
 extern fn knix_fixture_copy_memory(target: u64, source: u64, length: u64);
+extern fn knix_fixture_getenv(name: u64) -> u64;
 
 fn address(data: const u8[:]) -> u64 { return knix_linux_kernel::buffer_address(data); }
 
@@ -335,11 +336,123 @@ fn check_shebang_exec() -> i32 {
     return 0;
 }
 
+fn append_small_decimal(dst: u8[:], start: i64, val: i64) -> i64 {
+    var pos = start;
+    var rem = val;
+    var tens: i64 = 0;
+    while rem >= 10 { rem -= 10; tens += 1; }
+    if tens > 0 { dst[pos] = (48 + tens) as u8; pos += 1; }
+    dst[pos] = (48 + rem) as u8;
+    return pos + 1;
+}
+
+fn check_wave_o18() -> i32 {
+    // 1. Verify initial --cwd /work and --env KNIX_O18=verified.
+    var cwd_buf: u8[32] = [0; 32];
+    if call(knix_abi::SYS_GETCWD, address(cwd_buf[..]), 32) <= 0 || cwd_buf[..6] != "/work\0" { return 100; }
+    let env_ptr = knix_fixture_getenv(address("KNIX_O18\0"));
+    if env_ptr == 0 { return 101; }
+    var env_val: u8[9] = [0; 9];
+    knix_fixture_copy_memory(address(env_val[..]), env_ptr, 9);
+    if env_val[..] != "verified\0" { return 102; }
+
+    // 2. Verify SYS_UTIME explicit utimbuf and NULL current time on /work.
+    let ufd = call(knix_abi::SYS_OPENAT, CWD, address("/work/o18-utime.bin\0"), 0x242, 0x1a4);
+    if ufd < 0 { return 103; }
+    call(knix_abi::SYS_CLOSE, ufd as u64);
+    let ut: i64[2] = [1700000000, 1700000123];
+    if call(knix_abi::SYS_UTIME, address("/work/o18-utime.bin\0"), address(bytes_of(ut))) != 0 { return 104; }
+    var st: u8[144] = [0; 144];
+    if call(knix_abi::SYS_STAT, address("/work/o18-utime.bin\0"), address(st[..])) != 0 ||
+       knix_elf::le64(st[..], 88) != 1700000123 { return 105; }
+    if call(knix_abi::SYS_UTIME, address("/work/o18-utime.bin\0"), 0) != 0 { return 106; }
+
+    // 3. Verify prctl PR_SET/GET_NAME, PR_SET/GET_NO_NEW_PRIVS, PR_CAPBSET_READ, and PR_SET/GET_PDEATHSIG.
+    if call(knix_abi::SYS_PRCTL, 39, 0, 0, 0) != 1 ||
+       call(knix_abi::SYS_PRCTL, 38, 1, 0, 0) != 0 ||
+       call(knix_abi::SYS_PRCTL, 38, 0, 0, 0) != knix_abi::ERR_INVAL ||
+       call(knix_abi::SYS_PRCTL, 23, 0, 0, 0) != 0 { return 107; }
+    if call(knix_abi::SYS_PRCTL, 15, address("o18-task\0"), 0, 0) != 0 { return 108; }
+    var comm: u8[16] = [0; 16];
+    if call(knix_abi::SYS_PRCTL, 16, address(comm[..]), 0, 0) != 0 || comm[..9] != "o18-task\0" { return 109; }
+    var pdsig: u32[1] = [99];
+    if call(knix_abi::SYS_PRCTL, 1, 10, 0, 0) != 0 ||
+       call(knix_abi::SYS_PRCTL, 2, address(bytes_of(pdsig)), 0, 0) != 0 || pdsig[0] != 10 ||
+       call(knix_abi::SYS_PRCTL, 1, 0, 0, 0) != 0 { return 110; }
+
+    // 4. Verify /proc/self/exe, /proc/self/fd/N, and /proc/<child_pid>/exe across fork.
+    var link: u8[256] = [0; 256];
+    let exe_len = call(knix_abi::SYS_READLINK, address("/proc/self/exe\0"), address(link[..]), 255);
+    if exe_len <= 0 { return 111; }
+    var pfd: i32[2] = [-1, -1];
+    if call(knix_abi::SYS_PIPE2, address(bytes_of(pfd)), 0) != 0 { return 112; }
+    defer call(knix_abi::SYS_CLOSE, pfd[0] as u64);
+    defer call(knix_abi::SYS_CLOSE, pfd[1] as u64);
+    var fd_path: u8[32] = [0; 32];
+    let pfx = "/proc/self/fd/";
+    for i in pfx.len { fd_path[i] = pfx[i]; }
+    var fpos = append_small_decimal(fd_path[..], pfx.len, pfd[0]);
+    fd_path[fpos] = 0;
+    let fd_len = call(knix_abi::SYS_READLINK, address(fd_path[..]), address(link[..]), 255);
+    if fd_len < 6 || link[..5] != "pipe:" { return 113; }
+
+    // 5. Verify PR_SET_PDEATHSIG delivery when a forked parent exits + /proc/<pid>/exe in child.
+    var done_pipe: i32[2] = [-1, -1];
+    if call(knix_abi::SYS_PIPE2, address(bytes_of(done_pipe)), 0) != 0 { return 114; }
+    defer call(knix_abi::SYS_CLOSE, done_pipe[0] as u64);
+    let mid = call(knix_abi::SYS_FORK);
+    if mid < 0 { call(knix_abi::SYS_CLOSE, done_pipe[1] as u64); return 115; }
+    if mid == 0 {
+        call(knix_abi::SYS_CLOSE, done_pipe[0] as u64);
+        let mask: u64[1] = [(1 as u64) << 9]; // SIGUSR1 (10)
+        if call(knix_abi::SYS_RT_SIGPROCMASK, 0, address(bytes_of(mask)), 0, 8) != 0 { call(knix_abi::SYS_EXIT_GROUP, 1); }
+        let grand = call(knix_abi::SYS_FORK);
+        if grand < 0 { call(knix_abi::SYS_EXIT_GROUP, 2); }
+        if grand == 0 {
+            if call(knix_abi::SYS_PRCTL, 1, 10, 0, 0) != 0 { call(knix_abi::SYS_EXIT_GROUP, 3); }
+            let sfd = call(knix_abi::SYS_SIGNALFD4, 0xffffffffffffffff, address(bytes_of(mask)), 8, 0);
+            if sfd < 0 { call(knix_abi::SYS_EXIT_GROUP, 4); }
+            // Check /proc/<self_pid>/exe works for non-PID-1 child.
+            let cpid = call(knix_abi::SYS_GETPID);
+            var cp: u8[32] = [0; 32];
+            let cpfx = "/proc/";
+            for i in cpfx.len { cp[i] = cpfx[i]; }
+            let cpos = append_small_decimal(cp[..], cpfx.len, cpid);
+            let csfx = "/exe\0";
+            for i in csfx.len { cp[cpos + i] = csfx[i]; }
+            var clink: u8[256] = [0; 256];
+            if call(knix_abi::SYS_READLINK, address(cp[..]), address(clink[..]), 255) <= 0 { call(knix_abi::SYS_EXIT_GROUP, 5); }
+            // Notify middle parent we armed pdeathsig, then wait for SIGUSR1 via signalfd.
+            call(knix_abi::SYS_WRITE, pfd[1] as u64, address("R"), 1);
+            var srec: u32[32] = [0; 32];
+            let got = call(knix_abi::SYS_READ, sfd as u64, address(bytes_of(srec)), 128);
+            let ok_byte = if got == 128 && srec[0] == 10 { "P" } else { "F" };
+            call(knix_abi::SYS_WRITE, done_pipe[1] as u64, address(ok_byte), 1);
+            call(knix_abi::SYS_EXIT_GROUP, 0);
+        }
+        call(knix_abi::SYS_CLOSE, done_pipe[1] as u64);
+        var ready: u8[1] = [0];
+        call(knix_abi::SYS_READ, pfd[0] as u64, address(ready[..]), 1);
+        call(knix_abi::SYS_EXIT_GROUP, 0);
+    }
+    call(knix_abi::SYS_CLOSE, done_pipe[1] as u64);
+    var mstatus: u32[1] = [0];
+    if call(knix_abi::SYS_WAIT4, mid as u64, address(bytes_of(mstatus))) != mid || mstatus[0] != 0 { return 116; }
+    var res_byte: u8[1] = [0];
+    if call(knix_abi::SYS_READ, done_pipe[0] as u64, address(res_byte[..]), 1) != 1 || res_byte[0] != 80 { return 117; }
+    // Wait for reparented grandchild to finish and reap it so no zombie remains in the pool.
+    call(knix_abi::SYS_READ, done_pipe[0] as u64, address(res_byte[..]), 1);
+    call(knix_abi::SYS_WAIT4, 0xffffffffffffffff, address(bytes_of(mstatus)));
+    return 0;
+}
+
 export fn knix_fixture_main(argc: i32) -> i32 {
     // Shebang invocation arrives as: [/tools/parity-o16, "shebang-ok", "/tools/run-shebang", "tail"] (argc == 4).
     if argc == 4 { return 42; }
     let check_pipe = argc == 1;
-    var rc = check_uname_and_sysinfo();
+    var rc = check_wave_o18();
+    if rc != 0 { return rc; }
+    rc = check_uname_and_sysinfo();
     if rc != 0 { return rc; }
     rc = check_close_range();
     if rc != 0 { return rc; }

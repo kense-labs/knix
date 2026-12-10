@@ -29,6 +29,8 @@ root struct Executable {
     stack: u8[>..] = [],
     stack_pointer: u64 = 0,
     stack_base: u64 = knix_execution::STACK_BASE,
+    resolved_path: u8[256] = [0; 256],
+    resolved_len: i64 = 0,
 }
 
 fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
@@ -232,6 +234,8 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
         cur_path.clear();
         cur_path.append(interp[..]);
     }
+    executable.resolved_len = min(cur_path.len, executable.resolved_path.len);
+    for i in executable.resolved_len { executable.resolved_path[i] = cur_path[i]; }
     let read_interp = fn[mount: const knix_workspace_files::Mount&](interp: const u8[:], out: u8[>..]&) -> bool {
         return knix_workspace_files::read_whole_file(mount, interp, knix_execution::MAX_IMAGE_BYTES, out);
     };

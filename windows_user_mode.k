@@ -22,19 +22,24 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};
     var packed: u8[>..] = [];
     var snapshots: u8[>..] = [];
+    var packed_env: u8[>..] = [];
+    var initial_cwd: u8[>..] = [];
     var terminal = knix_terminal_transport::Handles {};
     var workspace = knix_workspace_transport::Events {};
     var identity: u64 = 0;
     var scheduling: u64 = 0;
+    var worker_timeout_ms: u64 = 4000;
+    var output_limit: u64 = knix_windows_admission::OUTPUT_LIMIT;
     if !knix_windows_admission::worker_read_input(knix_execution::MAX_IMAGE_BYTES, knix_stack::MAX_ARG_BYTES,
                                                    knix_file_snapshots::MAX_PACKET_BYTES, executable.image, packed, snapshots,
-                                                   terminal, workspace, identity, scheduling) { return 125; }
+                                                   packed_env, initial_cwd, terminal, workspace, identity, scheduling,
+                                                   worker_timeout_ms, output_limit) { return 125; }
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     if packed.len == 0 { knix_windows_image::inspect_static_image(executable.image[..], reply[..]); }
     else {
@@ -47,7 +52,8 @@ fn worker() -> i64 {
         let grant, valid = knix_limit_calls::unpack_grant(scheduling);
         if !valid { return 125; }
         knix_windows_run::execute(executable, packed[..], files, snapshots[start..end], input_size >= 0,
-                                  terminal, workspace, guest, grant, reply[..]);
+                                  terminal, workspace, guest, grant, reply[..],
+                                  packed_env[..], initial_cwd[..], worker_timeout_ms, output_limit);
     }
     return if knix_windows_admission::worker_reply(reply[..]) { 0 } else { 125 };
 }
@@ -97,20 +103,27 @@ fn relay_output(output: const u8[:]) -> const u8[:] {
 }
 
 fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8[:], live: bool,
-       workspace: const u8[:], identity: knix_policy::Identity, scheduling: knix_limit_calls::SchedulingGrant) -> i64 {
+       workspace: const u8[:], identity: knix_policy::Identity, scheduling: knix_limit_calls::SchedulingGrant,
+       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "") -> i64 {
     var image: u8[>..] = [];
     if !knix_windows_admission::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         write_stderr("knix: cannot read ELF image\n");
-        return 126;
-    }
-    if knix_stack::stack_size(argv) == 0 {
-        write_stderr("knix: guest arguments exceed the initial stack limits\n");
         return 126;
     }
     var packed: u8[>..] = [];
     for arg in argv {
         packed.append(arg);
         packed.push(0);
+    }
+    var packed_env: u8[>..] = [];
+    for item in env_vars {
+        packed_env.append(item);
+        packed_env.push(0);
+    }
+    if packed.len > knix_stack::MAX_ARG_BYTES || packed_env.len > knix_stack::MAX_ARG_BYTES ||
+       knix_stack::stack_size(argv) == 0 {
+        write_stderr("knix: guest arguments exceed the initial stack limits\n");
+        return 126;
     }
     var ro_mounts = knix_ro_mounts::RoMounts {};
     var normalized_ro: u8[:][>..] = [];
@@ -163,8 +176,12 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     var output: u8[>..] = [];
     let owners = knix_workspace_transport::owners(identity.uid, identity.gid);
-    let status, step = knix_windows_admission::run(image[..], packed[..], snapshots[..], reply[..], output, ADMISSION_TIMEOUT_MS,
-                                                  live, workspace, owners, knix_limit_calls::pack_grant(scheduling), normalized_ro[..]);
+    let worker_timeout_ms = knix_limit_calls::timeout_ms(scheduling, 4000) as u64;
+    let host_timeout_ms = (worker_timeout_ms + 1000) as u32;
+    let output_limit = knix_limit_calls::output_bytes(scheduling);
+    let status, step = knix_windows_admission::run(image[..], packed[..], snapshots[..], reply[..], output, host_timeout_ms,
+                                                  live, workspace, owners, knix_limit_calls::pack_grant(scheduling), normalized_ro[..],
+                                                  packed_env[..], initial_cwd, worker_timeout_ms, output_limit);
     if status != 0 {
         write_stderr(str("knix: ", step, " failed (error ", status, ")\n"));
         return 125;
@@ -201,7 +218,9 @@ fn main() {
         var offset: i64 = 2;
         var inputs: u8[:][>..] = [];
         var ro_dirs: u8[:][>..] = [];
+        var env_vars: u8[:][>..] = [];
         var stdin_path: const u8[:] = "";
+        var initial_cwd: const u8[:] = "";
         var live = false;
         var workspace: const u8[:] = "";
         var identity = knix_policy::Identity {};
@@ -217,6 +236,12 @@ fn main() {
                 offset += 3;
             } else if argv[offset] == "--rw" && workspace.len == 0 && argv[offset + 1].len != 0 {
                 workspace = argv[offset + 1];
+                offset += 2;
+            } else if argv[offset] == "--cwd" && initial_cwd.len == 0 && argv[offset + 1].len != 0 && argv[offset + 1][0] == 47 {
+                initial_cwd = argv[offset + 1];
+                offset += 2;
+            } else if argv[offset] == "--env" && knix_limit_calls::valid_env_entry(argv[offset + 1]) {
+                env_vars.push(argv[offset + 1]);
                 offset += 2;
             } else if argv[offset] == "--uid" || argv[offset] == "--gid" {
                 let value = knix_policy::parse_guest_id(argv[offset + 1]);
@@ -238,7 +263,8 @@ fn main() {
             } else { break; }
         }
         if offset + 1 < argv.len && argv[offset] == "--" {
-            exit(run(argv[offset + 1..], inputs[..], ro_dirs[..], stdin_path, live, workspace, identity, scheduling));
+            exit(run(argv[offset + 1..], inputs[..], ro_dirs[..], stdin_path, live, workspace, identity, scheduling,
+                     env_vars[..], initial_cwd));
         }
     }
     if argv.len == 3 && (argv[1] == "admit" || argv[1] == "inspect") { exit(inspect_or_admit(argv[2], argv[1] == "inspect")); }

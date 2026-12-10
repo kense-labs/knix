@@ -42,6 +42,7 @@ struct ProcessEntry {
     parent_thread: i32 = 0,
     exec_state_id: u64 = 0,
     dumpable: bool = true,
+    pdeathsig: i32 = 0,
 }
 
 struct ProcessRegistry {

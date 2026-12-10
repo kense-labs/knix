@@ -50,6 +50,7 @@ struct Startup {
     file_count: u64 = 0,
     arena_size: u64 = 0,
     fast_base: u64 = 0,
+    cpu_seconds: u64 = 0,
     mappings: Mapping[MAX_MAPPINGS] = [Mapping {}; MAX_MAPPINGS],
     files: Backing[MAX_BACKINGS] = [Backing {}; MAX_BACKINGS],
 }

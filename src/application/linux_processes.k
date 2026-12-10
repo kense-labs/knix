@@ -797,6 +797,13 @@ fn finish_child_process(registry: knix_execution::ProcessRegistry&, pool: Proces
     pipe_rt.sigfds[child_idx].has_fd = false;
     knix_linux_timers::reset_process(timer_rt, child_idx);
     let parent_vpid = registry.entries[child_idx].parent;
+    var pdeath_targets: i64[..knix_execution::PROCESS_LIMIT] = [];
+    for i in pool.entries.len {
+        if i != child_idx && pool.entries[i].alive &&
+           registry.entries[i].pdeathsig > 0 && registry.entries[i].parent == child_vpid {
+            pdeath_targets.push(i);
+        }
+    }
     knix_execution::exit_child(registry, child_idx, status);
     wake_vfork_parent(pool, child_idx);
     let parent_idx = knix_execution::process_slot(registry, parent_vpid);
@@ -806,6 +813,11 @@ fn finish_child_process(registry: knix_execution::ProcessRegistry&, pool: Proces
         auto_reap = p_act.handlers[17] == 1 || (p_act.flags[17] & knix_execution::NO_CHILD_WAIT) != 0;
     }
     knix_resources::set_pidfd_state(table, child_vpid, if auto_reap { knix_resources::PidFdState.Reaped } else { knix_resources::PidFdState.Exited });
+    for idx in pdeath_targets {
+        let sig = registry.entries[idx].pdeathsig;
+        deliver_signal_to_proc(registry, pool, table, pipe_rt, timer_rt, idx, -1, child_idx,
+                               knix_execution::PendingSignal { number: sig, code: 0, sender: child_vpid, uid: child_uid, process_directed: true });
+    }
     if auto_reap {
         registry.entries[child_idx] = knix_execution::ProcessEntry {};
     } else if parent_idx >= 0 && parent_idx < pool.entries.len && pool.entries[parent_idx].alive {

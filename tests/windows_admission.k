@@ -216,9 +216,12 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     defer delete_file(str(path, "/o16-sf.out"));
     defer delete_file(str(path, "/o16-cfr.out"));
     defer delete_file(str(path, "/o16-noexec.sh"));
-    let parity_grants = str(grant, "--ro\0/granted.txt\0", p_src, "\0--ro\0/tools/parity-o16\0", parity_o16,
+    defer delete_file(str(path, "/o18-utime.bin"));
+    let parity_grants = str(grant, "--cwd\0/work\0--env\0KNIX_O18=verified\0--timeout\012000\0--output-limit\08\0",
+                            "--ro\0/granted.txt\0", p_src, "\0--ro\0/tools/parity-o16\0", parity_o16,
                             "\0--ro\0/tools/run-shebang\0", p_sh, "\0--ro\0/tools/loop-shebang\0", p_loop, "\0");
     if !check(knix, "run", parity_o16, 0, "", parity_grants, "") { return false; }
+    if !check(knix, "run", parity_o16, 126, "", "--cwd\0/no-such-dir\0", "") { return false; }
     return true;
 }
 

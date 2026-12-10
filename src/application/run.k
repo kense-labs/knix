@@ -79,10 +79,31 @@ fn unavailable() -> i64 {
     return 125;
 }
 
+fn validate_initial_cwd(files: const knix_resources::VirtualFiles&, ro_mounts: const knix_ro_mount_io::HostMounts&,
+                        path: const u8[:], normalized: u8[>..]&) -> bool {
+    if path.len == 0 { normalized.clear(); normalized.push(47); return true; }
+    if path[0] != 47 || !knix_ro_mount_io::join_and_normalize("/", path, normalized) { return false; }
+    let norm = normalized[..];
+    if norm == "/" || norm == "/dev" || norm == "/dev/pts" || norm == "/proc" || norm == "/proc/self" || norm == "/proc/self/fd" {
+        return true;
+    }
+    if knix_ro_mount_io::has_mounts(ro_mounts) {
+        var m_idx: i64 = -1;
+        var st = knix_linux_ro_mounts::HostStat {};
+        var resolved: u8[>..] = [];
+        let rc = knix_ro_mount_io::stat_path(ro_mounts, "/", norm, true, m_idx, st, resolved);
+        if rc == 0 { return (st.mode & 0xf000) == 0x4000; }
+        if rc == knix_ro_mount_io::VIRTUAL_ANCESTOR { return true; }
+    }
+    let entry, status = knix_resources::resolve_path(files, knix_resources::DirectoryId {}, norm);
+    return status == .Found && entry.kind == .Directory;
+}
+
 fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dir: const u8[:],
                                          stdin_file: const u8[:], machine: i32,
                                          scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
-                                         read: Read, fork: Fork, use_tty: bool = false) -> i64 {
+                                         read: Read, fork: Fork, use_tty: bool = false,
+                                         env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "") -> i64 {
     if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -114,6 +135,11 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
         return 126;
     }
     install_proc_mounts(files, ro_mounts);
+    var norm_cwd: u8[>..] = [];
+    if !validate_initial_cwd(files, ro_mounts, initial_cwd, norm_cwd) {
+        report("invalid initial working directory");
+        return 126;
+    }
     var stdin_bytes: u8[>..] = [];
     var has_stdin = false;
     if stdin_file.len != 0 {
@@ -123,13 +149,21 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
         }
         has_stdin = true;
     }
-    return launch(argv, knix_policy::GrantSet { stdout: true, stderr: true }, files, ro_mounts, has_stdin, stdin_bytes[..], use_tty, machine as u16, scheduling, identity, read, fork);
+    let grants = knix_policy::GrantSet {
+        stdout: true,
+        stderr: true,
+        output_limit: knix_limit_calls::output_bytes(scheduling),
+        timeout_ms: knix_limit_calls::timeout_ms(scheduling, 5000),
+    };
+    return launch(argv, grants, files, ro_mounts, has_stdin, stdin_bytes[..], use_tty, machine as u16, scheduling, identity,
+                  read, fork, env_vars, norm_cwd[..]);
 }
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
                       ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:], use_tty: bool, machine: u16,
                       scheduling: knix_limit_calls::SchedulingGrant,
-                      identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork) -> i64 {
+                      identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork,
+                      env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "/") -> i64 {
     var image: u8[>..] = [];
     if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
@@ -152,7 +186,18 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         return 125;
     }
     let credentials = knix_policy::launch_credentials(identity.identity);
-    let stack_pointer = knix_stack::build_stack(argv, plan, entropy[..], stack, credentials);
+    var env_views: const u8[:][>..] = [];
+    for item in env_vars { env_views.push(item); }
+    if use_tty && !knix_limit_calls::has_env_key(env_views[..], "TERM=") {
+        env_views.push("TERM=xterm-256color");
+    }
+    var arg_views: const u8[:][>..] = [];
+    for item in argv { arg_views.push(item); }
+    let stack_pointer = if env_views.len == 0 {
+        knix_stack::build_stack(argv, plan, entropy[..], stack, credentials)
+    } else {
+        knix_stack::build_stack_env(arg_views[..], env_views[..], "", plan, entropy[..], stack, credentials)
+    };
     if stack_pointer == 0 {
         report("guest arguments exceed the initial stack limit");
         return 126;
@@ -164,10 +209,12 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         return 125;
     }
     let deadline = started + grants.timeout_ms;
+    let cpu_seconds = ((grants.timeout_ms + 1999) / 1000) as u64;
     var fast_base: u64 = 0;
     var fast_map: u64 = 0;
     let child = start_traced(program, image, stack, stack_pointer, files, knix_limit_calls::arena_bytes(scheduling),
-                             deadline, machine, fast_base, fast_map, fork);
+                             deadline, machine, fast_base, fast_map, fork, true,
+                             knix_execution::STACK_BASE, knix_execution::STACK_SIZE, cpu_seconds);
     if child < 0 {
         report_backend("cannot prepare guest process", child);
         return 125;
@@ -176,13 +223,14 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     let child_signals = knix_linux_trace::begin_child_notifications(deadline);
     defer knix_linux_trace::end_child_notifications(child_signals);
     return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, use_tty, argv[0], machine, scheduling, credentials,
-                   child_signals, fast_base, fast_map, fork);
+                   child_signals, fast_base, fast_map, fork, initial_cwd);
 }
 
 fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
                       stack_pointer: u64, files: const knix_resources::VirtualFiles&, arena_bytes: u64,
                       deadline: i64, machine: u16, fast_base: u64&, fast_map: u64&, fork: Fork,
-                      allow_fast: bool = true) -> i64 {
+                      allow_fast: bool = true, stack_base: u64 = knix_execution::STACK_BASE,
+                      stack_size: u64 = knix_execution::STACK_SIZE, cpu_seconds: u64 = 0) -> i64 {
     let count = program.plan.segments.len;
     let file_count = knix_resources::snapshot_count(files);
     if count == 0 || count > knix_linux_startup::MAX_MAPPINGS || file_count > knix_linux_startup::MAX_BACKINGS {
@@ -201,19 +249,20 @@ fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u
                 if pr.limit > exec_anchor { exec_anchor = pr.limit; }
             }
         }
-        used.push(knix_linux_fast::Range { knix_execution::STACK_BASE - knix_execution::PAGE_SIZE, knix_execution::STACK_TOP });
+        used.push(knix_linux_fast::Range { stack_base - knix_execution::PAGE_SIZE, knix_execution::STACK_TOP });
         used.push(knix_linux_fast::Range { knix_execution::ARENA_START, knix_execution::ARENA_END });
         fast_base = knix_linux_fast::choose_base(exec_anchor, knix_resources::snapshot_bytes(files).len as u64,
                                                  used[..], knix_execution::USER_END);
     }
     var request = knix_linux_startup::Startup {
-        stack_base: knix_execution::STACK_BASE,
-        stack_size: knix_execution::STACK_SIZE,
+        stack_base: stack_base,
+        stack_size: stack_size,
         stack_pointer: stack_pointer,
         count: count as u64,
         file_count: file_count as u64,
         arena_size: arena_bytes,
         fast_base: fast_base,
+        cpu_seconds: cpu_seconds,
     };
     for i in count {
         let segment = program.plan.segments[i];
@@ -504,12 +553,19 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
     let creds = pool.entries[proc_idx].identities[slot];
     let sp = knix_stack::build_stack_env(argv_views[..arg_starts.len], env_views[..env_starts.len],
                                          resolved[..], program.plan, entropy[..], stack, creds);
-    if sp == 0 { return knix_abi::ERR_2BIG; }
+    let stack_limit = min(pool.entries[proc_idx].limits.stack.soft, knix_execution::STACK_SIZE);
+    if sp == 0 || (stack.len as u64) > stack_limit { return knix_abi::ERR_2BIG; }
+    let stack_pages = (stack_limit + knix_execution::PAGE_SIZE - 1) & ~(knix_execution::PAGE_SIZE - 1);
+    let new_stack_base = knix_execution::STACK_TOP - stack_pages;
+    let now_ms = knix_platform::knix_monotonic_ms();
+    let rem_ms = if now_ms >= 0 && deadline > now_ms { deadline - now_ms } else { 5000 };
+    let exec_cpu_secs = ((rem_ms + 1999) / 1000) as u64;
 
     var new_fast_base: u64 = 0;
     var new_fast_map: u64 = 0;
     let new_child = start_traced(program, image, stack, sp, files, arena_bytes, deadline, machine,
-                                 new_fast_base, new_fast_map, fork, false);
+                                 new_fast_base, new_fast_map, fork, false,
+                                 new_stack_base, stack_pages, exec_cpu_secs);
     if new_child < 0 { return knix_abi::ERR_NOEXEC; }
 
     // Commit point: replace old worker image with new worker while keeping vpid & non-cloexec fds.
@@ -526,7 +582,7 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
     knix_linux_procs::close_cloexec_fds(proc, table, ro_mounts, sockets);
     proc.host_pid = new_child as i32;
     proc.fast_map = 0;
-    proc.memory = knix_execution::GuestMemory { image: program.plan, arena_limit: arena_bytes };
+    proc.memory = knix_execution::GuestMemory { image: program.plan, stack_base: new_stack_base, arena_limit: arena_bytes };
     knix_linux_procs::reset_actions_on_exec(proc.actions);
     let self_vpid = registry.entries[proc_idx].pid;
     proc.threads = knix_execution::ThreadGroup { next_id: self_vpid };
@@ -547,7 +603,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                  ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:],
                  use_tty: bool, exe_path: const u8[:], machine: u16,
                  scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials,
-                 child_signals: bool, fast_base: u64, fast_map: u64, fork: Fork) -> i64 {
+                 child_signals: bool, fast_base: u64, fast_map: u64, fork: Fork,
+                 initial_cwd: const u8[:] = "/") -> i64 {
     var process = knix_execution::GuestProcess {};
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
@@ -600,6 +657,9 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     knix_execution::add_thread(pool.entries[0].threads, 0, pid, 0);
     knix_linux_procs::set_proc_exe(pool.entries[0], exe_path);
     knix_linux_procs::sync_fs_in(pool.entries[0], fs);
+    knix_io::set_cwd(fs, initial_cwd);
+    knix_linux_procs::sync_fs_out(pool.entries[0], fs);
+    fs.self_pid = knix_execution::INIT_PID;
     if use_tty {
         host_tty_idx = knix_linux_terminals::attach_host_tty(host_tty, terminals, table, registry.entries[0]);
     } else {
@@ -1254,12 +1314,17 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 }
             } else if knix_scheduling::priority_call(frame[0]) {
                 let setting = frame[0] == knix_abi::SYS_SETPRIORITY;
+                let caller_uid = pool.entries[proc_idx].identities[slot].user.effective;
                 let scope, ptarget = knix_scheduling::priority_target(frame[1], frame[2], thread.id,
-                                                                      registry.entries[proc_idx].pgid, knix_policy::GUEST_UID);
+                                                                      registry.entries[proc_idx].pgid, caller_uid);
                 var access = knix_scheduling::NiceAccess {};
-                if knix_scheduling::matches_priority_group(scope, ptarget, registry.entries[proc_idx].pgid, knix_policy::GUEST_UID) {
-                    knix_scheduling::access_nice(pool.entries[proc_idx].threads, scope, ptarget, setting, frame[3],
-                                                 false, pool.entries[proc_idx].limits.nice.soft, access);
+                for p_i in pool.entries.len {
+                    if !pool.entries[p_i].alive { continue; }
+                    let p_uid = pool.entries[p_i].identities[0].user.real;
+                    if knix_scheduling::matches_priority_group(scope, ptarget, registry.entries[p_i].pgid, p_uid) {
+                        knix_scheduling::access_nice(pool.entries[p_i].threads, scope, ptarget, setting, frame[3],
+                                                     caller_uid == 0, pool.entries[p_i].limits.nice.soft, access);
+                    }
                 }
                 result = knix_scheduling::nice_result(scope, setting, access);
                 fair_enabled = fair_enabled || access.changed;
@@ -1601,6 +1666,20 @@ fn handle_prctl(pid: i32, memory: const knix_execution::GuestMemory&, registry: 
             return knix_abi::ERR_FAULT;
         }
         return if knix_memory::write(pid, arg2, fs.comm[..]) == 16 { 0 } else { knix_abi::ERR_FAULT };
+    }
+    if opt == 1 {
+        let sig = arg2 & 0xffffffff;
+        if sig > knix_execution::SIGNAL_COUNT { return knix_abi::ERR_INVAL; }
+        registry.entries[proc_idx].pdeathsig = sig as i32;
+        return 0;
+    }
+    if opt == 2 {
+        if arg2 == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { arg2 }, knix_execution::CAN_WRITE) < 4 {
+            return knix_abi::ERR_FAULT;
+        }
+        var raw_sig: u8[4] = [0; 4];
+        knix_stat::put_field(raw_sig[..], 0, registry.entries[proc_idx].pdeathsig as! u64, 4);
+        return if knix_memory::write(pid, arg2, raw_sig[..]) == 4 { 0 } else { knix_abi::ERR_FAULT };
     }
     if opt == 3 { return if registry.entries[proc_idx].dumpable { 1 } else { 0 }; }
     if opt == 4 {

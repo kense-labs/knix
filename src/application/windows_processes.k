@@ -71,7 +71,12 @@ struct Session {
     priority_locks: bool = false,
     table: knix_resources::DescriptorTable = knix_resources::DescriptorTable {},
     deadline: i64 = 0,
+    timeout_ms: i64 = 4000,
+    output_limit: u64 = 4 * 1024 * 1024,
     used: u64 = 0,
+    initial_cwd: knix_resources::PathEntry = knix_resources::PathEntry { .Directory, 0 },
+    initial_exe: u8[256] = [0; 256],
+    initial_exe_len: i64 = 0,
     processes: knix_execution::ProcessRegistry = knix_execution::ProcessRegistry {},
     active: i64 = 0,
     spaces: knix_windows_address_spaces::Spaces = knix_windows_address_spaces::Spaces {},
@@ -106,6 +111,21 @@ struct Process {
         [knix_windows_readiness::Request {}; knix_execution::THREAD_LIMIT],
     socket_waits: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
     timers: knix_timers::Timers = knix_timers::Timers {},
+    comm: u8[16] = [0; 16],
+    exe: u8[256] = [0; 256],
+    exe_len: i64 = 0,
+}
+
+fn set_exe(process: Process&, path: const u8[:]) {
+    process.exe_len = min(path.len, process.exe.len);
+    for i in process.exe_len { process.exe[i] = path[i]; }
+    var base: i64 = 0;
+    for i in path.len {
+        if path[i] == 47 || path[i] == 92 { base = i + 1; }
+    }
+    for i in 16 { process.comm[i] = 0; }
+    let name = path[base..];
+    for i in min(name.len, 15) { process.comm[i] = name[i]; }
 }
 
 struct ParkedProcess {
@@ -1021,10 +1041,14 @@ fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], r
     knix_windows_parity::reap_flocks(session.flocks, session.table);
     let exiting = session.processes.entries[session.active].pid;
     var adopted_zombies: i64[..knix_execution::PROCESS_LIMIT] = [];
+    var pdeath_targets: i64[..knix_execution::PROCESS_LIMIT] = [];
     var connected_groups: i32[..knix_execution::PROCESS_LIMIT] = [];
     for slot in knix_execution::PROCESS_LIMIT {
         let entry = session.processes.entries[slot];
         if entry.exited && entry.parent == exiting { adopted_zombies.push(slot); }
+        if slot != session.active && entry.pid != 0 && !entry.exited && entry.pdeathsig > 0 && entry.parent == exiting {
+            pdeath_targets.push(slot);
+        }
         if !entry.stopped || entry.exited || knix_execution::orphaned(session.processes, slot) { continue; }
         var tracked = false;
         for pgid in connected_groups {
@@ -1046,6 +1070,11 @@ fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], r
     }
     reap_terminals(terminals, session, process, banks);
     for child in adopted_zombies { notify_exit(session, process, banks, child); }
+    for slot in pdeath_targets {
+        let sig = session.processes.entries[slot].pdeathsig;
+        let info = knix_execution::PendingSignal { number: sig, sender: exiting, uid: process.credentials[0].user.real };
+        send_signal(session, process, banks, slot, 0, info);
+    }
     resume_orphans(session, process, banks, connected_groups[..]);
     notify_exit(session, process, banks, session.active);
 }

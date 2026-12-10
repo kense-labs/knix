@@ -138,7 +138,7 @@ for the architecture being qualified.
 executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
 the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
-worker. `knix run [--tty | --stdin HOST_FILE] [--ro GUEST_PATH HOST_FILE]... [--rw HOST_DIRECTORY] -- ELF [ARG ...]`
+worker. `knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] -- ELF [ARG ...]`
 admits the main image and any interpreter named by `PT_INTERP` in the launch grants. It
 maps their segments, initializes the Linux argument stack, and starts the main
 image or interpreter on a native worker thread. Reached instructions must use
@@ -441,7 +441,7 @@ register-only loops can yield the CPU. Thread exit clears the address from
 `fork` and the process forms of `clone` and `clone3` with `SIGCHLD` can create a
 child with its own memory, PID and descriptor bindings. Inherited open file
 descriptions share file offsets, status flags and pipe buffers. Each launch
-has eight process slots. `setpgid`, `getpgid`, `getpgrp`, `setsid`, and `getsid` manage and query
+supports up to 16 process slots (`--max-procs`, default 8). `setpgid`, `getpgid`, `getpgrp`, `setsid`, and `getsid` manage and query
 virtual process groups and sessions. `wait4` can select one child, any child,
 or children in a process group. Its options include `WNOHANG`, `WUNTRACED`,
 and `WCONTINUED`. `wait4` can return CPU usage for the reported child. When
@@ -565,9 +565,9 @@ guest-thread scope and follow scheduling attribute inheritance. For
 requested time slice between 100 µs and 100 ms. A zero runtime requests the
 default interval. `SCHED_IDLE` uses a lower weight independently of nice.
 `getpriority` and `setpriority` work on threads, process groups, and users
-within the guest session. The Linux runner presents a single process group and
-guest identity. The raw getter returns `20 - nice` for the highest priority
-in scope.
+across all active guest processes within the session, with guest UID 0
+authorized to raise priority beyond the soft `RLIMIT_NICE` ceiling. The raw
+getter returns `20 - nice` for the highest priority in scope.
 [Linux sched_setattr(2)](https://man7.org/linux/man-pages/man2/sched_setattr.2.html)
 [Linux getpriority(2)](https://man7.org/linux/man-pages/man2/getpriority.2.html)
 
@@ -610,10 +610,12 @@ space and caught signal dispositions. It preserves the virtual PID,
 ignored dispositions, the calling thread's signal mask and pending signals,
 and descriptors without `FD_CLOEXEC`. Open-description offsets and pipe
 buffers survive through those descriptors. A rejected target or invalid
-argument returns an error to the original image. Script handlers and
-`execveat` are outside this profile. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
+argument returns an error to the original image. `#!` shebang scripts resolve
+up to 4 hops across read-only grants (`ELOOP` on loops, `EACCES` on `/work`).
+`execveat` is outside this profile. [Linux execve(2)](https://man7.org/linux/man-pages/man2/execve.2.html)
 
-The 64 MiB guest page arena supports private and shared anonymous and
+The dynamic guest page arena (default 64 MiB, up to 256 MiB via `--mem-limit`)
+supports private and shared anonymous and
 file-backed `mmap`, fixed replacement, `mprotect`, and `munmap`. Anonymous
 shared mappings start zeroed and retain the same pages across `fork`. The arena tracks pages
 beyond the end of file and reports a guest `SIGBUS` on an otherwise permitted
@@ -669,8 +671,14 @@ uses POSIX timers and waits with a temporary signal mask.
 [Linux timer_create(2)](https://man7.org/linux/man-pages/man2/timer_create.2.html) · [Linux timer_settime(2)](https://man7.org/linux/man-pages/man2/timer_settime.2.html)
 
 Unimplemented syscalls return `ENOSYS`.
-Output is buffered and capped at 4 MiB including record headers. The execution
-deadline is four seconds.
+Output is buffered and capped at 4 MiB by default (configurable up to 64 MiB via
+`--output-limit MB`) including record headers. The execution deadline defaults
+to 4 seconds on Windows (5 seconds on Linux) and is configurable up to 3,600,000 ms
+via `--timeout MS`. Initial working directory (`--cwd`) and environment variables
+(`--env KEY=VAL`), `prctl` (`PR_SET/GET_NAME`, `PR_SET/GET_PDEATHSIG`,
+`PR_SET/GET_DUMPABLE`, `PR_SET/GET_NO_NEW_PRIVS`, `PR_CAPBSET_READ`), and
+`/proc/self/{exe,fd}` + `/proc/<pid>/{exe,fd}` are supported on both Linux and
+Windows.
 [Execution design](design.md#windows-user-mode-execution-target)
 
 Native Windows x64 tests cover the argument stack, zero-initialized data,

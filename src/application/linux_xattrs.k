@@ -505,7 +505,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         return operate_readonly(query, name, root);
     }
     var proc_fd: i64 = -1;
-    if knix_io::match_proc_path(base, lookup_path, proc_fd) != 0 {
+    if knix_io::match_proc_path(base, lookup_path, fs.self_pid, proc_fd) != 0 {
         return operate_readonly(query, name, root);
     }
     let _, vstatus = knix_io::find_virtual_path(files, table, fs, query.directory, lookup_path);

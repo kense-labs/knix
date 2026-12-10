@@ -84,9 +84,17 @@ jobs:
           printf '012345knix-range-tail' > "$temp/o16-granted.txt"
           printf '#!/tools/parity-o16 shebang-ok\n' > "$temp/o16-run.sh"
           printf '#!/tools/loop-shebang\n' > "$temp/o16-loop.sh"
-          timeout 15s ./build/knix run --rw "$temp" --ro /granted.txt "$temp/o16-granted.txt" --ro /tools/parity-o16 ./build/linux-parity-o16-x86-64.elf --ro /tools/run-shebang "$temp/o16-run.sh" --ro /tools/loop-shebang "$temp/o16-loop.sh" -- ./build/linux-parity-o16-x86-64.elf linux
+          timeout 15s ./build/knix run --rw "$temp" --cwd /work --env KNIX_O18=verified --timeout 12000 --output-limit 8 --ro /granted.txt "$temp/o16-granted.txt" --ro /tools/parity-o16 ./build/linux-parity-o16-x86-64.elf --ro /tools/run-shebang "$temp/o16-run.sh" --ro /tools/loop-shebang "$temp/o16-loop.sh" -- ./build/linux-parity-o16-x86-64.elf linux
+          rc=0
+          timeout 10s ./build/knix run --cwd /no-such-dir -- ./build/linux-parity-o16-x86-64.elf || rc=$?
+          [ "$rc" -eq 126 ]
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_limits.k build/linux-limits-x86-64.elf static
           timeout 15s ./build/knix run -- ./build/linux-limits-x86-64.elf
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-limits-x86-64.elf file
+          timeout 15s ./build/knix run --ro /tools/limits ./build/linux-limits-x86-64.elf -- ./build/linux-limits-x86-64.elf stack exec
+          rc=0
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-limits-x86-64.elf file size default signal || rc=$?
+          [ "$rc" -eq 153 ]
       - name: Verify Linux vector futex waits
         if: runner.os == 'Linux'
         run: |

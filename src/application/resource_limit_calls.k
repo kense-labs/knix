@@ -17,6 +17,11 @@ let MIN_FDS: u32 = 8;
 let MAX_FDS: u32 = knix_resources::FD_LIMIT as u32;
 let MIN_PROCS: u32 = 1;
 let MAX_PROCS: u32 = knix_execution::PROCESS_LIMIT as u32;
+let MIN_TIMEOUT_MS: u32 = 100;
+let MAX_TIMEOUT_MS: u32 = 3_600_000;
+let MIN_OUTPUT_MB: u32 = 1;
+let MAX_OUTPUT_MB: u32 = 64;
+let DEFAULT_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 
 struct SchedulingGrant {
     nice: u32 = 0,
@@ -25,6 +30,8 @@ struct SchedulingGrant {
     mem_limit_mb: u32 = 0,
     max_fds: u32 = 0,
     max_procs: u32 = 0,
+    timeout_ms: u32 = 0,
+    output_limit_mb: u32 = 0,
 }
 
 fn parse_bounded_u32(text: const u8[:], low: u32, high: u32) -> u32, bool {
@@ -69,7 +76,45 @@ fn grant_option(grant: SchedulingGrant&, option: const u8[:], text: const u8[:])
         grant.max_procs = value;
         return true;
     }
+    if option == "--timeout" {
+        let value, ok = parse_bounded_u32(text, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
+        if !ok { return false; }
+        grant.timeout_ms = value;
+        return true;
+    }
+    if option == "--output-limit" {
+        let value, ok = parse_bounded_u32(text, MIN_OUTPUT_MB, MAX_OUTPUT_MB);
+        if !ok { return false; }
+        grant.output_limit_mb = value;
+        return true;
+    }
     return false;
+}
+
+fn valid_env_entry(text: const u8[:]) -> bool {
+    if text.len < 2 { return false; }
+    var eq: i64 = -1;
+    for byte, idx in text {
+        if byte == 0 { return false; }
+        if byte == '=' && eq < 0 { eq = idx; }
+    }
+    return eq > 0;
+}
+
+fn has_env_key(entries: const u8[:][:], prefix: const u8[:]) -> bool {
+    for item in entries {
+        if item.len >= prefix.len && item[..prefix.len] == prefix { return true; }
+    }
+    return false;
+}
+
+fn timeout_ms(grant: SchedulingGrant, fallback_ms: i64) -> i64 {
+    return if grant.timeout_ms == 0 { fallback_ms } else { grant.timeout_ms };
+}
+
+fn output_bytes(grant: SchedulingGrant) -> u64 {
+    return if grant.output_limit_mb == 0 { DEFAULT_OUTPUT_BYTES }
+           else { (grant.output_limit_mb as u64) * 1024 * 1024 };
 }
 
 fn arena_bytes(grant: SchedulingGrant) -> u64 {
