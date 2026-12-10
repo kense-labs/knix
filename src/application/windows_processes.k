@@ -281,7 +281,8 @@ fn fork_process(trap: const Trap&, process: const Process&, session: Session&, b
     let caller = if (request.flags & knix_threads::VFORK) != 0 { tid } else { 0 };
     let pid = knix_execution::add_child(session.processes, session.active, child, child_space, caller, tid);
     let signal_state = knix_execution::SignalState { blocked: process.signals.blocked, stack: process.signals.stack };
-    bank.process = Process { cwd: process.cwd, mask: process.mask, signals: signal_state, actions: process.actions };
+    bank.process = Process { cwd: process.cwd, mask: process.mask, signals: signal_state, actions: process.actions,
+                             comm: process.comm, exe: process.exe, exe_len: process.exe_len };
     bank.process.credentials[0] = process.credentials[process.slot];
     knix_credential_store::retain_groups(session.groups, bank.process.credentials[0].supplementary);
     if process.cwd.kind == .WorkspaceDirectory {

@@ -651,13 +651,13 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             if option == 1 {
                 let sig = arg1 & 0xffffffff;
                 if sig > knix_execution::SIGNAL_COUNT { result = knix_abi::ERR_INVAL; }
-                else { caller.pdeathsig = sig as i32; result = 0; }
+                else { session.processes.entries[session.active].pdeathsig = sig as i32; result = 0; }
             } else if option == 2 {
                 if arg1 == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { arg1 }, knix_execution::CAN_WRITE) < 4 {
                     result = knix_abi::ERR_FAULT;
                 } else {
                     var raw_sig: u8[4] = [0; 4];
-                    knix_stat::put_field(raw_sig[..], 0, caller.pdeathsig as! u64, 4);
+                    knix_stat::put_field(raw_sig[..], 0, session.processes.entries[session.active].pdeathsig as! u64, 4);
                     knix_win::copy_native_bytes(arg1, raw_sig[0], 4);
                     result = 0;
                 }
