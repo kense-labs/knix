@@ -584,8 +584,9 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     if call == knix_abi::SYS_DUP { return fd_result(knix_resources::duplicate(table, fd)); }
     if call == knix_abi::SYS_DUP2 {
         let target = knix_resources::GuestFd { (frame[2] & 0xffffffff) as i64 };
+        let prev_desc, had_prev = knix_resources::describe(table, target);
         let res, released = knix_resources::duplicate_to_and_release(table, fd, target, false);
-        release_posix_close(ro_mounts, released, fs.self_pid);
+        if res >= 0 && fd.value != target.value && had_prev { release_posix_close(ro_mounts, prev_desc, fs.self_pid); }
         release_description_resource(ro_mounts, table, sockets, released);
         return fd_result(res);
     }
@@ -593,15 +594,17 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         let target = knix_resources::GuestFd { (frame[2] & 0xffffffff) as i64 };
         let flags = frame[3] & 0xffffffff;
         if (flags & ~O_CLOEXEC) != 0 || fd.value == target.value { return knix_abi::ERR_INVAL; }
+        let prev_desc, had_prev = knix_resources::describe(table, target);
         let res, released = knix_resources::duplicate_to_and_release(table, fd, target, (flags & O_CLOEXEC) != 0);
-        release_posix_close(ro_mounts, released, fs.self_pid);
+        if res >= 0 && had_prev { release_posix_close(ro_mounts, prev_desc, fs.self_pid); }
         release_description_resource(ro_mounts, table, sockets, released);
         return fd_result(res);
     }
     if call == knix_abi::SYS_CLOSE {
+        let prev_desc, had_prev = knix_resources::describe(table, fd);
         let closed, released = knix_resources::close_and_release(table, fd);
         if !closed { return knix_abi::ERR_BADF; }
-        release_posix_close(ro_mounts, released, fs.self_pid);
+        if had_prev { release_posix_close(ro_mounts, prev_desc, fs.self_pid); }
         release_description_resource(ro_mounts, table, sockets, released);
         return 0;
     }
@@ -618,9 +621,10 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             if cloexec_only {
                 knix_resources::set_close_on_exec(table, gfd, true);
             } else {
+                let prev_desc, had_prev = knix_resources::describe(table, gfd);
                 let closed, released = knix_resources::close_and_release(table, gfd);
                 if closed {
-                    release_posix_close(ro_mounts, released, fs.self_pid);
+                    if had_prev { release_posix_close(ro_mounts, prev_desc, fs.self_pid); }
                     release_description_resource(ro_mounts, table, sockets, released);
                 }
             }

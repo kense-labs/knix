@@ -188,9 +188,11 @@ fn close_cloexec_fds(proc: LinuxProcess&, table: knix_resources::DescriptorTable
     knix_resources::activate_bindings(table, proc.bindings);
     for i in knix_resources::FD_LIMIT {
         if table.close_on_exec[i] {
-            let closed, released = knix_resources::close_and_release(table, knix_resources::GuestFd { i });
+            let gfd = knix_resources::GuestFd { i };
+            let prev_desc, had_prev = knix_resources::describe(table, gfd);
+            let closed, released = knix_resources::close_and_release(table, gfd);
             if closed {
-                knix_io::release_posix_close(ro_mounts, released, owner_pid);
+                if had_prev { knix_io::release_posix_close(ro_mounts, prev_desc, owner_pid); }
                 knix_io::release_description_resource(ro_mounts, table, sockets, released);
             }
         }
