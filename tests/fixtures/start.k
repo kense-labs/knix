@@ -25,7 +25,8 @@ fn main() {
         #if defined(__x86_64__)
         #if defined(KNIX_FIXTURE_LIBC)
         .globl main, knix_fixture_errno, knix_fixture_errno_address, knix_fixture_copy_memory
-        .globl knix_fixture_compare, knix_fixture_getenv
+        .globl knix_fixture_compare
+        .weak knix_fixture_getenv
         main:
             pushq %rdi
             pushq %rsi
@@ -93,7 +94,8 @@ fn main() {
         #elif defined(__aarch64__)
         #if defined(KNIX_FIXTURE_LIBC)
         .globl main, knix_fixture_errno, knix_fixture_errno_address, knix_fixture_copy_memory
-        .globl knix_fixture_compare, knix_fixture_getenv
+        .globl knix_fixture_compare
+        .weak knix_fixture_getenv
         main:
             stp x29, x30, [sp, #-32]!
             stp x0, x1, [sp, #16]

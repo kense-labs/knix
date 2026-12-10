@@ -803,8 +803,17 @@ fn pre_io_sync(maps: const SharedMapTable&, pool: const knix_linux_procs::Proces
         }
         return 0;
     }
+    if call == knix_abi::SYS_TRUNCATE {
+        for r in maps.regions {
+            if r.active && r.is_file && r.writable && r.host_fd >= 0 {
+                sync_process_file_maps(maps, pool, r.proc_idx);
+            }
+        }
+        return 0;
+    }
     if call == knix_abi::SYS_READ || call == knix_abi::SYS_PREAD64 || call == knix_abi::SYS_READV ||
-       call == knix_abi::SYS_FSYNC || call == knix_abi::SYS_FDATASYNC ||
+       call == knix_abi::SYS_WRITE || call == knix_abi::SYS_PWRITE64 || call == knix_abi::SYS_WRITEV ||
+       call == knix_abi::SYS_FTRUNCATE || call == knix_abi::SYS_FSYNC || call == knix_abi::SYS_FDATASYNC ||
        call == knix_abi::SYS_SENDFILE || call == knix_abi::SYS_COPY_FILE_RANGE {
         let fd_arg = if call == knix_abi::SYS_SENDFILE { frame[2] } else { frame[1] };
         let desc, found = knix_resources::describe(table, knix_resources::GuestFd { (fd_arg & 0xffffffff) as i64 });
@@ -812,6 +821,16 @@ fn pre_io_sync(maps: const SharedMapTable&, pool: const knix_linux_procs::Proces
             var st = knix_linux_ro_mounts::HostStat {};
             if knix_ro_mount_io::refresh_stat(ro_mounts, desc.resource, st) == 0 {
                 sync_inode_to_disk(maps, pool, ro_mounts.open_mounts[desc.resource], st.inode);
+            }
+        }
+        if call == knix_abi::SYS_SENDFILE || call == knix_abi::SYS_COPY_FILE_RANGE {
+            let dst_arg = if call == knix_abi::SYS_SENDFILE { frame[1] } else { frame[3] };
+            let ddesc, dfound = knix_resources::describe(table, knix_resources::GuestFd { (dst_arg & 0xffffffff) as i64 });
+            if dfound && ddesc.kind == .HostRoFile && ddesc.resource >= 0 && ddesc.resource < knix_resources::FD_LIMIT {
+                var dst_st = knix_linux_ro_mounts::HostStat {};
+                if knix_ro_mount_io::refresh_stat(ro_mounts, ddesc.resource, dst_st) == 0 {
+                    sync_inode_to_disk(maps, pool, ro_mounts.open_mounts[ddesc.resource], dst_st.inode);
+                }
             }
         }
     }
