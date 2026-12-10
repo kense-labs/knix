@@ -39,6 +39,7 @@ import domain.policy.credentials;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
 import domain.resources.event_polls;
+import domain.resources.file_locks;
 import domain.resources.pipes;
 import domain.resources.terminals;
 import domain.resources.unix_sockets;
@@ -88,7 +89,7 @@ struct Session {
     timer_descriptors: knix_windows_timer_fds::Timers = knix_windows_timer_fds::Timers {},
     groups: knix_credential_store::GroupStore = knix_credential_store::GroupStore {},
     memfds: knix_windows_parity::MemFds = knix_windows_parity::MemFds {},
-    flocks: knix_windows_parity::FlockTable = knix_windows_parity::FlockTable {},
+    locks: knix_file_locks::FileLockTable = knix_file_locks::FileLockTable {},
     futex_vectors: knix_execution::FutexVectorStorage = knix_execution::FutexVectorStorage {},
 }
 
@@ -110,6 +111,8 @@ struct Process {
     readiness: knix_windows_readiness::Request[knix_execution::THREAD_LIMIT] =
         [knix_windows_readiness::Request {}; knix_execution::THREAD_LIMIT],
     socket_waits: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
+    lock_waits: knix_file_locks::LockWait[knix_execution::THREAD_LIMIT] =
+        [knix_file_locks::LockWait {}; knix_execution::THREAD_LIMIT],
     timers: knix_timers::Timers = knix_timers::Timers {},
     comm: u8[16] = [0; 16],
     exe: u8[256] = [0; 256],
@@ -405,6 +408,8 @@ fn ready_threads(process: Process&, session: const Session&, pid: i32, entries: 
                                                      session.event_polls, pending, now, wake);
         } else if process.socket_waits[i] >= 0 {
             ready[i] = knix_windows_sockets::wait_ready(sock_rt, process.socket_waits[i], session.table, sockets, now, wake);
+        } else if process.lock_waits[i].active {
+            ready[i] = knix_file_locks::can_acquire_wait(session.locks, process.lock_waits[i]);
         } else if request.target.kind == .None {
             let io = entries[i];
             if io.description < 0 { ready[i] = true; }
@@ -764,6 +769,11 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
             knix_windows_signals::queue(process.signals, process.actions, knix_windows_io::SIGPIPE as u64,
                                         false, caller.pid, process.credentials[slot].user.real, process.signal_arrivals);
         }
+    } else if process.lock_waits[slot].active {
+        operation = process.lock_waits[slot].syscall_op;
+        response = knix_file_locks::try_acquire_wait(session.locks, process.lock_waits[slot]);
+        blocked = response == knix_file_locks::WAIT;
+        if !blocked { process.lock_waits[slot] = knix_file_locks::LockWait {}; }
     } else if io.description >= 0 {
         operation = io.operation;
         let file = session.table.descriptions[io.description];
@@ -815,6 +825,8 @@ fn complete_wait(trap: Trap&, process: Process&, session: Session&, requests: kn
             partial = sock_rt.waits[wslot].completed;
             knix_windows_sockets::cancel_wait(sock_rt, wslot, session.table, sockets);
             process.socket_waits[slot] = -1;
+        } else if process.lock_waits[slot].active {
+            process.lock_waits[slot] = knix_file_locks::LockWait {};
         } else {
             partial = requests.entries[slot].completed;
             knix_windows_io::finish(requests, slot, session.table);
@@ -1031,16 +1043,18 @@ fn finish_child(session: Session&, process: Process&, banks: ParkedProcess[:], r
             process.socket_waits[i] = -1;
         }
         abandon_readiness(process.readiness[i], session.table);
+        process.lock_waits[i] = knix_file_locks::LockWait {};
     }
     if process.cwd.kind == .WorkspaceDirectory {
         knix_workspace_files::release_directory(session.workspace, process.cwd.resource as u64);
     }
+    let exiting = session.processes.entries[session.active].pid;
+    knix_file_locks::release_posix_process(session.locks, exiting);
     knix_resources::close_descriptors(session.table);
     knix_windows_sockets::reap(sockets, session.table);
     knix_workspace_files::reap(session.workspace, session.table);
     knix_windows_parity::reap_memfds(session.memfds, session.table);
-    knix_windows_parity::reap_flocks(session.flocks, session.table);
-    let exiting = session.processes.entries[session.active].pid;
+    knix_windows_parity::reap_locks(session.locks, session.table);
     var adopted_zombies: i64[..knix_execution::PROCESS_LIMIT] = [];
     var pdeath_targets: i64[..knix_execution::PROCESS_LIMIT] = [];
     var connected_groups: i32[..knix_execution::PROCESS_LIMIT] = [];

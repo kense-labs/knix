@@ -40,6 +40,7 @@ import domain.execution.futex_priority;
 import domain.policy.grants;
 import domain.policy.credentials;
 import domain.resources.descriptor_table;
+import domain.resources.file_locks;
 import domain.resources.pipes;
 import domain.resources.ro_mounts;
 import domain.resources.terminals;
@@ -411,6 +412,7 @@ fn cancel_thread_waits(proc: knix_linux_procs::LinuxProcess&, slot: i64,
     proc.ready_wait[slot] = -1;
     proc.sock_wait[slot] = -1;
     proc.child_wait[slot] = knix_linux_procs::ChildWait {};
+    proc.lock_wait[slot] = knix_file_locks::LockWait {};
     proc.reply_restart[slot] = 0;
 }
 
@@ -579,7 +581,7 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
     proc.bindings = knix_resources::bindings(table);
     knix_linux_procs::sync_fs_out(proc, fs);
     knix_linux_procs::stop_workers(proc);
-    knix_linux_procs::close_cloexec_fds(proc, table, ro_mounts, sockets);
+    knix_linux_procs::close_cloexec_fds(proc, table, ro_mounts, sockets, registry.entries[proc_idx].pid);
     proc.host_pid = new_child as i32;
     proc.fast_map = 0;
     proc.memory = knix_execution::GuestMemory { image: program.plan, stack_base: new_stack_base, arena_limit: arena_bytes };
@@ -776,6 +778,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 if inter < 0 { wake_err = inter; break; }
                 let cw = knix_linux_procs::wake_child_waiters(registry, pool, table, p_i);
                 if cw < 0 { wake_err = cw; break; }
+                let lw = knix_linux_procs::wake_lock_waiters(pool, ro_mounts.locks, p_i);
+                if lw < 0 { wake_err = lw; break; }
                 if knix_linux_sockets::has_waits(sock_rt) {
                     switch_process(pool, table, fs, active_proc, p_i, max_fds);
                     let sw = knix_linux_sockets::wake_waiters(p_i, pool.entries[p_i].host_pid, pool.entries[p_i].threads,
@@ -1503,6 +1507,29 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                                                                         sock_desc, frame[0], frame[2], frame[3]);
                     result = response;
                     if wslot >= 0 { pool.entries[proc_idx].sock_wait[slot] = wslot; parked = true; }
+                } else if frame[0] == knix_abi::SYS_FLOCK ||
+                          (frame[0] == knix_abi::SYS_FCNTL && knix_file_locks::is_record_cmd(frame[2] & 0xffffffff)) {
+                    var lwait = knix_file_locks::LockWait {};
+                    let lrc = knix_io::handle_file_lock(target, pool.entries[proc_idx].memory, files, ro_mounts, table, fs,
+                                                        frame[0], frame[..], lwait);
+                    if lrc == knix_file_locks::WAIT {
+                        var active_waits: knix_file_locks::LockWait[>..] = [];
+                        for p_w in pool.entries {
+                            if !p_w.alive { continue; }
+                            for tw in p_w.lock_wait {
+                                if tw.active { active_waits.push(tw); }
+                            }
+                        }
+                        if knix_file_locks::detect_deadlock(ro_mounts.locks, active_waits[..], lwait) {
+                            result = knix_file_locks::ERR_DEADLK;
+                        } else {
+                            pool.entries[proc_idx].lock_wait[slot] = lwait;
+                            parked = true;
+                            result = 0;
+                        }
+                    } else {
+                        result = lrc;
+                    }
                 } else {
                     let pre_io = knix_linux_shared::pre_io_sync(shared_maps, pool, table, ro_mounts, frame[..]);
                     if pre_io < 0 {

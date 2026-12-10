@@ -57,6 +57,7 @@ import domain.policy.credentials;
 import domain.policy.grants;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
+import domain.resources.file_locks;
 import domain.resources.pipes;
 import domain.resources.terminals;
 import domain.resources.unix_sockets;
@@ -372,12 +373,19 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                         process.socket_waits[i] = -1;
                     }
                     guest::abandon_readiness(process.readiness[i], table);
+                    process.lock_waits[i] = knix_file_locks::LockWait {};
+                }
+                for fd_i in knix_resources::FD_LIMIT {
+                    if table.close_on_exec[fd_i] {
+                        let cdesc, cok = knix_resources::describe(table, knix_resources::GuestFd { fd_i });
+                        if cok { knix_windows_parity::release_posix_on_close(session.locks, session.workspace, session.memfds, cdesc, pid); }
+                    }
                 }
                 knix_resources::close_exec_descriptors(table);
                 knix_windows_sockets::reap(sockets, table);
                 knix_workspace_files::reap(session.workspace, table);
                 knix_windows_parity::reap_memfds(session.memfds, table);
-                knix_windows_parity::reap_flocks(session.flocks, table);
+                knix_windows_parity::reap_locks(session.locks, table);
                 guest::reap_terminals(terminals, session, process, banks);
                 guest::refresh_event_polls(session, process, banks[..], pipes, terminals, sockets);
                 knix_execution::reset_for_exec(actions);
@@ -706,8 +714,33 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             result = knix_windows_parity::write_sysinfo(memory, arg0, memory.arena_limit, uptime, active_procs);
         } else if operation == knix_abi::SYS_MEMFD_CREATE {
             result = knix_windows_parity::create_memfd(session.memfds, memory, code_map, table, arg0, arg1 & 0xffffffff);
-        } else if operation == knix_abi::SYS_FLOCK {
-            result = knix_windows_parity::flock_apply(session.flocks, table, session.workspace, session.memfds, arg0, arg1);
+        } else if operation == knix_abi::SYS_FLOCK ||
+                  (operation == knix_abi::SYS_FCNTL && knix_file_locks::is_record_cmd(arg1 & 0xffffffff)) {
+            var lwait = knix_file_locks::LockWait {};
+            let lrc = knix_windows_parity::handle_file_lock(session.locks, memory, code_map, files,
+                                                            session.workspace, session.memfds, table, pid,
+                                                            operation, arg0, arg1, arg2, lwait);
+            if lrc == knix_file_locks::WAIT {
+                var active_waits: knix_file_locks::LockWait[>..] = [];
+                for p_i in knix_execution::PROCESS_LIMIT {
+                    let pe = session.processes.entries[p_i];
+                    if pe.pid == 0 || pe.exited { continue; }
+                    let waits = if p_i == session.active { process.lock_waits[..] } else { banks[p_i].process.lock_waits[..] };
+                    for tw in waits {
+                        if tw.active { active_waits.push(tw); }
+                    }
+                }
+                if knix_file_locks::detect_deadlock(session.locks, active_waits[..], lwait) {
+                    result = knix_file_locks::ERR_DEADLK;
+                } else {
+                    process.lock_waits[slot] = lwait;
+                    trap.parked = true;
+                    result = 0;
+                }
+            } else {
+                result = lrc;
+                if result == 0 { session.switch_at = 0; }
+            }
         } else if operation == knix_abi::SYS_SENDFILE {
             result = knix_windows_parity::copy_between_fds(memory, code_map, files, session.workspace, session.memfds,
                                                            session.backings, table, pipes, sockets, output, used,
@@ -1095,6 +1128,11 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             if proc_handled {
                 result = proc_res;
             } else {
+                if operation == knix_abi::SYS_CLOSE || operation == knix_abi::SYS_CLOSE_RANGE ||
+                   operation == knix_abi::SYS_DUP2 || operation == knix_abi::SYS_DUP3 {
+                    knix_windows_parity::release_posix_for_close_op(session.locks, session.workspace, session.memfds,
+                                                                    table, pid, operation, arg0, arg1, arg2);
+                }
                 result = knix_windows_files::dispatch(memory, code_map, files, input, table, pipes, terminals, sockets,
                                                       session.processes.entries[session.active], session.workspace,
                                                       session.memfds, session.backings, process.cwd, process.mask,
@@ -1116,7 +1154,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         knix_windows_sockets::reap(sockets, table);
         knix_workspace_files::reap(session.workspace, table);
         knix_windows_parity::reap_memfds(session.memfds, table);
-        knix_windows_parity::reap_flocks(session.flocks, table);
+        knix_windows_parity::reap_locks(session.locks, table);
         guest::refresh_event_polls(session, process, banks[..], pipes, terminals, sockets);
         regs[knix_windows_gate::RAX] = if restart_job { operation } else { result as! u64 };
         regs[knix_windows_gate::RIP] = if restart_job { ip } else { ip + 2 };

@@ -25,6 +25,7 @@ import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.device_nodes;
 import knix_core.domain.resources.event_counters;
 import knix_core.domain.resources.event_polls;
+import knix_core.domain.resources.file_locks;
 import knix_core.domain.resources.file_metadata;
 import knix_core.domain.resources.pipes;
 import knix_core.domain.execution.timer_descriptors;
@@ -314,6 +315,7 @@ fn check_contracts() {
     check_process_groups();
     check_vfork_ownership();
     check_dynamic_quotas();
+    check_file_locks();
     check_ro_mounts();
     check_unix_sockets();
     check_domain_modules();
@@ -1133,6 +1135,66 @@ fn check_descriptors() {
     assert(knix_resources::duplicate(table, knix_resources::GuestFd { 64 }) == knix_resources::INVALID_FD);
     table.allocation_limit = 128;
     assert(knix_resources::duplicate(table, original) == 64);
+}
+
+fn check_file_locks() {
+    var table = knix_file_locks::FileLockTable {};
+    let key = knix_file_locks::LockFileKey { kind: .File, id: 42 };
+    // Range resolution: SEEK_SET, SEEK_CUR, SEEK_END, negative length, to-EOF.
+    let s0, e0, r0 = knix_file_locks::resolve_range(0, 10, 20, 5, 100);
+    assert(r0 == 0 && s0 == 10 && e0 == 29);
+    let s1, e1, r1 = knix_file_locks::resolve_range(1, 0, 0, 15, 100);
+    assert(r1 == 0 && s1 == 15 && e1 == knix_file_locks::I64_MAX);
+    let s2, e2, r2 = knix_file_locks::resolve_range(2, 0, -10, 0, 50);
+    assert(r2 == 0 && s2 == 40 && e2 == 49);
+    let _, _, rbad = knix_file_locks::resolve_range(0, -5, 10, 0, 50);
+    assert(rbad == knix_file_locks::ERR_INVAL);
+
+    // POSIX split, conflict reporting, and coalescing.
+    assert(knix_file_locks::set_record_lock(table, key, false, 10, 1, true, false, false, 0, 99) == 0);
+    assert(knix_file_locks::set_record_lock(table, key, false, 10, 1, false, true, false, 30, 59) == 0);
+    let q_gap, qg = knix_file_locks::get_record_lock(table, key, false, 11, 2,
+        knix_file_locks::LockSpec { lock_type: knix_file_locks::F_RDLCK, whence: 0, start: 35, length: 20 }, 0, 100);
+    assert(qg == 0 && q_gap.lock_type == knix_file_locks::F_UNLCK);
+    let q_left, ql = knix_file_locks::get_record_lock(table, key, false, 11, 2,
+        knix_file_locks::LockSpec { lock_type: knix_file_locks::F_WRLCK, whence: 0, start: 10, length: 30 }, 0, 100);
+    assert(ql == 0 && q_left.lock_type == knix_file_locks::F_WRLCK && q_left.start == 0 && q_left.length == 30 && q_left.pid == 10);
+    assert(knix_file_locks::set_record_lock(table, key, false, 11, 2, false, false, false, 5, 10) == knix_file_locks::ERR_AGAIN);
+    assert(knix_file_locks::set_record_lock(table, key, false, 11, 2, false, false, true, 5, 10) == knix_file_locks::WAIT);
+    assert(knix_file_locks::set_record_lock(table, key, false, 10, 1, true, false, false, 20, 69) == 0);
+    let q_merged, qm = knix_file_locks::get_record_lock(table, key, false, 11, 2,
+        knix_file_locks::LockSpec { lock_type: knix_file_locks::F_WRLCK, whence: 0, start: 0, length: 100 }, 0, 100);
+    assert(qm == 0 && q_merged.start == 0 && q_merged.length == 100 && q_merged.pid == 10);
+
+    // Deadlock detection: pid 10 holds [0..99], pid 11 holds [200..200], pid 10 waits on [200..200], pid 11 waits on [0..0].
+    assert(knix_file_locks::set_record_lock(table, key, false, 11, 2, true, false, false, 200, 200) == 0);
+    let w10 = knix_file_locks::LockWait { active: true, ofd: false, exclusive: true, key: key, owner_pid: 10, start: 200, end: 200 };
+    let w11 = knix_file_locks::LockWait { active: true, ofd: false, exclusive: true, key: key, owner_pid: 11, start: 0, end: 0 };
+    let waits: knix_file_locks::LockWait[1] = [w10];
+    assert(knix_file_locks::detect_deadlock(table, waits[..], w11));
+    knix_file_locks::release_posix_file(table, key, 10);
+    assert(!knix_file_locks::detect_deadlock(table, waits[..], w11));
+    assert(knix_file_locks::can_acquire_wait(table, w11));
+
+    // OFD vs POSIX conflict and l_pid == -1.
+    knix_file_locks::release_posix_process(table, 11);
+    assert(knix_file_locks::set_record_lock(table, key, true, 10, 100, true, false, false, 0, 49) == 0);
+    let q_ofd, qo = knix_file_locks::get_record_lock(table, key, true, 10, 101,
+        knix_file_locks::LockSpec { lock_type: knix_file_locks::F_RDLCK, whence: 0, start: 5, length: 5 }, 0, 100);
+    assert(qo == 0 && q_ofd.lock_type == knix_file_locks::F_WRLCK && q_ofd.pid == -1);
+    assert(knix_file_locks::set_record_lock(table, key, false, 10, 101, false, false, false, 5, 5) == knix_file_locks::ERR_AGAIN);
+    knix_file_locks::release_description(table, 100);
+    assert(knix_file_locks::set_record_lock(table, key, true, 10, 101, true, false, false, 0, 49) == 0);
+
+    // Blocking flock and upgrade release.
+    assert(knix_file_locks::flock_apply(table, key, 200, knix_file_locks::LOCK_EX) == 0);
+    assert(knix_file_locks::flock_apply(table, key, 201, knix_file_locks::LOCK_EX | knix_file_locks::LOCK_NB) == knix_file_locks::ERR_AGAIN);
+    assert(knix_file_locks::flock_apply(table, key, 201, knix_file_locks::LOCK_EX) == knix_file_locks::WAIT);
+    let fw = knix_file_locks::LockWait { active: true, is_flock: true, exclusive: true, key: key, desc_id: 201 };
+    assert(!knix_file_locks::can_acquire_wait(table, fw));
+    assert(knix_file_locks::flock_apply(table, key, 200, knix_file_locks::LOCK_UN) == 0);
+    assert(knix_file_locks::can_acquire_wait(table, fw));
+    assert(knix_file_locks::try_acquire_wait(table, fw) == 0);
 }
 
 fn check_dynamic_quotas() {

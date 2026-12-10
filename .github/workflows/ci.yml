@@ -88,6 +88,9 @@ jobs:
           rc=0
           timeout 10s ./build/knix run --cwd /no-such-dir -- ./build/linux-parity-o16-x86-64.elf || rc=$?
           [ "$rc" -eq 126 ]
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/file_locks.k build/linux-file-locks-x86-64.elf static
+          timeout 10s ./build/linux-file-locks-x86-64.elf native
+          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-file-locks-x86-64.elf
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_limits.k build/linux-limits-x86-64.elf static
           timeout 15s ./build/knix run -- ./build/linux-limits-x86-64.elf
           timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-limits-x86-64.elf file

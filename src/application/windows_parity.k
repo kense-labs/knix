@@ -9,6 +9,7 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
 import domain.resources.device_nodes;
+import domain.resources.file_locks;
 import domain.resources.file_metadata;
 import domain.resources.pipes;
 import domain.resources.unix_sockets;
@@ -44,12 +45,6 @@ let F_SEAL_WRITE: u32 = 8;
 let F_SEAL_FUTURE_WRITE: u32 = 16;
 let F_SEAL_EXEC: u32 = 32;
 
-let FLOCK_LIMIT: i64 = 64;
-let LOCK_SH: u64 = 1;
-let LOCK_EX: u64 = 2;
-let LOCK_NB: u64 = 4;
-let LOCK_UN: u64 = 8;
-
 struct MemFdEntry {
     active: bool = false,
     seals: u32 = 0,
@@ -65,19 +60,6 @@ struct MemFdEntry {
 struct MemFds {
     entries: MemFdEntry[MEMFD_LIMIT] = [MemFdEntry {}; MEMFD_LIMIT],
     next_inode: u64 = 0x50000001,
-}
-
-struct FlockEntry {
-    active: bool = false,
-    kind: knix_resources::ResourceKind = .File,
-    file_key: u64 = 0,
-    desc_id: u64 = 0,
-    exclusive: bool = false,
-}
-
-// shortcut: blocking flock without LOCK_NB returns EAGAIN on contention; add flock wait queue if cross-process blocking flock is needed.
-struct FlockTable {
-    entries: FlockEntry[FLOCK_LIMIT] = [FlockEntry {}; FLOCK_LIMIT],
 }
 
 fn copy_uts_field(buf: u8[:], offset: i64, value: const u8[:]) {
@@ -431,71 +413,158 @@ fn reap_memfds(memfds: MemFds&, table: const knix_resources::DescriptorTable&) {
     }
 }
 
-fn flock_apply(flocks: FlockTable&, table: const knix_resources::DescriptorTable&,
-               mount: const knix_workspace_files::Mount&, memfds: const MemFds&,
-               fd_arg: u64, op_raw: u64) -> i64 {
-    let fd = knix_resources::GuestFd { (fd_arg & 0xffffffff) as i64 };
-    let desc, found = knix_resources::describe(table, fd);
-    if !found || (desc.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
-    let op = op_raw & 0xffffffff;
-    let base = op & ~LOCK_NB;
-    if (op & ~(LOCK_SH | LOCK_EX | LOCK_NB | LOCK_UN)) != 0 ||
-       (base != LOCK_SH && base != LOCK_EX && base != LOCK_UN) {
-        return knix_abi::ERR_INVAL;
-    }
+fn lock_file_key(mount: const knix_workspace_files::Mount&, memfds: const MemFds&,
+                 desc: knix_resources::OpenFileDescription) -> knix_file_locks::LockFileKey {
     var file_key = desc.identity;
     if knix_workspace_files::mounted(desc.kind) {
         let st = knix_workspace_files::stat(mount, desc.resource as u64, "", false, false);
         if st.result == 0 { file_key = st.inode; }
     } else if desc.kind == .MemFd && desc.resource >= 0 && desc.resource < MEMFD_LIMIT {
         file_key = memfds.entries[desc.resource].inode;
-    } else if desc.kind == .File {
+    } else if desc.kind == .File || desc.kind == .Directory {
         file_key = desc.resource as u64;
     }
-    if base == LOCK_UN {
-        for i in FLOCK_LIMIT {
-            if flocks.entries[i].active && flocks.entries[i].desc_id == desc.identity {
-                flocks.entries[i] = FlockEntry {};
-            }
-        }
+    return knix_file_locks::LockFileKey { kind: desc.kind, id: file_key };
+}
+
+fn lock_file_size(files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
+                  memfds: const MemFds&, desc: knix_resources::OpenFileDescription) -> i64 {
+    if knix_workspace_files::mounted(desc.kind) {
+        let st = knix_workspace_files::stat(mount, desc.resource as u64, "", false, false);
+        if st.result == 0 { return st.size as i64; }
         return 0;
     }
-    let want_excl = base == LOCK_EX;
-    for e in flocks.entries {
-        if !e.active || e.desc_id == desc.identity { continue; }
-        if e.kind == desc.kind && e.file_key == file_key && (want_excl || e.exclusive) {
-            return knix_abi::ERR_AGAIN;
-        }
+    if desc.kind == .MemFd && desc.resource >= 0 && desc.resource < MEMFD_LIMIT {
+        return memfds.entries[desc.resource].size as i64;
     }
-    var slot: i64 = -1;
-    for i in FLOCK_LIMIT {
-        if flocks.entries[i].active && flocks.entries[i].desc_id == desc.identity {
-            slot = i;
-            break;
-        }
-        if !flocks.entries[i].active && slot < 0 { slot = i; }
+    if desc.kind == .File {
+        return knix_resources::file_size(files, knix_resources::FileId { desc.resource }) as i64;
     }
-    if slot < 0 { return -37; }
-    flocks.entries[slot] = FlockEntry {
-        active: true,
-        kind: desc.kind,
-        file_key: file_key,
-        desc_id: desc.identity,
-        exclusive: want_excl,
-    };
     return 0;
 }
 
-fn reap_flocks(flocks: FlockTable&, table: const knix_resources::DescriptorTable&) {
-    for i in FLOCK_LIMIT {
-        if !flocks.entries[i].active { continue; }
-        let id = flocks.entries[i].desc_id;
-        var live = false;
-        for desc in table.descriptions {
-            if desc.references > 0 && desc.identity == id { live = true; break; }
-        }
-        if !live { flocks.entries[i] = FlockEntry {}; }
+fn release_posix_on_close(locks: knix_file_locks::FileLockTable&, mount: const knix_workspace_files::Mount&,
+                          memfds: const MemFds&, desc: knix_resources::OpenFileDescription, owner_pid: i32) {
+    if owner_pid <= 0 || desc.references == 0 { return; }
+    if knix_workspace_files::mounted(desc.kind) || desc.kind == .MemFd ||
+       desc.kind == .File || desc.kind == .Directory {
+        knix_file_locks::release_posix_file(locks, lock_file_key(mount, memfds, desc), owner_pid);
     }
+}
+
+fn release_posix_for_close_op(locks: knix_file_locks::FileLockTable&, mount: const knix_workspace_files::Mount&,
+                              memfds: const MemFds&, table: const knix_resources::DescriptorTable&,
+                              owner_pid: i32, operation: u64, arg0: u64, arg1: u64, arg2: u64) {
+    if owner_pid <= 0 { return; }
+    if operation == knix_abi::SYS_CLOSE {
+        let desc, found = knix_resources::describe(table, knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 });
+        if found { release_posix_on_close(locks, mount, memfds, desc, owner_pid); }
+        return;
+    }
+    if operation == knix_abi::SYS_CLOSE_RANGE {
+        let first = arg0 & 0xffffffff;
+        let last = arg1 & 0xffffffff;
+        let flags = arg2 & 0xffffffff;
+        if first > last || (flags & ~6) != 0 || (flags & 4) != 0 { return; }
+        let limit = min(last, (knix_resources::FD_LIMIT - 1) as u64);
+        var cur = first;
+        while cur <= limit {
+            let desc, found = knix_resources::describe(table, knix_resources::GuestFd { cur as i64 });
+            if found { release_posix_on_close(locks, mount, memfds, desc, owner_pid); }
+            cur += 1;
+        }
+        return;
+    }
+    if operation == knix_abi::SYS_DUP2 || operation == knix_abi::SYS_DUP3 {
+        let src = (arg0 & 0xffffffff) as i64;
+        let dst = (arg1 & 0xffffffff) as i64;
+        if src == dst { return; }
+        let _, src_ok = knix_resources::describe(table, knix_resources::GuestFd { src });
+        if !src_ok { return; }
+        let dst_desc, dst_ok = knix_resources::describe(table, knix_resources::GuestFd { dst });
+        if dst_ok { release_posix_on_close(locks, mount, memfds, dst_desc, owner_pid); }
+    }
+}
+
+fn handle_file_lock(locks: knix_file_locks::FileLockTable&, memory: const knix_execution::GuestMemory&,
+                    code: const knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
+                    mount: const knix_workspace_files::Mount&, memfds: const MemFds&,
+                    table: const knix_resources::DescriptorTable&, owner_pid: i32,
+                    operation: u64, arg0: u64, arg1: u64, arg2: u64,
+                    out_wait: knix_file_locks::LockWait&) -> i64 {
+    out_wait = knix_file_locks::LockWait {};
+    let fd = knix_resources::GuestFd { (arg0 & 0xffffffff) as i64 };
+    let desc, found = knix_resources::describe(table, fd);
+    if !found || (desc.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
+    let key = lock_file_key(mount, memfds, desc);
+    if operation == knix_abi::SYS_FLOCK {
+        let op = arg1 & 0xffffffff;
+        let rc = knix_file_locks::flock_apply(locks, key, desc.identity, op);
+        if rc == knix_file_locks::WAIT {
+            out_wait = knix_file_locks::LockWait {
+                active: true,
+                is_flock: true,
+                exclusive: (op & ~knix_file_locks::LOCK_NB) == knix_file_locks::LOCK_EX,
+                key: key,
+                owner_pid: owner_pid,
+                desc_id: desc.identity,
+                syscall_op: knix_abi::SYS_FLOCK,
+            };
+        }
+        return rc;
+    }
+    let cmd = arg1 & 0xffffffff;
+    if !knix_workspace_files::mounted(desc.kind) && desc.kind != .MemFd &&
+       desc.kind != .File && desc.kind != .Directory {
+        return knix_abi::ERR_BADF;
+    }
+    let is_get = knix_file_locks::is_get_cmd(cmd);
+    let need = if is_get { knix_execution::CAN_READ | knix_execution::CAN_WRITE } else { knix_execution::CAN_READ };
+    if arg2 == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { arg2 }, need) < 32 {
+        return knix_abi::ERR_FAULT;
+    }
+    var raw: u8[32] = [0; 32];
+    knix_windows_code::read(code, arg2, raw[..]);
+    let spec = knix_file_locks::decode_flock(raw[..]);
+    let vrc = knix_file_locks::validate_spec(cmd, spec, desc.status_flags);
+    if vrc < 0 { return vrc; }
+    let ofd = knix_file_locks::is_ofd_cmd(cmd);
+    let fsize = lock_file_size(files, mount, memfds, desc);
+    let cur_off = desc.offset as i64;
+    if is_get {
+        let out_spec, grc = knix_file_locks::get_record_lock(locks, key, ofd, owner_pid,
+                                                             desc.identity, spec, cur_off, fsize);
+        if grc < 0 { return grc; }
+        knix_file_locks::encode_flock(out_spec, raw[..]);
+        knix_win::copy_native_bytes(arg2, raw[0], 32);
+        return 0;
+    }
+    let start, end, rrc = knix_file_locks::resolve_range(spec.whence, spec.start, spec.length, cur_off, fsize);
+    if rrc < 0 { return rrc; }
+    let blocking = knix_file_locks::is_blocking_cmd(cmd);
+    let unlock = spec.lock_type == knix_file_locks::F_UNLCK;
+    let exclusive = spec.lock_type == knix_file_locks::F_WRLCK;
+    let src = knix_file_locks::set_record_lock(locks, key, ofd, owner_pid, desc.identity,
+                                               exclusive, unlock, blocking, start, end);
+    if src == knix_file_locks::WAIT {
+        out_wait = knix_file_locks::LockWait {
+            active: true,
+            is_flock: false,
+            ofd: ofd,
+            exclusive: exclusive,
+            key: key,
+            owner_pid: owner_pid,
+            desc_id: desc.identity,
+            start: start,
+            end: end,
+            syscall_op: knix_abi::SYS_FCNTL,
+        };
+    }
+    return src;
+}
+
+fn reap_locks(locks: knix_file_locks::FileLockTable&, table: const knix_resources::DescriptorTable&) {
+    knix_file_locks::reap_descriptions(locks, table.descriptions[..]);
 }
 
 fn read_guest_off(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,

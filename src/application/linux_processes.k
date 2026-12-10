@@ -16,6 +16,7 @@ import domain.execution.signal_mask;
 import domain.execution.thread_group;
 import domain.policy.credentials;
 import domain.resources.descriptor_table;
+import domain.resources.file_locks;
 import domain.resources.unix_sockets;
 import domain.resources.virtual_files;
 import platform.linux_ptrace;
@@ -97,6 +98,7 @@ struct LinuxProcess {
     ready_wait: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
     sock_wait: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
     child_wait: ChildWait[knix_execution::THREAD_LIMIT] = [ChildWait {}; knix_execution::THREAD_LIMIT],
+    lock_wait: knix_file_locks::LockWait[knix_execution::THREAD_LIMIT] = [knix_file_locks::LockWait {}; knix_execution::THREAD_LIMIT],
     reply_restart: u64[knix_execution::THREAD_LIMIT] = [0; knix_execution::THREAD_LIMIT],
     vfork_wait_slot: i64 = -1,
     vfork_child_slot: i64 = -1,
@@ -130,7 +132,7 @@ fn active_count(pool: const ProcessPool&) -> i64 {
 fn is_thread_waiting(proc: const LinuxProcess&, slot: i64) -> bool {
     return proc.pipe_wait[slot] >= 0 || proc.ready_wait[slot] >= 0 ||
            proc.sock_wait[slot] >= 0 || proc.child_wait[slot].active ||
-           proc.vfork_wait_slot == slot;
+           proc.lock_wait[slot].active || proc.vfork_wait_slot == slot;
 }
 
 fn set_proc_exe(proc: LinuxProcess&, path: const u8[:]) {
@@ -181,12 +183,16 @@ fn close_all_fds(proc: LinuxProcess&, table: knix_resources::DescriptorTable&,
 }
 
 fn close_cloexec_fds(proc: LinuxProcess&, table: knix_resources::DescriptorTable&,
-                     ro_mounts: knix_ro_mount_io::HostMounts&, sockets: knix_unix_sockets::UnixSockets&) {
+                     ro_mounts: knix_ro_mount_io::HostMounts&, sockets: knix_unix_sockets::UnixSockets&,
+                     owner_pid: i32 = 0) {
     knix_resources::activate_bindings(table, proc.bindings);
     for i in knix_resources::FD_LIMIT {
         if table.close_on_exec[i] {
             let closed, released = knix_resources::close_and_release(table, knix_resources::GuestFd { i });
-            if closed { knix_io::release_description_resource(ro_mounts, table, sockets, released); }
+            if closed {
+                knix_io::release_posix_close(ro_mounts, released, owner_pid);
+                knix_io::release_description_resource(ro_mounts, table, sockets, released);
+            }
         }
     }
     proc.bindings = knix_resources::bindings(table);
@@ -662,6 +668,44 @@ fn wake_child_waiters(registry: knix_execution::ProcessRegistry&, pool: ProcessP
     return 0;
 }
 
+fn wake_lock_waiters(pool: ProcessPool&, locks: knix_file_locks::FileLockTable&, proc_idx: i64) -> i32 {
+    for tslot in knix_execution::THREAD_LIMIT {
+        if !pool.entries[proc_idx].lock_wait[tslot].active || pool.entries[proc_idx].threads.entries[tslot].id == 0 { continue; }
+        let wait = pool.entries[proc_idx].lock_wait[tslot];
+        let res = knix_file_locks::try_acquire_wait(locks, wait);
+        if res != knix_file_locks::WAIT {
+            pool.entries[proc_idx].lock_wait[tslot] = knix_file_locks::LockWait {};
+            pool.entries[proc_idx].threads.entries[tslot].reply = res;
+            pool.entries[proc_idx].threads.entries[tslot].reply_pending = true;
+            pool.entries[proc_idx].reply_restart[tslot] = 0;
+            continue;
+        }
+        let target = pool.entries[proc_idx].threads.entries[tslot].kernel_id;
+        var pending: u64 = 0;
+        let st = knix_linux_signal::pending(target, 0, pending);
+        if st < 0 { return st; }
+        var sig = knix_execution::interrupting_signal(pool.entries[proc_idx].actions, pending);
+        if sig == 0 {
+            let sh = knix_linux_signal::pending(target, 1, pending);
+            if sh < 0 { return sh; }
+            sig = knix_execution::interrupting_signal(pool.entries[proc_idx].actions, pending);
+        }
+        if sig != 0 {
+            let op = wait.syscall_op;
+            pool.entries[proc_idx].lock_wait[tslot] = knix_file_locks::LockWait {};
+            if (pool.entries[proc_idx].actions.flags[sig] & knix_execution::RESTART) != 0 {
+                pool.entries[proc_idx].threads.entries[tslot].reply = knix_abi::RESTART_SYSCALL;
+                pool.entries[proc_idx].reply_restart[tslot] = op;
+            } else {
+                pool.entries[proc_idx].threads.entries[tslot].reply = knix_abi::ERR_INTR;
+                pool.entries[proc_idx].reply_restart[tslot] = 0;
+            }
+            pool.entries[proc_idx].threads.entries[tslot].reply_pending = true;
+        }
+    }
+    return 0;
+}
+
 fn wake_vfork_parent(pool: ProcessPool&, child_idx: i64) {
     for p_idx in pool.entries.len {
         let p: LinuxProcess& = pool.entries[p_idx];
@@ -790,6 +834,7 @@ fn finish_child_process(registry: knix_execution::ProcessRegistry&, pool: Proces
     let child_vpid = registry.entries[child_idx].pid;
     let child_uid = child.identities[0].user.real;
     child.final_cpu = knix_execution::sum_cpu(sample_process_cpu(child), child.children_cpu);
+    knix_file_locks::release_posix_process(ro_mounts.locks, child_vpid);
     close_all_fds(child, table, ro_mounts, sockets);
     stop_workers(child);
     child.alive = false;

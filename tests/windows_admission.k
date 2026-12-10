@@ -222,6 +222,8 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
                             "\0--ro\0/tools/run-shebang\0", p_sh, "\0--ro\0/tools/loop-shebang\0", p_loop, "\0");
     if !check(knix, "run", parity_o16, 0, "", parity_grants, "") { return false; }
     if !check(knix, "run", parity_o16, 126, "", "--cwd\0/no-such-dir\0", "") { return false; }
+    defer delete_file(str(path, "/o19-locks.bin"));
+    if !check(knix, "run", beside(fixture, "file-locks-x86-64.elf"), 0, "", grant, "") { return false; }
     return true;
 }
 
