@@ -822,6 +822,21 @@ corrected command and exits with status 42. For a live Bash session,
 reuse the same loader and library grants, add `--tty` before `--`, and run
 `-- bash.elf --noprofile --norc -i`.
 
+The O24 Windows CI step runs these guest PTY checks (including Readline and
+job control) and a separate dynamic Bash command. It downloads Bash, glibc
+and libtinfo from the same pinned Ubuntu 24.04 amd64 image layer and verifies
+the layer and each file's SHA-256 before granting the snapshots. To repeat it
+on Windows x64 from a checkout, use Python 3 and pass the artifact directory
+containing `knix.exe` and `terminal-x86-64.elf`:
+
+```powershell
+python tests/o24_windows_bash.py suite
+```
+
+Each case must report its expected output line and exit with status 42. This
+checks Bash on a guest PTY, not a live host console, the hardware-off profile,
+or native-hardware performance.
+
 The Windows user-mode target also supports:
 - Pure-K native SFI CodeCache translation (`src/shim/x86_64/sfi_emit.k`) preserving W^X and AppContainer boundaries.
 - On-demand read-only directory mounts (`--ro-dir GUEST_DIR HOST_DIR`) backed by shared page sections, plus dynamic quotas (`--mem-limit`, `--max-fds`, `--max-procs`).

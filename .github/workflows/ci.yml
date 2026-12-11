@@ -271,6 +271,11 @@ jobs:
         run: |
           python tests/o23_lifecycle.py suite/o23-lifecycle-x86-64.elf --knix suite/knix.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify O24 Ubuntu Bash dynamic linking and interactive PTY
+        shell: pwsh
+        run: |
+          python tests/o24_windows_bash.py suite
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Measure Windows user-mode benchmark baseline
         working-directory: suite
         shell: pwsh
