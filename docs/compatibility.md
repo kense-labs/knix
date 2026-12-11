@@ -108,6 +108,36 @@ glibc interpreter and C library for dynamic fixtures.
 The pinned native AArch64 K bundle requires glibc 2.38 and a C++ runtime that
 provides `GLIBCXX_3.4.31`.
 
+### O23 Linux regression suite
+
+On either supported Linux architecture, run as a non-root user with
+`musl-gcc`, `python3`, `readelf`, and GNU `timeout` installed:
+
+```sh
+make check K="$(sh scripts/toolchain.sh)"
+sh tests/linux_o23.sh
+```
+
+The Linux CI matrix runs the O19/O20 fixtures directly and under Knix. It
+repeats the O19 file-lock cases ten times per execution mode without retrying
+failures. The O20 cases compare memory, file contents and offsets, process exit
+status, and syscall errors. AArch64 uses `clone(SIGCHLD)`, `openat`, and
+`rt_sigsuspend` for the fork, create, and signal-wait scenarios; this does not
+test x86-64-only syscall entries on AArch64. Global `sync` and Knix's `/work`
+and memfd noexec policy are guest-only assertions. The x86-64 instruction
+fixture remains in the x86-64 CI job.
+
+The lifecycle fixture runs under Knix on both Linux architectures and Windows
+x64, with a direct Linux comparison for `MAP_SHARED`. The host checks the
+file before guest exit after `MS_SYNC`, then checks that dirty bytes within
+EOF survive path- and fd-based truncation, discarded bytes stay zero after
+regrowth, and the final dirty write survives normal exit. Separate cases keep
+a child and its file descriptor live during normal exit, deadline expiry, and
+exit after exhausting the combined stdout/stderr quota. The host verifies both
+Linux workers have exited using pidfds; on Windows it verifies exclusive
+reopening of the child's workspace file. The quota check counts output record
+headers on Windows, but only payload bytes on Linux.
+
 ## Linux performance measurements
 
 On a matching 4 KiB-page Linux host, use the pinned K compiler and `musl-gcc`

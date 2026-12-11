@@ -1,9 +1,12 @@
 import knix_core from "../../src";
-import knix_core.platform.linux_kernel;
 import knix_core.shim.elf64;
 import knix_core.shim.linux_x86_64.syscall;
+import fixtures from ".";
+import fixtures.linux_regression_abi;
 
-let CWD: u64 = 0xffffff9c;
+namespace abi = knix_regression_abi;
+
+let CWD: u64 = abi::CWD;
 let O_RDONLY: u64 = 0;
 let O_RDWR: u64 = 2;
 let O_CREAT: u64 = 0x40;
@@ -27,10 +30,10 @@ let LOCK_UN: u64 = 8;
 
 let ERR_DEADLK: i64 = -35;
 
-fn address(data: const u8[:]) -> u64 { return knix_linux_kernel::buffer_address(data); }
+fn address(data: const u8[:]) -> u64 { return abi::address(data); }
 
 fn call(number: u64, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0, f: u64 = 0) -> i64 {
-    return knix_linux_kernel::knix_linux_syscall(number as u32, a, b, c, d, e, f);
+    return abi::call(number, a, b, c, d, e, f);
 }
 
 fn put_le(buf: u8[:], off: i64, val: u64, width: i64) {
@@ -46,14 +49,16 @@ fn pack_flock(buf: u8[:], l_type: u16, whence: u16, start: i64, length: i64, pid
     put_le(buf, 24, (pid as! u64) & 0xffffffff, 4);
 }
 
-fn sleep_ms(ms: u64) {
-    let ts: u64[2] = [0, ms * 1_000_000];
-    call(knix_abi::SYS_NANOSLEEP, address(bytes_of(ts)), 0);
+fn read_tag(fd: i32, tag: u8) -> bool {
+    var ch: u8[1] = [0];
+    return abi::poll_read(fd, 2000) == 1 &&
+           call(knix_abi::SYS_READ, fd as u64, address(ch[..]), 1) == 1 && ch[0] == tag;
 }
 
-fn check_posix_records(path: const u8[:]) -> i32 {
-    let f1 = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
-    let f2 = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDWR, 0);
+fn check_posix_records(path: u64, use_dup: bool) -> i32 {
+    let f1 = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+    let f2 = if use_dup { call(knix_abi::SYS_DUP, f1 as u64) }
+             else { call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR, 0) };
     if f1 < 0 || f2 < 0 { return 10; }
     defer call(knix_abi::SYS_CLOSE, f1 as u64);
     var seed: u8[100] = [65; 100];
@@ -67,7 +72,7 @@ fn check_posix_records(path: const u8[:]) -> i32 {
     if call(knix_abi::SYS_FCNTL, f1 as u64, F_SETLK, address(fl[..])) != 0 { call(knix_abi::SYS_CLOSE, f2 as u64); return 13; }
 
     let ppid = call(knix_abi::SYS_GETPID) as i32;
-    let c1 = call(knix_abi::SYS_FORK);
+    let c1 = abi::fork_process();
     if c1 < 0 { call(knix_abi::SYS_CLOSE, f2 as u64); return 14; }
     if c1 == 0 {
         var q: u8[32] = [0; 32];
@@ -121,7 +126,7 @@ fn check_posix_records(path: const u8[:]) -> i32 {
     }
     defer call(knix_abi::SYS_CLOSE, sync_p[0] as u64);
     defer call(knix_abi::SYS_CLOSE, done_p[0] as u64);
-    let c2 = call(knix_abi::SYS_FORK);
+    let c2 = abi::fork_process();
     if c2 < 0 {
         call(knix_abi::SYS_CLOSE, sync_p[1] as u64);
         call(knix_abi::SYS_CLOSE, done_p[1] as u64);
@@ -131,6 +136,8 @@ fn check_posix_records(path: const u8[:]) -> i32 {
     if c2 == 0 {
         call(knix_abi::SYS_CLOSE, sync_p[0] as u64);
         call(knix_abi::SYS_CLOSE, done_p[0] as u64);
+        // Closing a copy in the child must not release the parent's process-owned lock.
+        if call(knix_abi::SYS_CLOSE, f2 as u64) != 0 { call(knix_abi::SYS_EXIT_GROUP, 24); }
         var q: u8[32] = [0; 32];
         pack_flock(q[..], F_WRLCK, 0, 0, 100);
         if call(knix_abi::SYS_FCNTL, f1 as u64, F_GETLK, address(q[..])) != 0 ||
@@ -146,18 +153,19 @@ fn check_posix_records(path: const u8[:]) -> i32 {
     }
     call(knix_abi::SYS_CLOSE, sync_p[1] as u64);
     call(knix_abi::SYS_CLOSE, done_p[1] as u64);
-    var ch: u8[1] = [0];
-    if call(knix_abi::SYS_READ, sync_p[0] as u64, address(ch[..]), 1) != 1 { call(knix_abi::SYS_CLOSE, f2 as u64); return 26; }
-    sleep_ms(20);
+    if !read_tag(sync_p[0], 83) || abi::poll_read(done_p[0], 20) != 0 {
+        call(knix_abi::SYS_CLOSE, f2 as u64);
+        return 26;
+    }
     // Closing f2 MUST release parent's POSIX lock held via f1 and unblock child c2!
     if call(knix_abi::SYS_CLOSE, f2 as u64) != 0 { return 27; }
-    if call(knix_abi::SYS_READ, done_p[0] as u64, address(ch[..]), 1) != 1 || ch[0] != 68 { return 28; }
+    if !read_tag(done_p[0], 68) { return 28; }
     if call(knix_abi::SYS_WAIT4, c2 as u64, address(bytes_of(wst))) != c2 || wst[0] != 0 { return 29; }
     return 0;
 }
 
-fn check_deadlock(path: const u8[:]) -> i32 {
-    let fd = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+fn check_deadlock(path: u64) -> i32 {
+    let fd = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
     if fd < 0 { return 30; }
     defer call(knix_abi::SYS_CLOSE, fd as u64);
     var fl: u8[32] = [0; 32];
@@ -174,7 +182,7 @@ fn check_deadlock(path: const u8[:]) -> i32 {
     defer call(knix_abi::SYS_CLOSE, p2[1] as u64);
     defer call(knix_abi::SYS_CLOSE, res_p[0] as u64);
 
-    let child = call(knix_abi::SYS_FORK);
+    let child = abi::fork_process();
     if child < 0 { return 33; }
     if child == 0 {
         call(knix_abi::SYS_CLOSE, p1[0] as u64);
@@ -214,10 +222,10 @@ fn check_deadlock(path: const u8[:]) -> i32 {
     return if ok { 0 } else { 39 };
 }
 
-fn check_ofd_locks(path: const u8[:]) -> i32 {
-    let d1 = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
-    let d2 = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDWR, 0);
-    let ro = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDONLY, 0);
+fn check_ofd_locks(path: u64) -> i32 {
+    let d1 = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+    let d2 = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR, 0);
+    let ro = call(knix_abi::SYS_OPENAT, CWD, path, O_RDONLY, 0);
     if d1 < 0 || d2 < 0 || ro < 0 { return 40; }
     defer call(knix_abi::SYS_CLOSE, d2 as u64);
     defer call(knix_abi::SYS_CLOSE, ro as u64);
@@ -288,10 +296,57 @@ fn check_ofd_locks(path: const u8[:]) -> i32 {
     return 0;
 }
 
-fn check_blocking_flock(path: const u8[:]) -> i32 {
-    let f1 = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+fn check_ofd_wait_after_fork(path: u64) -> i32 {
+    let holder = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+    if holder < 0 { return 66; }
+    var held = true;
+    defer { if held { call(knix_abi::SYS_CLOSE, holder as u64); } }
+    var fl: u8[32] = [0; 32];
+    pack_flock(fl[..], F_WRLCK, 0, 0, 10);
+    if call(knix_abi::SYS_FCNTL, holder as u64, F_OFD_SETLK, address(fl[..])) != 0 { return 67; }
+
+    var ready: i32[2] = [-1, -1];
+    var done: i32[2] = [-1, -1];
+    if call(knix_abi::SYS_PIPE2, address(bytes_of(ready)), 0) != 0 ||
+       call(knix_abi::SYS_PIPE2, address(bytes_of(done)), 0) != 0 { return 68; }
+    defer call(knix_abi::SYS_CLOSE, ready[0] as u64);
+    defer call(knix_abi::SYS_CLOSE, done[0] as u64);
+    let child = abi::fork_process();
+    if child < 0 { return 69; }
+    if child == 0 {
+        call(knix_abi::SYS_CLOSE, ready[0] as u64);
+        call(knix_abi::SYS_CLOSE, done[0] as u64);
+        // Setting the same lock through the inherited fd succeeds: it has the same owner.
+        if call(knix_abi::SYS_FCNTL, holder as u64, F_OFD_SETLK, address(fl[..])) != 0 ||
+           call(knix_abi::SYS_CLOSE, holder as u64) != 0 { call(knix_abi::SYS_EXIT_GROUP, 70); }
+        let other = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR, 0);
+        if other < 0 || call(knix_abi::SYS_FCNTL, other as u64, F_OFD_SETLK, address(fl[..])) != knix_abi::ERR_AGAIN ||
+           call(knix_abi::SYS_WRITE, ready[1] as u64, address("W"), 1) != 1 { call(knix_abi::SYS_EXIT_GROUP, 71); }
+        if call(knix_abi::SYS_FCNTL, other as u64, F_OFD_SETLKW, address(fl[..])) != 0 ||
+           call(knix_abi::SYS_WRITE, done[1] as u64, address("D"), 1) != 1 { call(knix_abi::SYS_EXIT_GROUP, 72); }
+        call(knix_abi::SYS_EXIT_GROUP, 0);
+    }
+    call(knix_abi::SYS_CLOSE, ready[1] as u64);
+    call(knix_abi::SYS_CLOSE, done[1] as u64);
+    if !read_tag(ready[0], 87) || abi::poll_read(done[0], 20) != 0 { return 73; }
+    if call(knix_abi::SYS_CLOSE, holder as u64) != 0 { return 74; }
+    held = false;
+    if !read_tag(done[0], 68) { return 75; }
+    var status: u32[1] = [0];
+    if call(knix_abi::SYS_WAIT4, child as u64, address(bytes_of(status))) != child || status[0] != 0 { return 76; }
+
+    // The child exited with its lock still held; an independent open can now lock.
+    let probe = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR, 0);
+    if probe < 0 { return 77; }
+    defer call(knix_abi::SYS_CLOSE, probe as u64);
+    return if call(knix_abi::SYS_FCNTL, probe as u64, F_OFD_SETLK, address(fl[..])) == 0 { 0 } else { 78 };
+}
+
+fn check_blocking_flock(path: u64, release_by_close: bool) -> i32 {
+    let f1 = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
     if f1 < 0 { return 55; }
-    defer call(knix_abi::SYS_CLOSE, f1 as u64);
+    var held = true;
+    defer { if held { call(knix_abi::SYS_CLOSE, f1 as u64); } }
     if call(knix_abi::SYS_FLOCK, f1 as u64, LOCK_EX) != 0 { return 56; }
 
     var sync_p: i32[2] = [-1, -1];
@@ -301,13 +356,13 @@ fn check_blocking_flock(path: const u8[:]) -> i32 {
     defer call(knix_abi::SYS_CLOSE, sync_p[0] as u64);
     defer call(knix_abi::SYS_CLOSE, done_p[0] as u64);
 
-    let c1 = call(knix_abi::SYS_FORK);
+    let c1 = abi::fork_process();
     if c1 < 0 { return 58; }
     if c1 == 0 {
         call(knix_abi::SYS_CLOSE, f1 as u64);
         call(knix_abi::SYS_CLOSE, sync_p[0] as u64);
         call(knix_abi::SYS_CLOSE, done_p[0] as u64);
-        let f2 = call(knix_abi::SYS_OPENAT, CWD, address(path), O_RDWR, 0);
+        let f2 = call(knix_abi::SYS_OPENAT, CWD, path, O_RDWR, 0);
         if f2 < 0 { call(knix_abi::SYS_EXIT_GROUP, 59); }
         if call(knix_abi::SYS_FLOCK, f2 as u64, LOCK_EX | LOCK_NB) != knix_abi::ERR_AGAIN {
             call(knix_abi::SYS_EXIT_GROUP, 60);
@@ -324,25 +379,31 @@ fn check_blocking_flock(path: const u8[:]) -> i32 {
     }
     call(knix_abi::SYS_CLOSE, sync_p[1] as u64);
     call(knix_abi::SYS_CLOSE, done_p[1] as u64);
-    var ch: u8[1] = [0];
-    if call(knix_abi::SYS_READ, sync_p[0] as u64, address(ch[..]), 1) != 1 { return 62; }
-    sleep_ms(20);
-    if call(knix_abi::SYS_FLOCK, f1 as u64, LOCK_UN) != 0 { return 63; }
-    if call(knix_abi::SYS_READ, done_p[0] as u64, address(ch[..]), 1) != 1 || ch[0] != 75 { return 64; }
+    if !read_tag(sync_p[0], 87) || abi::poll_read(done_p[0], 20) != 0 { return 62; }
+    let released = if release_by_close { call(knix_abi::SYS_CLOSE, f1 as u64) }
+                   else { call(knix_abi::SYS_FLOCK, f1 as u64, LOCK_UN) };
+    if released != 0 { return 63; }
+    if release_by_close { held = false; }
+    if !read_tag(done_p[0], 75) { return 64; }
     var wst: u32[1] = [0];
     if call(knix_abi::SYS_WAIT4, c1 as u64, address(bytes_of(wst))) != c1 || wst[0] != 0 { return 65; }
     return 0;
 }
 
-export fn knix_fixture_main(argc: i32) -> i32 {
-    let path = if argc > 1 { "/tmp/knix-native-o19-locks.bin\0" } else { "/work/o19-locks.bin\0" };
-    var rc = check_posix_records(path);
+export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
+    let path = if argc > 1 { argv[1] } else { address("/work/o19-locks.bin\0") };
+    defer call(knix_abi::SYS_UNLINKAT, CWD, path, 0);
+    var rc = check_posix_records(path, false);
+    if rc != 0 { return rc; }
+    rc = check_posix_records(path, true);
     if rc != 0 { return rc; }
     rc = check_deadlock(path);
     if rc != 0 { return rc; }
     rc = check_ofd_locks(path);
     if rc != 0 { return rc; }
-    rc = check_blocking_flock(path);
-    call(knix_abi::SYS_UNLINKAT, CWD, address(path), 0);
-    return rc;
+    rc = check_ofd_wait_after_fork(path);
+    if rc != 0 { return rc; }
+    rc = check_blocking_flock(path, false);
+    if rc != 0 { return rc; }
+    return check_blocking_flock(path, true);
 }

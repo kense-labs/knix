@@ -88,11 +88,6 @@ jobs:
           rc=0
           timeout 10s ./build/knix run --cwd /no-such-dir -- ./build/linux-parity-o16-x86-64.elf || rc=$?
           [ "$rc" -eq 126 ]
-          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/file_locks.k build/linux-file-locks-x86-64.elf static
-          timeout 10s ./build/linux-file-locks-x86-64.elf native
-          timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-file-locks-x86-64.elf
-          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/syscalls_o20.k build/linux-syscalls-o20-x86-64.elf static
-          timeout 15s ./build/knix run --rw "$temp" --ro /tools/o20-self ./build/linux-syscalls-o20-x86-64.elf -- ./build/linux-syscalls-o20-x86-64.elf
           "$(sh scripts/toolchain.sh)" run tests/fixtures/windows_isa_o20.k --offline > build/linux-isa-o20-x86-64.S
           cc -nostdlib -static -no-pie -Wl,-e,_start build/linux-isa-o20-x86-64.S -o build/linux-isa-o20-x86-64.elf
           rc=0
@@ -108,6 +103,9 @@ jobs:
           rc=0
           timeout 15s ./build/knix run --rw "$temp" -- ./build/linux-limits-x86-64.elf file size default signal || rc=$?
           [ "$rc" -eq 153 ]
+      - name: Verify O23 Linux file locks, syscalls, and lifecycle
+        if: runner.os == 'Linux'
+        run: sh tests/linux_o23.sh
       - name: Verify Linux vector futex waits
         if: runner.os == 'Linux'
         run: |
@@ -257,6 +255,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: windows-user-mode-suite
@@ -266,6 +265,11 @@ jobs:
         shell: pwsh
         run: |
           .\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf .\interpreter.so .\files-x86-64.elf
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify O23 Windows writeback, output quota and teardown
+        shell: pwsh
+        run: |
+          python tests/o23_lifecycle.py suite/o23-lifecycle-x86-64.elf --knix suite/knix.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Measure Windows user-mode benchmark baseline
         working-directory: suite

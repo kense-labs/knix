@@ -2,13 +2,16 @@ import knix_core from "../../src";
 import knix_core.platform.linux_kernel;
 import knix_core.shim.elf64;
 import knix_core.shim.linux_x86_64.syscall;
+import fixtures from ".";
+import fixtures.linux_regression_abi;
 
-let CWD: u64 = 0xffffff9c;
+namespace abi = knix_regression_abi;
+
+let CWD: u64 = abi::CWD;
 let O_RDONLY: u64 = 0;
 let O_RDWR: u64 = 2;
 let O_CREAT: u64 = 0x40;
 let O_TRUNC: u64 = 0x200;
-let O_DIRECTORY: u64 = 0x10000;
 
 let PROT_RW: u64 = 3;
 let MAP_PRIVATE_ANON: u64 = 0x22;
@@ -38,6 +41,7 @@ let RLIMIT_MEMLOCK: u64 = 8;
 let RLIMIT_AS: u64 = 9;
 
 extern fn knix_fixture_copy_memory(target: u64, source: u64, length: u64);
+extern fn knix_fixture_compare(actual: u64, expected: const u8&) -> i32;
 extern fn knix_o20_sig_handler() -> u64;
 extern fn knix_o20_sig_restorer() -> u64;
 extern fn knix_o20_sig_count() -> u64;
@@ -45,7 +49,7 @@ extern fn knix_o20_sig_count() -> u64;
 fn address(data: const u8[:]) -> u64 { return knix_linux_kernel::buffer_address(data); }
 
 fn call(number: u64, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0, f: u64 = 0) -> i64 {
-    return knix_linux_kernel::knix_linux_syscall(number as u32, a, b, c, d, e, f);
+    return abi::call(number, a, b, c, d, e, f);
 }
 
 fn check_brk() -> i32 {
@@ -61,7 +65,7 @@ fn check_brk() -> i32 {
     if call(knix_abi::SYS_BRK, 0x1000) != ((base + 4096) as i64) { return 14; }
     if call(knix_abi::SYS_BRK, base) != b0 { return 15; }
 
-    let pid = call(knix_abi::SYS_FORK);
+    let pid = abi::fork_process();
     if pid < 0 { return 16; }
     if pid == 0 {
         let lim: u64[2] = [65536, 65536];
@@ -130,9 +134,9 @@ fn check_mremap_madvise() -> i32 {
     return 0;
 }
 
-fn check_io_and_splice() -> i32 {
-    let io_path = "/work/o20-io.bin\0";
-    let cfd = call(knix_abi::SYS_CREAT, address(io_path), 0x1a4);
+fn check_io_and_splice(native: bool) -> i32 {
+    let io_path = "o20-io.bin\0";
+    let cfd = abi::creat(address(io_path), 0x1a4);
     if cfd < 0 { return 40; }
     var dummy: u8[4] = [0; 4];
     if call(knix_abi::SYS_READ, cfd as u64, address(dummy[..]), 4) != knix_abi::ERR_BADF {
@@ -159,7 +163,9 @@ fn check_io_and_splice() -> i32 {
     // pwritev2(offset=-1, RWF_APPEND) appends at EOF (16 -> 19) and updates offset.
     let aiov: u64[2] = [address("END"), 3];
     if call(knix_abi::SYS_PWRITEV2, fd as u64, address(bytes_of(aiov)), 1, 0xffffffffffffffff, 0, RWF_APPEND) != 3 { return 46; }
-    if call(knix_abi::SYS_LSEEK, fd as u64, 0, 1) != 19 { return 47; }
+    var tail: u8[3] = [0; 3];
+    if call(knix_abi::SYS_LSEEK, fd as u64, 0, 1) != 19 ||
+       call(knix_abi::SYS_PREAD64, fd as u64, address(tail[..]), 3, 16) != 3 || tail[..] != "END" { return 47; }
     // preadv2(offset=-1, flags=0) uses and advances current offset; invalid flag -> EOPNOTSUPP.
     if call(knix_abi::SYS_LSEEK, fd as u64, 4, 0) != 4 { return 48; }
     var r3: u8[6] = [0; 6];
@@ -176,7 +182,8 @@ fn check_io_and_splice() -> i32 {
     if call(knix_abi::SYS_FALLOCATE, fd as u64, 2, 0, 8) != knix_abi::ERR_OPNOTSUPP { return 53; }
     if call(knix_abi::SYS_FADVISE64, fd as u64, 0, 64, 0) != 0 ||
        call(knix_abi::SYS_FADVISE64, fd as u64, 0, 64, 99) != knix_abi::ERR_INVAL { return 54; }
-    if call(knix_abi::SYS_SYNC) != 0 || call(knix_abi::SYS_SYNCFS, fd as u64) != 0 ||
+    // Native sync() would flush unrelated host filesystems; only exercise the guest entry.
+    if (!native && call(knix_abi::SYS_SYNC) != 0) || call(knix_abi::SYS_SYNCFS, fd as u64) != 0 ||
        call(knix_abi::SYS_SYNCFS, 999) != knix_abi::ERR_BADF { return 55; }
 
     // fallocate on memfd respects F_SEAL_GROW.
@@ -186,7 +193,8 @@ fn check_io_and_splice() -> i32 {
     if call(knix_abi::SYS_FALLOCATE, mfd as u64, 0, 0, 32) != 0 ||
        call(knix_abi::SYS_LSEEK, mfd as u64, 0, 2) != 32 { return 57; }
     if call(knix_abi::SYS_FCNTL, mfd as u64, 1033, 4) != 0 ||
-       call(knix_abi::SYS_FALLOCATE, mfd as u64, 0, 0, 64) != knix_abi::ERR_PERM { return 58; }
+       call(knix_abi::SYS_FALLOCATE, mfd as u64, 0, 0, 64) != knix_abi::ERR_PERM ||
+       call(knix_abi::SYS_LSEEK, mfd as u64, 0, 2) != 32 { return 58; }
 
     // splice: file -> pipe -> pipe -> file (with explicit out_off).
     var p: i32[2] = [-1, -1];
@@ -199,8 +207,8 @@ fn check_io_and_splice() -> i32 {
     defer call(knix_abi::SYS_CLOSE, q[1] as u64);
     if call(knix_abi::SYS_FADVISE64, p[0] as u64, 0, 0, 0) != knix_abi::ERR_SPIPE { return 60; }
 
-    let s_in = call(knix_abi::SYS_OPENAT, CWD, address("/work/o20-sp-in.bin\0"), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
-    let s_out = call(knix_abi::SYS_OPENAT, CWD, address("/work/o20-sp-out.bin\0"), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+    let s_in = call(knix_abi::SYS_OPENAT, CWD, address("o20-sp-in.bin\0"), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+    let s_out = call(knix_abi::SYS_OPENAT, CWD, address("o20-sp-out.bin\0"), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
     if s_in < 0 || s_out < 0 { return 61; }
     defer call(knix_abi::SYS_CLOSE, s_in as u64);
     defer call(knix_abi::SYS_CLOSE, s_out as u64);
@@ -221,35 +229,40 @@ fn check_io_and_splice() -> i32 {
     return 0;
 }
 
+fn read_inner(fd: i64) -> bool {
+    if fd < 0 { return false; }
+    defer call(knix_abi::SYS_CLOSE, fd as u64);
+    var data: u8[2] = [0; 2];
+    return call(knix_abi::SYS_READ, fd as u64, address(data[..]), 2) == 2 && data[..] == "ok";
+}
+
 fn check_openat2() -> i32 {
-    call(knix_abi::SYS_MKDIRAT, CWD, address("/work/o20-sub\0"), 0x1ed);
-    let inner = call(knix_abi::SYS_OPENAT, CWD, address("/work/o20-sub/inner.txt\0"), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
+    call(knix_abi::SYS_MKDIRAT, CWD, address("o20-sub\0"), 0x1ed);
+    let inner = call(knix_abi::SYS_OPENAT, CWD, address("o20-sub/inner.txt\0"), O_RDWR | O_CREAT | O_TRUNC, 0x1a4);
     if inner < 0 { return 70; }
     call(knix_abi::SYS_WRITE, inner as u64, address("ok"), 2);
     call(knix_abi::SYS_CLOSE, inner as u64);
-    call(knix_abi::SYS_UNLINKAT, CWD, address("/work/o20-link\0"), 0);
-    if call(knix_abi::SYS_SYMLINKAT, address("/work/o20-sub/inner.txt\0"), CWD, address("/work/o20-link\0")) != 0 { return 71; }
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-link\0"), 0);
+    if call(knix_abi::SYS_SYMLINKAT, address("o20-sub/inner.txt\0"), CWD, address("o20-link\0")) != 0 { return 71; }
 
-    let dfd = call(knix_abi::SYS_OPENAT, CWD, address("/work/o20-sub\0"), O_RDONLY | O_DIRECTORY, 0);
+    let dfd = call(knix_abi::SYS_OPENAT, CWD, address("o20-sub\0"), O_RDONLY | abi::directory_flag(), 0);
     if dfd < 0 { return 72; }
     defer call(knix_abi::SYS_CLOSE, dfd as u64);
 
     let how_beneath: u64[3] = [O_RDONLY, 0, RESOLVE_BENEATH];
     let f1 = call(knix_abi::SYS_OPENAT2, dfd as u64, address("inner.txt\0"), address(bytes_of(how_beneath)), 24);
-    if f1 < 0 { return 73; }
-    call(knix_abi::SYS_CLOSE, f1 as u64);
+    if !read_inner(f1) { return 73; }
     if call(knix_abi::SYS_OPENAT2, dfd as u64, address("../o20-io.bin\0"), address(bytes_of(how_beneath)), 24) != knix_abi::ERR_XDEV ||
-       call(knix_abi::SYS_OPENAT2, dfd as u64, address("/work/o20-io.bin\0"), address(bytes_of(how_beneath)), 24) != knix_abi::ERR_XDEV {
+       call(knix_abi::SYS_OPENAT2, dfd as u64, address("/o20-io.bin\0"), address(bytes_of(how_beneath)), 24) != knix_abi::ERR_XDEV {
         return 74;
     }
 
     let how_in_root: u64[3] = [O_RDONLY, 0, RESOLVE_IN_ROOT];
     let f2 = call(knix_abi::SYS_OPENAT2, dfd as u64, address("../../inner.txt\0"), address(bytes_of(how_in_root)), 24);
-    if f2 < 0 { return 75; }
-    call(knix_abi::SYS_CLOSE, f2 as u64);
+    if !read_inner(f2) { return 75; }
 
     let how_nosym: u64[3] = [O_RDONLY, 0, RESOLVE_NO_SYMLINKS];
-    if call(knix_abi::SYS_OPENAT2, CWD, address("/work/o20-link\0"), address(bytes_of(how_nosym)), 24) != knix_abi::ERR_LOOP { return 76; }
+    if call(knix_abi::SYS_OPENAT2, CWD, address("o20-link\0"), address(bytes_of(how_nosym)), 24) != knix_abi::ERR_LOOP { return 76; }
     let how_nomagic: u64[3] = [O_RDONLY, 0, RESOLVE_NO_MAGICLINKS];
     if call(knix_abi::SYS_OPENAT2, CWD, address("/proc/self/exe\0"), address(bytes_of(how_nomagic)), 24) != knix_abi::ERR_LOOP { return 77; }
 
@@ -257,24 +270,37 @@ fn check_openat2() -> i32 {
     if call(knix_abi::SYS_OPENAT2, dfd as u64, address("inner.txt\0"), address(bytes_of(how_bad_ext)), 32) != knix_abi::ERR_2BIG { return 78; }
     let how_zero_ext: u64[4] = [O_RDONLY, 0, 0, 0];
     let f3 = call(knix_abi::SYS_OPENAT2, dfd as u64, address("inner.txt\0"), address(bytes_of(how_zero_ext)), 32);
-    if f3 < 0 { return 79; }
-    call(knix_abi::SYS_CLOSE, f3 as u64);
+    if !read_inner(f3) { return 79; }
 
     let how_conflict: u64[3] = [O_RDONLY, 0, RESOLVE_BENEATH | RESOLVE_IN_ROOT];
     if call(knix_abi::SYS_OPENAT2, dfd as u64, address("inner.txt\0"), address(bytes_of(how_conflict)), 24) != knix_abi::ERR_INVAL { return 80; }
     return 0;
 }
 
-fn check_pause_and_limits() -> i32 {
+fn check_pause_and_limits(native: bool) -> i32 {
     // pause woken by ITIMER_REAL -> -EINTR.
-    let act: u64[4] = [knix_o20_sig_handler(), 0x04000000, knix_o20_sig_restorer(), 0];
+    let arm = abi::arm64();
+    let suspend = arm || native;
+    let act: u64[4] = [knix_o20_sig_handler(), if arm { 0 } else { 0x04000000 },
+                      if arm { 0 } else { knix_o20_sig_restorer() }, 0];
     if call(knix_abi::SYS_RT_SIGACTION, 14, address(bytes_of(act)), 0, 8) != 0 { return 81; }
+    let alarm_mask: u64[1] = [1 << 13];
+    var previous: u64[1] = [0];
+    if suspend && call(knix_abi::SYS_RT_SIGPROCMASK, 0, address(bytes_of(alarm_mask)), address(bytes_of(previous)), 8) != 0 { return 102; }
     let itv: u64[4] = [0, 0, 0, 30000];
     if call(knix_abi::SYS_SETITIMER, 0, address(bytes_of(itv)), 0) != 0 { return 82; }
-    if call(knix_abi::SYS_PAUSE) != knix_abi::ERR_INTR || knix_o20_sig_count() < 1 { return 83; }
+    let unblocked: u64[1] = [previous[0] & ~alarm_mask[0]];
+    let result = if suspend { call(knix_abi::SYS_RT_SIGSUSPEND, address(bytes_of(unblocked)), 8) }
+                 else { call(knix_abi::SYS_PAUSE) };
+    if result != knix_abi::ERR_INTR || knix_o20_sig_count() != 1 { return 83; }
+    if suspend {
+        var after: u64[1] = [0];
+        if call(knix_abi::SYS_RT_SIGPROCMASK, 2, address(bytes_of(previous)), address(bytes_of(after)), 8) != 0 ||
+           after[0] != (previous[0] | alarm_mask[0]) { return 103; }
+    }
 
     // Extended RLIMITs (CPU, MEMLOCK, NPROC, AS).
-    let pid = call(knix_abi::SYS_FORK);
+    let pid = abi::fork_process();
     if pid < 0 { return 84; }
     if pid == 0 {
         var r: u64[2] = [0, 0];
@@ -282,7 +308,7 @@ fn check_pause_and_limits() -> i32 {
            call(knix_abi::SYS_GETRLIMIT, RLIMIT_MEMLOCK, address(bytes_of(r))) != 0 { call(knix_abi::SYS_EXIT_GROUP, 85); }
         let nproc_lim: u64[2] = [1, 1];
         if call(knix_abi::SYS_SETRLIMIT, RLIMIT_NPROC, address(bytes_of(nproc_lim))) != 0 { call(knix_abi::SYS_EXIT_GROUP, 86); }
-        if call(knix_abi::SYS_FORK) != knix_abi::ERR_AGAIN { call(knix_abi::SYS_EXIT_GROUP, 87); }
+        if abi::fork_process() != knix_abi::ERR_AGAIN { call(knix_abi::SYS_EXIT_GROUP, 87); }
         let as_lim: u64[2] = [4096, 4096];
         if call(knix_abi::SYS_SETRLIMIT, RLIMIT_AS, address(bytes_of(as_lim))) != 0 { call(knix_abi::SYS_EXIT_GROUP, 88); }
         if call(knix_abi::SYS_MMAP, 0, 8192, PROT_RW, MAP_PRIVATE_ANON, 0xffffffffffffffff, 0) != knix_abi::ERR_NOMEM {
@@ -295,24 +321,50 @@ fn check_pause_and_limits() -> i32 {
     return 0;
 }
 
-fn check_execveat() -> i32 {
-    let argv: u64[3] = [address("/tools/o20-self\0"), address("after-exec\0"), 0];
-    // /work and memfd must remain noexec via execveat.
-    if call(knix_abi::SYS_EXECVEAT, CWD, address("/work/o20-io.bin\0"), address(bytes_of(argv)), 0, 0) != knix_abi::ERR_ACCES {
-        return 91;
-    }
+fn check_execveat_noexec(source: u64, argv: u64) -> i32 {
+    let in_fd = call(knix_abi::SYS_OPENAT, CWD, source, O_RDONLY);
+    if in_fd < 0 { return 104; }
+    defer call(knix_abi::SYS_CLOSE, in_fd as u64);
+    let copy = "o20-noexec.elf\0";
+    let out_fd = call(knix_abi::SYS_OPENAT, CWD, address(copy), O_CREAT | O_TRUNC | 1, 0x1ed);
+    if out_fd < 0 { return 105; }
     let mfd = call(knix_abi::SYS_MEMFD_CREATE, address("o20-exec\0"), 0);
-    if mfd < 0 { return 92; }
+    if mfd < 0 { call(knix_abi::SYS_CLOSE, out_fd as u64); return 92; }
     defer call(knix_abi::SYS_CLOSE, mfd as u64);
-    if call(knix_abi::SYS_EXECVEAT, mfd as u64, address("\0"), address(bytes_of(argv)), 0, AT_EMPTY_PATH) != knix_abi::ERR_ACCES {
-        return 93;
+    var buffer: u8[4096] = [0; 4096];
+    // Both denied destinations must contain the same valid ELF as the allowed source.
+    var copied: i64 = 0;
+    while true {
+        let n = call(knix_abi::SYS_READ, in_fd as u64, address(buffer[..]), 4096);
+        if n == 0 { break; }
+        if n < 0 || call(knix_abi::SYS_WRITE, out_fd as u64, address(buffer[..]), n as u64) != n ||
+           call(knix_abi::SYS_WRITE, mfd as u64, address(buffer[..]), n as u64) != n {
+            call(knix_abi::SYS_CLOSE, out_fd as u64);
+            return 106;
+        }
+        copied += n;
+    }
+    if call(knix_abi::SYS_CLOSE, out_fd as u64) != 0 || copied == 0 { return 106; }
+    if call(knix_abi::SYS_EXECVEAT, CWD, address(copy), argv, 0, 0) != knix_abi::ERR_ACCES { return 91; }
+    if call(knix_abi::SYS_EXECVEAT, mfd as u64, address("\0"), argv, 0, AT_EMPTY_PATH) != knix_abi::ERR_ACCES { return 93; }
+    return 0;
+}
+
+fn check_execveat(native: bool) -> i32 {
+    let image = if native { "./o20-self\0" } else { "/tools/o20-self\0" };
+    let directory = if native { ".\0" } else { "/tools\0" };
+    let argv: u64[3] = [address(image), address("after-exec\0"), 0];
+    if !native {
+        // noexec is a Knix policy, not a native syscall-equivalence test.
+        let result = check_execveat_noexec(address(image), address(bytes_of(argv)));
+        if result != 0 { return result; }
     }
 
     // execveat with relative dirfd (/tools + "o20-self").
-    let c1 = call(knix_abi::SYS_FORK);
+    let c1 = abi::fork_process();
     if c1 < 0 { return 94; }
     if c1 == 0 {
-        let tfd = call(knix_abi::SYS_OPENAT, CWD, address("/tools\0"), O_RDONLY | O_DIRECTORY, 0);
+        let tfd = call(knix_abi::SYS_OPENAT, CWD, address(directory), O_RDONLY | abi::directory_flag(), 0);
         if tfd < 0 { call(knix_abi::SYS_EXIT_GROUP, 95); }
         call(knix_abi::SYS_EXECVEAT, tfd as u64, address("o20-self\0"), address(bytes_of(argv)), 0, 0);
         call(knix_abi::SYS_EXIT_GROUP, 96);
@@ -321,10 +373,10 @@ fn check_execveat() -> i32 {
     if call(knix_abi::SYS_WAIT4, c1 as u64, address(bytes_of(st1))) != c1 || st1[0] != (77 << 8) { return 97; }
 
     // execveat with AT_EMPTY_PATH on open fd to /tools/o20-self.
-    let c2 = call(knix_abi::SYS_FORK);
+    let c2 = abi::fork_process();
     if c2 < 0 { return 98; }
     if c2 == 0 {
-        let efd = call(knix_abi::SYS_OPENAT, CWD, address("/tools/o20-self\0"), O_RDONLY, 0);
+        let efd = call(knix_abi::SYS_OPENAT, CWD, address(image), O_RDONLY, 0);
         if efd < 0 { call(knix_abi::SYS_EXIT_GROUP, 99); }
         call(knix_abi::SYS_EXECVEAT, efd as u64, address("\0"), address(bytes_of(argv)), 0, AT_EMPTY_PATH);
         call(knix_abi::SYS_EXIT_GROUP, 100);
@@ -335,27 +387,32 @@ fn check_execveat() -> i32 {
 }
 
 fn cleanup_work() {
-    call(knix_abi::SYS_UNLINKAT, CWD, address("/work/o20-link\0"), 0);
-    call(knix_abi::SYS_UNLINKAT, CWD, address("/work/o20-sub/inner.txt\0"), 0);
-    call(knix_abi::SYS_UNLINKAT, CWD, address("/work/o20-sub\0"), 0x200);
-    call(knix_abi::SYS_UNLINKAT, CWD, address("/work/o20-sp-in.bin\0"), 0);
-    call(knix_abi::SYS_UNLINKAT, CWD, address("/work/o20-sp-out.bin\0"), 0);
-    call(knix_abi::SYS_UNLINKAT, CWD, address("/work/o20-io.bin\0"), 0);
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-noexec.elf\0"), 0);
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-link\0"), 0);
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-sub/inner.txt\0"), 0);
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-sub\0"), 0x200);
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-sp-in.bin\0"), 0);
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-sp-out.bin\0"), 0);
+    call(knix_abi::SYS_UNLINKAT, CWD, address("o20-io.bin\0"), 0);
 }
 
-export fn knix_fixture_main(argc: i32) -> i32 {
-    if argc == 2 { return 77; }
+export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
+    let after_exec = "after-exec\0";
+    if argc == 2 && knix_fixture_compare(argv[1], after_exec[0]) == 0 { return 77; }
+    let native_mode = "native\0";
+    let native = argc == 2 && knix_fixture_compare(argv[1], native_mode[0]) == 0;
+    if argc != 1 && !native { return 107; }
+    if !native && call(knix_abi::SYS_CHDIR, address("/work\0")) != 0 { return 108; }
     var rc = check_brk();
     if rc != 0 { return rc; }
     rc = check_mremap_madvise();
     if rc != 0 { return rc; }
-    rc = check_io_and_splice();
-    if rc != 0 { cleanup_work(); return rc; }
+    defer cleanup_work();
+    rc = check_io_and_splice(native);
+    if rc != 0 { return rc; }
     rc = check_openat2();
-    if rc != 0 { cleanup_work(); return rc; }
-    rc = check_pause_and_limits();
-    if rc != 0 { cleanup_work(); return rc; }
-    rc = check_execveat();
-    cleanup_work();
-    return rc;
+    if rc != 0 { return rc; }
+    rc = check_pause_and_limits(native);
+    if rc != 0 { return rc; }
+    return check_execveat(native);
 }
