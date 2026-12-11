@@ -46,6 +46,38 @@ fn contended(word: u64) -> bool {
     return false;
 }
 
+fn monotonic_ns() -> i64 {
+    var time: u64[2] = [0, 0];
+    if raw::call(228, 113, 1, raw::address(bytes_of(time))) != 0 { return -1; }
+    return (time[0] * 1_000_000_000 + time[1]) as i64;
+}
+
+fn wait_direct_queue(base: u64, tid: u32) -> i32 {
+    let start = monotonic_ns();
+    if start < 0 { return 221; }
+    let deadline = start + 1_000_000_000;
+    let interval: u64[2] = [0, 1_000_000];
+    var missing: i32 = 224;
+    while true {
+        let word = pthread::knix_fixture_read_word(base);
+        if word == (tid | pi::WAITERS) {
+            // Linux can set WAITERS during TRYLOCK before LOCK_PI2 queues.
+            let wake = raw::futex(base, raw::PRIVATE | raw::WAKE, 1);
+            if wake == -22 { return 0; }
+            if wake != 0 { return 225; }
+            missing = 225;
+        } else if word != tid { return 224; }
+        // sched_yield is not a handoff under SCHED_OTHER. Give the worker
+        // time to run without making the budget depend on syscall speed.
+        let now = monotonic_ns();
+        if now < 0 { return 221; }
+        if now >= deadline { break; }
+        let slept = raw::call(35, 101, raw::address(bytes_of(interval)));
+        if slept != 0 && slept != -4 { return 221; }
+    }
+    return missing;
+}
+
 fn direct(base: u64) -> i32 {
     let tid = pi::tid();
     let lock = pi::operation(base, pi::TRYLOCK);
@@ -53,15 +85,9 @@ fn direct(base: u64) -> i32 {
     if pi::operation(base, pi::TRYLOCK) != -35 || pi::operation(base + 1, pi::TRYLOCK) != -22 { return 222; }
     var worker: u64 = 0;
     if !create(worker, base, pi::ROLE_DIRECT) { return 223; }
-    if !contended(base) || pthread::knix_fixture_read_word(base) != (tid | pi::WAITERS) { return 224; }
-    var pi_queue = false;
-    for _ in 2000 {
-        let wake = raw::futex(base, raw::PRIVATE | raw::WAKE, 1);
-        if wake == -22 { pi_queue = true; break; }
-        if wake != 0 { return 225; }
-        pi::pause();
-    }
-    if !pi_queue || pi::operation(base, pi::UNLOCK) != 0 { return 225; }
+    let queued = wait_direct_queue(base, tid);
+    if queued != 0 { return queued; }
+    if pi::operation(base, pi::UNLOCK) != 0 { return 225; }
     let result = join(worker);
     if result != 0 { return 226 + result; }
     if pthread::knix_fixture_read_word(base) != 0 || pi::operation(base, pi::UNLOCK) != -1 { return 239; }

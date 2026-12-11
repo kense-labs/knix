@@ -133,14 +133,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/windows_futex_pi.k build/linux-futex-pi.elf static
-          timeout 10s ./build/linux-futex-pi.elf
-          timeout 10s ./build/linux-futex-pi.elf owner
-          timeout 10s ./build/linux-futex-pi.elf shared
-          timeout 10s ./build/linux-futex-pi.elf dead-shared
-          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf
-          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf owner
-          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf shared
-          timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf dead-shared
+          for backend in native knix; do
+            for mode in direct owner shared dead-shared; do
+              echo "PI futex: $backend / $mode"
+              args=()
+              if [ "$mode" != direct ]; then args=("$mode"); fi
+              if [ "$backend" = native ]; then
+                timeout 10s ./build/linux-futex-pi.elf "${args[@]}"
+              else
+                timeout 15s ./build/knix run -- ./build/linux-futex-pi.elf "${args[@]}"
+              fi
+            done
+          done
       - name: Verify PI futex condition requeue and handoff
         if: runner.os == 'Linux'
         run: |
