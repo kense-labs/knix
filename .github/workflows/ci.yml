@@ -421,3 +421,26 @@ jobs:
         with:
           python-version: '3.12'
       - run: python candidate/package_smoke.py candidate ${{ github.sha }}
+
+  compare-arm:
+    if: github.ref == 'refs/heads/verify/o28-arm'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 94c194f3245b13b3fd8b508b6ad20ecb82a2da9c
+          path: baseline
+      - name: Compare paired runs on the same ARM host
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          export K="$(sh scripts/toolchain.sh)"
+          make -C baseline build
+          make benchmark
+          python3 tests/benchmark/compare.py baseline/build build build/comparison --environment virtual-machine
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison-arm-${{ github.sha }}
+          path: build/comparison

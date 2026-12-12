@@ -20,6 +20,7 @@ let WORKLOADS = [
     Workload { "syscall-micro", "\xf5\xab\x65\x3f\xa6\xeb\x8c\xcd", true },
     Workload { "read-blocks", "\x25\x23\xf2\x11\x21\xfc\x23\xa5", true },
     Workload { "compute-mem-16x", "\xec\x18\xba\x5a\x1f\x91\x05\x9d", false, 16 },
+    Workload { "read-stream", "\x25\xa3\x41\xbb\x05\x0e\x41\xd8", true },
     Workload { "read-blocks-16x", "\x25\x23\xf2\x11\x21\xfc\x23\xa5", true, 16 },
 ];
 

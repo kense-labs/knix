@@ -66,7 +66,7 @@ fn syscall_micro(path: u64) -> i32 {
     return if knix_linux_kernel::invoke(close, file as u64) == 0 { write_digest(value) } else { 4 };
 }
 
-fn read_blocks(path: u64) -> i32 {
+fn read_blocks(path: u64, streaming: bool = false) -> i32 {
     let openat = knix_linux_kernel::number(257, 56);
     let pread = knix_linux_kernel::number(17, 67);
     let close = knix_linux_kernel::number(3, 57);
@@ -76,13 +76,20 @@ fn read_blocks(path: u64) -> i32 {
     var value: u64 = 14695981039346656037;
     var buffer: u8[BLOCK_SIZE] = [0; BLOCK_SIZE];
     let address = knix_linux_kernel::buffer_address(buffer[..]);
-    for i in INPUT_READS {
+    let count = if streaming { 16384 } else { INPUT_READS };
+    for i in count {
         let offset = (i * 13 % INPUT_BLOCKS) * BLOCK_SIZE;
         if knix_linux_kernel::invoke(pread, file as u64, address, BLOCK_SIZE as u64, offset as u64) != BLOCK_SIZE {
             knix_linux_kernel::invoke(close, file as u64);
             return 3;
         }
-        for byte in buffer { value = (value ^ byte) * FNV_PRIME; }
+        // The original full digest measures both transfer and hashing. Sample
+        // rotating offsets for a separate sustained 64 MiB transfer measurement.
+        if streaming {
+            value = (value ^ buffer[(i * 37) % BLOCK_SIZE]) * FNV_PRIME;
+        } else {
+            for byte in buffer { value = (value ^ byte) * FNV_PRIME; }
+        }
     }
     return if knix_linux_kernel::invoke(close, file as u64) == 0 { write_digest(value) } else { 4 };
 }
@@ -92,6 +99,8 @@ export fn knix_fixture_main(argc: i32, argv: const u64[3]&) -> i32 {
     let cpu = "compute\0";
     let mem = "compute-mem\0";
     let mem_many = "compute-mem-16x\0";
+    let stream = "read-stream\0";
+    if argc == 3 && knix_fixture_compare(argv[1], stream[0]) == 0 { return read_blocks(argv[2], true); }
     let io_many = "read-blocks-16x\0";
     if argc == 2 && knix_fixture_compare(argv[1], mem_many[0]) == 0 {
         for _ in 16 { if compute_mem() != 0 { return 6; } }
