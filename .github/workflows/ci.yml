@@ -16,9 +16,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the Linux ABI fixture toolchain
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y musl-tools libssl-dev sqlite3 git gcc python3 coreutils dash
       - name: Build and verify contracts
-        run: make check K="$(sh scripts/toolchain.sh)"
+        env:
+          KNIX_STRICT_APPS: "1"
+        run: |
+          mkdir -p build
+          (git rev-parse HEAD; uname -srm; getconf PAGESIZE; cc --version; sh scripts/toolchain.sh) > build/environment.txt 2>&1
+          python3 tests/test_apps.py
+          make check K="$(sh scripts/toolchain.sh)"
       - name: Verify Linux x86-64 descriptors and futexes
         if: matrix.runner == 'ubuntu-24.04'
         run: |
@@ -228,6 +234,16 @@ jobs:
               print(f"  {k:15s} native={n:8.3f}ms  knix={x:8.3f}ms  ratio={x/n:6.2f}x")
           '
 
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          retention-days: 14
+          path: |
+            build/environment.txt
+            build/applications.json
+            build/benchmark.json
+
   windows-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -248,7 +264,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-user-mode-suite
-          retention-days: 1
+          retention-days: 14
           path: |
             build/windows-user-mode/*.exe
             build/windows-user-mode/*.elf

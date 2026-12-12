@@ -156,7 +156,8 @@ Knix counterpart. It verifies every exit status and checksum. After five
 warm-up pairs per workload, it records wall-clock time from launching the
 process to reaping it, including Knix initialization and file snapshot setup.
 The workloads are a minimal startup, 4,194,304 dependent integer iterations,
-and 256 positioned 4 KiB reads from the same 256 KiB input. The report contains
+a memory-backed compute loop, a syscall microbenchmark, and 256 positioned
+4 KiB reads from the same 256 KiB input. The report contains
 all nanosecond samples, the median and the nearest-rank 95th percentile.
 Use `taskset -c` with an available CPU to hold CPU affinity constant when
 comparing builds. Release performance qualification uses bare-metal Linux

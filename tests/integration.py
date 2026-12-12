@@ -14,6 +14,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
+import apps as app_report
 from fixtures.build import build as build_k_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -315,19 +316,20 @@ def check_real_workloads():
         dir_grants = collect_ro_dir_grants(tool)
         if dir_grants is None:
             return
-        if tool.endswith("/echo"):
-            guest = invoke("run", "--mem-limit", "128", "--max-fds", "128", *dir_grants, "--", tool, "knix", "real", "echo")
-            assert guest.returncode == 0 and guest.stdout == b"knix real echo\n" and guest.stderr == b"", guest
-        else:
-            with TemporaryDirectory(prefix="knix-real-cat-") as scratch:
-                root = Path(scratch)
-                payload = b"line1\nline2\nknix-ro-dir-cat\n"
-                (root / "sample.txt").write_bytes(payload)
-                guest = invoke(
-                    "run", "--mem-limit", "128", "--max-fds", "128", *dir_grants,
-                    "--ro-dir", "/data", root, "--", tool, "/data/sample.txt",
-                )
-                assert guest.returncode == 0 and guest.stdout == payload and guest.stderr == b"", guest
+        with apps.case("coreutils", Path(tool).name):
+            if tool.endswith("/echo"):
+                guest = invoke("run", "--mem-limit", "128", "--max-fds", "128", *dir_grants, "--", tool, "knix", "real", "echo")
+                assert guest.returncode == 0 and guest.stdout == b"knix real echo\n" and guest.stderr == b"", guest
+            else:
+                with TemporaryDirectory(prefix="knix-real-cat-") as scratch:
+                    root = Path(scratch)
+                    payload = b"line1\nline2\nknix-ro-dir-cat\n"
+                    (root / "sample.txt").write_bytes(payload)
+                    guest = invoke(
+                        "run", "--mem-limit", "128", "--max-fds", "128", *dir_grants,
+                        "--ro-dir", "/data", root, "--", tool, "/data/sample.txt",
+                    )
+                    assert guest.returncode == 0 and guest.stdout == payload and guest.stderr == b"", guest
 
     # 2. Run a real dynamic glibc C workload (16 MiB malloc, qsort, stdio fseek/fread, opendir/readdir,
     #    clock_gettime, getuid/getgid) purely via --ro-dir + --mem-limit 128.
@@ -578,37 +580,40 @@ def check_rw_workspace():
             t_grants = collect_ro_dir_grants(tool)
             if t_grants is None:
                 continue
-            res = invoke(
-                "run", "--mem-limit", "128", "--max-fds", "128",
-                *t_grants, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
-                "--", tool, *tool_args,
-            )
-            assert res.returncode == 0 and res.stderr == b"", (tool_name, res)
+            with apps.case("coreutils", tool_name):
+                res = invoke(
+                    "run", "--mem-limit", "128", "--max-fds", "128",
+                    *t_grants, "--ro-dir", "/ro", ro_dir, "--rw", work_dir,
+                    "--", tool, *tool_args,
+                )
+                assert res.returncode == 0 and res.stderr == b"", (tool_name, res)
         if shutil.which("mkdir") and shutil.which("cp") and shutil.which("mv"):
             assert (work_dir / "tree" / "nested" / "moved").read_bytes() == b"seed-data\n"
             rm_tool = shutil.which("rm")
             if rm_tool:
                 rm_grants = collect_ro_dir_grants(rm_tool)
                 if rm_grants is not None:
-                    res = invoke(
-                        "run", "--mem-limit", "128", "--max-fds", "128",
-                        *rm_grants, "--rw", work_dir, "--", rm_tool, "-rf", "/work/tree",
-                    )
-                    assert res.returncode == 0 and res.stderr == b"", res
-                    assert not (work_dir / "tree").exists()
+                    with apps.case("coreutils", "rm"):
+                        res = invoke(
+                            "run", "--mem-limit", "128", "--max-fds", "128",
+                            *rm_grants, "--rw", work_dir, "--", rm_tool, "-rf", "/work/tree",
+                        )
+                        assert res.returncode == 0 and res.stderr == b"", res
+                        assert not (work_dir / "tree").exists()
 
         # Optional real SQLite workload if sqlite3 binary is present on the host runner.
         sqlite = shutil.which("sqlite3")
         if sqlite is not None:
             sq_grants = collect_ro_dir_grants(sqlite)
             if sq_grants is not None:
-                res = invoke(
-                    "run", "--mem-limit", "128", "--max-fds", "128",
-                    *sq_grants, "--rw", work_dir, "--", sqlite, "-init", "/dev/null", "/work/test.db",
-                    "CREATE TABLE kv(k TEXT PRIMARY KEY, v INT); INSERT INTO kv VALUES('knix', 42); SELECT k, v FROM kv;",
-                )
-                assert res.returncode == 0 and res.stdout == b"knix|42\n", res
-                assert (work_dir / "test.db").stat().st_size > 0
+                with apps.case("SQLite", "sqlite3"):
+                    res = invoke(
+                        "run", "--mem-limit", "128", "--max-fds", "128",
+                        *sq_grants, "--rw", work_dir, "--", sqlite, "-init", "/dev/null", "/work/test.db",
+                        "CREATE TABLE kv(k TEXT PRIMARY KEY, v INT); INSERT INTO kv VALUES('knix', 42); SELECT k, v FROM kv;",
+                    )
+                    assert res.returncode == 0 and res.stdout == b"knix|42\n", res
+                    assert (work_dir / "test.db").stat().st_size > 0
 
 
 def check_pipes_and_readiness():
@@ -932,7 +937,7 @@ def check_python_and_runtime():
     for d in ("/lib", "/lib64"):
         if os.path.isdir(d):
             mounts.extend(("--ro-dir", d, d))
-    with TemporaryDirectory(prefix="knix-python-") as scratch:
+    with apps.case("Python", "runtime"), TemporaryDirectory(prefix="knix-python-") as scratch:
         base = Path(scratch)
         ro_dir = base / "ro"
         work_dir = base / "work"
@@ -1209,7 +1214,7 @@ def check_unix_sockets():
     for d in ("/lib", "/lib64"):
         if os.path.isdir(d):
             mounts.extend(("--ro-dir", d, d))
-    with TemporaryDirectory(prefix="knix-py-asyncio-") as scratch:
+    with apps.case("Python", "asyncio"), TemporaryDirectory(prefix="knix-py-asyncio-") as scratch:
         work_dir = Path(scratch) / "work"
         work_dir.mkdir()
         py_code = (
@@ -1382,7 +1387,7 @@ def check_multiprocess():
     if sh_which is not None and tr_which is not None:
         sh_exe = os.path.realpath(sh_which)
         if sh_exe.startswith("/usr/"):
-            with TemporaryDirectory(prefix="knix-sh-") as scratch:
+            with apps.case("Shell", "pipeline"), TemporaryDirectory(prefix="knix-sh-") as scratch:
                 base = Path(scratch)
                 ro_dir = base / "ro"
                 work_dir = base / "work"
@@ -1404,7 +1409,7 @@ def check_multiprocess():
     if py_which is not None and tr_which is not None:
         py_exe = os.path.realpath(py_which)
         if py_exe.startswith("/usr/"):
-            with TemporaryDirectory(prefix="knix-py-subproc-") as scratch:
+            with apps.case("Python", "subprocess"), TemporaryDirectory(prefix="knix-py-subproc-") as scratch:
                 work_dir = Path(scratch) / "work"
                 work_dir.mkdir()
                 py_code = (
@@ -1494,7 +1499,7 @@ def check_git_and_toolchains():
         sh_exe = os.path.realpath(sh_which)
         git_exe = os.path.realpath(git_which)
         if sh_exe.startswith("/usr/") and git_exe.startswith("/usr/"):
-            with TemporaryDirectory(prefix="knix-git-") as scratch:
+            with apps.case("Git", "fsck"), TemporaryDirectory(prefix="knix-git-") as scratch:
                 base = Path(scratch)
                 ro_dir = base / "ro"
                 work_dir = base / "work"
@@ -1537,12 +1542,12 @@ def check_git_and_toolchains():
                 assert hlog.returncode == 0 and hlog.stdout == b"second\nfirst\n", hlog
 
     # 3. Real unmodified /usr/bin/gcc compiling C -> ELF .o inside Knix (vfork+execve cc1/as pipeline)
-    cc_which = shutil.which("gcc") or shutil.which("cc")
+    cc_which = shutil.which("gcc")
     if sh_which is not None and cc_which is not None:
         sh_exe = os.path.realpath(sh_which)
         cc_exe = os.path.realpath(cc_which)
         if sh_exe.startswith("/usr/") and cc_exe.startswith("/usr/"):
-            with TemporaryDirectory(prefix="knix-cc-") as scratch:
+            with apps.case("GCC", "link"), TemporaryDirectory(prefix="knix-cc-") as scratch:
                 work_dir = Path(scratch) / "work"
                 (work_dir / "tmp").mkdir(parents=True)
                 (work_dir / "add.c").write_text("int knix_add(int a, int b) { return a * 6 + b; }\n")
@@ -2162,34 +2167,36 @@ int main(void) {
         if sh_which is not None:
             sh_exe = os.path.realpath(sh_which)
             if sh_exe.startswith("/usr/"):
-                tty_sh = subprocess.run(
-                    [BUILD / "knix", "run", "--tty", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
-                     *mounts, "--", sh_exe],
-                    input=b"echo KNIX_TTY_SH_OK\nexit 0\n",
-                    capture_output=True,
-                    timeout=10,
-                )
-                assert tty_sh.returncode == 0 and b"KNIX_TTY_SH_OK\r\n" in tty_sh.stdout, tty_sh
+                with apps.case("Shell", "tty"):
+                    tty_sh = subprocess.run(
+                        [BUILD / "knix", "run", "--tty", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
+                         *mounts, "--", sh_exe],
+                        input=b"echo KNIX_TTY_SH_OK\nexit 0\n",
+                        capture_output=True,
+                        timeout=10,
+                    )
+                    assert tty_sh.returncode == 0 and b"KNIX_TTY_SH_OK\r\n" in tty_sh.stdout, tty_sh
 
         py_which = shutil.which("python3")
         if py_which is not None:
             py_exe = os.path.realpath(py_which)
             if py_exe.startswith("/usr/"):
-                py_code = (
-                    "import os, termios\n"
-                    "assert os.isatty(0) and os.isatty(1) and os.isatty(2)\n"
-                    "assert os.ttyname(0) == '/dev/pts/0'\n"
-                    "assert len(termios.tcgetattr(0)) == 7\n"
-                    "print('KNIX_TTY_PY_OK')\n"
-                )
-                tty_py = subprocess.run(
-                    [BUILD / "knix", "run", "--tty", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "8",
-                     *mounts, "--", py_exe, "-I", "-B", "-c", py_code],
-                    input=b"",
-                    capture_output=True,
-                    timeout=15,
-                )
-                assert tty_py.returncode == 0 and b"KNIX_TTY_PY_OK\r\n" in tty_py.stdout, tty_py
+                with apps.case("Python", "tty"):
+                    py_code = (
+                        "import os, termios\n"
+                        "assert os.isatty(0) and os.isatty(1) and os.isatty(2)\n"
+                        "assert os.ttyname(0) == '/dev/pts/0'\n"
+                        "assert len(termios.tcgetattr(0)) == 7\n"
+                        "print('KNIX_TTY_PY_OK')\n"
+                    )
+                    tty_py = subprocess.run(
+                        [BUILD / "knix", "run", "--tty", "--mem-limit", "256", "--max-fds", "128", "--max-procs", "8",
+                         *mounts, "--", py_exe, "-I", "-B", "-c", py_code],
+                        input=b"",
+                        capture_output=True,
+                        timeout=15,
+                    )
+                    assert tty_py.returncode == 0 and b"KNIX_TTY_PY_OK\r\n" in tty_py.stdout, tty_py
 
 
 def check_wave_o14():
@@ -2970,6 +2977,7 @@ if __name__ == "__main__":
     check_static_musl()
     check_ro_dir()
     check_dynamic_glibc()
+    apps = app_report.start(BUILD)
     check_real_workloads()
     check_rw_workspace()
     check_pipes_and_readiness()
@@ -2979,6 +2987,7 @@ if __name__ == "__main__":
     check_git_and_toolchains()
     check_wave_o12()
     check_wave_o13()
+    apps.finish()
     check_wave_o14()
     check_wave_o15()
     print("Linux ELF runner integration passed")
