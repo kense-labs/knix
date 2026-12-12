@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 from pathlib import Path
 import subprocess
 import tarfile
@@ -17,6 +18,8 @@ from urllib.request import Request, urlopen
 LAYER = "245c91b0e5fdf53496508e0512203aedfb2d8e88a84e17c78745832cfec9fa71"
 LAYER_SIZE = 29_793_821
 FILES = {
+    "cat": ("usr/bin/cat", "0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19"),
+    "tr": ("usr/bin/tr", "35ee22fe3bc5387017902f243d19f5d967e74d9f682b10d1c25fe0bce2b03733"),
     "bash.elf": ("usr/bin/bash", "bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1"),
     "ld-linux-x86-64.so.2": ("usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
                              "5fc0940888e9d2e1a00e66d6b1a559c36364ee867683652e1074fa576952cc3f"),
@@ -49,12 +52,16 @@ def stage_guest(directory):
             print(f"O24 guest file {name}: sha256:{digest}", flush=True)
 
 
-def check_workloads(knix, terminal, bundle):
+def bash_command(knix, bundle):
     grants = ["--ro", "/lib64/ld-linux-x86-64.so.2", bundle / "ld-linux-x86-64.so.2"]
     for lib in ("libc.so.6", "libtinfo.so.6"):
         for prefix in ("/lib", "/usr/lib"):
             grants.extend(["--ro", f"{prefix}/x86_64-linux-gnu/{lib}", bundle / lib])
-    command = [knix, "run", "--timeout", "12000", *grants]
+    return [knix, "run", "--timeout", "12000", *grants]
+
+
+def check_workloads(knix, terminal, bundle):
+    command = bash_command(knix, bundle)
     bash = bundle / "bash.elf"
     cases = (
         ("dynamic Bash", ["--", bash, "--noprofile", "--norc", "-c",
@@ -70,18 +77,47 @@ def check_workloads(knix, terminal, bundle):
         print(f"O24 Windows {name} passed", flush=True)
 
 
+def pipeline(knix, bundle, root):
+    expected = b"KNIX ONE\nTWO 42\n"
+    command = bash_command(knix, bundle) + [
+        "--ro", "/bin/cat", bundle / "cat", "--ro", "/bin/tr", bundle / "tr",
+        "--rw", root, "--", bundle / "bash.elf", "--noprofile", "--norc", "-c",
+    ]
+    (root / "input").write_bytes(b"Knix one\ntwo 42\n")
+    cases = (
+        ("set -e -o pipefail; /bin/cat /work/input | /bin/tr a-z A-Z > /work/output; "
+         "/bin/cat /work/output; (exit 37)", 37),
+        ("/bin/cat /work/output", 0),
+    )
+    for script, status in cases:
+        result = subprocess.run([*command, script], capture_output=True, timeout=30)
+        if (result.returncode, result.stdout, result.stderr) != (status, expected, b""):
+            raise RuntimeError(f"{script}: {result.returncode} {result.stdout[:512]!r} {result.stderr[:512]!r}")
+        if (root / "output").read_bytes() != expected:
+            raise RuntimeError("workspace bytes differ")
+    if sorted(p.name for p in root.iterdir()) != ["input", "output"]:
+        raise RuntimeError("unexpected files after Bash exit")
+    for name in ("input", "output"):
+        (root / name).unlink()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", type=Path, help="directory containing knix.exe and terminal-x86-64.elf")
+    parser.add_argument("suite", type=Path, help="directory containing knix and Windows PTY fixture")
     args = parser.parse_args()
-    if os.name != "nt":
-        parser.error("O24 Bash qualification requires native Windows x64")
-    knix = (args.suite / "knix.exe").resolve(strict=True)
-    terminal = (args.suite / "terminal-x86-64.elf").resolve(strict=True)
+    if platform.machine().lower() not in ("amd64", "x86_64") or platform.system() not in ("Windows", "Linux"):
+        parser.error("requires x86-64 Windows or Linux")
+    knix = (args.suite / ("knix.exe" if os.name == "nt" else "knix")).resolve(strict=True)
     with TemporaryDirectory(prefix="knix-o24-bash-") as temp:
         bundle = Path(temp)
         stage_guest(bundle)
-        check_workloads(knix, terminal, bundle)
+        if os.name == "nt":
+            terminal = (args.suite / "terminal-x86-64.elf").resolve(strict=True)
+            check_workloads(knix, terminal, bundle)
+        for attempt in range(1, 11):
+            with TemporaryDirectory(prefix="knix-o29-") as work:
+                pipeline(knix, bundle, Path(work))
+            print(f"O29 Bash pipeline and reopen passed ({attempt}/10)", flush=True)
 
 
 if __name__ == "__main__":

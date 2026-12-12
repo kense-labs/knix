@@ -242,6 +242,9 @@ jobs:
               print(f"  {k:15s} native={n:8.3f}ms  knix={x:8.3f}ms  ratio={x/n:6.2f}x")
           '
 
+      - name: Compare Ubuntu Bash workspace pipeline
+        if: matrix.runner == 'ubuntu-24.04'
+        run: python3 tests/o24_windows_bash.py build
       - name: Build lifecycle test bundle
         if: runner.os == 'Linux'
         run: |
