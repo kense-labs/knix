@@ -340,6 +340,11 @@ fn check_contracts() {
     check_page_arena();
     check_executable_region_replacement();
     check_deferred_code();
+    let lea32 = knix_x64_user::decode("\x67\x8d\x51\xff");
+    assert(lea32.op == .Address && lea32.length == 4 && lea32.dst.width == 4 && lea32.intercept);
+    assert(knix_x64_user::decode("\x67\x8d\x51").length == 0);
+    assert(knix_x64_user::decode("\x67\x8d\xd1").length == 0);
+    assert(knix_x64_user::decode("\x67\x8b\x51\xff").length == 0);
     let tr_add = knix_x64_user::decode("\x66\x44\x0f\xfe\xc7");
     assert(tr_add.length == 5 && !tr_add.intercept && tr_add.dst.reg == 8);
     let tr_load = knix_x64_user::decode("\x66\x0f\xfe\x02");

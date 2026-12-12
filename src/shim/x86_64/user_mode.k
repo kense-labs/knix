@@ -196,6 +196,16 @@ fn decode(input: const u8[:]) -> Instruction {
     if padding < code.len && code[padding] == 0x90 { return Instruction { length: padding + 1 }; }
     if code.len >= 2 && code[..2] == "\xf3\x90" { return Instruction { length: 2 }; }
 
+    // glibc string routines use addr32 LEA for wrapping 32-bit arithmetic.
+    // Truncation at the destination also truncates the address calculation.
+    // Restrict this prefix to LEA with a 32-bit destination, never a load.
+    if code.len >= 3 && code[0] == 0x67 && code[1] == 0x8d {
+        offset = 2;
+        let dst = register((code[2] >> 3) & 7, 4, false);
+        let src = next_operand(code, offset, 0, 4, false);
+        if src.location != .Memory { return Instruction {}; }
+        return Instruction { length: offset, op: .Address, dst: dst, src: src, intercept: true };
+    }
     var fs = false;
     var word = false;
     var locked = false;

@@ -10,6 +10,12 @@ fn main() {
             cmpq $2, %r12
             je .Lunaligned_cx16
 
+            movabsq $0x100000000, %rcx
+            leal -1(%ecx), %edx
+            movl $0xffffffff, %eax
+            cmpq %rax, %rdx
+            jne .Lfail_lanes
+
             // Ubuntu tr uses packed integer operations on extended XMM registers.
             movdqa .Llanes(%rip), %xmm8
             paddd .Ldelta(%rip), %xmm8
