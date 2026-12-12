@@ -433,6 +433,7 @@ let AL_COPY8: i64 = 20;
 let AL_COPY1: i64 = 21;
 let AL_COPY_DONE: i64 = 22;
 let AL_READ_DONE: i64 = 23;
+let AL_COPY64: i64 = 24;
 
 fn emit_arm64(out: u8[:]) -> i64 {
     var a = Arm64Asm {};
@@ -543,11 +544,8 @@ fn emit_arm64(out: u8[:]) -> i64 {
     a_add_imm(a, 10, 16, S_SPANS as u32);
     a_mark(a, AL_SPAN_LOOP);
     a_cbz(a, 15, AL_SLOW);
-    a_ldr64(a, 11, 10, 0); // start (temporarily re-use x11? NO! keep x11 = &files[slot]! Wait: save or recompute!)
-    // Use x14/x15 carefully — we can reload x11 or check with scratch! Better: recompute &files[slot] OR don't clobber x11!
-    // Wait: x11 is not needed inside the span loop; reload after! No, wait: let's check what regs are free here:
-    // Live: x0,x1,x2,x3,x8 (in case slow), x9 (slot), x12 (off), x13 (avail), x14 (buf_end), x16 (S), x17 (O).
-    // Only x10, x11, x15 are loop temps! So reload x11 after span_ok via: add x11, x16, #S_FILES; add x11, x11, x9, lsl #5!
+    // The file pointer in x11 is recomputed at AL_SPAN_OK.
+    a_ldr64(a, 11, 10, 0);
     a_cmp(a, 1, 11);
     a_bcond(a, AC_LO, AL_SPAN_NEXT);
     a_ldr64(a, 11, 10, 8); // limit
@@ -570,7 +568,18 @@ fn emit_arm64(out: u8[:]) -> i64 {
     a_mov(a, 14, 1);       // x14 = dst
     a_mov(a, 15, 13);      // x15 = remaining
 
-    // Past all slow-path branches: x0 is now safe as copy temp
+    // Past the last fallback, x0 and x11 are free. Copy complete cache
+    // lines before the original word and byte tails, including unaligned reads.
+    a_mark(a, AL_COPY64);
+    a_cmp_imm(a, 15, 64);
+    a_bcond(a, AC_LO, AL_COPY8);
+    for _ in 4 {
+        a_w(a, 0xa8c12d40); // ldp x0, x11, [x10], #16
+        a_w(a, 0xa8812dc0); // stp x0, x11, [x14], #16
+    }
+    a_sub_imm(a, 15, 15, 64);
+    a_b(a, AL_COPY64);
+
     a_mark(a, AL_COPY8);
     a_cmp_imm(a, 15, 8);
     a_bcond(a, AC_LO, AL_COPY1);
