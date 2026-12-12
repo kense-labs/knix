@@ -91,6 +91,16 @@ export fn knix_fixture_main(argc: i32, argv: const u64[3]&) -> i32 {
     let startup = "startup\0";
     let cpu = "compute\0";
     let mem = "compute-mem\0";
+    let mem_many = "compute-mem-16x\0";
+    let io_many = "read-blocks-16x\0";
+    if argc == 2 && knix_fixture_compare(argv[1], mem_many[0]) == 0 {
+        for _ in 16 { if compute_mem() != 0 { return 6; } }
+        return 0;
+    }
+    if argc == 3 && knix_fixture_compare(argv[1], io_many[0]) == 0 {
+        for _ in 16 { if read_blocks(argv[2]) != 0 { return 7; } }
+        return 0;
+    }
     let syscalls = "syscall-micro\0";
     let io = "read-blocks\0";
     if argc == 2 && knix_fixture_compare(argv[1], startup[0]) == 0 { return 0; }

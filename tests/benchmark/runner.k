@@ -10,6 +10,7 @@ struct Workload {
     name: const u8[:],
     checksum: const u8[:],
     needs_file: bool = false,
+    repetitions: i64 = 1,
 }
 
 let WORKLOADS = [
@@ -18,6 +19,8 @@ let WORKLOADS = [
     Workload { "compute-mem", "\xec\x18\xba\x5a\x1f\x91\x05\x9d" },
     Workload { "syscall-micro", "\xf5\xab\x65\x3f\xa6\xeb\x8c\xcd", true },
     Workload { "read-blocks", "\x25\x23\xf2\x11\x21\xfc\x23\xa5", true },
+    Workload { "compute-mem-16x", "\xec\x18\xba\x5a\x1f\x91\x05\x9d", false, 16 },
+    Workload { "read-blocks-16x", "\x25\x23\xf2\x11\x21\xfc\x23\xa5", true, 16 },
 ];
 
 struct Workspace {
@@ -72,13 +75,15 @@ fn measure(report: u8[>..]&, scenario: Workload, files: Workspace,
     managed.append("--\x00");
     managed.append(argv);
 
+    var expected: u8[>..] = [];
+    for _ in scenario.repetitions { expected.append(scenario.checksum); }
     var native_samples: i64[>..] = [];
     var knix_samples: i64[>..] = [];
     for pair in WARMUP_PAIRS + count {
         let native_first = pair % 2 == 0;
-        let first = observe(if native_first { argv[..] } else { managed[..] }, scenario.checksum, files);
+        let first = observe(if native_first { argv[..] } else { managed[..] }, expected[..], files);
         if first < 0 { return false; }
-        let second = observe(if native_first { managed[..] } else { argv[..] }, scenario.checksum, files);
+        let second = observe(if native_first { managed[..] } else { argv[..] }, expected[..], files);
         if second < 0 { return false; }
         if pair >= WARMUP_PAIRS {
             native_samples.push(if native_first { first } else { second });

@@ -324,32 +324,13 @@ jobs:
         working-directory: suite
         shell: pwsh
         run: |
-          $buf = New-Object byte[] (64 * 4096)
-          for ($i = 0; $i -lt $buf.Length; $i++) { $buf[$i] = ($i * 31 + [int][Math]::Floor($i / 4096) * 7) % 256 }
-          [System.IO.File]::WriteAllBytes("$PWD\bench-input.bin", $buf)
-          foreach ($case in @(@("startup", $false, $true), @("compute", $false, $true), @("compute-mem", $false, $true), @("syscall-micro", $true, $true), @("read-blocks", $true, $true))) {
-            $name = $case[0]; $needs = $case[1]; $strict = $case[2]
-            $times = @()
-            $timedOut = $false
-            for ($r = 0; $r -lt 4; $r++) {
-              $sw = [System.Diagnostics.Stopwatch]::StartNew()
-              if ($needs) {
-                $null = & .\knix.exe run --ro /input .\bench-input.bin -- .\benchmark-workload.elf $name /input
-              } else {
-                $null = & .\knix.exe run -- .\benchmark-workload.elf $name
-              }
-              $sw.Stop()
-              if ($LASTEXITCODE -eq 124 -and -not $strict) { $timedOut = $true; break }
-              if ($LASTEXITCODE -ne 0) { throw "Windows benchmark $name failed with exit $LASTEXITCODE" }
-              if ($r -ge 1) { $times += $sw.Elapsed.TotalMilliseconds }
-            }
-            if ($timedOut) {
-              Write-Output ("  {0,-15} windows-knix TIMEOUT (>4000ms)" -f $name)
-            } else {
-              $med = ($times | Sort-Object)[1]
-              Write-Output ("  {0,-15} windows-knix median={1,8:F2}ms" -f $name, $med)
-            }
-          }
+          ../tests/benchmark/windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-Windows-X64-${{ github.sha }}
+          path: suite/benchmark.json
+          retention-days: 14
 
   lifecycle:
     needs: [contracts, windows-build]
