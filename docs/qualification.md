@@ -8,9 +8,9 @@ record so that adding evidence does not change the tested commit.
 | Scope | Status | Evidence needed |
 | --- | --- | --- |
 | O25 Linux application matrix | Passed | [Main CI](https://github.com/kense-labs/knix/actions/runs/48924666908), b595ced, 15 asserted cases on each Linux architecture |
-| Candidate packages and lifecycle | Pending | Four clean installs, three lifecycle reports, Windows Bash and Linux application reports from one commit |
+| Candidate packages and lifecycle | Passed | [1bcf175 test record](#candidate-1bcf175), four clean installs and three full lifecycle runs |
 | Linux x86-64 and ARM64 hardware | Pending | Separate 4 KiB hosts, sample and integration checks, physical-host benchmark reports |
-| Windows x64 hardware | Pending | Hardware virtualization disabled, AppContainer suite, live console checks and timing report |
+| Windows x64 hardware | Partial | Windows 11 passed with a hypervisor present. Hardware-off run still required |
 | Independent isolation review | Pending | Reviewer independent of authors, dated findings and retest links |
 | OP-TEE | Experimental | Physical TrustZone board, private and shared mapping checks |
 | SEV-SNP | Experimental | External signed deployment evidence, expected measurement and verification policy |
@@ -73,3 +73,81 @@ validation, worker parentage, handle ownership, deadlines and resource cleanup
 on each platform. For each finding record severity, affected target, owner,
 fix commit, retest result and reviewer disposition. Record the signed decision
 outside the candidate tree. Do not include host secrets in CI artifacts.
+
+## Candidate 1bcf175
+
+On 2026-12-12 the [full CI run](https://github.com/kense-labs/knix/actions/runs/48926969861)
+tested `1bcf17568ae4b892afb75743466d03758e853fb0`. All 12 applicable jobs passed.
+The ARM comparison ran separately. [Machine-readable results](rc-1bcf175.json)
+include ZIP and binary digests, sample counts, resident memory in bytes, and
+timing medians. Review status remains pending. Use this build for evaluation.
+
+Both Linux hosts passed all 15 required application checks. On x64 Linux and
+Windows Server 2025, Bash ran the Ubuntu cat/tr pipeline ten times and reopened
+the workspace after each launch. Four fresh runners installed packages without
+checking out source. Each checked SHA-256 and ELF inspection. The three execution
+targets also verified hello, grant access, persistent writes and timeout. Windows
+verified admission. macOS returned 125 for execution as expected.
+
+| Target | Lifecycle rounds | Resident cycles | Seconds | Idle controller / worker descriptors or handles |
+| --- | ---: | ---: | ---: | ---: |
+| Linux x64 | 100 | 332400 | 7200.66 | 4 / 0 |
+| Linux ARM64 | 100 | 326900 | 7201.17 | 4 / 0 |
+| Windows x64 | 100 | 286300 | 7200.16 | 139 / 76 |
+
+The reports contain every maps, exit, timeout and quota case. The two Linux
+hosts also ran native maps once per round. The resident instances retained
+their original worker and controller identities throughout. No sustained RSS
+increase or post-warmup idle handle drift appeared in these samples.
+
+The [ARM64 comparison](https://github.com/kense-labs/knix/actions/runs/48925475769/job/150474801232)
+tested `f14ea49` against `94c194f` on one VM with alternating build order.
+Three groups of 31 observations reduced the median 64 MiB read-stream time
+from 8.157 ms to 6.464 ms. Other measured regressions were at most 2.7%.
+The candidate retains this copy loop. Bare-metal qualification is pending.
+
+### Windows 11 host
+
+A separate Windows 11 x64 host (build 22631, Xeon w5-2445, MW53-HP0-000)
+ran the same knix.exe digest as the CI package. HypervisorPresent was true,
+VirtualizationFirmwareEnabled and VMMonitorModeExtensions were false, and
+HypervisorPlatform InstallState was 1. No system settings were changed.
+The clean installation, three additional lifecycle rounds, admission suite,
+dynamic Bash, guest PTY, Readline and ten pipeline iterations passed. The
+admission run took 188.89 seconds. Allow at least the CI job timeout when
+reproducing this run. Startup took 438.81 ms on this host versus 62.01 ms
+in the Windows CI environment. Both values use the median of three 31-sample
+groups. These environments differ, so this observation does not isolate the
+cause of the difference.
+
+An interactive Windows console through SSH exercised the live `--tty` bridge
+using the verified Ubuntu files and the command built by `bash_command` in
+live mode. Backspace editing and history replay produced EDIT_OK. Bash reported
+30 rows and 100 columns, then 38 rows and 114 columns after resizing. Ctrl+C
+returned 130. Ctrl+Z stopped a foreground loop, jobs confirmed it, bg resumed
+it and fg brought it back. A second Ctrl+C returned 130. After Bash exited,
+host input editing produced RESTORED and the console retained its resized
+dimensions.
+
+### Failures found during qualification
+
+* Linux fork workers left zombies attached to the guest worker. Commit
+  `ce28f79` makes the controller the host parent. The full resident test
+  counts descendants, including zombies.
+* Ubuntu tr required additional packed integer instructions. Commit
+  `50cf35e` added them. A Windows 11 pipeline launch subsequently failed
+  once with exit 132. The exact trigger was intermittent. The addr32 LEA
+  instruction from the suspected glibc path independently reproduced 132
+  on the old build and returned 42 with `1bcf175` semantics. The new ISA
+  fixture and all candidate pipeline iterations passed. Keep monitoring this
+  path because the original failing process did not capture instruction bytes.
+
+### Optional platform checks
+
+An isolated checkout of the candidate passed 14 offline SEV-SNP checks with
+the pinned public GCP and debug fixtures and five synthetic CRL checks on
+macOS ARM64 with OpenSSL 3. The OP-TEE runner library, 12 embedded ELF
+fixtures, TA admission adapter and runtime objects compiled for AArch64
+using K 0.4.1, Zig 0.16.0 and local OP-TEE SDK headers. These results cover
+offline evidence and cross-compilation. Production deployment evidence and
+physical board execution remain open.

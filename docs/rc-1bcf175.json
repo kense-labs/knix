@@ -1,0 +1,138 @@
+{
+  "sha": "1bcf17568ae4b892afb75743466d03758e853fb0",
+  "run": "48926969861",
+  "targets": {
+    "linux-x64": {
+      "zip": "25779bfd166cc4099ed969db1194eeab0e8f14179ab0cc12a507d2ce44c33e6a",
+      "binaries": {
+        "knix": "bcd4498ec31c5cfdb4d8cb0dd79c719195e1a34c0bee3f00bc83c75611603676",
+        "knix-bootstrap": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f"
+      },
+      "median_ms": {
+        "compute": 13.9367,
+        "compute-mem": 5.3865,
+        "compute-mem-16x": 7.2332,
+        "read-blocks": 8.3393,
+        "read-blocks-16x": 32.0872,
+        "read-stream": 8.8672,
+        "startup": 4.3218,
+        "syscall-micro": 6.9078
+      },
+      "lifecycle": {
+        "rounds": 100,
+        "cycles": 332400,
+        "samples": 3324,
+        "seconds": 7200.658613028,
+        "worker": {
+          "handles": 0,
+          "initial_rss": 1884160,
+          "final_rss": 1884160.0
+        },
+        "controller": {
+          "handles": 4,
+          "initial_rss": 3776512,
+          "final_rss": 3776512.0
+        }
+      }
+    },
+    "linux-arm64": {
+      "zip": "7267389865d47f8ebaea5c1e221f6da59989e5e0250f5b2c17afef81defd7906",
+      "binaries": {
+        "knix": "871b42e7cbfd2bd6b4ac3f09fe20f141a454b99ac66bcfc420486fc20481e5ed",
+        "knix-bootstrap": "e83678fef65f37628138c8e1c68e13624230653569e0c9b0f5370b9e79157c17"
+      },
+      "median_ms": {
+        "compute": 7.0133,
+        "compute-mem": 2.4814,
+        "compute-mem-16x": 3.6572,
+        "read-blocks": 4.2134,
+        "read-blocks-16x": 21.2009,
+        "read-stream": 4.6188,
+        "startup": 2.1432,
+        "syscall-micro": 3.0485
+      },
+      "lifecycle": {
+        "rounds": 100,
+        "cycles": 326900,
+        "samples": 3269,
+        "seconds": 7201.165980208,
+        "worker": {
+          "handles": 0,
+          "initial_rss": 1548288.0,
+          "final_rss": 1548288
+        },
+        "controller": {
+          "handles": 4,
+          "initial_rss": 3276800.0,
+          "final_rss": 3276800
+        }
+      }
+    },
+    "macos-arm64": {
+      "zip": "3479d60a06b41a73c57dac84355673119b233c07b53172fd5a960f71cfbcbdb8",
+      "binaries": {
+        "knix": "7a2cbe18a9c5ed71a56cbcbe281a8aef03ed82ba17f6bbeb716b4d465515e32c"
+      }
+    },
+    "windows-x64": {
+      "zip": "a4beac749ebbdfe9c60b7bd5c6bd58ee74337ba19f7ec989770d989cddb45d3b",
+      "binaries": {
+        "knix.exe": "e323e3b3c01b4af3ab0d78d45279d633ef293ec3aa2e1ad80b1da84decc6f6d4"
+      },
+      "median_ms": {
+        "compute": 65.8939,
+        "compute-mem": 57.0573,
+        "compute-mem-16x": 56.4739,
+        "read-blocks": 57.6143,
+        "read-blocks-16x": 75.2929,
+        "startup": 62.0088,
+        "syscall-micro": 58.3992
+      },
+      "lifecycle": {
+        "rounds": 100,
+        "cycles": 286300,
+        "samples": 2863,
+        "seconds": 7200.156,
+        "worker": {
+          "handles": 76,
+          "initial_rss": 13422592.0,
+          "final_rss": 10231808.0
+        },
+        "controller": {
+          "handles": 139,
+          "initial_rss": 11329536.0,
+          "final_rss": 11026432.0
+        }
+      }
+    }
+  },
+  "date": "2026-12-12",
+  "windows_11": {
+    "build": 22631,
+    "hypervisor_present": true,
+    "median_ms": {
+      "startup": 438.8098,
+      "compute": 447.0148,
+      "compute-mem": 439.2268,
+      "syscall-micro": 442.3209,
+      "read-blocks": 441.3793,
+      "compute-mem-16x": 442.5762,
+      "read-blocks-16x": 466.195
+    }
+  },
+  "arm_comparison": {
+    "ratios": {
+      "startup": 1.0035170490697636,
+      "compute": 1.0004839963560286,
+      "compute-mem": 0.9371025051893356,
+      "syscall-micro": 1.0228259788667793,
+      "read-blocks": 0.9803262640793157,
+      "compute-mem-16x": 1.02717225769047,
+      "read-stream": 0.7924638355583675,
+      "read-blocks-16x": 0.983570929560709
+    },
+    "passed": true,
+    "target": "read-stream",
+    "run": "48925475769"
+  }
+}

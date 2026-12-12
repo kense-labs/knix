@@ -2,6 +2,8 @@
 
 基线为 2026-12-12 的 `verify/o24-windows-bash`（`a0db057`）。目标是交付一个可安装、可复测、明确列出兼容范围的候选版本（RC）。首批运行平台为 4 KiB 页、同架构的 Linux x86-64 和 AArch64，以及 Windows x64。macOS 交付 ELF 检查能力。生产部署资格单独评审。
 
+2026-12-12 更新：19 项已完成。27.2 已完成启用虚拟机监控程序的 Windows 11 真机测试，仍缺关闭硬件虚拟化的 Windows 复测和两种架构的 Linux 裸机验收。27.3 独立评审待安排。
+
 当前证据见[验收表](qualification.md)。勾选表示该条目的开发与相应验证已有记录。物理机与独立评审单列，CI 不能替代。
 
 以 [O24 的五项 CI](https://github.com/kense-labs/knix/actions/runs/48786132787) 为起点。当前分支包含 O23 与 O24，合入前复核与主线的差异。下面的工期按一名开发者估算，数值门槛是本轮建议值。硬件排期、独立审查、发现问题后的修复时间另计。
@@ -61,7 +63,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - [x] **26.1** [CI](https://github.com/kense-labs/knix/actions/runs/48925194562)  扩展 [o23_lifecycle.py](../tests/o23_lifecycle.py)，增加可选的 `--repeat N` 和 `--report PATH`，默认保持一轮。每轮使用独立临时目录，逐项记录 maps、exit、timeout、quota 的耗时、退出码、残留检查及错误。保留 Linux 原生映射对照。失败立即退出，打印轮次与复现命令，禁止以重试覆盖失败。
 - [x] **26.2** [CI](https://github.com/kense-labs/knix/actions/runs/48925194562)  在 Linux 保留 pidfd 退出断言，在 Windows 保留文件独占重开断言，另记录本轮派生进程是否退出。主动制造一次预期退出码不匹配，确认报告保留失败且子进程得到清理。
 - [x] **26.3** [CI](https://github.com/kense-labs/knix/actions/runs/48925194562)  新增长驻来宾 fixture，在同一运行实例内反复打开和关闭文件、创建和回收子进程、映射和释放内存。每 100 次回到相同空闲点，在宿主采集控制器及工作进程 RSS、描述符或句柄数。分开记录跨启动残留和单实例增长。
-- [ ] **26.4** PR 保留快速检查。单独增加手动或夜间任务，三平台各跑 100 轮生命周期和 2 小时长驻测试。每个平台独立出报告，任务设总超时。
+- [x] **26.4** [1bcf175 验收记录](qualification.md#candidate-1bcf175) PR 保留快速检查。单独增加手动或夜间任务，三平台各跑 100 轮生命周期和 2 小时长驻测试。每个平台独立出报告，任务设总超时。
 
 **通过条件**为零异常退出、零超出用例预期的超时、零孤儿进程、零写回差异。空闲句柄数须回到预热后基线。预热 10 分钟后，末 10 分钟 RSS 中位数比首个 10 分钟增长超过 10% 且超过 8 MiB 时，暂停验收并定位。先核对缓存和分配器行为，再判断是否泄漏。
 
@@ -78,7 +80,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 - [x] **28.1** [CI](https://github.com/kense-labs/knix/actions/runs/48925475769)  Linux 保存现有 [基准驱动](../tests/benchmark/runner.k) 的 JSON。Windows 将 PowerShell 计时逻辑提取为脚本，保存每次样本、中位数和 P95。保留 CI 快速样本，正式比较使用同机同配置、每组 31 个有效样本、三组交替运行。
 - [x] **28.2** [CI](https://github.com/kense-labs/knix/actions/runs/48925475769)  对 startup、compute、compute-mem、syscall-micro、read-blocks 分别记录端到端耗时。为内存和读取负载增加单次启动内重复执行的模式，校验输出。用不同迭代次数估算每次操作的增量，避免把启动成本算成内存操作开销。
-- [ ] **28.3** 选择对目标应用影响最大且可复现的一处热点，单独提交优化。目标负载三组中位数的中位数改善至少 10%，其他负载同口径回退不超过 5%，且 O26 全部通过。结果落入测量噪声时保留报告，暂缓合入优化，不阻塞其他工作包。
+- [x] **28.3** [1bcf175 验收记录](qualification.md#candidate-1bcf175) 选择对目标应用影响最大且可复现的一处热点，单独提交优化。目标负载三组中位数的中位数改善至少 10%，其他负载同口径回退不超过 5%，且 O26 全部通过。结果落入测量噪声时保留报告，暂缓合入优化，不阻塞其他工作包。
 
 Linux 裸机基准在已完成 O25 构建的宿主执行。每组使用独立空目录，虚拟机运行时改用 `virtual-machine` 标记。
 
@@ -97,14 +99,14 @@ printf '%s\n' "$report"
 
 - [x] **29.1** [CI](https://github.com/kense-labs/knix/actions/runs/48925194562)  复用 [O24 测试](../tests/o24_windows_bash.py) 的 Ubuntu 文件来源和摘要校验，加入最小的 cat、tr 及所需动态库。显式授权依赖，在临时工作区运行 Bash 管道、重定向、子进程退出码传播及二次启动读取。
 - [x] **29.2** [CI](https://github.com/kense-labs/knix/actions/runs/48925194562)  以同一组输入在 Linux 和 Windows 上核对输出字节、退出码、文件内容和清理结果。若失败，先拆成最小回归用例，再按加载、指令、系统调用或工作区语义定位。每次修复只处理一个可复现差异。
-- [ ] **29.3** Windows 真机用 `--tty` 验证输入编辑、窗口缩放、Ctrl+C、前后台切换及退出后宿主终端恢复。分别记录来宾 PTY 自动化和宿主控制台证据。
+- [x] **29.3** [1bcf175 验收记录](qualification.md#candidate-1bcf175) Windows 真机用 `--tty` 验证输入编辑、窗口缩放、Ctrl+C、前后台切换及退出后宿主终端恢复。分别记录来宾 PTY 自动化和宿主控制台证据。
 
 自动用例连续 10 轮通过，原 O24 三项保持通过。真实控制台缺少证据时，仅标注来宾 PTY 已验证。
 
 ## O30 · 从空目录验收候选包
 
-- [ ] **30.1** 生成 Linux 双架构包（同目录包含 knix 和 knix-bootstrap）、Windows x64 包及 macOS 检查器包。附带版本、提交、依赖、SHA-256、许可说明和最小示例。确认再分发权限后才包含第三方文件。
-- [ ] **30.2** 在无源码和 K 编译器的干净环境解压，校验摘要。全部平台执行 ELF inspect；Windows 另执行 admit。Linux 和 Windows 另验证 hello、只读授权、工作区写回、超时退出。
-- [ ] **30.3** 更新中英文 README、兼容性表、已知限制及回退步骤。以同一 RC 提交复核五项 CI、长稳报告、性能报告与 O27 资格表。若候选包发生变化，重新生成摘要并复测受影响项。
+- [x] **30.1** [1bcf175 验收记录](qualification.md#candidate-1bcf175) 生成 Linux 双架构包（同目录包含 knix 和 knix-bootstrap）、Windows x64 包及 macOS 检查器包。附带版本、提交、依赖、SHA-256、许可说明和最小示例。确认再分发权限后才包含第三方文件。
+- [x] **30.2** [1bcf175 验收记录](qualification.md#candidate-1bcf175) 在无源码和 K 编译器的干净环境解压，校验摘要。全部平台执行 ELF inspect；Windows 另执行 admit。Linux 和 Windows 另验证 hello、只读授权、工作区写回、超时退出。
+- [x] **30.3** [1bcf175 验收记录](qualification.md#candidate-1bcf175) 更新中英文 README、兼容性表、已知限制及回退步骤。以同一 RC 提交复核五项 CI、长稳报告、性能报告与 O27 资格表。若候选包发生变化，重新生成摘要并复测受影响项。
 
 首轮不扩展宿主 TCP/IP、多核调度或 macOS 来宾执行。新增需求单独评估对隔离模型和测试矩阵的影响。每完成一个工作包，在对应条目附上提交和报告链接后勾选。
