@@ -28,7 +28,7 @@ def wait_ready(process, marker):
 
 def workers(controller, handles):
     """Pin both Linux worker identities while the guest still holds resources."""
-    # The forked guest is a child of the root worker, not necessarily of the controller.
+    # Capture descendants even if the worker hierarchy regresses.
     pids = []
     pending = [controller]
     while pending:

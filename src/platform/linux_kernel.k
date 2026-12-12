@@ -2,6 +2,7 @@ namespace knix_linux_kernel;
 
 let ERR_NOSYS: i64 = -38;
 let INVALID_SYSCALL: u32 = 0xffffffff;
+let CLONE_PARENT: u32 = 0x8000;
 let CLOSE_ON_EXEC: u64 = 0x80000;
 let X86_64: i32 = 62;
 let AARCH64: i32 = 183;

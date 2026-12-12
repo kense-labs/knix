@@ -13,9 +13,11 @@ import psutil
 
 def snapshot(root):
     children = root.children(recursive=True)
+    consoles = [p for p in children if os.name == "nt" and p.name().lower() == "conhost.exe"]
+    children = [p for p in children if p not in consoles]
     if len(children) != 1:
         raise RuntimeError(f"Expected one idle worker, found {children}")
-    values = {}
+    values = {"consoles": [p.pid for p in consoles]}
     for role, proc in zip(("controller", "worker"), (root, children[0])):
         values[role] = dict(pid=proc.pid, rss=proc.memory_info().rss,
                             handles=proc.num_handles() if os.name == "nt" else proc.num_fds())
@@ -66,6 +68,7 @@ def run(args, report):
                     print(json.dumps(sample), file=report, flush=True)
                     ready.unlink()
                     if elapsed >= args.seconds:
+                        descendants = root.children(recursive=True)
                         (work / "stop").touch()
                     else:
                         time.sleep(min(2, args.seconds / 50))
@@ -74,6 +77,10 @@ def run(args, report):
                         break
                 if process.wait(timeout=15) != 42:
                     raise RuntimeError(f"resident exit={process.returncode}")
+                for child in descendants:
+                    child.wait(timeout=5)
+                    if child.is_running():
+                        raise RuntimeError(f"Surviving descendant {child}")
                 verify(rows, args.seconds)
             finally:
                 if process.poll() is None:

@@ -1,4 +1,5 @@
 import platform.linux_audit;
+import platform.linux_kernel;
 
 namespace knix_seccomp;
 
@@ -91,7 +92,7 @@ fn build(abi: const LinuxAbi&, arena: u64, size: u32, windows: const Window[:],
         filter.push(allow);
     }
 
-    // Permit clone only into the existing thread group or an isolated fork (flags == 0).
+    // Permit clone only into the existing thread group or a controller-parented worker.
     let clone_rules = [
         branch(EQUAL, abi.clone, 0, 9),
         statement(LOAD_WORD, ADDRESS + 4),
@@ -100,7 +101,7 @@ fn build(abi: const LinuxAbi&, arena: u64, size: u32, windows: const Window[:],
         statement(LOAD_WORD, ADDRESS),
         branch(EQUAL, THREAD_FLAGS, 2, 0),
         branch(EQUAL, THREAD_FLAGS | CLONE_SETTLS, 1, 0),
-        branch(EQUAL, 0, 0, 1),
+        branch(EQUAL, knix_linux_kernel::CLONE_PARENT, 0, 1),
         allow,
         kill,
     ];

@@ -1,5 +1,6 @@
 import domain.execution.address_space;
 import domain.execution.page_arena;
+import platform.linux_kernel;
 import platform.linux_startup;
 import platform.linux_syscall;
 import shim.elf64;
@@ -75,7 +76,9 @@ fn clone(pid: i32, machine: u16, flags: u64, stack: u64, tls: u64, deadline: i64
 }
 
 fn fork_process(pid: i32, machine: u16, stack: u64, deadline: i64, result: i64&) -> i32 {
-    let args: u64[6] = [0, stack, 0, 0, 0, 0];
+    // Keep the controller as both tracer and reaping parent. With separate
+    // parents the trace wait leaves a zombie attached to the guest worker.
+    let args: u64[6] = [knix_linux_kernel::CLONE_PARENT as u64, stack, 0, 0, 0, 0];
     return knix_linux_syscall::clone(pid, machine == knix_elf::AARCH64,
                                      syscall_number(machine, knix_abi::SYS_CLONE),
                                      args[..], stack, deadline, result);
