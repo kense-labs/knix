@@ -1,6 +1,8 @@
 """Check O23 writeback, quotas and teardown from outside the guest."""
 
 import argparse
+import json
+import sys
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -73,7 +75,11 @@ def output_budget(windows):
     return full * PAGE + max(0, rest - header)
 
 
-def check_case(fixture, knix, case):
+def expected_exit(case):
+    return 124 if case == "timeout" else 42
+
+
+def check_case(fixture, knix, case, row):
     windows = os.name == "nt"
     with tempfile.TemporaryDirectory(prefix=f"knix-o23-{case}-") as directory, ExitStack() as handles:
         workspace = Path(directory)
@@ -90,6 +96,12 @@ def check_case(fixture, knix, case):
             try:
                 wait_ready(process, workspace / "o23-ready")
                 fds = workers(process.pid, handles) if knix and not windows and case != "maps" else []
+                children = []
+                if windows:
+                    import psutil
+                    children = psutil.Process(process.pid).children(recursive=True)
+                    assert children, "no live Windows worker"
+                    row["workers"] = [child.pid for child in children]
                 if case == "maps":
                     image = workspace / "o23-map.bin"
                     assert image.read_bytes() == b"synced!!" + bytes(2 * PAGE - 8), "MS_SYNC not visible to host"
@@ -99,11 +111,16 @@ def check_case(fixture, knix, case):
                 if case != "timeout":
                     (workspace / "o23-go").touch()
                 stdout, stderr = process.communicate(timeout=10)
-                expected = 124 if case == "timeout" else 42
-                assert process.returncode == expected, (case, process.returncode, expected, stdout[:100], stderr[:300])
+                expected = expected_exit(case)
+                row["exit"] = process.returncode
+                for child in children:
+                    child.wait(timeout=3)
+                    assert not child.is_running(), f"surviving Windows worker {child.pid}"
                 if fds:
                     for fd in fds:
                         assert select.select([fd], [], [], 2)[0], f"{case}: a Linux worker survived launcher exit"
+                row["workers_checked"] = len(children) + len(fds)
+                assert process.returncode == expected, (case, process.returncode, expected, stdout[:100], stderr[:300])
                 if case == "maps":
                     prefix = b"synced!!retainedfd-kept!on-exit!"
                     expected_bytes = prefix + bytes(2 * PAGE - len(prefix))
@@ -118,6 +135,7 @@ def check_case(fixture, knix, case):
                 else:
                     assert not stdout, stdout[:100]
                 image.unlink()
+                row["cleanup"] = "passed"
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -128,14 +146,35 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=Path)
     parser.add_argument("--knix", type=Path, required=True)
+    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    if args.repeat < 1 or not __debug__:
+        parser.error("positive --repeat and enabled assertions required")
     fixture, knix = args.fixture.resolve(strict=True), args.knix.resolve(strict=True)
+    cases = [(knix, case) for case in ("maps", "exit", "timeout", "quota")]
     if os.name != "nt":
-        check_case(fixture, None, "maps")
-        print("O23 native MAP_SHARED writeback passed", flush=True)
-    for case in ("maps", "exit", "timeout", "quota"):
-        check_case(fixture, knix, case)
-        print(f"O23 Knix {case} passed", flush=True)
+        cases.insert(0, (None, "maps"))
+    with ExitStack() as stack:
+        report = stack.enter_context(args.report.open("w")) if args.report else None
+        for attempt in range(1, args.repeat + 1):
+            for runner, case in cases:
+                mode = "Knix" if runner else "native"
+                row = dict(attempt=attempt, mode=mode, case=case, status="FAIL")
+                start = time.monotonic()
+                try:
+                    check_case(fixture, runner, case, row)
+                    row["status"] = "PASS"
+                except Exception as exc:
+                    row["error"] = repr(exc)
+                    print(f"Round {attempt} {mode} {case} failed. Reproduce with", sys.executable,
+                          *sys.argv, file=sys.stderr)
+                    raise
+                finally:
+                    row["seconds"] = time.monotonic() - start
+                    if report:
+                        print(json.dumps(row), file=report, flush=True)
+                print(f"O23 {mode} {case} passed ({attempt}/{args.repeat})", flush=True)
 
 
 if __name__ == "__main__":

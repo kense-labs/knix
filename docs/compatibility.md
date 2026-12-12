@@ -717,7 +717,7 @@ uses POSIX timers and waits with a temporary signal mask.
 Unimplemented syscalls return `ENOSYS`.
 Output is buffered and capped at 4 MiB by default (configurable up to 64 MiB via
 `--output-limit MB`) including record headers. The execution deadline defaults
-to 4 seconds on Windows (5 seconds on Linux) and is configurable up to 3,600,000 ms
+to 4 seconds on Windows (5 seconds on Linux) and is configurable up to 10,800,000 ms
 via `--timeout MS`. Initial working directory (`--cwd`) and environment variables
 (`--env KEY=VAL`), `prctl` (`PR_SET/GET_NAME`, `PR_SET/GET_PDEATHSIG`,
 `PR_SET/GET_DUMPABLE`, `PR_SET/GET_NO_NEW_PRIVS`, `PR_CAPBSET_READ`), and

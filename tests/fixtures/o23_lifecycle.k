@@ -123,8 +123,37 @@ fn cleanup(timeout: bool, quota: bool) -> i32 {
     return 42;
 }
 
+// Synchronize with the sampler only after child, file, and mapping cleanup.
+fn resident() -> i32 {
+    let stop = "stop\0";
+    while true {
+        for _ in 100 {
+            let fd = open(MAP_FILE, 0x42);
+            if fd < 0 || close(fd) != 0 { return 31; }
+            let page = abi::call(knix_abi::SYS_MMAP, 0, PAGE, 3, 0x22, 0, 0);
+            if page < 0 { return 32; }
+            store(page as u64, "resident");
+            if abi::call(knix_abi::SYS_MUNMAP, page as u64, PAGE) != 0 { return 33; }
+            let child = abi::fork_process();
+            if child < 0 { return 34; }
+            if child == 0 { return 42; }
+            var status: u32[1] = [0];
+            if abi::call(knix_abi::SYS_WAIT4, child as u64, abi::address(bytes_of(status))) != child ||
+               status[0] != 10752 { return 35; }
+        }
+        if !wake_host() || !wait_host() { return 36; }
+        if abi::call(knix_abi::SYS_UNLINKAT, abi::CWD, abi::address(GO)) != 0 { return 37; }
+        let fd = open(stop, 0);
+        if fd >= 0 { return if close(fd) == 0 { 42 } else { 38 }; }
+        if fd != knix_abi::ERR_NOENT { return 39; }
+    }
+    return 40;
+}
+
 export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     if argc != 2 { return 1; }
+    let soak = "resident\0";
+    if knix_fixture_compare(argv[1], soak[0]) == 0 { return resident(); }
     let maps = "maps\0";
     let timeout = "timeout\0";
     let quota = "quota\0";

@@ -1,6 +1,14 @@
 name: Knix checks
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      soak:
+        description: Run full two-hour qualification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -234,6 +242,18 @@ jobs:
               print(f"  {k:15s} native={n:8.3f}ms  knix={x:8.3f}ms  ratio={x/n:6.2f}x")
           '
 
+      - name: Build lifecycle test bundle
+        if: runner.os == 'Linux'
+        run: |
+          mkdir suite
+          cp build/knix build/knix-bootstrap suite/
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/o23_lifecycle.k suite/lifecycle.elf static
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: linux-suite-${{ runner.arch }}
+          path: suite/
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -286,6 +306,7 @@ jobs:
         run: |
           .\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf .\interpreter.so .\files-x86-64.elf
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: python -m pip install psutil==7.2.2
       - name: Verify O23 Windows writeback, output quota and teardown
         shell: pwsh
         run: |
@@ -326,3 +347,52 @@ jobs:
               Write-Output ("  {0,-15} windows-knix median={1,8:F2}ms" -f $name, $med)
             }
           }
+
+  lifecycle:
+    needs: [contracts, windows-build]
+    timeout-minutes: 160
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            artifact: linux-suite-X64
+          - os: ubuntu-24.04-arm
+            artifact: linux-suite-ARM64
+          - os: windows-2025
+            artifact: windows-user-mode-suite
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: suite
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install psutil==7.2.2
+      - name: Exercise teardown and idle resource use
+        shell: bash
+        env:
+          FULL: ${{ inputs.soak || github.ref == 'refs/heads/verify/rc-soak' }}
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = Windows ]; then
+            set -- suite/o23-lifecycle-x86-64.elf --knix suite/knix.exe
+          else
+            chmod +x suite/*
+            set -- suite/lifecycle.elf --knix suite/knix
+          fi
+          python tests/test_lifecycle.py "$@"
+          rounds=2
+          seconds=30
+          if [ "$FULL" = true ]; then rounds=100; seconds=7200; fi
+          python tests/soak.py "$@" --seconds "$seconds" --report soak.jsonl
+          python tests/o23_lifecycle.py "$@" --repeat "$rounds" --report lifecycle.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lifecycle-${{ matrix.os }}-${{ github.sha }}
+          path: '*.jsonl'
+          retention-days: 14

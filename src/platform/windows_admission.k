@@ -231,7 +231,7 @@ fn worker_read_input(limit: i64, max_arguments: i64, max_files: i64,
        limit < 0 || size > (limit as u64) || max_arguments < 0 || args_size > (max_arguments as u64) ||
        env_size > (max_arguments as u64) || cwd_size > 4096 ||
        max_files < 0 || files_size > (max_files as u64) ||
-       (args_size != 0 && (worker_timeout_ms < 100 || worker_timeout_ms > 3_600_000 ||
+       (args_size != 0 && (worker_timeout_ms < 100 || worker_timeout_ms > 10_800_000 ||
                            output_limit < 1024 * 1024 || output_limit > MAX_OUTPUT_LIMIT)) { return false; }
     var cursor = SNAPSHOT_HEADER_SIZE;
     image.resize(size as i64, 0);
