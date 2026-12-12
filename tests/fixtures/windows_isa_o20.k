@@ -10,6 +10,23 @@ fn main() {
             cmpq $2, %r12
             je .Lunaligned_cx16
 
+            // Ubuntu tr uses packed integer operations on extended XMM registers.
+            movdqa .Llanes(%rip), %xmm8
+            paddd .Ldelta(%rip), %xmm8
+            movdqa .Lsum(%rip), %xmm7
+            pcmpeqw %xmm7, %xmm8
+            pmovmskb %xmm8, %eax
+            cmpl $65535, %eax
+            jne .Lfail_lanes
+            pxor %xmm8, %xmm8
+            paddd %xmm7, %xmm8
+            pcmpgtd %xmm7, %xmm8
+            pcmpgtw %xmm8, %xmm7
+            packuswb %xmm7, %xmm8
+            pmovmskb %xmm8, %eax
+            testl %eax, %eax
+            jne .Lfail_lanes
+
             // 1. CPUID leaf 1 ECX feature bits: CMPXCHG16B(13), MOVBE(22), POPCNT(23).
             movl $1, %eax
             xorl %ecx, %ecx
@@ -176,6 +193,9 @@ fn main() {
             movl $79, %edi
             jmp .Lexit
 
+        .Lfail_lanes:
+            movl $68, %edi
+            jmp .Lexit
         .Lfail_cpuid:
             movl $61, %edi
             jmp .Lexit
@@ -204,6 +224,10 @@ fn main() {
 
         .section .rodata
         .balign 8
+        .balign 16
+        .Llanes:  .long -1, 10, 0x7fffffff, 0
+        .Ldelta:  .long 1, 2, 1, -1
+        .Lsum:    .long 0, 12, 0x80000000, -1
         .Lm_u64:  .quad 0xffffffffffffffff
         .Lm_neg1: .quad -1
         .Lm_five: .quad 5

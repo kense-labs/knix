@@ -11,7 +11,7 @@ enum Op {
     WideMultiply, SignedWideMultiply, Divide, SignedDivide, Exchange, ExchangeAdd, CompareExchange, CompareExchange16, Increment, Decrement,
     BitTest, BitSet, BitReset, BitComplement, BitScan, CountZeros, PopCount, MoveBigEndian, Crc32,
     ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes, VectorAnd,
-    VectorAndNot, VectorOr, VectorXor, VectorAddQwords, VectorSubtractQwords,
+    VectorAndNot, VectorOr, VectorXor, VectorAddDwords, VectorAddQwords, VectorSubtractQwords,
     ScalarFloatMove, ScalarFloatMath, ScalarFloatCompare, ScalarFromInteger, ScalarToInteger,
     Push, Pop, Leave, LoadString, MoveString, StoreString,
     StringDirection, CpuId, ReadClock, ReadShadowStack, FxState, FpuControl,
@@ -171,6 +171,7 @@ fn packed_operation(second: u8, word: bool) -> Op {
     if !word { return .None; }
     if second == 0x74 { return .VectorCompareBytes; }
     if second == 0xda { return .VectorMinBytes; }
+    if second == 0xfe { return .VectorAddDwords; }
     if second == 0xd4 { return .VectorAddQwords; }
     if second == 0xfb { return .VectorSubtractQwords; }
     return .None;
@@ -508,8 +509,8 @@ fn decode(input: const u8[:]) -> Instruction {
         return Instruction { length: offset, op: packed, dst: reg, src: rm, aligned: true,
                              intercept: rm.location == .Memory };
     } else if !fs && word && opcode == 0x0f && rm.location == .Register &&
-              ((second >= 0x60 && second <= 0x62) || second == 0x64 ||
-               (second >= 0x68 && second <= 0x6a) || second == 0x6c || second == 0x6d || second == 0x76 ||
+              ((second >= 0x60 && second <= 0x62) || (second >= 0x64 && second <= 0x67) ||
+               (second >= 0x68 && second <= 0x6a) || second == 0x6c || second == 0x6d || second == 0x75 || second == 0x76 ||
                second == 0xf8 || second == 0xfc) {
         // Both operands are XMM registers for these packed integer operations.
         return Instruction { length: offset };

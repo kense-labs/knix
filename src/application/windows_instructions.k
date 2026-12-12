@@ -183,6 +183,13 @@ fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code
             }
             knix_win::copy_native_words(xmm, lanes[0], 16);
             return true;
+        } else if insn.op == .VectorAddDwords {
+            for i in 4 {
+                let offset = i * 4;
+                let sum = knix_x64_user::unsigned_imm(destination[offset..], 4) +
+                          knix_x64_user::unsigned_imm(source[offset..], 4);
+                for j in 4 { destination[offset + j] = (sum >> (8 * j)) as! u8; }
+            }
         } else if insn.op == .VectorMinBytes {
             for i in 16 { destination[i] = min(destination[i], source[i]); }
         } else if insn.op == .VectorAnd {
@@ -501,7 +508,7 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
     }
     if insn.op == .VectorMove || insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes || insn.op == .VectorAnd ||
        insn.op == .VectorAndNot || insn.op == .VectorOr || insn.op == .VectorXor ||
-       insn.op == .VectorAddQwords || insn.op == .VectorSubtractQwords {
+       insn.op == .VectorAddDwords || insn.op == .VectorAddQwords || insn.op == .VectorSubtractQwords {
         return vector_memory(memory, state, code, insn, regs, next_ip, context);
     }
     if insn.op == .VectorScalar { return vector_scalar(memory, state, code, insn, regs, next_ip, context); }
