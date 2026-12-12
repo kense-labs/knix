@@ -4,6 +4,11 @@
 
 Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch64 的 Linux 宿主上运行 ELF 程序。Windows x64 用户态构建通过 Win32 用户态 API，在 AppContainer 进程中运行受支持的 x86-64 Linux ELF 程序。Windows 11 和 Windows Server 2025 上均已验证动态链接样例、显式授权的 glibc 解释器和线程局部存储。Knix 直接在宿主上构建、运行和测试。
 
+## 测试候选版
+
+[安装说明](docs/candidate.md) 包含校验、示例与回退步骤。[验收记录](docs/qualification.md) 列出真机和独立审查要求。[开发计划](docs/development-plan.zh-CN.md) 跟踪各阶段任务。
+自动测试覆盖 Linux x86-64、Linux ARM64 和 Windows x64 来宾执行，以及 macOS ARM64 的 ELF 检查。Windows 管道测试使用固定版本的 Ubuntu Bash、cat 和 tr。当前未开放宿主网络。独立隔离审查完成前，请仅用于可信测试负载。
+
 ## 核心架构
 
 [![Knix 核心架构](docs/diagrams/svg/zh/core-architecture.svg)](docs/diagrams/svg/zh/core-architecture.svg)

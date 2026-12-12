@@ -13,6 +13,9 @@ on:
 permissions:
   contents: read
 
+env:
+  FULL: ${{ inputs.soak || github.ref == 'refs/heads/verify/rc-soak' }}
+
 jobs:
   contracts:
     strategy:
@@ -232,7 +235,15 @@ jobs:
           make benchmark K="$(sh scripts/toolchain.sh)"
           scratch=$(mktemp -d)
           trap 'rm -rf -- "$scratch"' EXIT
-          timeout 120s ./build/knix-benchmark ./build/knix ./build/benchmark-workload "$scratch" virtual-machine 5 | tee build/benchmark.json
+          set -o pipefail
+          if [ "$FULL" = true ]; then
+            for group in 1 2 3; do
+              directory=$(mktemp -d "$scratch/group-XXXXXX")
+              timeout 240s ./build/knix-benchmark ./build/knix ./build/benchmark-workload "$directory" virtual-machine 31 > "build/benchmark-$group.json"
+            done
+          fi
+          quick=$(mktemp -d "$scratch/quick-XXXXXX")
+          timeout 120s ./build/knix-benchmark ./build/knix ./build/benchmark-workload "$quick" virtual-machine 5 | tee build/benchmark.json
           python3 -c '
           import json
           r = json.load(open("build/benchmark.json"))
@@ -270,7 +281,7 @@ jobs:
         with:
           name: linux-suite-${{ runner.arch }}
           path: suite/
-          retention-days: 1
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -279,7 +290,7 @@ jobs:
           path: |
             build/environment.txt
             build/applications.json
-            build/benchmark.json
+            build/benchmark*.json
 
   windows-build:
     runs-on: ubuntu-24.04
@@ -346,12 +357,18 @@ jobs:
         working-directory: suite
         shell: pwsh
         run: |
-          ../tests/benchmark/windows.ps1
+          if ($env:FULL -eq 'true') {
+            foreach ($group in 1..3) {
+              ../tests/benchmark/windows.ps1 -Samples 31 -Report "benchmark-$group.json"
+            }
+          } else {
+            ../tests/benchmark/windows.ps1
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: evidence-Windows-X64-${{ github.sha }}
-          path: suite/benchmark.json
+          path: suite/benchmark*.json
           retention-days: 14
 
   lifecycle:
@@ -380,8 +397,6 @@ jobs:
       - run: python -m pip install psutil==7.2.2
       - name: Exercise teardown and idle resource use
         shell: bash
-        env:
-          FULL: ${{ inputs.soak || github.ref == 'refs/heads/verify/rc-soak' }}
         run: |
           set -eu
           if [ "$RUNNER_OS" = Windows ]; then
@@ -394,8 +409,8 @@ jobs:
           rounds=2
           seconds=30
           if [ "$FULL" = true ]; then rounds=100; seconds=7200; fi
-          python tests/soak.py "$@" --seconds "$seconds" --report soak.jsonl
           python tests/o23_lifecycle.py "$@" --repeat "$rounds" --report lifecycle.jsonl
+          python tests/soak.py "$@" --seconds "$seconds" --report soak.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:

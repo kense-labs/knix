@@ -9,6 +9,15 @@ user-mode APIs. On Windows 11 and Windows Server 2025, a dynamically linked
 fixture ran with an explicitly granted glibc interpreter and exercised
 thread-local storage. Knix builds, runs, and tests directly on the host.
 
+## Test candidates
+
+The [candidate guide](docs/candidate.md) covers installation, checksums,
+examples and rollback. See the [qualification record](docs/qualification.md)
+for release gates. CI tests Linux x86-64 and ARM64 execution, Windows x64
+AppContainer execution and macOS ARM64 inspection. The Windows pipeline suite
+runs pinned Ubuntu Bash, cat and tr. Host networking remains unavailable.
+Use trusted evaluation workloads pending independent isolation review.
+
 ## Core architecture
 
 [![Knix core architecture](docs/diagrams/core-architecture.png)](docs/diagrams/svg/core-architecture.svg)

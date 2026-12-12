@@ -160,7 +160,9 @@ a memory-backed compute loop, a syscall microbenchmark, and 256 positioned
 4 KiB reads from the same 256 KiB input. Two extra scenarios run the memory
 and read workloads 16 times in one launch, checking all 16 digests. The
 difference between the 16x and single-run medians divided by 15 estimates
-the incremental cost including digest output. The report contains
+the incremental cost including digest output. Linux read-stream measures
+16,384 positioned reads (64 MiB), sampling a rotating byte after each transfer
+to reduce hashing overhead. The report contains
 all nanosecond samples, the median and the nearest-rank 95th percentile.
 Use `taskset -c` with an available CPU to hold CPU affinity constant when
 comparing builds. Release performance qualification uses bare-metal Linux
@@ -839,7 +841,11 @@ python tests/o24_windows_bash.py suite
 
 Each case must report its expected output line and exit with status 42. This
 checks Bash on a guest PTY, not a live host console, the hardware-off profile,
-or native-hardware performance.
+or native-hardware performance. O29 additionally pins cat and tr from the
+same layer and checks pipe output, exit status 37, redirection, and a second
+launch reading the same workspace on both x86-64 hosts. For the host console
+procedure and the psutil dependency of the lifecycle suite, see
+[qualification](qualification.md).
 
 The Windows user-mode target also supports:
 - Pure-K native SFI CodeCache translation (`src/shim/x86_64/sfi_emit.k`) preserving W^X and AppContainer boundaries.

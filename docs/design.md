@@ -78,7 +78,11 @@ these calls through a shared Linux syscall binding with ABI checks at build
 time. K enforces each wait's monotonic deadline, rechecks status after SIGCHLD
 notifications or a short pause, and drains the traced process group during
 teardown. K checks the host's SIGCHLD disposition before waiting and only
-unblocks SIGCHLD when the waiter blocked it.
+unblocks SIGCHLD when the waiter blocked it. A forked Linux worker uses
+`CLONE_PARENT` so that the controller is both tracer and reaping parent.
+The virtual process registry tracks guest parentage and guest wait status
+independently. This prevents a second host-side zombie from remaining attached
+to a long-lived guest worker.
 
 K distinguishes scheduler stops from deliverable Linux signals, projects sender
 credentials into the guest's identity, and clears external queued-signal payloads.

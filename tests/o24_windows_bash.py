@@ -52,12 +52,13 @@ def stage_guest(directory):
             print(f"O24 guest file {name}: sha256:{digest}", flush=True)
 
 
-def bash_command(knix, bundle):
+def bash_command(knix, bundle, live=False):
     grants = ["--ro", "/lib64/ld-linux-x86-64.so.2", bundle / "ld-linux-x86-64.so.2"]
     for lib in ("libc.so.6", "libtinfo.so.6"):
         for prefix in ("/lib", "/usr/lib"):
             grants.extend(["--ro", f"{prefix}/x86_64-linux-gnu/{lib}", bundle / lib])
-    return [knix, "run", "--timeout", "12000", *grants]
+    options = ["--tty"] if live else ["--timeout", "12000"]
+    return [knix, "run", *options, *grants]
 
 
 def check_workloads(knix, terminal, bundle):
@@ -104,13 +105,21 @@ def pipeline(knix, bundle, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", type=Path, help="directory containing knix and Windows PTY fixture")
+    parser.add_argument("--live", action="store_true", help="open interactive Windows host console")
     args = parser.parse_args()
+    if args.live and (os.name != "nt" or not os.isatty(0) or not os.isatty(1)):
+        parser.error("--live requires an interactive Windows console")
     if platform.machine().lower() not in ("amd64", "x86_64") or platform.system() not in ("Windows", "Linux"):
         parser.error("requires x86-64 Windows or Linux")
     knix = (args.suite / ("knix.exe" if os.name == "nt" else "knix")).resolve(strict=True)
     with TemporaryDirectory(prefix="knix-o24-bash-") as temp:
         bundle = Path(temp)
         stage_guest(bundle)
+        if args.live:
+            command = bash_command(knix, bundle, live=True)
+            subprocess.run([*command, "--", bundle / "bash.elf",
+                            "--noprofile", "--norc", "-i"], check=True)
+            return
         if os.name == "nt":
             terminal = (args.suite / "terminal-x86-64.elf").resolve(strict=True)
             check_workloads(knix, terminal, bundle)

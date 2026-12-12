@@ -141,7 +141,11 @@ fn resident() -> i32 {
             if abi::call(knix_abi::SYS_WAIT4, child as u64, abi::address(bytes_of(status))) != child ||
                status[0] != 10752 { return 35; }
         }
-        if !wake_host() || !wait_host() { return 36; }
+        // Stay idle while the host samples handles. Polling o23-go during
+        // sampling can momentarily add a directory or workspace handle.
+        let pause: u64[2] = [0, 500000000];
+        if !wake_host() || abi::call(knix_abi::SYS_NANOSLEEP, abi::address(bytes_of(pause))) != 0 ||
+           !wait_host() { return 36; }
         if abi::call(knix_abi::SYS_UNLINKAT, abi::CWD, abi::address(GO)) != 0 { return 37; }
         let fd = open(stop, 0);
         if fd >= 0 { return if close(fd) == 0 { 42 } else { 38 }; }

@@ -66,6 +66,8 @@ def run(args, report):
                     sample.update(seconds=elapsed, cycles=(len(rows) + 1) * 100)
                     rows.append(sample)
                     print(json.dumps(sample), file=report, flush=True)
+                    if len(rows) == 1 or len(rows) % 100 == 0:
+                        print(f"{elapsed:.1f}s: {sample}", flush=True)
                     ready.unlink()
                     if elapsed >= args.seconds:
                         descendants = root.children(recursive=True)
@@ -95,8 +97,8 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=int, default=7200)
     parser.add_argument("--report", required=True, type=Path)
     args = parser.parse_args()
-    if not 10 <= args.seconds <= 10710:
-        parser.error("duration must be 10..10710 seconds")
+    if not 20 <= args.seconds <= 10710:
+        parser.error("duration must be 20..10710 seconds")
     with args.report.open("w") as report:
         run(args, report)
         print(json.dumps({"status": "PASS", "seconds": args.seconds}), file=report)
