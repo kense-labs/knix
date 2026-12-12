@@ -245,6 +245,20 @@ jobs:
       - name: Compare Ubuntu Bash workspace pipeline
         if: matrix.runner == 'ubuntu-24.04'
         run: python3 tests/o24_windows_bash.py build
+      - name: Stage native candidate
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/rc_sample.k build/example.elf
+            python3 scripts/package.py build --sample build/example.elf --target "linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
+          else
+            python3 scripts/package.py build --target macos-arm64
+          fi
+          cp tests/package_smoke.py build/packages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ matrix.runner }}
+          path: build/packages/
+          retention-days: 14
       - name: Build lifecycle test bundle
         if: runner.os == 'Linux'
         run: |
@@ -284,6 +298,14 @@ jobs:
           make optee-runner-source K="$K_BIN" ZIG="$ZIG"
           CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" KFLAGS="--offline" \
             python3 tests/fixtures/build.py tests/benchmark/workload.k build/windows-user-mode/benchmark-workload.elf static
+          CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" python3 tests/fixtures/build.py tests/fixtures/rc_sample.k build/example.elf
+          python3 scripts/package.py build/windows-user-mode --target windows-x64 --sample build/example.elf
+          cp tests/package_smoke.py build/packages/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-windows-2025
+          path: build/packages/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: windows-user-mode-suite
@@ -380,3 +402,22 @@ jobs:
           name: lifecycle-${{ matrix.os }}-${{ github.sha }}
           path: '*.jsonl'
           retention-days: 14
+
+  clean-install:
+    needs: [contracts, windows-build]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      # Intentionally no checkout and no K toolchain.
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-${{ matrix.runner }}
+          path: candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python candidate/package_smoke.py candidate ${{ github.sha }}
