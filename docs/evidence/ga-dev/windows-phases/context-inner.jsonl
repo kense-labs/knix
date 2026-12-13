@@ -1,0 +1,9 @@
+{"system": "Windows-11-10.0.22631-SP0", "parent": "cmd.exe", "streams": [3, 3, 3], "cwd": "d8a3e0e6b890b2355daa2cbc66ce3fe689dd63d1efcc88b8636dc33bdd2b9ef8", "fixed": "cfa6271cbe0435e3c16796192c28c2bdff343e1dede7f9c922255f6222fa97cc", "sha256": {"c": "7fe2392e9a93413cfbd9e6ed83d2cb46bcb57f4abf2091fed728a2e658693592", "knix": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb", "python": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a"}}
+{"mode": "inherit", "program": "c", "exit": 42, "first": 0.05133629999909317, "after_output": 0.0034825000002456363}
+{"mode": "inherit", "program": "knix", "exit": 0, "first": 0.05325310000080208, "after_output": 0.004076299999724142}
+{"mode": "fixed", "program": "knix", "exit": 0, "first": 0.03797879999910947, "after_output": 0.003812400000242633}
+{"mode": "fixed", "program": "c", "exit": 42, "first": 0.03563589999976102, "after_output": 0.003364000000146916}
+{"mode": "file", "program": "c", "exit": 42, "first": 0.03504140000040934, "after_output": 0.003322900000057416}
+{"mode": "file", "program": "knix", "exit": 0, "first": 0.03816170000027341, "after_output": 0.0034911999991891207}
+{"mode": "inherit", "program": "knix", "exit": 0, "first": 0.038088499999503256, "after_output": 0.004305899999963003}
+{"mode": "inherit", "program": "c", "exit": 42, "first": 0.036343899999337737, "after_output": 0.0029443000003084308}

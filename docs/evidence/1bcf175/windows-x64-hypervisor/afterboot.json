@@ -1,0 +1,21 @@
+{
+  "sha": "1bcf17568ae4b892afb75743466d03758e853fb0",
+  "zip": "a4beac749ebbdfe9c60b7bd5c6bd58ee74337ba19f7ec989770d989cddb45d3b",
+  "host": {
+    "model": "MW53-HP0-000",
+    "os": "10.0.22631",
+    "boot": "2026-12-12T06:31:30.5000000Z",
+    "cpu": [
+      "Intel(R) Xeon(R) w5-2445"
+    ],
+    "hypervisor": true,
+    "firmware": [
+      false
+    ],
+    "vm_monitor": [
+      false
+    ],
+    "platform_feature": 1
+  },
+  "date": "2026-12-12T06:36:43.733139+00:00"
+}

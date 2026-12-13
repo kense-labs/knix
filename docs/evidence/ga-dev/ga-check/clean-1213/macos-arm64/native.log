@@ -1,0 +1,20 @@
+diagnostics passed {'schema': 1, 'host': 'macos', 'backend': 'inspect-only', 'execution': False}
+identical ZIP and digest macos-arm64
+k v0.4.1 (runtime 2fe8c416b845)
+mkdir -p build
+rebuild matched macos-arm64 abc9dcfe6fb0ae87ece2de5d2f0aa95a1bb4e85e937a6d5395be86320e0966a2
+verified 80 cached libraries
+relocated passed
+changed-sample passed
+changed-controller passed
+sync ordering and failure handling passed macos-arm64
+crash recovery passed macos-arm64 partial
+crash recovery passed macos-arm64 before
+crash recovery passed macos-arm64 after
+staged execution passed macos-arm64
+signature, integrity, identity, expiry, withdrawal and replay passed macos-arm64
+rc-222c371c9809 macos-arm64 checksums verified
+inspect exit 0
+run exit 125
+rc-222c371c9809 macos-arm64 checksums verified
+installed operator policy, audit and redaction passed

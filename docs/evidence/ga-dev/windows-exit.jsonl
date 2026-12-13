@@ -1,0 +1,9 @@
+{"program": "c", "sha256": "7fe2392e9a93413cfbd9e6ed83d2cb46bcb57f4abf2091fed728a2e658693592", "spawn_ns": 191750700, "first_line_ns": 211210000, "after_line_ns": 2320288100}
+{"program": "k", "sha256": "470bfff280efb333b580f734831ec6f83173272d11905fae95384cb32fb4495b", "spawn_ns": 195514600, "first_line_ns": 215449600, "after_line_ns": 3013840600}
+{"program": "knix", "sha256": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb", "spawn_ns": 106450000, "first_line_ns": 130419700, "after_line_ns": 3030933500}
+{"program": "k", "sha256": "470bfff280efb333b580f734831ec6f83173272d11905fae95384cb32fb4495b", "spawn_ns": 23774300, "first_line_ns": 42642400, "after_line_ns": 3983989300}
+{"program": "knix", "sha256": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb", "spawn_ns": 24128200, "first_line_ns": 45410400, "after_line_ns": 2016074200}
+{"program": "c", "sha256": "7fe2392e9a93413cfbd9e6ed83d2cb46bcb57f4abf2091fed728a2e658693592", "spawn_ns": 25224700, "first_line_ns": 44825200, "after_line_ns": 3030387900}
+{"program": "knix", "sha256": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb", "spawn_ns": 25303400, "first_line_ns": 46415800, "after_line_ns": 2983417700}
+{"program": "c", "sha256": "7fe2392e9a93413cfbd9e6ed83d2cb46bcb57f4abf2091fed728a2e658693592", "spawn_ns": 23692700, "first_line_ns": 42938400, "after_line_ns": 2376974200}
+{"program": "k", "sha256": "470bfff280efb333b580f734831ec6f83173272d11905fae95384cb32fb4495b", "spawn_ns": 25740100, "first_line_ns": 44489900, "after_line_ns": 2809655300}

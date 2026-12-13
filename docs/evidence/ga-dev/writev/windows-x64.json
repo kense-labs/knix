@@ -1,0 +1,64 @@
+{
+  "commit": "df66ba6c4adb55e74fd7a84970d84b83d613d77f",
+  "compiler": {
+    "archive_sha256": "47abdbf65219fc5cdc23292f3de55f39d75601bce702fbfa889bf7d168e5b6e1",
+    "compiler_sha256": "2aa36de1d86c9ae1ae27162b6ac8a3b771fa72479c861506f1db8b538bef1908",
+    "name": "klang-v0.4.1-macos-arm64-core"
+  },
+  "files": {
+    "example.elf": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 62,
+      "sha256": "5dfdbfac703f9a0a16e2aefb506e9162958a5d696df5d4c0b3c509b0cb08330f"
+    },
+    "knix.exe": {
+      "additional_dll_strings": [
+        "advapi32.dll",
+        "api-ms-win-core-realtime-l1-1-0.dll",
+        "bcrypt.dll",
+        "kernelbase.dll",
+        "msvcrt.dll",
+        "ntdll.dll",
+        "userenv.dll"
+      ],
+      "format": "PE32+",
+      "imports": [
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-private-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "kernel32.dll"
+      ],
+      "machine": 34404,
+      "sha256": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb"
+    },
+    "knixctl.py": {
+      "format": "Python",
+      "imports": [
+        "argparse",
+        "datetime",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "subprocess",
+        "sys",
+        "time",
+        "zipfile"
+      ],
+      "sha256": "4d980863c06d9d373047c01904c26a335d5dfb037284346a10f641b7ddc991e1"
+    }
+  },
+  "kind": "knix-direct-dependencies",
+  "rebuild_sha256": "1b435201fc328158f34f58b14c7b488d42c3fd3d2cbd5389f65b64a3a4c3a8bf",
+  "sbom_sha256": "b15927176ef64600f0f1b0ff3321bcacdeafd76c7c534765ad560886c0c244e1",
+  "schema": 1,
+  "source_sha256": "7894b2e2eedb673f55ec11bfdf43bc5b90b2e70bb60ed76521a005f31173d547",
+  "target": "windows-x64",
+  "zip_sha256": "1588583276fffa43b065e4c041c58cbbf490b2331fcd244276b659593764e27b"
+}

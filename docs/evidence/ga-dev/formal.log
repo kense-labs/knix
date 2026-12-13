@@ -1,0 +1,13 @@
+streams ** 0 of 2 failed (1 iterations)
+streams ** 2 of 2 covered (100.0%)
+credentials ** 0 of 126 failed (1 iterations)
+credentials ** 2 of 2 covered (100.0%)
+limits ** 0 of 179 failed (1 iterations)
+limits ** 3 of 3 covered (100.0%)
+bounds ** 0 of 6 failed (1 iterations)
+bounds ** 2 of 2 covered (100.0%)
+rounding ** 0 of 13 failed (1 iterations)
+rounding ** 2 of 2 covered (100.0%)
+segments ** 0 of 91 failed (1 iterations)
+segments ** 3 of 3 covered (100.0%)
+counterexample found for unconditional stdout grant

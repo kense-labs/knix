@@ -1,0 +1,9 @@
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 0.22030074056237936, "cycles": 100}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 2.516254656948149, "cycles": 200}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 4.760894211009145, "cycles": 300}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 7.004473930224776, "cycles": 400}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 9.248916917480528, "cycles": 500}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 11.542975822463632, "cycles": 600}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 13.787760689854622, "cycles": 700}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 16.03145498316735, "cycles": 800}
+{"consoles": [], "controller": {"pid": 275840, "rss": 3784704, "handles": 4}, "worker": {"pid": 275846, "rss": 1953792, "handles": 0}, "seconds": 18.325965272262692, "cycles": 900}

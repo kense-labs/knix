@@ -1,0 +1,22 @@
+{
+  "profile": "hyper-v",
+  "sha": "1bcf17568ae4b892afb75743466d03758e853fb0",
+  "zip": "a4beac749ebbdfe9c60b7bd5c6bd58ee74337ba19f7ec989770d989cddb45d3b",
+  "host": {
+    "model": "Virtual Machine",
+    "os": "10.0.19042",
+    "boot": "2026-12-12T07:04:27.7323520Z",
+    "cpu": [
+      "Intel(R) Xeon(R) w5-2445"
+    ],
+    "hypervisor": true,
+    "firmware": [
+      false
+    ],
+    "vm_monitor": [
+      false
+    ],
+    "platform_feature": 2
+  },
+  "date": "2026-12-12T07:16:19.455275+00:00"
+}

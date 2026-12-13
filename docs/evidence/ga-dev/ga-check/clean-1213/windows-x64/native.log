@@ -1,0 +1,9 @@
+rc-222c371c9809 windows-x64 checksums verified
+inspect exit 0
+admit exit 0
+run exit 42
+run exit 0
+run exit 124
+diagnostics passed {'schema': 1, 'host': 'windows', 'backend': 'appcontainer', 'machine': 62, 'execution': True, 'runtime_probe': False}
+rc-222c371c9809 windows-x64 checksums verified
+installed operator policy, audit and redaction passed

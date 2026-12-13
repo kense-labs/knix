@@ -1,0 +1,70 @@
+{
+  "Darwin/arm64": {
+    "archive_sha256": "47abdbf65219fc5cdc23292f3de55f39d75601bce702fbfa889bf7d168e5b6e1",
+    "compiler_sha256": "2aa36de1d86c9ae1ae27162b6ac8a3b771fa72479c861506f1db8b538bef1908",
+    "host": "Darwin/arm64",
+    "name": "klang-v0.4.1-macos-arm64-core",
+    "notices": {
+      "LICENSE": "72b5e7f90ff5e7de3d11c9e61ab8c3aa804524cfe44ca005a2a86927a358e01c",
+      "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "NOTICE": "76d6f828de717af66702cd11ab1d4df495dc4ffe5b401a5cdd922c55cee73a70",
+      "licenses/tinycc/COPYING": "512d2d21b6b3384ba64781abb0208a1b87740bc31e2df48e2b206ddb7e4d5779",
+      "licenses/tinycc/RELICENSING": "21fa846203e6f05a65e503a79f8b8b8e53de1898888a0c48d4a0c077529222ff",
+      "packages/gfx/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "packages/gfx/LICENSE-Nuklear.txt": "b7c67c24445f3d5c16b6cd7aea2924d23209a416742a619d61bd38b05cbf64f9",
+      "packages/gfx/LICENSE-SDL.txt": "e36997fe492c48e7ed873065cc3a694f38e8189a328d3709099ffdc9a8843f4c",
+      "packages/gfx/LICENSE-hidapi.txt": "f6c3e5aabc85a4456298b7fafa9c23c130176904b194f67f042a4b43120628fc",
+      "packages/gfx/LICENSE-yuv2rgb.txt": "f7d74004cc75778cae46c5f0139f244d67c07ef64cf51937e8272352197dcb18",
+      "packages/physics/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "packages/physics/LICENSE-Box3D.txt": "da5e31a26bf3cfd5ba5c96d6823e480128c81e76c107ef9d3ee5d94789184b90",
+      "vscode/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  },
+  "Linux/aarch64": {
+    "archive_sha256": "91d36bef5b5ec45f979dfa13d8ec55d57d0d9c30b185dd346a6ee3216598e683",
+    "compiler_sha256": "6a0dfa480db5d87dba9100871d149eb78d0167e328c7b12cd74d7ba0e4e9ceb0",
+    "host": "Linux/aarch64",
+    "name": "klang-v0.4.1-linux-arm64-cloud",
+    "notices": {
+      "LICENSE": "72b5e7f90ff5e7de3d11c9e61ab8c3aa804524cfe44ca005a2a86927a358e01c",
+      "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "NOTICE": "76d6f828de717af66702cd11ab1d4df495dc4ffe5b401a5cdd922c55cee73a70",
+      "licenses/onnxruntime/LICENSE": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+      "licenses/onnxruntime/ThirdPartyNotices.txt": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866",
+      "licenses/tinycc/COPYING": "512d2d21b6b3384ba64781abb0208a1b87740bc31e2df48e2b206ddb7e4d5779",
+      "licenses/tinycc/RELICENSING": "21fa846203e6f05a65e503a79f8b8b8e53de1898888a0c48d4a0c077529222ff",
+      "packages/gfx/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "packages/gfx/LICENSE-Nuklear.txt": "b7c67c24445f3d5c16b6cd7aea2924d23209a416742a619d61bd38b05cbf64f9",
+      "packages/gfx/LICENSE-SDL.txt": "e36997fe492c48e7ed873065cc3a694f38e8189a328d3709099ffdc9a8843f4c",
+      "packages/gfx/LICENSE-hidapi.txt": "f6c3e5aabc85a4456298b7fafa9c23c130176904b194f67f042a4b43120628fc",
+      "packages/gfx/LICENSE-yuv2rgb.txt": "f7d74004cc75778cae46c5f0139f244d67c07ef64cf51937e8272352197dcb18",
+      "packages/physics/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "packages/physics/LICENSE-Box3D.txt": "da5e31a26bf3cfd5ba5c96d6823e480128c81e76c107ef9d3ee5d94789184b90",
+      "vscode/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  },
+  "Linux/x86_64": {
+    "archive_sha256": "2240ab8656f4f47071ea20b92b47c6f55124d18a22d8dbaaafc5f7d1d8dc97ab",
+    "compiler_sha256": "ac8facff758ec0d9c80c762849d390cb67646b31a9ac7ddcd789c6cbf268bd53",
+    "host": "Linux/x86_64",
+    "name": "klang-v0.4.1-linux-x64",
+    "notices": {
+      "LICENSE": "72b5e7f90ff5e7de3d11c9e61ab8c3aa804524cfe44ca005a2a86927a358e01c",
+      "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "NOTICE": "76d6f828de717af66702cd11ab1d4df495dc4ffe5b401a5cdd922c55cee73a70",
+      "licenses/gfx/nuklear/LICENSE": "b7c67c24445f3d5c16b6cd7aea2924d23209a416742a619d61bd38b05cbf64f9",
+      "licenses/gfx/sdl/LICENSE.txt": "1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd",
+      "licenses/physics/box3d/LICENSE": "da5e31a26bf3cfd5ba5c96d6823e480128c81e76c107ef9d3ee5d94789184b90",
+      "licenses/tinycc/COPYING": "512d2d21b6b3384ba64781abb0208a1b87740bc31e2df48e2b206ddb7e4d5779",
+      "licenses/tinycc/RELICENSING": "21fa846203e6f05a65e503a79f8b8b8e53de1898888a0c48d4a0c077529222ff",
+      "pkg/gfx/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "pkg/gfx/LICENSE-Nuklear.txt": "b7c67c24445f3d5c16b6cd7aea2924d23209a416742a619d61bd38b05cbf64f9",
+      "pkg/gfx/LICENSE-SDL.txt": "e36997fe492c48e7ed873065cc3a694f38e8189a328d3709099ffdc9a8843f4c",
+      "pkg/gfx/LICENSE-hidapi.txt": "f6c3e5aabc85a4456298b7fafa9c23c130176904b194f67f042a4b43120628fc",
+      "pkg/gfx/LICENSE-yuv2rgb.txt": "f7d74004cc75778cae46c5f0139f244d67c07ef64cf51937e8272352197dcb18",
+      "pkg/physics/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "pkg/physics/LICENSE-Box3D.txt": "da5e31a26bf3cfd5ba5c96d6823e480128c81e76c107ef9d3ee5d94789184b90",
+      "vscode/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    }
+  }
+}

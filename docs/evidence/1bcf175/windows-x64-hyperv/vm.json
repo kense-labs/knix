@@ -1,0 +1,10 @@
+{
+    "id":  "a507d1e1-5776-4087-b696-798aef580c52",
+    "name":  "knix-hv-1bcf175-1797058991270",
+    "generation":  2,
+    "expose_virtualization_extensions":  false,
+    "started":  "2026-12-12T07:04:26.3420787Z",
+    "end_id":  "a507d1e1-5776-4087-b696-798aef580c52",
+    "finished":  "2026-12-12T07:23:02.3921468Z",
+    "payload_sha256":  "5EDFDF59A6CB4C145926A09327A5C6590754008725A57656DB193C0D14CC2C34"
+}

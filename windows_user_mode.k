@@ -1,6 +1,7 @@
 import knix_core from "./src";
 import knix_core.application.file_snapshots;
 import knix_core.application.inspect;
+import knix_core.application.diagnostics;
 import knix_core.application.program_image;
 import knix_core.application.resource_limit_calls;
 import knix_core.application.windows_admission;
@@ -22,7 +23,7 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect ELF\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};
@@ -58,13 +59,17 @@ fn worker() -> i64 {
     return if knix_windows_admission::worker_reply(reply[..]) { 0 } else { 125 };
 }
 
-fn inspect_or_admit(path: const u8[:], inspecting: bool) -> i64 {
+fn inspect_or_admit(path: const u8[:], inspecting: bool, structured: bool = false) -> i64 {
     var image: u8[>..] = [];
     if !knix_windows_admission::read_image(path, knix_execution::MAX_IMAGE_BYTES, image) {
+        if structured {
+            write_stdout("{\"schema\":1,\"error\":\"read_failed\"}\n");
+            return 2;
+        }
         write_stderr("knix: cannot read ELF image\n");
         return if inspecting { 2 } else { 126 };
     }
-    if inspecting { return knix_inspect::inspect_bytes(image[..]); }
+    if inspecting { return knix_inspect::inspect_bytes(image[..], structured); }
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     let status, step = knix_windows_admission::admit(image, reply[..], ADMISSION_TIMEOUT_MS);
     if status != 0 {
@@ -213,6 +218,12 @@ fn main() {
         knix_win::terminate_process(knix_win::current_process(), status);
         knix_win::exit_process(125);
         return;
+    }
+    if argv.len == 3 && argv[2] == "--json" && (argv[1] == "doctor" || argv[1] == "version") {
+        exit(knix_diagnostics::describe(argv[1], "windows", 62));
+    }
+    if argv.len == 4 && argv[1] == "inspect" && argv[2] == "--json" {
+        exit(inspect_or_admit(argv[3], true, true));
     }
     if argv.len >= 4 && argv[1] == "run" {
         var offset: i64 = 2;

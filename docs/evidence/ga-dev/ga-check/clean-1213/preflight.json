@@ -1,0 +1,50 @@
+{
+  "applications": 15,
+  "binding": {
+    "commit": "222c371c9809261159048203f4ef0f30fd83123c",
+    "dependencies_sha256": "4b39c71309e1dbf94c75e8937b74cb097ffc92a1e6c35e9b84ed2be8df119a27",
+    "rebuild_sha256": "e4804235c44426e5cee9c78b98a0c7ec694a00410d0f170a65bb5fff82fb2327",
+    "zip_sha256": "14aacd026ce587a9f45afc6dc73271e34dcd76433b20c21e66f789938e4dc1ac"
+  },
+  "host": {
+    "libraries": 8,
+    "modules": 98,
+    "notices": 7,
+    "packages": 9,
+    "sources": 48
+  },
+  "operator": {
+    "changed": [
+      "cwd",
+      "gid",
+      "max_fds",
+      "max_procs",
+      "memory_mb",
+      "output_mb",
+      "ro",
+      "rw",
+      "timeout_ms",
+      "uid"
+    ],
+    "inspected_machines": [
+      62,
+      183
+    ],
+    "rejected": 30,
+    "reports": 9,
+    "runtime_version": "0.9.0-dev"
+  },
+  "rollback_ns": 9725588,
+  "runtime_tests": 13,
+  "schema": 1,
+  "smoke_sha256": "7a8c15437e181944a32eb39217ffa766befb46057fa6d66a1fc2961a735b1eae",
+  "source": {
+    "commit": "222c371c9809261159048203f4ef0f30fd83123c",
+    "files": 325,
+    "source_sha256": "d36700368c443ef926eb0337cf6811a2b7e8d400d38a91df69b8ebb9cc9080ef",
+    "tree": "94a5eefc4a4ec73503927433dcc319b6623d56ba"
+  },
+  "status": "SMOKE_ONLY",
+  "target": "linux-x64",
+  "vectors": 42
+}

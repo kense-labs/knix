@@ -1,0 +1,12 @@
+7.2.2
+rc-222c371c9809 linux-arm64 checksums verified
+native nonempty stderr rejected
+standard nonempty stderr rejected
+exclusive nonempty stderr rejected
+standard guest exit 124 rejected
+standard guest exit 125 rejected
+exclusive guest exit 124 rejected
+exclusive guest exit 125 rejected
+run passed
+recover passed
+valid passed

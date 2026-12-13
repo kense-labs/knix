@@ -1,0 +1,9 @@
+rc-1bcf17568ae4 linux-x64 checksums verified
+abort native passed
+abort guest passed
+abort upgrade passed
+abort rollback passed
+resolve native passed
+resolve guest passed
+resolve upgrade passed
+resolve rollback passed

@@ -1,0 +1,50 @@
+{
+  "commit": "222c371c9809261159048203f4ef0f30fd83123c",
+  "compiler": {
+    "archive_sha256": "47abdbf65219fc5cdc23292f3de55f39d75601bce702fbfa889bf7d168e5b6e1",
+    "compiler_sha256": "2aa36de1d86c9ae1ae27162b6ac8a3b771fa72479c861506f1db8b538bef1908",
+    "name": "klang-v0.4.1-macos-arm64-core"
+  },
+  "files": {
+    "example.elf": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 62,
+      "sha256": "8a97f96abd75aa791ccb7ae601ec29615bfaa5ff3c0d6eb530264edd54c75088"
+    },
+    "knix": {
+      "format": "Mach-O64",
+      "imports": [
+        "/usr/lib/libSystem.B.dylib"
+      ],
+      "loader": "/usr/lib/dyld",
+      "machine": 16777228,
+      "sha256": "20ef4742b64d1f8c0c77d43ce9da7527cc7cc8c11877e18e2150d662301a9e4f"
+    },
+    "knixctl.py": {
+      "format": "Python",
+      "imports": [
+        "argparse",
+        "datetime",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "subprocess",
+        "sys",
+        "time",
+        "zipfile"
+      ],
+      "sha256": "405c574f6c5298d8e09df22fa6fed013c3483283a061789284d4f3e84639289d"
+    }
+  },
+  "kind": "knix-direct-dependencies",
+  "rebuild_sha256": "bd8eb7a1a74a20934b3ccfd89d292b60fa97917e35c879565586cf3bd47a17b7",
+  "sbom_sha256": "9e025c2d66fd8c514ef7dacf4bb1edb3eac647afef55be0131bde207e68e5d4a",
+  "schema": 1,
+  "source_sha256": "d36700368c443ef926eb0337cf6811a2b7e8d400d38a91df69b8ebb9cc9080ef",
+  "target": "macos-arm64",
+  "zip_sha256": "abc9dcfe6fb0ae87ece2de5d2f0aa95a1bb4e85e937a6d5395be86320e0966a2"
+}

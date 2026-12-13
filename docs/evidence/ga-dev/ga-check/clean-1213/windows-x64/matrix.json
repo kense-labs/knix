@@ -1,0 +1,101 @@
+{
+  "controller": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb",
+  "fixture": "3d226dda5185f29f77352decfce3062d466b05f0061badd747bcf381351766ef",
+  "runs": {
+    "direct": {
+      "log_sha256": "51a72c41f093fa0c6fd9a60aabed7971c9761e98a70ebc8d3683e33a3e827d61",
+      "status": "FAIL",
+      "widths": {
+        "1": {
+          "failed_batches": 0,
+          "jobs": 3,
+          "late_exits": 0,
+          "late_relays": 0,
+          "p99_exit": 2.121134200002416,
+          "slowest_exit": 2.121134200002416,
+          "slowest_relay": 0.09069250000175089,
+          "slowest_writeback": 0.06134530000417726
+        },
+        "32": {
+          "failed_batches": 3,
+          "jobs": 96,
+          "late_exits": 38,
+          "late_relays": 0,
+          "p99_exit": 21.703407699998934,
+          "slowest_exit": 21.703407699998934,
+          "slowest_relay": 0.6563962999935029,
+          "slowest_writeback": 0.09303340000042226
+        },
+        "64": {
+          "failed_batches": 3,
+          "jobs": 192,
+          "late_exits": 40,
+          "late_relays": 0,
+          "p99_exit": 21.97799700000178,
+          "slowest_exit": 21.980293799999345,
+          "slowest_relay": 1.3101674999998068,
+          "slowest_writeback": 0.10948649999772897
+        },
+        "8": {
+          "failed_batches": 0,
+          "jobs": 24,
+          "late_exits": 0,
+          "late_relays": 0,
+          "p99_exit": 8.28805409999768,
+          "slowest_exit": 8.28805409999768,
+          "slowest_relay": 0.2145691000041552,
+          "slowest_writeback": 0.06547449999925448
+        }
+      }
+    },
+    "nested": {
+      "log_sha256": "dae18088cfe97cd1c2b92ca53e80ea2058cc736cf6bad730077ae60ec5c20bad",
+      "status": "PASS",
+      "widths": {
+        "1": {
+          "failed_batches": 0,
+          "jobs": 3,
+          "late_exits": 0,
+          "late_relays": 0,
+          "p99_exit": 0.09312789999967208,
+          "slowest_exit": 0.09312789999967208,
+          "slowest_relay": 0.08814129999518627,
+          "slowest_writeback": 0.0606463999938569
+        },
+        "32": {
+          "failed_batches": 0,
+          "jobs": 96,
+          "late_exits": 0,
+          "late_relays": 0,
+          "p99_exit": 0.6329936999973143,
+          "slowest_exit": 0.6329936999973143,
+          "slowest_relay": 0.6269104999955744,
+          "slowest_writeback": 0.07535179999831598
+        },
+        "64": {
+          "failed_batches": 0,
+          "jobs": 192,
+          "late_exits": 0,
+          "late_relays": 0,
+          "p99_exit": 1.2000618999954895,
+          "slowest_exit": 1.2001665999996476,
+          "slowest_relay": 1.1862114999967162,
+          "slowest_writeback": 0.12305600000399863
+        },
+        "8": {
+          "failed_batches": 0,
+          "jobs": 24,
+          "late_exits": 0,
+          "late_relays": 0,
+          "p99_exit": 0.20354670000233455,
+          "slowest_exit": 0.20354670000233455,
+          "slowest_relay": 0.1985290000011446,
+          "slowest_writeback": 0.0655071000001044
+        }
+      }
+    }
+  },
+  "schema": 1,
+  "status": "FAIL",
+  "system": "Windows-11-10.0.22631-SP0"
+}

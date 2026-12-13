@@ -1,0 +1,59 @@
+{
+  "arm_sha256": "12d4c8f0c5ba11704ff8e32d86b53672c96e647931e8afa3ec022fc599405644",
+  "files": {
+    "check.py": "2ebcac51f138369ac46fe296de9f29eb3578881293c4787c6554593e54b29670",
+    "extract.py": "7e6420894ed660d6adecc88761a7b8aa65c04d9c9098a62bf35bca0d87661ea1",
+    "meter.c": "2439d019c1624c517ea42847678971caac285a643014903035a130f3eefe4438"
+  },
+  "logs": {
+    "linux-arm64/cover": "37ebd52407b4f873176c2332049b168d24671329d4e696ed9815eb2989a54e00",
+    "linux-arm64/debit": "3057f8fbfcbcf1640000fc7f85b4d628ea5bfa4397ffe6b3d8dddf49d2ddebb5",
+    "linux-arm64/offer": "bec1293a480ff704972fdd45622bc2a1080c2369de8a2637b822eca0ad94997c",
+    "linux-arm64/proof": "bdafca3c59ceb73463f3b01f61ffb0009d471da54059085009b1dbb786a13136",
+    "linux-x64/cover": "bdf921206c80bf61e6a890479f927c44f15feaf375d73802715c939356fc5d0a",
+    "linux-x64/debit": "c70e4b4de279d5af3e2810e27137c4a2e352ec2b508de527e01f6395f159d5bb",
+    "linux-x64/offer": "f184c5bd7dc1bc9d21e00dde1c68a789b268167a52da65a0085832e1229dc1fb",
+    "linux-x64/proof": "01746b48d7c95b5ef2be09c55b86d95a1334836e890bff39cd1ac30867e7cae3",
+    "windows-x64/cover": "44979a63887b62f1f7e1c29a4d0655d65eb52222b559857a280f3fe92f3a4a01",
+    "windows-x64/debit": "33e87429a1f14647df4e2f3da91c00ee8913bbc62d5e99e8c70f8c3e6793246c",
+    "windows-x64/proof": "eef03cfafd8f48c22d4ff8edfea04bf04ef798a4653c3b2da2d08084709172d5",
+    "windows-x64/record": "c1f7dc45eb48bceee13478f081a52461167059272b813f00a80ef0dc6b328e30"
+  },
+  "release_sha256": "9b323fbd36b9ba1151bdf63cd79f3fe5499a844129decf1fbe6c2eb246ca37a4",
+  "schema": 1,
+  "targets": {
+    "linux-arm64": {
+      "arch": "arm64",
+      "generated": "1a8291366a431c6a5bc577f2b7e55a3c0d9b829d01dd4674a8789dd117bd236b",
+      "model": "7c2f625380fdd18b75e8ac8c507199b0248a99b798d7f614e083e3b22031476a",
+      "results": {
+        "cover": 7,
+        "debit": "counterexample",
+        "offer": "counterexample",
+        "proof": 44
+      }
+    },
+    "linux-x64": {
+      "arch": "x86_64",
+      "generated": "1a8291366a431c6a5bc577f2b7e55a3c0d9b829d01dd4674a8789dd117bd236b",
+      "model": "7c2f625380fdd18b75e8ac8c507199b0248a99b798d7f614e083e3b22031476a",
+      "results": {
+        "cover": 7,
+        "debit": "counterexample",
+        "offer": "counterexample",
+        "proof": 44
+      }
+    },
+    "windows-x64": {
+      "arch": "x86_64",
+      "generated": "e898a8fd6344c6d1e7922c3bda578d1d7ac98a12c64ad8c7e3db6a9f6b8fcfeb",
+      "model": "4e1eff0f82c8bcf2d41b027806348a5befc2e7d22df1b7865c6b6bd92621cc67",
+      "results": {
+        "cover": 7,
+        "debit": "counterexample",
+        "proof": 64,
+        "record": "counterexample"
+      }
+    }
+  }
+}

@@ -23,3 +23,22 @@ when both grants are present. Host networking is unavailable. Use a separate
 scratch directory for writable data. Back it up before changing versions.
 To roll back, stop the guest and switch to the entire previous verified directory.
 Restore writable data separately if needed.
+
+On Linux, use `--rw-exclusive HOST_DIRECTORY` for SQLite or another single-writer
+workload. Set `"exclusive_workspace":true` with `rw` in operator policies. Conflicts
+with a cooperating launcher on the same directory return 126 before guest startup.
+Ordinary `--rw` mounts share the directory. Guest record locks cover processes
+inside one controller. Keep host writers, older controllers and overlapping
+directory roots away from the data. Both mount modes require directory flock
+support. Windows users must arrange exclusive workspace ownership externally.
+
+The optional operator tool uses Python 3.10+ from a trusted installation.
+Create a UTF-8 policy with an absolute path to the example, such as
+`{"schema":1,"image":"/opt/knix/example.elf","timeout_ms":4000}`.
+Run `python3 -I knixctl.py check policy.json` to obtain its SHA-256.
+Run `python3 -I knixctl.py run policy.json --expect DIGEST --report fresh-directory`
+with the approved digest. Add `--previous old.json` to either command to
+list changed fields. Reports omit paths, environment, arguments and guest
+streams. A policy grants access with the authority of the invoking user.
+Review the policy before running it and protect the program, policy and
+inputs against changes. The digest covers the policy, not input contents.

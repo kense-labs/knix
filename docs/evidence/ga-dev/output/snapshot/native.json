@@ -1,0 +1,27 @@
+{
+  "files": {
+    "build/knix": "c8ee50cc51d56ea9c8c41b2b31a2577755baf7ea23afa7f618c5997300176837",
+    "build/knix-bootstrap": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f",
+    "build/knix.c": "166c34ec75474d8c260706a741d900f8373ae24f57b12ec1b748ec98a74fc12f",
+    "src/application/guest_io.k": "7a954e87a91f5e097a7c9c46e9ee3e07cabb8d552f616edbb4fbcb69480cda16",
+    "x86_64.elf": "d7c9446ab67af9421a5f066808ee9ba62b2e08aa36ff8dc1024331b8f79e4391"
+  },
+  "kernel": "6.8.0-147-generic",
+  "results": {
+    "table-last": {
+      "exit": 42,
+      "stderr": "Z",
+      "stdout": ""
+    },
+    "table-limits": {
+      "exit": 42,
+      "stderr": "",
+      "stdout": ""
+    },
+    "table-size": {
+      "exit": 42,
+      "stderr": "",
+      "stdout": ""
+    }
+  }
+}

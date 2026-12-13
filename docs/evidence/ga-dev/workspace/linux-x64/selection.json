@@ -1,0 +1,14 @@
+{
+  "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux",
+  "checks": 38,
+  "reachable": 5,
+  "wrong_root": "counterexample",
+  "sha256": {
+    "controller.c": "1a8291366a431c6a5bc577f2b7e55a3c0d9b829d01dd4674a8789dd117bd236b",
+    "selection.py": "54366b9cab22a9d0554fc91196614b122356bd8bc43be3a3ed368354a57d51b5",
+    "selection.c": "69e67ba9b4c285c67521551ecaf99ce759c2e4ab63f6d1e7b7de66408046eb67",
+    "lock.c": "9d5b5eb63f5c43b29fbf54622b4d1b57df40b4dfd3b432ec52ee678bb70b74f6",
+    "selection.h": "e72a6415c07940f35ea704008b308fd2f060d790d1cbe719d7a5edba842f3b0b",
+    "lock.h": "e787018029f41e374d291ab0ac306436ef7a01c5a20e06fd4820c7a1f8977e92"
+  }
+}

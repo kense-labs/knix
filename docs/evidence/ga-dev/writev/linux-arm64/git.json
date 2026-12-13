@@ -1,0 +1,378 @@
+{
+  "git": "git version 2.43.0",
+  "binary": "9075dd35ad6de72a4492faafabe026102af867e0f0abb46e2b01d2f60deb6f37",
+  "results": {
+    "abort": {
+      "native": {
+        "create": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        }
+      },
+      "guest": {
+        "create": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        }
+      },
+      "upgrade": {
+        "create": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        }
+      },
+      "rollback": {
+        "create": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\ndfd8b384bee359d3ec8da618b46c8b67a2acf68b 0d16f495f657ed9d2f488bb8d4bf95a25ea642fc\nc4db66c6dce7c69e053c87d8ec1e3213a6e21180\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        }
+      }
+    },
+    "resolve": {
+      "native": {
+        "create": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "native",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        }
+      },
+      "guest": {
+        "create": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        }
+      },
+      "upgrade": {
+        "create": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        }
+      },
+      "rollback": {
+        "create": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 0,
+          "stdout": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b\n03ad23448cf9dd97898d7359699b0b58d3b2b59c\n",
+          "auto_merge": null,
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "a283ba3469198529c74bb5fbcbfc7f8bc07b44d69d259f21c7dcb03559a76127",
+          "price": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+          "merging": false
+        },
+        "conflict": {
+          "controller": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f",
+          "exclusive": true,
+          "exit": 1,
+          "stdout": "Auto-merging price.txt\nCONFLICT (content): Merge conflict in price.txt\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+          "auto_merge": "5b1c56446b198a5b1bc27d05d02408bc872cafe8",
+          "head": "dfd8b384bee359d3ec8da618b46c8b67a2acf68b",
+          "index": "1ab9f89d6104d16b1af2a1c19810b54ff7ce8fd9dffda07f09353bc7d10774e3",
+          "price": "b136f77817cece0f41f8ad0d552cf5fae47da0f13c5f853e87646faf81fc3d32",
+          "merging": true
+        },
+        "recover": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "UU price.txt\n100644 df967b96a579e45a18b8251732d16804b2e56a55 1\tprice.txt\n100644 ba2906d0666cf726c7eaadd2cd3db615dedfdf3a 2\tprice.txt\n100644 0f62d67e76ce1255a098942495a846df0f8a2c11 3\tprice.txt\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        },
+        "reopen": {
+          "controller": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+          "exclusive": false,
+          "exit": 0,
+          "stdout": "dangling tree 5b1c56446b198a5b1bc27d05d02408bc872cafe8\nd06b6073eaf3afc7ccddec876502aa60ba06a978 dfd8b384bee359d3ec8da618b46c8b67a2acf68b 03ad23448cf9dd97898d7359699b0b58d3b2b59c\nbe0b12563cb3ae19eead336bebeae711a9ff2c2a\n",
+          "auto_merge": null,
+          "head": "d06b6073eaf3afc7ccddec876502aa60ba06a978",
+          "index": "c777773203647bfee2bbccf6395cce7c1e4f7c58a080f1fd0e815198be714fd1",
+          "price": "3a6b975479a644e01da8a06ae3df67f52785abb2c35bf359efdfe40adea1da8c",
+          "merging": false
+        }
+      }
+    }
+  }
+}

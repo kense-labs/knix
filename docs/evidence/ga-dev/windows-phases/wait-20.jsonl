@@ -1,0 +1,7 @@
+{"c":"7FE2392E9A93413CFBD9E6ED83D2CB46BCB57F4ABF2091FED728A2E658693592","system":"10.0.22631.0","knix":"9DEA9487FE95B7241DA111871C04C5CB30ECFF9EB7B40F81F4ED5A82D67538CB"}
+{"elapsed":0.0307687,"samples":[],"program":"c","exit":42}
+{"elapsed":0.0279372,"samples":[],"program":"knix","exit":0}
+{"elapsed":0.0357245,"samples":[],"program":"knix","exit":0}
+{"elapsed":0.0404917,"samples":[],"program":"c","exit":42}
+{"elapsed":0.0429936,"samples":[],"program":"c","exit":42}
+{"elapsed":0.0238601,"samples":[],"program":"knix","exit":0}

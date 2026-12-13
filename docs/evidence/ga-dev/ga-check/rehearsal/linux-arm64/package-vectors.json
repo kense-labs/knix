@@ -1,0 +1,344 @@
+{
+  "bootstrap": "a2e5377b0769840c70c9624bf47c765467ddad7e00a6b01b7121364fe4ee96b4",
+  "controller": "4a249d3ba22311606a804801261d1161372c92e173ad187a7e89798879baa6fc",
+  "fixture": "c42a2a5275e67bc69c3116596e2eed14dd99ff6f99937cb7d10f0e1dc354d0bc",
+  "records": [
+    {
+      "case": "valid",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "alias",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "alias",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "alias",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "read",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "41420000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "41420000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "41420000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "write",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "alias",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "alias",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "alias",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "pread",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "41420000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "41420000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "valid",
+      "data": "41420000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "first",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "native",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw",
+      "operation": "pwrite",
+      "passed": true
+    },
+    {
+      "case": "late",
+      "data": "00000000000000005a",
+      "exit": 42,
+      "mode": "--rw-exclusive",
+      "operation": "pwrite",
+      "passed": true
+    }
+  ],
+  "zip_sha256": "f2477a77b3cc7a83787506e00f2a742e828584dd09dc1280196784766b036d2c"
+}

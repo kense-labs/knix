@@ -1,0 +1,253 @@
+{
+  "kind": "knix-operator-linux-elf",
+  "libraries": {
+    "ld-linux-x86-64.so.2": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 62,
+      "package": "libc6:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+      "sha256": "bc3a160bc03c5b3d03f8eefada00cc99cb9dee5b0c1057565551b667e087df64"
+    },
+    "libbz2.so.1.0": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "libbz2-1.0:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4",
+      "sha256": "cc08c9f50a8009ffd6391e0116a100369b11ca9238fa52392c019e6645b122a1"
+    },
+    "libc.so.6": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-x86-64.so.2"
+      ],
+      "loader": "/lib64/ld-linux-x86-64.so.2",
+      "machine": 62,
+      "package": "libc6:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+      "sha256": "097407f53c91508039447fce0de01efeb60360abaa6508a47ec9023ff1d63514"
+    },
+    "libcrypto.so.3": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "libssl3t64:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/libcrypto.so.3",
+      "sha256": "2785b623b3867b92d9c996b65b475a2e7ea048fd62155b80db5fbc1ead88b05e"
+    },
+    "libexpat.so.1": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "libexpat1:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/libexpat.so.1.9.1",
+      "sha256": "6bdc76c89ac6c39e0592f6597bc47413449ebedf9b66d05398b1e0855ab6f0ee"
+    },
+    "liblzma.so.5": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "liblzma5:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/liblzma.so.5.4.5",
+      "sha256": "26b37d25f7ca2a2d348de8ecabacda12e921cd933b21fa069a179760db77219d"
+    },
+    "libm.so.6": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-x86-64.so.2",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "libc6:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/libm.so.6",
+      "sha256": "9f251faba7797b5ff70da47a84169d1d1d3f31516660f55cf301bb5647222416"
+    },
+    "libz.so.1": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "zlib1g:amd64",
+      "path": "/usr/lib/x86_64-linux-gnu/libz.so.1.3",
+      "sha256": "f61677c7bdb7c2aa2a243ea781bfd16afcb361cede7b4ef76127a9d8eb9a5242"
+    }
+  },
+  "operator_inventory_sha256": "9f71363c2353a0aafe02d2b5cf4037325e76aa9a50b7f9d151337d021abd9c3b",
+  "packages": {
+    "libbz2-1.0:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/libbz2-1.0/copyright",
+      "notice_owner": "libbz2-1.0:amd64",
+      "notice_sha256": "832ed535ff3c3d025a8d2348eb1b697b89addcf2eaadbc17650262040b9145e2",
+      "source": "bzip2",
+      "version": "1.0.8-5.1ubuntu0.1"
+    },
+    "libc6:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/libc6/copyright",
+      "notice_owner": "libc6:amd64",
+      "notice_sha256": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265",
+      "source": "glibc",
+      "version": "2.39-0ubuntu8.13"
+    },
+    "libexpat1:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/libexpat1/copyright",
+      "notice_owner": "libexpat1:amd64",
+      "notice_sha256": "60919fe1a156395ff14511bb6ff79756c50ade2fff59ac60c9bae1d8a7fe6292",
+      "source": "expat",
+      "version": "2.6.1-2ubuntu0.9"
+    },
+    "liblzma5:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/liblzma5/copyright",
+      "notice_owner": "liblzma5:amd64",
+      "notice_sha256": "a2dc8fac0f496e1c58aff67018cf0c6b88336316afa5642f9335b71642e28aa8",
+      "source": "xz-utils",
+      "version": "5.6.1+really5.4.5-1ubuntu0.4"
+    },
+    "libpython3.12-minimal:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/libpython3.12-minimal/copyright",
+      "notice_owner": "libpython3.12-minimal:amd64",
+      "notice_sha256": "f1cbf908e1daa8789b389fdcf17811ed36b675d736b39a103591399861350382",
+      "source": "python3.12",
+      "version": "3.12.3-1ubuntu0.18"
+    },
+    "libpython3.12-stdlib:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/libpython3.12-minimal/copyright",
+      "notice_owner": "libpython3.12-minimal:amd64",
+      "notice_sha256": "f1cbf908e1daa8789b389fdcf17811ed36b675d736b39a103591399861350382",
+      "source": "python3.12",
+      "version": "3.12.3-1ubuntu0.18"
+    },
+    "libssl3t64:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/libssl3t64/copyright",
+      "notice_owner": "libssl3t64:amd64",
+      "notice_sha256": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35",
+      "source": "openssl",
+      "version": "3.0.13-0ubuntu3.18"
+    },
+    "python3.12-minimal": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/python3.12-minimal/copyright",
+      "notice_owner": "python3.12-minimal",
+      "notice_sha256": "f1cbf908e1daa8789b389fdcf17811ed36b675d736b39a103591399861350382",
+      "source": "python3.12",
+      "version": "3.12.3-1ubuntu0.18"
+    },
+    "zlib1g:amd64": {
+      "architecture": "amd64",
+      "notice": "/usr/share/doc/zlib1g/copyright",
+      "notice_owner": "zlib1g:amd64",
+      "notice_sha256": "9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6",
+      "source": "zlib",
+      "version": "1:1.3.dfsg-3.1ubuntu2.3"
+    }
+  },
+  "programs": {
+    "_bz2": {
+      "format": "ELF64",
+      "imports": [
+        "libbz2.so.1.0",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "libpython3.12-stdlib:amd64",
+      "path": "/usr/lib/python3.12/lib-dynload/_bz2.cpython-312-x86_64-linux-gnu.so",
+      "resolved": [
+        "ld-linux-x86-64.so.2",
+        "libbz2.so.1.0",
+        "libc.so.6"
+      ],
+      "sha256": "1df35788b08745fde1f3f3d17501b901062277e0038d9a473045480bf2097427"
+    },
+    "_hashlib": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6",
+        "libcrypto.so.3"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "libpython3.12-minimal:amd64",
+      "path": "/usr/lib/python3.12/lib-dynload/_hashlib.cpython-312-x86_64-linux-gnu.so",
+      "resolved": [
+        "ld-linux-x86-64.so.2",
+        "libc.so.6",
+        "libcrypto.so.3"
+      ],
+      "sha256": "be1fcd727f2b0211fea910468baf0da4c30bb876e9aecbd0e3cead5287a92978"
+    },
+    "_json": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 62,
+      "package": "libpython3.12-stdlib:amd64",
+      "path": "/usr/lib/python3.12/lib-dynload/_json.cpython-312-x86_64-linux-gnu.so",
+      "resolved": [],
+      "sha256": "55b59b4aa61d656882416ab3c91e2a62d821792a536a7851b4cb46fc874b9f0e"
+    },
+    "_lzma": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6",
+        "liblzma.so.5"
+      ],
+      "loader": null,
+      "machine": 62,
+      "package": "libpython3.12-stdlib:amd64",
+      "path": "/usr/lib/python3.12/lib-dynload/_lzma.cpython-312-x86_64-linux-gnu.so",
+      "resolved": [
+        "ld-linux-x86-64.so.2",
+        "libc.so.6",
+        "liblzma.so.5"
+      ],
+      "sha256": "ff1673ea23dcae0f3cffad0540c47d6f4712931e1c9d1f8d0182974705bf27b7"
+    },
+    "python": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6",
+        "libexpat.so.1",
+        "libm.so.6",
+        "libz.so.1"
+      ],
+      "loader": "/lib64/ld-linux-x86-64.so.2",
+      "machine": 62,
+      "package": "python3.12-minimal",
+      "path": "/usr/bin/python3.12",
+      "resolved": [
+        "ld-linux-x86-64.so.2",
+        "libc.so.6",
+        "libexpat.so.1",
+        "libm.so.6",
+        "libz.so.1"
+      ],
+      "sha256": "6aadb2fdb67d93edade833a074619e6be6b060d25ef47b0cebb6f0aa952bd410"
+    }
+  },
+  "schema": 1,
+  "target": "linux-x64"
+}

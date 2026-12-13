@@ -104,7 +104,8 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
                                          stdin_file: const u8[:], machine: i32,
                                          scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
                                          read: Read, fork: Fork, use_tty: bool = false,
-                                         env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "") -> i64 {
+                                         env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "",
+                                         exclusive_workspace: bool = false) -> i64 {
     if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -133,6 +134,10 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
     }
     if rw_dir.len != 0 && !knix_ro_mount_io::add(ro_mounts, files, "/work", rw_dir, false) {
         report("invalid writable workspace mount");
+        return 126;
+    }
+    if rw_dir.len != 0 && !knix_ro_mount_io::lock_workspace(ro_mounts, exclusive_workspace) {
+        report("workspace busy or locking unavailable");
         return 126;
     }
     install_proc_mounts(files, ro_mounts);

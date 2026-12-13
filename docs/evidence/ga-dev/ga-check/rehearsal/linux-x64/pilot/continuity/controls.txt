@@ -1,0 +1,8 @@
+rc-acc37bce82d4 linux-x64 checksums verified
+standard guest exit 124 rejected
+standard guest exit 125 rejected
+exclusive guest exit 124 rejected
+exclusive guest exit 125 rejected
+run passed
+recover passed
+valid passed

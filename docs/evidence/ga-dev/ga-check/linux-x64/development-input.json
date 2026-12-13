@@ -1,0 +1,10 @@
+{
+  "commit": "df66ba6c4adb55e74fd7a84970d84b83d613d77f",
+  "files": {
+    "dependencies.json": "8f998503b991638fe3c73136c2b747ef61337ddefd63838f81d21d4fa409b059",
+    "package.zip": "6d2eaffdf237113276ded3131180eef394526d39131dff6bfffd0d667dd07f96",
+    "rebuild.json": "3db5d3bfc4a9a428a9e503bd23d83545791afe20858951b3fa5b64d5328e44f5"
+  },
+  "schema": 1,
+  "target": "linux-x64"
+}

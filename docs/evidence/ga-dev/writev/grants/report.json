@@ -1,0 +1,70 @@
+{
+  "decimal_sha256": "8f84dc617d7e4c5c01fd05b40fb89c47f0785bf3b2b671e928d15337f41f86a4",
+  "files": {
+    "check.py": "9029731682e3a1cf1c06a548c1265a3f3ee877a2428c0ff8ffc2218d3e37a8fe",
+    "dispatch.c": "5bc662b53d334cc3c8cca61ac92c55ab5afd0c7cc99c0d3477ac13550f935852",
+    "extract.py": "3736c49350136d2ac6b0cae5e0ca466be494a0f212c947fc54417df60bf8247f"
+  },
+  "logs": {
+    "linux-arm64/cover": "6af4466b5eed58db70fba48edc5670cf251bd6b2dd6ab0894c5e23201351cd62",
+    "linux-arm64/field": "7f540fd0704e504bf3a56a3b6d0c54489295b7f6b7b56dd0144892ac05726267",
+    "linux-arm64/option": "2f7fa53c55d481e2d63116409fefc717074f0ca592c372912337ab7a28e77227",
+    "linux-arm64/proof": "cb2703de4363cc822d8d9a3b1d6ccb3b5f17c06075296c8d19ecfe43c1fc2a47",
+    "linux-arm64/range": "5c996f118153189ba73c30a0a448aae0bcaca7d087401fed5a3a9df41fe79445",
+    "linux-arm64/reject": "8464cc38d2ecf7b47399167ce8bdd8d7370389f274980ffab68f954a4afb432d",
+    "linux-x64/cover": "4f4eb774ea78ca1f1920cdca0b115ba79e1410386d97651483650536a5c21db7",
+    "linux-x64/field": "54275f6aecb57a915a1ca82571db2118af54cb5769fc136c38035908f68c91c0",
+    "linux-x64/option": "ec225b80e3a1261e625380c165f312374321cd38f6e11bcfb95c4628df90583c",
+    "linux-x64/proof": "1c373ad45418293afc3dc837f8de5b292995cb48ea1f01ec1b347417bf0cf2c6",
+    "linux-x64/range": "2390a990b30185592c73095b18ecfe94f277ad1f90eeca75d87c26a6dcac07fc",
+    "linux-x64/reject": "e20d6e30909e90a869070a5ba9a08c3be72731cbdbc45687368b0d8c1d16ee53",
+    "windows-x64/cover": "4f4eb774ea78ca1f1920cdca0b115ba79e1410386d97651483650536a5c21db7",
+    "windows-x64/field": "54275f6aecb57a915a1ca82571db2118af54cb5769fc136c38035908f68c91c0",
+    "windows-x64/option": "ec225b80e3a1261e625380c165f312374321cd38f6e11bcfb95c4628df90583c",
+    "windows-x64/proof": "1c373ad45418293afc3dc837f8de5b292995cb48ea1f01ec1b347417bf0cf2c6",
+    "windows-x64/range": "2390a990b30185592c73095b18ecfe94f277ad1f90eeca75d87c26a6dcac07fc",
+    "windows-x64/reject": "e20d6e30909e90a869070a5ba9a08c3be72731cbdbc45687368b0d8c1d16ee53"
+  },
+  "schema": 1,
+  "targets": {
+    "linux-arm64": {
+      "arch": "arm64",
+      "generated": "166c34ec75474d8c260706a741d900f8373ae24f57b12ec1b748ec98a74fc12f",
+      "model": "acc496f92914efa43434b83d4ec1cbeccf645ded3aa3b73157cd02c9bb35eeed",
+      "results": {
+        "cover": 12,
+        "field": "counterexample",
+        "option": "counterexample",
+        "proof": 162,
+        "range": "counterexample",
+        "reject": "counterexample"
+      }
+    },
+    "linux-x64": {
+      "arch": "x86_64",
+      "generated": "166c34ec75474d8c260706a741d900f8373ae24f57b12ec1b748ec98a74fc12f",
+      "model": "acc496f92914efa43434b83d4ec1cbeccf645ded3aa3b73157cd02c9bb35eeed",
+      "results": {
+        "cover": 12,
+        "field": "counterexample",
+        "option": "counterexample",
+        "proof": 162,
+        "range": "counterexample",
+        "reject": "counterexample"
+      }
+    },
+    "windows-x64": {
+      "arch": "x86_64",
+      "generated": "e898a8fd6344c6d1e7922c3bda578d1d7ac98a12c64ad8c7e3db6a9f6b8fcfeb",
+      "model": "1ecc18a0fd9d8b00c3b1e01da8d4dfc2c581397ed99b57c20e386ea8aabbef4a",
+      "results": {
+        "cover": 12,
+        "field": "counterexample",
+        "option": "counterexample",
+        "proof": 162,
+        "range": "counterexample",
+        "reject": "counterexample"
+      }
+    }
+  }
+}

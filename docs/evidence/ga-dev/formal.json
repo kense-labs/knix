@@ -1,0 +1,70 @@
+{
+  "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit arm64 macos",
+  "harness": {
+    "check.sh": "74734e4a2f5d187bdeb1e492d03396e1e3d2518a33f707600d0e4feb3f531df5",
+    "contracts.c": "2905be30c4a96c0eebc2a505beb457e15e21dfbdf88fc71b98450eafdcd7a12a",
+    "decimal.c": "e0046f9f33fcad0c5cdc8dfbb5f338ec84eee4a0edd885ca82ea1850f4e7a3ee",
+    "decimal.py": "4b8430176d0ae45fef452cc16935cda1a3aa55bb03bd772839f91e1a514a8633",
+    "extract.py": "e42ef5288ce10c94688b8fcc328e2ac5a40f61f19e2b08d0fba8b27430555c7f",
+    "negative.sh": "e7b18a0e138d1d95224dd991f0c531986f6f6909a5d58272c3769dce792a1651",
+    "report.py": "958faed99c2058616fac428573434c77daf18b7d5caef53b62c79fb551c3c840"
+  },
+  "models": {
+    "linux": "2252fa5190dccc88e0c902a05b67c1eeeb189606404d2fc721ac64dda41134f8",
+    "windows": "2252fa5190dccc88e0c902a05b67c1eeeb189606404d2fc721ac64dda41134f8"
+  },
+  "contracts": {
+    "grants": {
+      "checked": 17,
+      "reachable": 3
+    },
+    "streams": {
+      "checked": 2,
+      "reachable": 2
+    },
+    "credentials": {
+      "checked": 126,
+      "reachable": 2
+    },
+    "limits": {
+      "checked": 179,
+      "reachable": 3
+    },
+    "bounds": {
+      "checked": 6,
+      "reachable": 2
+    },
+    "rounding": {
+      "checked": 13,
+      "reachable": 2
+    },
+    "segments": {
+      "checked": 91,
+      "reachable": 3
+    }
+  },
+  "linux": {
+    "decimal": {
+      "checked": 46,
+      "reachable": 3
+    },
+    "credentials": {
+      "checked": 125,
+      "reachable": 2
+    },
+    "bounds": {
+      "checked": 4,
+      "reachable": 2
+    },
+    "rounding": {
+      "checked": 13,
+      "reachable": 2
+    },
+    "segments": {
+      "checked": 89,
+      "reachable": 3
+    }
+  },
+  "windows": "same as linux",
+  "stdout_mutation": "counterexample"
+}

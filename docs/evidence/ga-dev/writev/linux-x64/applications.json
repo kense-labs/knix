@@ -1,0 +1,74 @@
+{
+  "coreutils": {
+    "echo": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "cat": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "mkdir": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "cp": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "mv": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "rm": {
+      "status": "PASS",
+      "reason": ""
+    }
+  },
+  "SQLite": {
+    "sqlite3": {
+      "status": "PASS",
+      "reason": ""
+    }
+  },
+  "Python": {
+    "runtime": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "asyncio": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "subprocess": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "tty": {
+      "status": "PASS",
+      "reason": ""
+    }
+  },
+  "Shell": {
+    "pipeline": {
+      "status": "PASS",
+      "reason": ""
+    },
+    "tty": {
+      "status": "PASS",
+      "reason": ""
+    }
+  },
+  "Git": {
+    "fsck": {
+      "status": "PASS",
+      "reason": ""
+    }
+  },
+  "GCC": {
+    "link": {
+      "status": "PASS",
+      "reason": ""
+    }
+  }
+}

@@ -1,6 +1,7 @@
 K ?= k
 KFLAGS ?= --offline
 ZIG ?= zig
+WINDOWS_LDFLAGS ?=
 BENCH_CC ?= musl-gcc
 
 .PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test optee-ta-source optee-runner-source snp-verify
@@ -52,7 +53,7 @@ windows-x64 windows-user-mode:
 	$(K) run scripts/windows_sse.k $(KFLAGS) > build/$@/knix-windows-sse.S
 	$(K) run scripts/windows_atomic.k $(KFLAGS) > build/$@/knix-windows-atomic.S
 	$(K) -o build/$@/knix.c --standalone $(KFLAGS) windows_user_mode.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 build/$@/knix.c build/$@/knix-windows-sse.S build/$@/knix-windows-atomic.S \
+	$(ZIG) cc -target x86_64-windows-gnu -O2 $(WINDOWS_LDFLAGS) build/$@/knix.c build/$@/knix-windows-sse.S build/$@/knix-windows-atomic.S \
 		-lws2_32 -lbcrypt \
 		-o build/$@/knix.exe
 

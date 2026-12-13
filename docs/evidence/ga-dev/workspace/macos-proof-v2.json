@@ -1,0 +1,12 @@
+{
+  "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit arm64 macos",
+  "checked": 9,
+  "reachable": 4,
+  "wrong_mode": "counterexample",
+  "wrong_exit": "counterexample",
+  "sha256": {
+    "verify.py": "4868562d7bec2e76ce98df9a31233e30556eb4b98e1f01d40f643bfc45aa2607",
+    "lock.c": "9d5b5eb63f5c43b29fbf54622b4d1b57df40b4dfd3b432ec52ee678bb70b74f6",
+    "lock.h": "e787018029f41e374d291ab0ac306436ef7a01c5a20e06fd4820c7a1f8977e92"
+  }
+}

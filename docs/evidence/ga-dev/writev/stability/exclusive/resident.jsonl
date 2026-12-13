@@ -1,0 +1,9 @@
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 0.21993824560195208, "cycles": 100, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 2.515322989784181, "cycles": 200, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 4.736532734706998, "cycles": 300, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 6.979840824380517, "cycles": 400, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 9.273098267614841, "cycles": 500, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 11.565982578322291, "cycles": 600, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 13.808579443022609, "cycles": 700, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 16.10061063338071, "cycles": 800, "workspace": "exclusive"}
+{"consoles": [], "controller": {"pid": 275845, "rss": 3719168, "handles": 4}, "worker": {"pid": 275853, "rss": 1957888, "handles": 0}, "seconds": 18.342951016500592, "cycles": 900, "workspace": "exclusive"}

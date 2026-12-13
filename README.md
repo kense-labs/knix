@@ -11,12 +11,20 @@ thread-local storage. Knix builds, runs, and tests directly on the host.
 
 ## Test candidates
 
+On Linux, use `--rw-exclusive HOST_DIRECTORY` for single-writer data. Ordinary `--rw` mounts do not coordinate SQLite locks across controllers. See the [workspace limitations](docs/candidate.md).
+
 The [candidate guide](docs/candidate.md) covers installation, checksums,
 examples and rollback. See the [qualification record](docs/qualification.md)
 for release gates. CI tests Linux x86-64 and ARM64 execution, Windows x64
 AppContainer execution and macOS ARM64 inspection. The Windows pipeline suite
 runs pinned Ubuntu Bash, cat and tr. Host networking remains unavailable.
 Use trusted evaluation workloads pending independent isolation review.
+See the [enterprise GA plan](docs/enterprise-ga.zh-CN.md) and [formal verification scope](docs/formal-verification.zh-CN.md) (Chinese).
+
+Development packages include JSON diagnostics through `knix version --json`,
+`knix doctor --json` and `knix inspect --json ELF`. The optional
+[operator tool](docs/operator-policy.zh-CN.md) validates policies, compares
+changes and records redacted run reports.
 
 ## Core architecture
 

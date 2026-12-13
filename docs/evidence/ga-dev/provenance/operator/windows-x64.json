@@ -1,0 +1,827 @@
+{
+  "cases": {
+    "bad_image": {
+      "exit": 126,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob"
+      ],
+      "phase": "image_rejected"
+    },
+    "check": {
+      "exit": 0,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob"
+      ],
+      "phase": null
+    },
+    "reject": {
+      "exit": 2,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob"
+      ],
+      "phase": null
+    },
+    "sample": {
+      "exit": 42,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob"
+      ],
+      "phase": "controller_exit"
+    },
+    "stale": {
+      "exit": 2,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob"
+      ],
+      "phase": "digest_mismatch"
+    }
+  },
+  "collector_sha256": "f55b1e319d2a3a15cea5dbc8a8518419cd8faf2cfbd3ef4330b1218b88e4c7e7",
+  "direct_sha256": "57a7fe8a2906da294b2945c7c2be7f79e90cfe3acb8d3769cf301eb45ac8e932",
+  "executable_sha256": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
+  "kind": "knix-operator-runtime",
+  "modules": {
+    "_abc": {
+      "kind": "built-in"
+    },
+    "_blake2": {
+      "kind": "built-in"
+    },
+    "_bz2": {
+      "kind": "extension",
+      "sha256": "65f610646d10d5babea080e060d244b546ec52c54012e5e937dc72dcc2e2e7bc"
+    },
+    "_codecs": {
+      "kind": "built-in"
+    },
+    "_codecs_cn": {
+      "kind": "built-in"
+    },
+    "_collections": {
+      "kind": "built-in"
+    },
+    "_collections_abc": {
+      "kind": "frozen"
+    },
+    "_compression": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "8193409ca3c16b3bcfbc599a7a8f36437855caf403420f5a7158b8e886bd2d29"
+    },
+    "_datetime": {
+      "kind": "built-in"
+    },
+    "_frozen_importlib": {
+      "kind": "frozen"
+    },
+    "_frozen_importlib_external": {
+      "kind": "frozen"
+    },
+    "_functools": {
+      "kind": "built-in"
+    },
+    "_hashlib": {
+      "kind": "extension",
+      "sha256": "03d233dbace599168eaffec823de6ed7beec8c2a4ebfe9b8a3d8e042a59af3ba"
+    },
+    "_imp": {
+      "kind": "built-in"
+    },
+    "_io": {
+      "kind": "built-in"
+    },
+    "_json": {
+      "kind": "built-in"
+    },
+    "_locale": {
+      "kind": "built-in"
+    },
+    "_lzma": {
+      "kind": "extension",
+      "sha256": "e3deecc1f59a3b811c608861decd84de1e8df8bafd5e2b39188861318c5a38cf"
+    },
+    "_multibytecodec": {
+      "kind": "built-in"
+    },
+    "_operator": {
+      "kind": "built-in"
+    },
+    "_signal": {
+      "kind": "built-in"
+    },
+    "_sre": {
+      "kind": "built-in"
+    },
+    "_stat": {
+      "kind": "built-in"
+    },
+    "_struct": {
+      "kind": "built-in"
+    },
+    "_thread": {
+      "kind": "built-in"
+    },
+    "_warnings": {
+      "kind": "built-in"
+    },
+    "_weakref": {
+      "kind": "built-in"
+    },
+    "_weakrefset": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "23098fb4fab92d181191b47053c96e6fb1e4aa90164b645121205b26bf9f4e02"
+    },
+    "_winapi": {
+      "kind": "built-in"
+    },
+    "abc": {
+      "kind": "frozen"
+    },
+    "argparse": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "6da6aad5988b8311da2a75c658c0d303eea09327f0edfaa77ca14efef2ed86e9"
+    },
+    "binascii": {
+      "kind": "built-in"
+    },
+    "builtins": {
+      "kind": "built-in"
+    },
+    "bz2": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "b5d3a042bc9332044b029f671451b5aa95bfcf2a2b0a725149eae50d3b10ae22"
+    },
+    "codecs": {
+      "kind": "frozen"
+    },
+    "collections": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "764c8c33854e204b962e9c968620a2fb3133df4d7acc960222b22a430a4ad563"
+    },
+    "contextlib": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "830d015e58993830669531d7c13d9a2b95a4263f2cdb991db353d102cb5f42ce"
+    },
+    "copyreg": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "abefec599c94a5991e239fa5ae357d0858ec5bc9c9f780ccf797347d61eb11b6"
+    },
+    "datetime": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "e0ad54db5b217897f6d7fd99321cc6b48a1509fe486992fb0370d68f29162c38"
+    },
+    "encodings": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "f0fa6c955550fdfba25fd388584b48460545c32403b20ac122289ec83e7f9dbd"
+    },
+    "encodings.aliases": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "36f5c28e77418edb01c5224d9769a3d024958c35de2d6af522651932fbf49c8e"
+    },
+    "encodings.gbk": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "56effa10163fa10655dd09e8834d2537c7ef044ebf955d69ced0276211d96f1e"
+    },
+    "encodings.utf_8": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "f539050ae456994b4cb8eba2220a1ef4e110993c38c42bb6fc49a54c6c113d86"
+    },
+    "enum": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "c1248fddfb18feb9712e42e2a2db5b176f5c08b46d6a230a83df70bf65d3af93"
+    },
+    "errno": {
+      "kind": "built-in"
+    },
+    "fnmatch": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "b37e8cdd14af0f26da12e1aba9fb22576db23820b09fd114698300ba37116735"
+    },
+    "functools": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "6d8e5ec445490023fc407981a20974e3995d25bc04254bd8f730ac1c54f6ff85"
+    },
+    "genericpath": {
+      "kind": "frozen"
+    },
+    "gettext": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "1a269f38c7159d4ae82a5ef2e3f81c90f6da744bb4c29539ab265164f942c985"
+    },
+    "hashlib": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "464ae33c833016c977ad24fc07cf33c8e7498d6002b60189d302a06572979976"
+    },
+    "importlib": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "114e868db556013bcd378dca401223eccbf7c831947caa247dd750ebad7f4661"
+    },
+    "importlib._abc": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "be27e4aed634e63397d2dfbce36b5f0c76ef3ace3e21e71aafc0f3167dee49d9"
+    },
+    "importlib._bootstrap": {
+      "kind": "frozen"
+    },
+    "importlib._bootstrap_external": {
+      "kind": "frozen"
+    },
+    "importlib.util": {
+      "kind": "frozen"
+    },
+    "io": {
+      "kind": "frozen"
+    },
+    "ipaddress": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "392c42fddd2126b9bce08f6e124bee80187d33a3e0d272d21c6b47db21febe20"
+    },
+    "itertools": {
+      "kind": "built-in"
+    },
+    "json": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "f45c088d6856fb3dd28ab0452a063e61c84b2b521095842f2eb4861005c24c7f"
+    },
+    "json.decoder": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "3eebf2023eca4a36e17937309ef5dafa46ec37eebde65042b24e002a81dcb60d"
+    },
+    "json.encoder": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "b5fcdba06f5b653b09776c8154ad83e18d90ee8f71323bb0b18000fe850afcb6"
+    },
+    "json.scanner": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "90ef17afdc5ea1257e62bd582a5ee20cb90ba82a52558509554fe0c53d4c6090"
+    },
+    "keyword": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "71e3a6c80824755aa7d4853b1724e872e4d8018c5a6fc403a2b497517614d6aa"
+    },
+    "locale": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "598379dd540859d79d3cec7f582fda5f7e93232b3340215ed79abb97d4c698ee"
+    },
+    "lzma": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "ab6e274f25d466850a626db2c99ecb2c4fcd170b49ba8c5ecb0a02fbb276687b"
+    },
+    "marshal": {
+      "kind": "built-in"
+    },
+    "math": {
+      "kind": "built-in"
+    },
+    "msvcrt": {
+      "kind": "built-in"
+    },
+    "nt": {
+      "kind": "built-in"
+    },
+    "ntpath": {
+      "kind": "frozen"
+    },
+    "operator": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "b42df1b28f920985df869d42d1e011f4318a72ae36c76b35710f4b73c110c8c3"
+    },
+    "os": {
+      "kind": "frozen"
+    },
+    "os.path": {
+      "kind": "frozen"
+    },
+    "pathlib": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "f5c1f8be261605721fad98da1aa134aff276ec4229493208e7619e86f862b5d2"
+    },
+    "posixpath": {
+      "kind": "frozen"
+    },
+    "re": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "49ad94c4a09c393d6289999c7f00e10ada4e5bd8c87720a746315350c73ed313"
+    },
+    "re._casefix": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "a1bd6b373208fbc2910da9687dd25fccfb01fd8bf3b171cf5547f705fbe7115b"
+    },
+    "re._compiler": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "b5b8992bef7a516879c6f84f9508e711a98a5c099e57103541d2c7381cda25ab"
+    },
+    "re._constants": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "f3def2f8bfb3575391ad174dfe777a92cdd1728a26a45fa774ce92ef1b87d428"
+    },
+    "re._parser": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "515ba3b831c8fb5c16cb1c975da6615ef6763940dd62a0805aa1b75d32fde8fa"
+    },
+    "reprlib": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "f1703b46e0b543194b2fe0305bb8773198f3fa62eb0648d46cece2c54ccd6da7"
+    },
+    "shutil": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "ab7e2edd51937662aa107e3d0731ddd7a3f5b69df0879ba9d60dca3f744178e8"
+    },
+    "signal": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "9c3ceabba55eb1dd06ac07a9b477d3003130e901493819d0cc13615bd091ef36"
+    },
+    "stat": {
+      "kind": "frozen"
+    },
+    "struct": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "7358eb69a70b0b8fc3b97b0ebee6a570dc7f143b2cbf5bf0afa1dd21d6e61193"
+    },
+    "subprocess": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "aa63a5a07a52072a22fe22bbd547483c0bdee8e53fb77fbe5a6d760ed1f79e22"
+    },
+    "sys": {
+      "kind": "built-in"
+    },
+    "threading": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "2deb57978bebc0e38c335a06a385edb4747caed83610be0e374ee85041991dfe"
+    },
+    "time": {
+      "kind": "built-in"
+    },
+    "types": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "5e0e145ab6c54f5c395e8481c74e1816ebd21fa93abd2f211bdff7370feef38b"
+    },
+    "urllib": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "24ab9a91149049e1abc20bd98a15e79e8425635abf1d138c5caa2197fa3f6b75"
+    },
+    "urllib.parse": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "2c2bdeca6b6e901dcde4c1d7de9fd35f9b04e854e83e0393c18500564b61e690"
+    },
+    "warnings": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "f5a1bc6fc5eefa559cd2620a551dffc89baf77cdedf54698aee0284592f53c52"
+    },
+    "winreg": {
+      "kind": "built-in"
+    },
+    "zipfile": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "915689cfc4da238cdbe97ac88d9b39f2bb05422e00e0a324cbcabbc414fb88a0"
+    },
+    "zipfile._path": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "41e55a4b44abfe2fdfd07097ec8d6c146ed598ddcfcccdb9a88c6cfd3c5a7928"
+    },
+    "zipfile._path.glob": {
+      "archive_sha256": "fb131c0ef7e35cc5250a74c8cd18744bf4115fb8163710711f3758d7df3d1f88",
+      "kind": "zip",
+      "sha256": "5ee1ac245b79bf9abc9adf571cb2a76131d8bd8547b517aac46c88180c17fd50"
+    },
+    "zipimport": {
+      "kind": "frozen"
+    },
+    "zlib": {
+      "kind": "built-in"
+    }
+  },
+  "operator_sha256": "4d980863c06d9d373047c01904c26a335d5dfb037284346a10f641b7ddc991e1",
+  "python": "3.12.10",
+  "schema": 1,
+  "startup": [
+    "_abc",
+    "_codecs",
+    "_codecs_cn",
+    "_frozen_importlib",
+    "_frozen_importlib_external",
+    "_imp",
+    "_io",
+    "_multibytecodec",
+    "_signal",
+    "_thread",
+    "_warnings",
+    "_weakref",
+    "abc",
+    "builtins",
+    "codecs",
+    "encodings",
+    "encodings.aliases",
+    "encodings.gbk",
+    "encodings.utf_8",
+    "io",
+    "marshal",
+    "nt",
+    "sys",
+    "time",
+    "winreg",
+    "zipimport",
+    "zlib"
+  ],
+  "target": "windows-x64"
+}

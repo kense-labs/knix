@@ -1,0 +1,36 @@
+{
+  "cases": {
+    "absolute-equality": {
+      "query_sha256": "beb85d446de186a7069f8b81e70c7ab1091f3d0f01fa705677a7b2fdeb8f7e70",
+      "response": "sat"
+    },
+    "bounds": {
+      "query_sha256": "d5dd580e4a3f86667c8febf435c7db383427733bbad876f5109d3a0a70f1116c",
+      "response": "unsat"
+    },
+    "either-limit": {
+      "query_sha256": "13cde82b58da2a333526d16e23b2e43135dd447aa3f131e462f2604b02b841e8",
+      "response": "sat"
+    },
+    "even": {
+      "query_sha256": "026bdc69555d8c4c4f2686151cecb320a0858369923b1791d351712fdabece66",
+      "response": "unsat"
+    },
+    "growth": {
+      "query_sha256": "8278587eb88182bce5a9afb9cedb0228de2283c76d2ccf2bf43fc88f50f540f5",
+      "response": "unsat"
+    },
+    "odd": {
+      "query_sha256": "db765abfd1fc8a6180666e11e211f9f075599909120091ecc959c6e903ba8e6a",
+      "response": "unsat"
+    },
+    "relative-equality": {
+      "query_sha256": "558792684ddc31431e1367149920f29f80e770feeaa59189626244dd1a231305",
+      "response": "sat"
+    }
+  },
+  "checker_sha256": "0ff660de621a2ca6af09895a0dd36b0dedbec2d38bdd46447969d2bea4cb0e65",
+  "solver_sha256": "c05be002097e2f2106efeeac03e58032e3f5cca10104f95d7a0ddc0bd3f907cb",
+  "source_sha256": "7ed6c249ac59f94204ef62925eda20e4bf899e57be6fd50b5e60bbd56420b2ad",
+  "translator_sha256": "ad5ed7a70e4cd2237211d79be9c4dc50a03221cebc4e09c67816e8c27181b865"
+}

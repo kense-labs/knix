@@ -1,0 +1,20 @@
+{
+  "linux-arm64": {
+    "commit": "222c371c9809261159048203f4ef0f30fd83123c",
+    "dependencies_sha256": "c8f24065bdac8ce9ebee013a402c5cf406119526b252f228c7f641b09429ec02",
+    "rebuild_sha256": "24a40f34a4c6977af8ce9f45097ca17a7b29783c02e263ddb5d602ad65965595",
+    "zip_sha256": "764489ddb09a1baa2812597f907a1652eba6d288a0e4006605d9677fdd490b7b"
+  },
+  "linux-x64": {
+    "commit": "222c371c9809261159048203f4ef0f30fd83123c",
+    "dependencies_sha256": "4b39c71309e1dbf94c75e8937b74cb097ffc92a1e6c35e9b84ed2be8df119a27",
+    "rebuild_sha256": "e4804235c44426e5cee9c78b98a0c7ec694a00410d0f170a65bb5fff82fb2327",
+    "zip_sha256": "14aacd026ce587a9f45afc6dc73271e34dcd76433b20c21e66f789938e4dc1ac"
+  },
+  "windows-x64": {
+    "commit": "222c371c9809261159048203f4ef0f30fd83123c",
+    "dependencies_sha256": "0aa4861454bfe37470c40ad685d1274e18efab47fbfd566399193e87930722db",
+    "rebuild_sha256": "cac52feaf0d5763f6da6fad9f8e920f2f3a2af57c1c963f9be4d161613df68bc",
+    "zip_sha256": "e4c7531bcb8132a4daa03b3ba641b2b062c888de2bdc511032b7165b505529b8"
+  }
+}

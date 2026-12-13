@@ -6,8 +6,12 @@ Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch6
 
 ## 测试候选版
 
-[安装说明](docs/candidate.md) 包含校验、示例与回退步骤。[验收记录](docs/qualification.md) 列出真机和独立审查要求。[开发计划](docs/development-plan.zh-CN.md) 跟踪各阶段任务。
+Linux 上多个控制器访问同一 SQLite 数据库时，使用 `--rw-exclusive HOST_DIRECTORY` 保护工作区。普通 `--rw` 不提供跨控制器的数据库写锁。请先阅读[独占范围与限制](docs/operator-policy.zh-CN.md#工作区独占)。
+
+[安装说明](docs/candidate.md) 包含校验、示例与回退步骤。[验收记录](docs/qualification.md) 列出真机和独立审查要求。[开发计划](docs/development-plan.zh-CN.md) 跟踪各阶段任务。[企业 GA 计划](docs/enterprise-ga.zh-CN.md)与[形式化验证说明](docs/formal-verification.zh-CN.md)列出后续门槛和证明边界。最近一轮[工程验收记录](docs/ga-results.zh-CN.md)包含裸机结果、已知问题和复算命令。
 自动测试覆盖 Linux x86-64、Linux ARM64 和 Windows x64 来宾执行，以及 macOS ARM64 的 ELF 检查。Windows 管道测试使用固定版本的 Ubuntu Bash、cat 和 tr。当前未开放宿主网络。独立隔离审查完成前，请仅用于可信测试负载。
+
+开发包支持 `knix version --json`、`knix doctor --json` 和 `knix inspect --json ELF`。可选的 [knixctl.py](docs/operator-policy.zh-CN.md) 可校验授权策略、比较变更并生成脱敏执行报告。
 
 ## 核心架构
 

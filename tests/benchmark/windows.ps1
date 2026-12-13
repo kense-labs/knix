@@ -32,17 +32,26 @@ foreach ($name in $checks.Keys) {
         $proc.StartInfo.FileName = "$PWD/knix.exe"
         $proc.StartInfo.UseShellExecute = $false
         $proc.StartInfo.RedirectStandardOutput = $true
-        foreach ($option in $options) { $proc.StartInfo.ArgumentList.Add($option) }
+        if ($PSVersionTable.PSEdition -eq 'Desktop') {
+            # These arguments are fixed switches, workload names and complete file paths.
+            $proc.StartInfo.Arguments = '"' + ($options -join '" "') + '"'
+        } else {
+            foreach ($option in $options) { $proc.StartInfo.ArgumentList.Add($option) }
+        }
         $bytes = [IO.MemoryStream]::new()
         try {
             $sw = [Diagnostics.Stopwatch]::StartNew()
             $null = $proc.Start()
             $copy = $proc.StandardOutput.BaseStream.CopyToAsync($bytes)
-            if (!$proc.WaitForExit(15000)) { $proc.Kill($true); throw "$name timed out" }
+            if (!$proc.WaitForExit(15000)) {
+                if ($PSVersionTable.PSEdition -eq 'Desktop') { $proc.Kill() } else { $proc.Kill($true) }
+                throw "$name timed out"
+            }
             $sw.Stop()
             $copy.Wait()
-            if ($proc.ExitCode -ne 0 -or [Convert]::ToHexString($bytes.ToArray()) -cne $checks[$name]) {
-                throw "$name exit $($proc.ExitCode) output $([Convert]::ToHexString($bytes.ToArray()))"
+            $hex = [BitConverter]::ToString($bytes.ToArray()).Replace('-', '')
+            if ($proc.ExitCode -ne 0 -or $hex -cne $checks[$name]) {
+                throw "$name exit $($proc.ExitCode) output $hex"
             }
             if ($r -gt 2) { [long]($sw.Elapsed.TotalMilliseconds * 1e6) }
         } finally { $bytes.Dispose(); $proc.Dispose() }

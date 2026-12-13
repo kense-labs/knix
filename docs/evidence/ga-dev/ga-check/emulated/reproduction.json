@@ -1,0 +1,43 @@
+{
+  "binding": {
+    "commit": "df66ba6c4adb55e74fd7a84970d84b83d613d77f",
+    "dependencies_sha256": "5dfc74c4e86ad36175dad73adad323ea9d4b1a89c345b6fd0d3f17896432fe0d",
+    "rebuild_sha256": "4ccf89adb27d407f3e3cc29fb3762890cc552ceacfc09852915ddd3eb1c088a2",
+    "zip_sha256": "2c00aae34bc644af1b9726e2b3204ef72153a6dfcdbc4a8813bb980d442b1473"
+  },
+  "compiler_archives": {
+    "cpp-13-x86-64-linux-gnu": "49ed57cca1eec0b6225f97102a2f2de11f2c634357918d8a1c10e8a999fb2cd0",
+    "gcc-13-x86-64-linux-gnu": "473138991ceb188c8e2c8f474221d8c60401ea2875a8765847163958b64da60e",
+    "libgcc-13-dev": "577669ab6c521d0b874575d0a680b716cbc8bbdcd03840551c61fe249a4b7b4c"
+  },
+  "dirty": true,
+  "rebuilt_sha256": "4ccf89adb27d407f3e3cc29fb3762890cc552ceacfc09852915ddd3eb1c088a2",
+  "repacked_sha256": "2c00aae34bc644af1b9726e2b3204ef72153a6dfcdbc4a8813bb980d442b1473",
+  "sbom_sha256": "e1439962ff850cf9827a4fd2a21de5b41a8550ce46d7babffaf934201595a264",
+  "schema": 1,
+  "source_sha256": "d36700368c443ef926eb0337cf6811a2b7e8d400d38a91df69b8ebb9cc9080ef",
+  "status": "BYTE_IDENTICAL",
+  "target": "linux-x64",
+  "tools": {
+    "cc": {
+      "sha256": "d32b775cee11c3940d0ae8ca0cac87a0ff7d0506792b036100172134e8c0337c",
+      "version": "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0"
+    },
+    "k": {
+      "sha256": "ac8facff758ec0d9c80c762849d390cb67646b31a9ac7ddcd789c6cbf268bd53",
+      "version": "k v0.4.1 (runtime 2fe8c416b845)"
+    },
+    "make": {
+      "sha256": "d78b8f1d099fbcfb6f2f49ab87223b9b68fb3956642f92d6ec6de812e8afa965",
+      "version": "GNU Make 4.3"
+    },
+    "musl-gcc": {
+      "sha256": "044964d21307de947dcb03203c96e52d00aa2a94f57bb1141daabf07a724477f",
+      "version": "x86_64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0"
+    },
+    "python": {
+      "sha256": "6aadb2fdb67d93edade833a074619e6be6b060d25ef47b0cebb6f0aa952bd410",
+      "version": "Python 3.12.3"
+    }
+  }
+}

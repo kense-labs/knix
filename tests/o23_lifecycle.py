@@ -79,14 +79,16 @@ def expected_exit(case):
     return 124 if case == "timeout" else 42
 
 
-def check_case(fixture, knix, case, row):
+def check_case(fixture, knix, case, row, exclusive=False):
     windows = os.name == "nt"
     with tempfile.TemporaryDirectory(prefix=f"knix-o23-{case}-") as directory, ExitStack() as handles:
         workspace = Path(directory)
         if knix is None:
             command = [fixture, case]
         else:
-            command = [knix, "run", "--rw", workspace, "--cwd", "/work"]
+            if exclusive:
+                row["workspace"] = "exclusive"
+            command = [knix, "run", "--rw-exclusive" if exclusive else "--rw", workspace, "--cwd", "/work"]
             if case == "timeout":
                 command += ["--timeout", "2000"]
             if case == "quota":
@@ -148,6 +150,7 @@ def main():
     parser.add_argument("--knix", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--exclusive", action="store_true", help="exercise Linux --rw-exclusive mounts")
     args = parser.parse_args()
     if args.repeat < 1 or not __debug__:
         parser.error("positive --repeat and enabled assertions required")
@@ -163,7 +166,7 @@ def main():
                 row = dict(attempt=attempt, mode=mode, case=case, status="FAIL")
                 start = time.monotonic()
                 try:
-                    check_case(fixture, runner, case, row)
+                    check_case(fixture, runner, case, row, args.exclusive)
                     row["status"] = "PASS"
                 except Exception as exc:
                     row["error"] = repr(exc)

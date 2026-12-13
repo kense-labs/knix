@@ -1,0 +1,35 @@
+{
+  "controller": "c8ee50cc51d56ea9c8c41b2b31a2577755baf7ea23afa7f618c5997300176837",
+  "delete": {
+    "native": {
+      "balance": 115,
+      "journal": "delete",
+      "busy": true,
+      "integrity": "ok",
+      "sha256": "bdd4a885c764540305bd3cdf002e9ecaabbcaa33050818afe36d33edfb92c60f"
+    },
+    "guest": {
+      "balance": 115,
+      "journal": "delete",
+      "busy": true,
+      "integrity": "ok",
+      "sha256": "bdd4a885c764540305bd3cdf002e9ecaabbcaa33050818afe36d33edfb92c60f"
+    }
+  },
+  "wal": {
+    "native": {
+      "balance": 115,
+      "journal": "wal",
+      "busy": true,
+      "integrity": "ok",
+      "sha256": "7d0f52ac135b3a5aeea0feba3789be9e6265cb13fb9155c7a4bfc941cdb19f4a"
+    },
+    "guest": {
+      "balance": 115,
+      "journal": "wal",
+      "busy": true,
+      "integrity": "ok",
+      "sha256": "7d0f52ac135b3a5aeea0feba3789be9e6265cb13fb9155c7a4bfc941cdb19f4a"
+    }
+  }
+}

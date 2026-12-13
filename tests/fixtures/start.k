@@ -4,6 +4,9 @@ fn main() {
     // This adapter starts a fixed-storage K program inside a Linux ELF fixture.
     // k_init needs one zeroed allocation even if the program declares no stacks.
     write_stdout("""
+        #if defined(__aarch64__)
+        .file "start.S"
+        #endif
         #include "runtime_version.h"
         #define START_NAME(version) k_rt_start_##version
         #define START(version) START_NAME(version)

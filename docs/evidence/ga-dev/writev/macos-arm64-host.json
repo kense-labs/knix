@@ -1,0 +1,1463 @@
+{
+  "cases": {
+    "reject": "b712a88ecafa20215920fc35cbffc8da64973dae6235705a2c8b3f434efa0cb6",
+    "sample": "b712a88ecafa20215920fc35cbffc8da64973dae6235705a2c8b3f434efa0cb6",
+    "version": "b712a88ecafa20215920fc35cbffc8da64973dae6235705a2c8b3f434efa0cb6"
+  },
+  "controller": "20ef4742b64d1f8c0c77d43ce9da7527cc7cc8c11877e18e2150d662301a9e4f",
+  "direct_sha256": "56b74e4664c35ff23713fcada3666b3870fb0de39b6277e84719286510623573",
+  "graph": {
+    "observed_only": [
+      "/usr/lib/libsharedcache.dylib",
+      "/usr/lib/objc/libobjcMsgSend1.dylib",
+      "/usr/lib/objc/libobjcMsgSend10.dylib",
+      "/usr/lib/objc/libobjcMsgSend11.dylib",
+      "/usr/lib/objc/libobjcMsgSend12.dylib",
+      "/usr/lib/objc/libobjcMsgSend13.dylib",
+      "/usr/lib/objc/libobjcMsgSend14.dylib",
+      "/usr/lib/objc/libobjcMsgSend15.dylib",
+      "/usr/lib/objc/libobjcMsgSend16.dylib",
+      "/usr/lib/objc/libobjcMsgSend17.dylib",
+      "/usr/lib/objc/libobjcMsgSend18.dylib",
+      "/usr/lib/objc/libobjcMsgSend19.dylib",
+      "/usr/lib/objc/libobjcMsgSend2.dylib",
+      "/usr/lib/objc/libobjcMsgSend20.dylib",
+      "/usr/lib/objc/libobjcMsgSend21.dylib",
+      "/usr/lib/objc/libobjcMsgSend22.dylib",
+      "/usr/lib/objc/libobjcMsgSend23.dylib",
+      "/usr/lib/objc/libobjcMsgSend24.dylib",
+      "/usr/lib/objc/libobjcMsgSend25.dylib",
+      "/usr/lib/objc/libobjcMsgSend26.dylib",
+      "/usr/lib/objc/libobjcMsgSend27.dylib",
+      "/usr/lib/objc/libobjcMsgSend28.dylib",
+      "/usr/lib/objc/libobjcMsgSend29.dylib",
+      "/usr/lib/objc/libobjcMsgSend3.dylib",
+      "/usr/lib/objc/libobjcMsgSend30.dylib",
+      "/usr/lib/objc/libobjcMsgSend31.dylib",
+      "/usr/lib/objc/libobjcMsgSend32.dylib",
+      "/usr/lib/objc/libobjcMsgSend33.dylib",
+      "/usr/lib/objc/libobjcMsgSend34.dylib",
+      "/usr/lib/objc/libobjcMsgSend4.dylib",
+      "/usr/lib/objc/libobjcMsgSend5.dylib",
+      "/usr/lib/objc/libobjcMsgSend6.dylib",
+      "/usr/lib/objc/libobjcMsgSend7.dylib",
+      "/usr/lib/objc/libobjcMsgSend8.dylib",
+      "/usr/lib/objc/libobjcMsgSend9.dylib"
+    ],
+    "reachable": [
+      "/usr/lib/libRosetta.dylib",
+      "/usr/lib/libSystem.B.dylib",
+      "/usr/lib/libc++.1.dylib",
+      "/usr/lib/libc++abi.dylib",
+      "/usr/lib/libobjc.A.dylib",
+      "/usr/lib/objc/libobjcMsgSend.dylib",
+      "/usr/lib/system/libcache.dylib",
+      "/usr/lib/system/libcommonCrypto.dylib",
+      "/usr/lib/system/libcompiler_rt.dylib",
+      "/usr/lib/system/libcopyfile.dylib",
+      "/usr/lib/system/libcorecrypto.dylib",
+      "/usr/lib/system/libdispatch.dylib",
+      "/usr/lib/system/libdyld.dylib",
+      "/usr/lib/system/libkeymgr.dylib",
+      "/usr/lib/system/libmacho.dylib",
+      "/usr/lib/system/libquarantine.dylib",
+      "/usr/lib/system/libremovefile.dylib",
+      "/usr/lib/system/libsystem_asl.dylib",
+      "/usr/lib/system/libsystem_blocks.dylib",
+      "/usr/lib/system/libsystem_c.dylib",
+      "/usr/lib/system/libsystem_collections.dylib",
+      "/usr/lib/system/libsystem_configuration.dylib",
+      "/usr/lib/system/libsystem_containermanager.dylib",
+      "/usr/lib/system/libsystem_coreservices.dylib",
+      "/usr/lib/system/libsystem_darwin.dylib",
+      "/usr/lib/system/libsystem_darwindirectory.dylib",
+      "/usr/lib/system/libsystem_dnssd.dylib",
+      "/usr/lib/system/libsystem_eligibility.dylib",
+      "/usr/lib/system/libsystem_featureflags.dylib",
+      "/usr/lib/system/libsystem_info.dylib",
+      "/usr/lib/system/libsystem_kernel.dylib",
+      "/usr/lib/system/libsystem_m.dylib",
+      "/usr/lib/system/libsystem_malloc.dylib",
+      "/usr/lib/system/libsystem_networkextension.dylib",
+      "/usr/lib/system/libsystem_notify.dylib",
+      "/usr/lib/system/libsystem_platform.dylib",
+      "/usr/lib/system/libsystem_pthread.dylib",
+      "/usr/lib/system/libsystem_sandbox.dylib",
+      "/usr/lib/system/libsystem_sanitizers.dylib",
+      "/usr/lib/system/libsystem_secinit.dylib",
+      "/usr/lib/system/libsystem_symptoms.dylib",
+      "/usr/lib/system/libsystem_trace.dylib",
+      "/usr/lib/system/libsystem_trial.dylib",
+      "/usr/lib/system/libunwind.dylib",
+      "/usr/lib/system/libxpc.dylib"
+    ],
+    "unloaded_weak": {
+      "/usr/lib/libobjc.A.dylib": [
+        "/usr/lib/libobjc-env.dylib"
+      ]
+    }
+  },
+  "kind": "knix-macos-dyld",
+  "libraries": {
+    "/usr/lib/libRosetta.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++.1.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/libRosetta.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "C620C34E-336C-32F3-BDE7-9F870BA1DF5D",
+      "weak": []
+    },
+    "/usr/lib/libSystem.B.dylib": {
+      "imports": [
+        "/usr/lib/system/libcache.dylib",
+        "/usr/lib/system/libcommonCrypto.dylib",
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libcopyfile.dylib",
+        "/usr/lib/system/libcorecrypto.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libkeymgr.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libquarantine.dylib",
+        "/usr/lib/system/libremovefile.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_collections.dylib",
+        "/usr/lib/system/libsystem_configuration.dylib",
+        "/usr/lib/system/libsystem_containermanager.dylib",
+        "/usr/lib/system/libsystem_coreservices.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_darwindirectory.dylib",
+        "/usr/lib/system/libsystem_dnssd.dylib",
+        "/usr/lib/system/libsystem_eligibility.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_m.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_networkextension.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_sandbox.dylib",
+        "/usr/lib/system/libsystem_sanitizers.dylib",
+        "/usr/lib/system/libsystem_secinit.dylib",
+        "/usr/lib/system/libsystem_symptoms.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libsystem_trial.dylib",
+        "/usr/lib/system/libunwind.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/libSystem.B.dylib",
+        "version": "1359.40.3"
+      },
+      "uuid": "43D369AF-E21D-3E53-BEE6-77AE935B5F4D",
+      "weak": []
+    },
+    "/usr/lib/libc++.1.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++abi.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/libc++.1.dylib",
+        "version": "2200.32.0"
+      },
+      "uuid": "D6F83101-FEDE-34AA-82D6-F8E1D29BA7A8",
+      "weak": []
+    },
+    "/usr/lib/libc++abi.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/libc++abi.dylib",
+        "version": "2200.32.0"
+      },
+      "uuid": "6A6BB8D8-068A-31A1-B9FF-2F40087FCCD1",
+      "weak": []
+    },
+    "/usr/lib/libobjc.A.dylib": {
+      "imports": [
+        "/usr/lib/libRosetta.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libc++.1.dylib",
+        "/usr/lib/libc++abi.dylib",
+        "/usr/lib/libobjc-env.dylib",
+        "/usr/lib/objc/libobjcMsgSend.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/libobjc.A.dylib",
+        "version": "228.0.0"
+      },
+      "uuid": "B1B9E077-FBED-3EEF-B2E7-C035EAB2B923",
+      "weak": [
+        "/usr/lib/libobjc-env.dylib"
+      ]
+    },
+    "/usr/lib/libsharedcache.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/objc/libobjcMsgSend1.dylib",
+        "/usr/lib/objc/libobjcMsgSend10.dylib",
+        "/usr/lib/objc/libobjcMsgSend11.dylib",
+        "/usr/lib/objc/libobjcMsgSend12.dylib",
+        "/usr/lib/objc/libobjcMsgSend13.dylib",
+        "/usr/lib/objc/libobjcMsgSend14.dylib",
+        "/usr/lib/objc/libobjcMsgSend15.dylib",
+        "/usr/lib/objc/libobjcMsgSend16.dylib",
+        "/usr/lib/objc/libobjcMsgSend17.dylib",
+        "/usr/lib/objc/libobjcMsgSend18.dylib",
+        "/usr/lib/objc/libobjcMsgSend19.dylib",
+        "/usr/lib/objc/libobjcMsgSend2.dylib",
+        "/usr/lib/objc/libobjcMsgSend20.dylib",
+        "/usr/lib/objc/libobjcMsgSend21.dylib",
+        "/usr/lib/objc/libobjcMsgSend22.dylib",
+        "/usr/lib/objc/libobjcMsgSend23.dylib",
+        "/usr/lib/objc/libobjcMsgSend24.dylib",
+        "/usr/lib/objc/libobjcMsgSend25.dylib",
+        "/usr/lib/objc/libobjcMsgSend26.dylib",
+        "/usr/lib/objc/libobjcMsgSend27.dylib",
+        "/usr/lib/objc/libobjcMsgSend28.dylib",
+        "/usr/lib/objc/libobjcMsgSend29.dylib",
+        "/usr/lib/objc/libobjcMsgSend3.dylib",
+        "/usr/lib/objc/libobjcMsgSend30.dylib",
+        "/usr/lib/objc/libobjcMsgSend31.dylib",
+        "/usr/lib/objc/libobjcMsgSend32.dylib",
+        "/usr/lib/objc/libobjcMsgSend33.dylib",
+        "/usr/lib/objc/libobjcMsgSend34.dylib",
+        "/usr/lib/objc/libobjcMsgSend4.dylib",
+        "/usr/lib/objc/libobjcMsgSend5.dylib",
+        "/usr/lib/objc/libobjcMsgSend6.dylib",
+        "/usr/lib/objc/libobjcMsgSend7.dylib",
+        "/usr/lib/objc/libobjcMsgSend8.dylib",
+        "/usr/lib/objc/libobjcMsgSend9.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/libsharedcache.dylib",
+        "version": "0.0.0"
+      },
+      "uuid": "DF36BA79-5FC2-3104-9B76-0047FC1A6AF6",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "9CF5400E-1D28-31D2-8F88-DE97EC2BFC50",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend1.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend1.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "0097B6B2-F753-32F2-8751-52C7825C3F5B",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend10.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend10.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "D48946F2-3F47-3994-85AD-5300A315E93F",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend11.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend11.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "3BDE4525-A6E6-3A37-AA4E-45BED2E0FE4A",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend12.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend12.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "97730D86-149D-3E1D-BDB6-F368BBDF302B",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend13.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend13.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "C4E5D5CE-1F11-3D90-BB6C-8CBCADB6C1CD",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend14.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend14.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "BE0EB1B3-2BB0-357D-81EA-9CCF227F26F8",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend15.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend15.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "A82C0EE4-BE95-35EE-B452-09623FF915A2",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend16.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend16.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "CE191C5D-4A74-3B39-8D0B-59EBE9BCC39F",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend17.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend17.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "B71923C6-4844-32FE-BEEC-4841FE7B2735",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend18.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend18.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "97E07B10-4821-3587-9452-287DD1C0DEEB",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend19.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend19.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "C2500443-51F9-3E4B-8BA4-2F54F96EABD1",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend2.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend2.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "733858E5-AFC1-330E-8C0E-905C86EBC305",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend20.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend20.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "EF887537-D31B-366C-9BE5-D0C9979836FE",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend21.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend21.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "365925BC-350E-3F32-8B75-795C5674BEF5",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend22.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend22.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "92DC3D1D-410A-39D4-A706-8A2FE002F8FC",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend23.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend23.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "A8EBD345-8BA4-319E-B4A7-8233644C4E22",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend24.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend24.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "9BC6C177-8AAB-3BF6-95A0-4862ECC7B6D5",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend25.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend25.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "6CA6A04F-0E35-3896-A184-E8FB1FAF8AB0",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend26.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend26.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "FE40B0AF-0616-342B-8730-0DAB07286D47",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend27.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend27.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "0AC06202-C712-375C-BEC8-8D72B5E1CAFC",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend28.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend28.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "43A96C42-4EC2-37DD-A93F-C28ECA06D2D9",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend29.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend29.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "ADA0BBEC-4B59-3BDB-A2B5-609098409FFC",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend3.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend3.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "FBFBEFF6-4BA2-3DC2-B997-200822D733FE",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend30.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend30.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "B069BE84-48BD-31DA-A239-EB43FEFED851",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend31.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend31.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "3F5805F0-92DD-3591-8414-22E73B692A3F",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend32.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend32.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "49A3655E-5684-37DD-8A0B-5EEFAFF01668",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend33.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend33.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "8D72F7DB-6CF4-3109-9062-D85EEF617288",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend34.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend34.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "06AB5CD9-DCD2-3779-BF87-552AC1CEA54B",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend4.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend4.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "8277D89F-F311-329C-AD5C-2238CB747FA4",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend5.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend5.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "D762DB91-7413-366F-A742-8FFC81BE8C3A",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend6.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend6.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "219C566F-6157-390C-A277-F987F8B4F12E",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend7.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend7.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "F5F92ADC-741F-3724-AAFD-10D1109DC130",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend8.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend8.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "F185577A-8792-3CFB-8064-A8686D49B4A1",
+      "weak": []
+    },
+    "/usr/lib/objc/libobjcMsgSend9.dylib": {
+      "imports": [
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/objc/libobjcMsgSend9.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "42809AE6-A8FE-3514-95E3-DB081A81A29C",
+      "weak": []
+    },
+    "/usr/lib/system/libcache.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libcache.dylib",
+        "version": "95.0.0"
+      },
+      "uuid": "C2EFEAB1-7B8B-34DF-BDC7-2FC90B0FC5C0",
+      "weak": []
+    },
+    "/usr/lib/system/libcommonCrypto.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libcorecrypto.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_trace.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libcommonCrypto.dylib",
+        "version": "65535.40.3"
+      },
+      "uuid": "66190632-FE29-3E26-93EF-369999135A08",
+      "weak": []
+    },
+    "/usr/lib/system/libcompiler_rt.dylib": {
+      "imports": [
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_m.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libunwind.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libcompiler_rt.dylib",
+        "version": "103.4.0"
+      },
+      "uuid": "10874A50-50AB-37BF-BA4F-67D00B0CDF79",
+      "weak": []
+    },
+    "/usr/lib/system/libcopyfile.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libquarantine.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libcopyfile.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "AB80D103-021B-33B6-8D19-B11E00C56C53",
+      "weak": []
+    },
+    "/usr/lib/system/libcorecrypto.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_trace.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libcorecrypto.dylib",
+        "version": "2109.40.22"
+      },
+      "uuid": "1821D026-0C45-3A16-91BE-6518649121A7",
+      "weak": []
+    },
+    "/usr/lib/system/libdispatch.dylib": {
+      "imports": [
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libunwind.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libdispatch.dylib",
+        "version": "1605.40.4"
+      },
+      "uuid": "CED2A7C5-8C0F-3965-8340-A15B3040CA2F",
+      "weak": []
+    },
+    "/usr/lib/system/libdyld.dylib": {
+      "imports": [
+        "/usr/lib/libc++abi.dylib",
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libunwind.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libdyld.dylib",
+        "version": "0.0.0"
+      },
+      "uuid": "99AE23A7-EB55-3533-B4BF-B4D0B956DEA7",
+      "weak": []
+    },
+    "/usr/lib/system/libkeymgr.dylib": {
+      "imports": [
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libkeymgr.dylib",
+        "version": "31.0.0"
+      },
+      "uuid": "1BA41B3D-B082-3AEA-AD6F-0D4300F97AA6",
+      "weak": []
+    },
+    "/usr/lib/system/libmacho.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libmacho.dylib",
+        "version": "1040.0.0"
+      },
+      "uuid": "C25E80E5-2BFD-39CD-9164-B430FF9DA647",
+      "weak": []
+    },
+    "/usr/lib/system/libquarantine.dylib": {
+      "imports": [
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libquarantine.dylib",
+        "version": "217.40.5"
+      },
+      "uuid": "579306F2-F6E9-315C-B483-E5E3C972338B",
+      "weak": []
+    },
+    "/usr/lib/system/libremovefile.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_containermanager.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libremovefile.dylib",
+        "version": "96.40.3"
+      },
+      "uuid": "55D9E042-2E6E-3BD4-B0F1-AB6A432C5D61",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_asl.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libunwind.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_asl.dylib",
+        "version": "409.40.3"
+      },
+      "uuid": "14E61B10-CBF2-34DC-8B78-80692F85F038",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_blocks.dylib": {
+      "imports": [
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libunwind.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_blocks.dylib",
+        "version": "98.1.0"
+      },
+      "uuid": "F201029E-30C5-386D-B92E-F3A8102307DD",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_c.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libcorecrypto.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_m.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_c.dylib",
+        "version": "1786.40.6"
+      },
+      "uuid": "83128E76-E760-38AD-B502-AF0755823191",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_collections.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_collections.dylib",
+        "version": "1786.40.6"
+      },
+      "uuid": "B5725A2A-78E3-3577-88B4-76FD41B93B95",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_configuration.dylib": {
+      "imports": [
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_configuration.dylib",
+        "version": "1453.40.1"
+      },
+      "uuid": "EDDF9F0F-3F49-3275-A457-42434B181D9B",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_containermanager.dylib": {
+      "imports": [
+        "/usr/lib/system/libcopyfile.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libquarantine.dylib",
+        "/usr/lib/system/libremovefile.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_collections.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_sandbox.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_containermanager.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "4D735DC2-E3D0-364B-A86F-AA8E29AC4C98",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_coreservices.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_containermanager.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_sandbox.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_coreservices.dylib",
+        "version": "129.0.0"
+      },
+      "uuid": "ED2CE2CA-1855-3F20-A53E-CE5C89F40469",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_darwin.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_m.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_darwin.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "AA9318AA-528C-33A0-90B2-C9C432D6784B",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_darwindirectory.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_darwindirectory.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "F899DA2C-4ED9-3CA8-BAEE-72FB76C2A4D7",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_dnssd.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_networkextension.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_dnssd.dylib",
+        "version": "3111.40.45"
+      },
+      "uuid": "B2EE19D0-50D2-3D59-A7DE-2B75F1F6363B",
+      "weak": [
+        "/usr/lib/system/libsystem_networkextension.dylib"
+      ]
+    },
+    "/usr/lib/system/libsystem_eligibility.dylib": {
+      "imports": [
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_eligibility.dylib",
+        "version": "446.41.1"
+      },
+      "uuid": "39194012-E745-3B0C-9E70-85A9E44726A4",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_featureflags.dylib": {
+      "imports": [
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_featureflags.dylib",
+        "version": "111.0.0"
+      },
+      "uuid": "0CF8E8D5-4A8D-3A53-A36A-3D639263204F",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_info.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_darwindirectory.dylib",
+        "/usr/lib/system/libsystem_dnssd.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_info.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "B476549C-4E22-3FDD-A7E1-EEE80194D5C6",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_kernel.dylib": {
+      "imports": [],
+      "install": {
+        "name": "/usr/lib/system/libsystem_kernel.dylib",
+        "version": "13432.41.4"
+      },
+      "uuid": "5AD2F1AF-1D87-3E25-AD3F-54D4BBAEA06C",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_m.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdyld.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_m.dylib",
+        "version": "3326.40.2"
+      },
+      "uuid": "32A66753-481E-3ACE-85E0-33AC43E9A161",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_malloc.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libcorecrypto.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_malloc.dylib",
+        "version": "886.41.1"
+      },
+      "uuid": "58DA30F2-65A4-3535-B9F6-5A59352CFB1F",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_networkextension.dylib": {
+      "imports": [
+        "/usr/lib/system/libcommonCrypto.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_sandbox.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_networkextension.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "8C7F01B5-775E-3D63-A027-E80C1C750F07",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_notify.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_collections.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_notify.dylib",
+        "version": "368.40.2"
+      },
+      "uuid": "873CBADD-A18D-347A-BB5B-96680F13D5FD",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_platform.dylib": {
+      "imports": [
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_platform.dylib",
+        "version": "402.40.3"
+      },
+      "uuid": "24680DEC-5D2A-3E1A-A5E5-257D5592AE4A",
+      "weak": [
+        "/usr/lib/system/libdyld.dylib"
+      ]
+    },
+    "/usr/lib/system/libsystem_pthread.dylib": {
+      "imports": [
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_platform.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_pthread.dylib",
+        "version": "553.40.2"
+      },
+      "uuid": "46D14083-4977-39C6-A8FE-88F89B532856",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_sandbox.dylib": {
+      "imports": [
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_sandbox.dylib",
+        "version": "3051.41.1"
+      },
+      "uuid": "888CA838-503D-3A63-B37F-D2A4B115986A",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_sanitizers.dylib": {
+      "imports": [
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_sanitizers.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "B1A1E91A-ECD5-3EFE-BD49-DCE638EAFDCF",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_secinit.dylib": {
+      "imports": [
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_containermanager.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_sandbox.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_secinit.dylib",
+        "version": "182.40.2"
+      },
+      "uuid": "D901B227-2A61-3965-BA39-F2AB25A91C01",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_symptoms.dylib": {
+      "imports": [
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_symptoms.dylib",
+        "version": "1.0.0"
+      },
+      "uuid": "362DCC85-C409-3EF2-A36C-7D4A7F245141",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_trace.dylib": {
+      "imports": [
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libcorecrypto.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_m.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_sandbox.dylib",
+        "/usr/lib/system/libsystem_symptoms.dylib",
+        "/usr/lib/system/libunwind.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_trace.dylib",
+        "version": "1966.40.15"
+      },
+      "uuid": "27A78CA7-25F5-3227-969B-0F1880547898",
+      "weak": []
+    },
+    "/usr/lib/system/libsystem_trial.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libxpc.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libsystem_trial.dylib",
+        "version": "511.1.2"
+      },
+      "uuid": "5F6EBDD0-42D5-3B4F-BF97-E08C666FEA4F",
+      "weak": []
+    },
+    "/usr/lib/system/libunwind.dylib": {
+      "imports": [
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libunwind.dylib",
+        "version": "2200.5.0"
+      },
+      "uuid": "E821CB5C-F89F-34F1-BD03-669ED75D31C2",
+      "weak": []
+    },
+    "/usr/lib/system/libxpc.dylib": {
+      "imports": [
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/system/libcompiler_rt.dylib",
+        "/usr/lib/system/libdispatch.dylib",
+        "/usr/lib/system/libdyld.dylib",
+        "/usr/lib/system/libmacho.dylib",
+        "/usr/lib/system/libsystem_asl.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_collections.dylib",
+        "/usr/lib/system/libsystem_darwin.dylib",
+        "/usr/lib/system/libsystem_featureflags.dylib",
+        "/usr/lib/system/libsystem_info.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_notify.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_sandbox.dylib",
+        "/usr/lib/system/libsystem_trace.dylib",
+        "/usr/lib/system/libunwind.dylib"
+      ],
+      "install": {
+        "name": "/usr/lib/system/libxpc.dylib",
+        "version": "3298.40.28"
+      },
+      "uuid": "1ABE959C-1008-3D03-923D-D41D2C9FF5A6",
+      "weak": []
+    }
+  },
+  "os_build": "26B131",
+  "schema": 1,
+  "shared_cache_uuid": "2C05AC02-045F-3526-96D6-5A8C644B4EE3",
+  "target": "macos-arm64",
+  "uuid": "B2354598-A9F8-38F3-AD11-4D068101FE76"
+}

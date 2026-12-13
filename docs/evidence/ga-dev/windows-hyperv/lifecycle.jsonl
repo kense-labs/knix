@@ -1,0 +1,12 @@
+{"attempt": 1, "mode": "Knix", "case": "maps", "status": "PASS", "workers": [8564, 10608], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.125}
+{"attempt": 1, "mode": "Knix", "case": "exit", "status": "PASS", "workers": [9536, 11072], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.10899999999999466}
+{"attempt": 1, "mode": "Knix", "case": "timeout", "status": "PASS", "workers": [8600, 8256], "exit": 124, "workers_checked": 2, "cleanup": "passed", "seconds": 2.046999999999997}
+{"attempt": 1, "mode": "Knix", "case": "quota", "status": "PASS", "workers": [8400, 9296], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.10900000000000887}
+{"attempt": 2, "mode": "Knix", "case": "maps", "status": "PASS", "workers": [6316, 5652], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.09399999999999409}
+{"attempt": 2, "mode": "Knix", "case": "exit", "status": "PASS", "workers": [4984, 4364], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.0940000000000083}
+{"attempt": 2, "mode": "Knix", "case": "timeout", "status": "PASS", "workers": [9588, 10988], "exit": 124, "workers_checked": 2, "cleanup": "passed", "seconds": 2.0619999999999976}
+{"attempt": 2, "mode": "Knix", "case": "quota", "status": "PASS", "workers": [8684, 1656], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.09399999999999409}
+{"attempt": 3, "mode": "Knix", "case": "maps", "status": "PASS", "workers": [10964, 5420], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.10900000000000887}
+{"attempt": 3, "mode": "Knix", "case": "exit", "status": "PASS", "workers": [9660, 7692], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.07899999999999352}
+{"attempt": 3, "mode": "Knix", "case": "timeout", "status": "PASS", "workers": [6756, 4664], "exit": 124, "workers_checked": 2, "cleanup": "passed", "seconds": 2.078000000000003}
+{"attempt": 3, "mode": "Knix", "case": "quota", "status": "PASS", "workers": [8888, 6048], "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.10899999999999466}

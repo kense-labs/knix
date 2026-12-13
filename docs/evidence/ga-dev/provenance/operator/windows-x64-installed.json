@@ -1,0 +1,784 @@
+{
+  "cases": {
+    "bad_image": {
+      "exit": 126,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob",
+        "zlib"
+      ],
+      "phase": "image_rejected"
+    },
+    "check": {
+      "exit": 0,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob",
+        "zlib"
+      ],
+      "phase": null
+    },
+    "reject": {
+      "exit": 2,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob",
+        "zlib"
+      ],
+      "phase": null
+    },
+    "sample": {
+      "exit": 42,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob",
+        "zlib"
+      ],
+      "phase": "controller_exit"
+    },
+    "stale": {
+      "exit": 2,
+      "loaded": [
+        "_blake2",
+        "_bz2",
+        "_collections",
+        "_collections_abc",
+        "_compression",
+        "_datetime",
+        "_functools",
+        "_hashlib",
+        "_json",
+        "_locale",
+        "_lzma",
+        "_operator",
+        "_sre",
+        "_stat",
+        "_struct",
+        "_weakrefset",
+        "_winapi",
+        "argparse",
+        "binascii",
+        "bz2",
+        "collections",
+        "contextlib",
+        "copyreg",
+        "datetime",
+        "enum",
+        "errno",
+        "fnmatch",
+        "functools",
+        "genericpath",
+        "gettext",
+        "hashlib",
+        "importlib",
+        "importlib._abc",
+        "importlib._bootstrap",
+        "importlib._bootstrap_external",
+        "importlib.util",
+        "ipaddress",
+        "itertools",
+        "json",
+        "json.decoder",
+        "json.encoder",
+        "json.scanner",
+        "keyword",
+        "locale",
+        "lzma",
+        "math",
+        "msvcrt",
+        "ntpath",
+        "operator",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "re",
+        "re._casefix",
+        "re._compiler",
+        "re._constants",
+        "re._parser",
+        "reprlib",
+        "shutil",
+        "signal",
+        "stat",
+        "struct",
+        "subprocess",
+        "threading",
+        "types",
+        "urllib",
+        "urllib.parse",
+        "warnings",
+        "zipfile",
+        "zipfile._path",
+        "zipfile._path.glob",
+        "zlib"
+      ],
+      "phase": "digest_mismatch"
+    }
+  },
+  "collector_sha256": "f55b1e319d2a3a15cea5dbc8a8518419cd8faf2cfbd3ef4330b1218b88e4c7e7",
+  "direct_sha256": "57a7fe8a2906da294b2945c7c2be7f79e90cfe3acb8d3769cf301eb45ac8e932",
+  "executable_sha256": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
+  "kind": "knix-operator-runtime",
+  "modules": {
+    "_abc": {
+      "kind": "built-in"
+    },
+    "_blake2": {
+      "kind": "built-in"
+    },
+    "_bz2": {
+      "kind": "extension",
+      "sha256": "65f610646d10d5babea080e060d244b546ec52c54012e5e937dc72dcc2e2e7bc"
+    },
+    "_codecs": {
+      "kind": "built-in"
+    },
+    "_codecs_cn": {
+      "kind": "built-in"
+    },
+    "_collections": {
+      "kind": "built-in"
+    },
+    "_collections_abc": {
+      "kind": "frozen"
+    },
+    "_compression": {
+      "kind": "source",
+      "sha256": "a10cf1a317374641bcdb8252499e9cb9d4d6e774ac724edfdddd0433ead771d9"
+    },
+    "_datetime": {
+      "kind": "built-in"
+    },
+    "_frozen_importlib": {
+      "kind": "frozen"
+    },
+    "_frozen_importlib_external": {
+      "kind": "frozen"
+    },
+    "_functools": {
+      "kind": "built-in"
+    },
+    "_hashlib": {
+      "kind": "extension",
+      "sha256": "03d233dbace599168eaffec823de6ed7beec8c2a4ebfe9b8a3d8e042a59af3ba"
+    },
+    "_imp": {
+      "kind": "built-in"
+    },
+    "_io": {
+      "kind": "built-in"
+    },
+    "_json": {
+      "kind": "built-in"
+    },
+    "_locale": {
+      "kind": "built-in"
+    },
+    "_lzma": {
+      "kind": "extension",
+      "sha256": "e3deecc1f59a3b811c608861decd84de1e8df8bafd5e2b39188861318c5a38cf"
+    },
+    "_multibytecodec": {
+      "kind": "built-in"
+    },
+    "_operator": {
+      "kind": "built-in"
+    },
+    "_signal": {
+      "kind": "built-in"
+    },
+    "_sre": {
+      "kind": "built-in"
+    },
+    "_stat": {
+      "kind": "built-in"
+    },
+    "_struct": {
+      "kind": "built-in"
+    },
+    "_thread": {
+      "kind": "built-in"
+    },
+    "_warnings": {
+      "kind": "built-in"
+    },
+    "_weakref": {
+      "kind": "built-in"
+    },
+    "_weakrefset": {
+      "kind": "source",
+      "sha256": "cf8031a6e21150438f3d2964c4152615b91a03894616d5b6930e0f14f44dabda"
+    },
+    "_winapi": {
+      "kind": "built-in"
+    },
+    "abc": {
+      "kind": "frozen"
+    },
+    "argparse": {
+      "kind": "source",
+      "sha256": "8cfce14fba1859a653fc093f396d6789fa32c7b502d78703507429d1d7adf862"
+    },
+    "binascii": {
+      "kind": "built-in"
+    },
+    "builtins": {
+      "kind": "built-in"
+    },
+    "bz2": {
+      "kind": "source",
+      "sha256": "a539fc503737c53d5a45272e33a435b8a6b7a8559ba6a425002978038096bd66"
+    },
+    "codecs": {
+      "kind": "frozen"
+    },
+    "collections": {
+      "kind": "source",
+      "sha256": "58d1f234b7845ff280f8a195a795f206bc62ce42732caecaf06e6a133ddd6f15"
+    },
+    "contextlib": {
+      "kind": "source",
+      "sha256": "a53b1db774f19c6b1e4320c2bc64058c49e3fba58b20b9c1158e5a8d02069890"
+    },
+    "copyreg": {
+      "kind": "source",
+      "sha256": "ea2363638fe83e8e5b007013a821841371a615d99414b3c2f8f19152ca109a07"
+    },
+    "datetime": {
+      "kind": "source",
+      "sha256": "5068c4ed2c79bfb4b9ae426675112ca8c89ca27aa40b33dabe6cd313ab22dd73"
+    },
+    "encodings": {
+      "kind": "source",
+      "sha256": "8b997e9f7beef09de01c34ac34191866d3ab25e17164e08f411940b070bc3e74"
+    },
+    "encodings.aliases": {
+      "kind": "source",
+      "sha256": "1893cfb597bc5eafd38ef03ac85d8874620112514eb42660408811929cc0d6f8"
+    },
+    "encodings.gbk": {
+      "kind": "source",
+      "sha256": "9c7828e3b9661e39d4d75419a12b9d132fa9d0b4daec36f3df51ad1c3a638de3"
+    },
+    "encodings.utf_8": {
+      "kind": "source",
+      "sha256": "9c54c7db8ce0722ca4ddb5f45d4e170357e37991afb3fcdc091721bf6c09257e"
+    },
+    "enum": {
+      "kind": "source",
+      "sha256": "5f6126ee55609a8fc27be206803703597e2efdcaad1fb80ab975ecd0e63cd6aa"
+    },
+    "errno": {
+      "kind": "built-in"
+    },
+    "fnmatch": {
+      "kind": "source",
+      "sha256": "146d27a2853cd14c95ee49cc6130b9f84e2a56618dd1be695cddb20489460425"
+    },
+    "functools": {
+      "kind": "source",
+      "sha256": "f0ca5dd563498f8971e410fe9f37083cfcff2052a0f48efcfbe07d6975754864"
+    },
+    "genericpath": {
+      "kind": "frozen"
+    },
+    "gettext": {
+      "kind": "source",
+      "sha256": "da55e22f51bb369819fe4cc1201459c8f18ca948b6ca00137e6dfd7012814d83"
+    },
+    "hashlib": {
+      "kind": "source",
+      "sha256": "f0c8900585062c567a283cb782c3c867f86c38516e30f1f98a04ffa775b9a013"
+    },
+    "importlib": {
+      "kind": "source",
+      "sha256": "80ca1730bd367f664ae4bafbe73326bdcaa60fa1029033a9210a355a5168c0fa"
+    },
+    "importlib._abc": {
+      "kind": "source",
+      "sha256": "795157b91862d662ae681c0521daa1311b34b763b955e01505a27c865d848eae"
+    },
+    "importlib._bootstrap": {
+      "kind": "frozen"
+    },
+    "importlib._bootstrap_external": {
+      "kind": "frozen"
+    },
+    "importlib.util": {
+      "kind": "frozen"
+    },
+    "io": {
+      "kind": "frozen"
+    },
+    "ipaddress": {
+      "kind": "source",
+      "sha256": "98e5d9e9235c4381265d84d3b4d8125822cbfbe352e747190c8be877f6cec2d5"
+    },
+    "itertools": {
+      "kind": "built-in"
+    },
+    "json": {
+      "kind": "source",
+      "sha256": "feb17670e443e5db2723f217727dcc5d5e155c40e4e6935b16061c88542f24e7"
+    },
+    "json.decoder": {
+      "kind": "source",
+      "sha256": "9f4cc83197bf1b13fee3ce71a044a4b4987a7eeecd8768206abd31a78e0a3d16"
+    },
+    "json.encoder": {
+      "kind": "source",
+      "sha256": "497cc84d2b3936f2a25ec6e561a9a3266c4bc4c9661f5841c3b6ec31eaa0edb9"
+    },
+    "json.scanner": {
+      "kind": "source",
+      "sha256": "b2577f9db9f69a0a27f251776349238b17b8b214a01128e7477b0f7d8e24a186"
+    },
+    "keyword": {
+      "kind": "source",
+      "sha256": "1f28f509383273238ad86eda04a96343fa0dc10eeaf3189439959d75cdac0a0b"
+    },
+    "locale": {
+      "kind": "source",
+      "sha256": "f2a5793c0d629730c9f60ef11509484e04a92697ce603b30b7e9f1137cc48742"
+    },
+    "lzma": {
+      "kind": "source",
+      "sha256": "da46fa7c6c554a0705cf9a7318279b56fd5f62f71a55ac28e9579616f11129d6"
+    },
+    "marshal": {
+      "kind": "built-in"
+    },
+    "math": {
+      "kind": "built-in"
+    },
+    "msvcrt": {
+      "kind": "built-in"
+    },
+    "nt": {
+      "kind": "built-in"
+    },
+    "ntpath": {
+      "kind": "frozen"
+    },
+    "operator": {
+      "kind": "source",
+      "sha256": "c57b6816cfddfa6e4a126583fca0a2563234018daec2cfb9b5142d855546955c"
+    },
+    "os": {
+      "kind": "frozen"
+    },
+    "os.path": {
+      "kind": "frozen"
+    },
+    "pathlib": {
+      "kind": "source",
+      "sha256": "cd1557dedcaa1be0459cd59760c5ebac83a3e412e0e1b5bc0b1a82a19563a090"
+    },
+    "posixpath": {
+      "kind": "frozen"
+    },
+    "re": {
+      "kind": "source",
+      "sha256": "778cdca1fe51cddb7671d7a158c6bdecee1b7967e9f4a0ddf41cfb5320568c42"
+    },
+    "re._casefix": {
+      "kind": "source",
+      "sha256": "b0dee234e5f8096fc9c1b035ec52d0b1b50cc1f3aea20b360b8be902e53ac752"
+    },
+    "re._compiler": {
+      "kind": "source",
+      "sha256": "618f17add086b1dc5314a4e68e9b02a7072cbfb0a401791fd5963dabcd03098c"
+    },
+    "re._constants": {
+      "kind": "source",
+      "sha256": "8df304954ca75dcd98b9f1f5e3cb5347adc6eaccfc461a94ab914e1b0085e9ab"
+    },
+    "re._parser": {
+      "kind": "source",
+      "sha256": "bcc84f06d54e2d28506350a60bc1aaaa0efda4221f4ceeb05b2d0f48c712c479"
+    },
+    "reprlib": {
+      "kind": "source",
+      "sha256": "53c0c775acd2c7ea3405271e2b8619a5fdc0567a63f263199d594626616184cd"
+    },
+    "shutil": {
+      "kind": "source",
+      "sha256": "de2f5819114464949b55229b137ac9deed85ce16955ead2dc725e45805ba098c"
+    },
+    "signal": {
+      "kind": "source",
+      "sha256": "0b7e3d3d39a120142dbf4875d7d79579cad8fee662add30c2375a797f0d2386e"
+    },
+    "stat": {
+      "kind": "frozen"
+    },
+    "struct": {
+      "kind": "source",
+      "sha256": "eadbcc540c3b6496e52449e712eca3694e31e1d935af0f1e26cff0e3cc370945"
+    },
+    "subprocess": {
+      "kind": "source",
+      "sha256": "e9886605ccac88bcfe2330a1b4cd8f132cbaf97ebb6834b1dcb5a69b127b8d5b"
+    },
+    "sys": {
+      "kind": "built-in"
+    },
+    "threading": {
+      "kind": "source",
+      "sha256": "feb12e11fd550b71869a8960d6e8c0151e3b1fdc7a2df08a4bf5900affc11c8a"
+    },
+    "time": {
+      "kind": "built-in"
+    },
+    "types": {
+      "kind": "source",
+      "sha256": "d7ce485ecd8d4d1531d8f710e538b4d1a49378afacb6ff9231e48c645a9fa95e"
+    },
+    "urllib": {
+      "kind": "source",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "urllib.parse": {
+      "kind": "source",
+      "sha256": "8e1026b2de5fb7ef9265bf512b6ba11923c3a8bfa48a8b2158475c07c255e1a1"
+    },
+    "warnings": {
+      "kind": "source",
+      "sha256": "0cdd7709b5f38f2a3a1d84893d5d652eaaffd96fb1182e953513998ed09a2e34"
+    },
+    "winreg": {
+      "kind": "built-in"
+    },
+    "zipfile": {
+      "kind": "source",
+      "sha256": "80cf964f4288847c4c73d1f379115b55c21d047f2316ca3a995155e8d6a86169"
+    },
+    "zipfile._path": {
+      "kind": "source",
+      "sha256": "7ff42211f19e1712654b0c8e4ad6fa2180b7504f690f39d50b218ae9a035aa03"
+    },
+    "zipfile._path.glob": {
+      "kind": "source",
+      "sha256": "84fbd258e5c2afca113eb73339148578607bcd147f3c71a10335b162b53fae5f"
+    },
+    "zipimport": {
+      "kind": "frozen"
+    },
+    "zlib": {
+      "kind": "built-in"
+    }
+  },
+  "operator_sha256": "4d980863c06d9d373047c01904c26a335d5dfb037284346a10f641b7ddc991e1",
+  "python": "3.12.10",
+  "schema": 1,
+  "startup": [
+    "_abc",
+    "_codecs",
+    "_codecs_cn",
+    "_frozen_importlib",
+    "_frozen_importlib_external",
+    "_imp",
+    "_io",
+    "_multibytecodec",
+    "_signal",
+    "_thread",
+    "_warnings",
+    "_weakref",
+    "abc",
+    "builtins",
+    "codecs",
+    "encodings",
+    "encodings.aliases",
+    "encodings.gbk",
+    "encodings.utf_8",
+    "io",
+    "marshal",
+    "nt",
+    "sys",
+    "time",
+    "winreg",
+    "zipimport"
+  ],
+  "target": "windows-x64"
+}

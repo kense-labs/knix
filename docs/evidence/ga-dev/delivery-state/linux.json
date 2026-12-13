@@ -1,0 +1,13 @@
+{
+  "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux",
+  "checks": 11,
+  "reachable": 10,
+  "lost_withdrawal": "counterexample",
+  "replay": "counterexample",
+  "sha256": {
+    "delivery_state.py": "190116b715ce1d7a0cfee6ccdebaa9c449eec41597d4328745c19e2dafa89d55",
+    "state.c": "c4a57e02b90a00784a87516b4de7761bc8858789ededa0302933eb3e560c8b19",
+    "verify.py": "3b63548826aeab6d880c15b47db5648aae325934bfda4f42d40683939d1d30f2",
+    "decision.h": "518873574f5fbe13455c4ec98ba1b571f46ad39f9eebc1fe97bc751fe77791a9"
+  }
+}

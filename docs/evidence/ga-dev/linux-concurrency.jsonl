@@ -1,0 +1,4 @@
+{"width": 1, "status": "PASS", "workers": 1, "ready_seconds": 0.029670693911612034, "elapsed": 0.05657908879220486, "rss_sum": 5623808}
+{"width": 8, "status": "PASS", "workers": 8, "ready_seconds": 0.14046447351574898, "elapsed": 0.16189237218350172, "rss_sum": 44896256}
+{"width": 32, "status": "PASS", "workers": 32, "ready_seconds": 0.5403845859691501, "elapsed": 0.5730003286153078, "rss_sum": 179236864}
+{"width": 64, "status": "PASS", "workers": 64, "ready_seconds": 0.9733383292332292, "elapsed": 1.0279987072572112, "rss_sum": 359161856}

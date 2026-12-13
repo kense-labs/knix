@@ -1,0 +1,46 @@
+name: Knix Linux GA evidence
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run containing the signed knix-ga-linux-x64 evidence artifact
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ga-review
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Verify ancestry of fixes recorded by the independent reviewer.
+      - uses: actions/download-artifact@v4
+        with:
+          name: knix-ga-linux-x64
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Check the selected candidate and load independent trust configuration
+        env:
+          GA_SIGNERS: ${{ vars.KNIX_GA_SIGNERS }}
+          DELIVERY_SIGNERS: ${{ vars.KNIX_DELIVERY_SIGNERS }}
+          MIN_GENERATION: ${{ vars.KNIX_MIN_GENERATION }}
+        run: |
+          mkdir trust
+          printf '%s\n' "$GA_SIGNERS" > trust/allowed_signers
+          printf '%s\n' "$DELIVERY_SIGNERS" > trust/delivery_signers
+          printf '%s\n' "$MIN_GENERATION" > trust/min-generation
+      - name: Recompute all gates without executing candidate binaries
+        run: python3 scripts/ga_check.py --manifest evidence/rc.json --evidence evidence --trust trust --commit "$GITHUB_SHA" --out decision.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ga-decision-${{ github.sha }}
+          path: decision.json
+          if-no-files-found: error

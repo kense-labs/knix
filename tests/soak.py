@@ -3,12 +3,13 @@ import argparse
 import json
 import os
 from pathlib import Path
-import statistics
 import subprocess
 import tempfile
 import time
 
 import psutil
+
+from resident_rss import excessive, median_twice, window_seconds
 
 
 def snapshot(root):
@@ -25,7 +26,7 @@ def snapshot(root):
 
 
 def verify(samples, seconds):
-    warmup = 600 if seconds >= 1800 else seconds / 4
+    warmup = window_seconds(seconds)
     window = warmup
     stable = [row for row in samples if row["seconds"] >= warmup]
     start = [row for row in stable if row["seconds"] < warmup + window]
@@ -37,9 +38,9 @@ def verify(samples, seconds):
             raise RuntimeError(f"{role} restarted")
         if len({r[role]["handles"] for r in stable}) != 1:
             raise RuntimeError(f"{role} idle handle count changed")
-        before, after = [statistics.median(r[role]["rss"] for r in rows) for rows in (start, end)]
-        if after - before > max(8 * 1024**2, before / 10):
-            raise RuntimeError(f"{role} RSS growth {before} -> {after}")
+        before, after = [median_twice(r[role]["rss"] for r in rows) for rows in (start, end)]
+        if excessive(before, after):
+            raise RuntimeError(f"{role} RSS growth (twice bytes) {before} -> {after}")
 
 
 def run(args, report):
@@ -47,7 +48,7 @@ def run(args, report):
         work = Path(tmp)
         ready = work / "o23-ready"
         command = [args.knix.resolve(), "run", "--timeout", str((args.seconds + 90) * 1000),
-                   "--rw", work, "--cwd", "/work", "--", args.fixture.resolve(), "resident"]
+                   "--rw-exclusive" if args.exclusive else "--rw", work, "--cwd", "/work", "--", args.fixture.resolve(), "resident"]
         rows = []
         start = time.monotonic()
         with subprocess.Popen(command) as process:
@@ -64,6 +65,8 @@ def run(args, report):
                     sample = snapshot(root)
                     elapsed = time.monotonic() - start
                     sample.update(seconds=elapsed, cycles=(len(rows) + 1) * 100)
+                    if args.exclusive:
+                        sample["workspace"] = "exclusive"
                     rows.append(sample)
                     print(json.dumps(sample), file=report, flush=True)
                     if len(rows) == 1 or len(rows) % 100 == 0:
@@ -96,9 +99,10 @@ if __name__ == "__main__":
     parser.add_argument("--knix", required=True, type=Path)
     parser.add_argument("--seconds", type=int, default=7200)
     parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--exclusive", action="store_true", help="exercise Linux --rw-exclusive mounts")
     args = parser.parse_args()
-    if not 20 <= args.seconds <= 10710:
-        parser.error("duration must be 20..10710 seconds")
+    if not 20 <= args.seconds <= 259200:
+        parser.error("duration must be 20..259200 seconds")
     with args.report.open("w") as report:
         run(args, report)
         print(json.dumps({"status": "PASS", "seconds": args.seconds}), file=report)

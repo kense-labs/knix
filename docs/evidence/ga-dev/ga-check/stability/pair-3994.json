@@ -1,0 +1,97 @@
+{
+  "commit": "df66ba6c4adb55e74fd7a84970d84b83d613d77f",
+  "dependencies_sha256": "8f998503b991638fe3c73136c2b747ef61337ddefd63838f81d21d4fa409b059",
+  "exclusive": {
+    "batches": 139,
+    "cases": 19973,
+    "cycles": 368000,
+    "inputs": {
+      "concurrent.elf": "a60e58930e347c28c58750f8fd7f7228ae566917f74076fb698b353e6020a57e",
+      "knix": "d098cc9e347d077823fbcc856b8e018fa671d43bc202b143df1cb744d607c145",
+      "knix-bootstrap": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f",
+      "lifecycle.elf": "b2c5ac9b3935a26cf9ca88d6ae96bcaed0b620b95aac7e11ba6bd942f67afc0e"
+    },
+    "logs": {
+      "concurrency": {
+        "bytes": 1052,
+        "sha256": "d3204123a6aaf51b49127889be78ceebcb0910c410d932aca66b7aa2e83f9d22"
+      },
+      "endurance": {
+        "bytes": 46422,
+        "sha256": "4c0dd34eba3e65e46de91b738de9bea2fb48cd4bfd8175ca66d4107f3495be0a"
+      },
+      "preflight": {
+        "bytes": 631,
+        "sha256": "603c31c55977d5bd70ebc2159646c34611bbf9e1e48a47d84d897a0f4f29acaa"
+      },
+      "repeat": {
+        "bytes": 3537669,
+        "sha256": "d6ed5598c0c52740ea599c836ac7ee1de4dad0fa160fe92730b476b427878b51"
+      },
+      "resident": {
+        "bytes": 776193,
+        "sha256": "35f3f8a38f5833bbbd208ed5b43cfddbe65a4914a75c37d3fc3de8f0e73183e4"
+      }
+    },
+    "resident_seconds": 8317.489830490202,
+    "rounds": 3994,
+    "schema": 1,
+    "status": "PREFIX_ONLY",
+    "widths": [
+      1,
+      8,
+      32,
+      64
+    ],
+    "workspace": "exclusive"
+  },
+  "kind": "knix-linux-workspace-pair",
+  "rebuild_sha256": "3db5d3bfc4a9a428a9e503bd23d83545791afe20858951b3fa5b64d5328e44f5",
+  "schema": 1,
+  "standard": {
+    "batches": 139,
+    "cases": 19973,
+    "cycles": 368000,
+    "inputs": {
+      "concurrent.elf": "a60e58930e347c28c58750f8fd7f7228ae566917f74076fb698b353e6020a57e",
+      "knix": "d098cc9e347d077823fbcc856b8e018fa671d43bc202b143df1cb744d607c145",
+      "knix-bootstrap": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f",
+      "lifecycle.elf": "b2c5ac9b3935a26cf9ca88d6ae96bcaed0b620b95aac7e11ba6bd942f67afc0e"
+    },
+    "logs": {
+      "concurrency": {
+        "bytes": 947,
+        "sha256": "53049dd2e00a0d359ebc49ee9f8c5ecd620fef7ca3f69d88175048d3dafc875c"
+      },
+      "endurance": {
+        "bytes": 42822,
+        "sha256": "9910602968d1eb1abe14a418d62021198ad1b9afdf968641987c47bb0fd6bef0"
+      },
+      "preflight": {
+        "bytes": 606,
+        "sha256": "3539beabd1d6ffe5bafee3473b712b1aa6b4f409a66668de93a9812b89486a3f"
+      },
+      "repeat": {
+        "bytes": 3122223,
+        "sha256": "3b95e8fe712995d57fae2d5c16f043102c0e4da423a41ef0d40a2cf68ffcdf51"
+      },
+      "resident": {
+        "bytes": 680544,
+        "sha256": "3570a38157cbd7a8f6a44e46b67dffbff27b1ed4273433af97722c91d2b62499"
+      }
+    },
+    "resident_seconds": 8317.720752718858,
+    "rounds": 3994,
+    "schema": 1,
+    "status": "PREFIX_ONLY",
+    "widths": [
+      1,
+      8,
+      32,
+      64
+    ]
+  },
+  "status": "PREFIX_ONLY",
+  "target": "linux-x64",
+  "zip_sha256": "6d2eaffdf237113276ded3131180eef394526d39131dff6bfffd0d667dd07f96"
+}

@@ -1,0 +1,6 @@
+sync ordering and failure handling passed linux-x64
+crash recovery passed linux-x64 partial
+crash recovery passed linux-x64 before
+crash recovery passed linux-x64 after
+staged execution passed linux-x64
+signature, integrity, identity, expiry, withdrawal and replay passed linux-x64

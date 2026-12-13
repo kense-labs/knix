@@ -1,0 +1,260 @@
+{
+  "kind": "knix-operator-linux-elf",
+  "libraries": {
+    "ld-linux-aarch64.so.1": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 183,
+      "package": "libc6:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
+      "sha256": "124e3f166bdc0be365eaa6dc59e415b876b0841a40463edd1b0e084b518bb7cd"
+    },
+    "libbz2.so.1.0": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "libbz2-1.0:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/libbz2.so.1.0.4",
+      "sha256": "ac19913f44443f68f2e3ca29d79caaa785cd257bb424b028234bb4a2e8745c07"
+    },
+    "libc.so.6": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1"
+      ],
+      "loader": "/lib/ld-linux-aarch64.so.1",
+      "machine": 183,
+      "package": "libc6:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/libc.so.6",
+      "sha256": "2544e7902ec1bd3a68b526b6af427c34d2a98e56b9dbf8395b4b498dd2112cd6"
+    },
+    "libcrypto.so.3": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "libssl3t64:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/libcrypto.so.3",
+      "sha256": "b27a2396652ee28629c94d59d667c417dbffdf2dee84e5bf140bd17d3eedb7d9"
+    },
+    "libexpat.so.1": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "libexpat1:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/libexpat.so.1.9.1",
+      "sha256": "598f7d8ae4cbb6cf5b7a0971808658e6f4427f0314782a0dd1b1ba8b13d22984"
+    },
+    "liblzma.so.5": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "liblzma5:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/liblzma.so.5.4.5",
+      "sha256": "50e9207a39bea9767f8ceaf464655953622ac3bac7ac5d24433f207f810cbd80"
+    },
+    "libm.so.6": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "libc6:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/libm.so.6",
+      "sha256": "1bd8c762a2d70a2f6520469f5e014f3ac993bc0e924c7c6eb4cfdfd5e6acfc3b"
+    },
+    "libz.so.1": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "zlib1g:arm64",
+      "path": "/usr/lib/aarch64-linux-gnu/libz.so.1.3",
+      "sha256": "52a1d5c0cbffb3596c7f0636cb1af8e131e00eb77ff92d1353057d5161d420d3"
+    }
+  },
+  "operator_inventory_sha256": "f9211b5555e9293f4bda483c7cf8206247f66969fb851952e2bea8f7a123da2f",
+  "packages": {
+    "libbz2-1.0:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/libbz2-1.0/copyright",
+      "notice_owner": "libbz2-1.0:arm64",
+      "notice_sha256": "832ed535ff3c3d025a8d2348eb1b697b89addcf2eaadbc17650262040b9145e2",
+      "source": "bzip2",
+      "version": "1.0.8-5.1ubuntu0.1"
+    },
+    "libc6:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/libc6/copyright",
+      "notice_owner": "libc6:arm64",
+      "notice_sha256": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265",
+      "source": "glibc",
+      "version": "2.39-0ubuntu8.12"
+    },
+    "libexpat1:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/libexpat1/copyright",
+      "notice_owner": "libexpat1:arm64",
+      "notice_sha256": "60919fe1a156395ff14511bb6ff79756c50ade2fff59ac60c9bae1d8a7fe6292",
+      "source": "expat",
+      "version": "2.6.1-2ubuntu0.9"
+    },
+    "liblzma5:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/liblzma5/copyright",
+      "notice_owner": "liblzma5:arm64",
+      "notice_sha256": "a2dc8fac0f496e1c58aff67018cf0c6b88336316afa5642f9335b71642e28aa8",
+      "source": "xz-utils",
+      "version": "5.6.1+really5.4.5-1ubuntu0.4"
+    },
+    "libpython3.12-minimal:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/libpython3.12-minimal/copyright",
+      "notice_owner": "libpython3.12-minimal:arm64",
+      "notice_sha256": "f1cbf908e1daa8789b389fdcf17811ed36b675d736b39a103591399861350382",
+      "source": "python3.12",
+      "version": "3.12.3-1ubuntu0.18"
+    },
+    "libpython3.12-stdlib:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/libpython3.12-minimal/copyright",
+      "notice_owner": "libpython3.12-minimal:arm64",
+      "notice_sha256": "f1cbf908e1daa8789b389fdcf17811ed36b675d736b39a103591399861350382",
+      "source": "python3.12",
+      "version": "3.12.3-1ubuntu0.18"
+    },
+    "libssl3t64:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/libssl3t64/copyright",
+      "notice_owner": "libssl3t64:arm64",
+      "notice_sha256": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35",
+      "source": "openssl",
+      "version": "3.0.13-0ubuntu3.16"
+    },
+    "python3.12-minimal": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/python3.12-minimal/copyright",
+      "notice_owner": "python3.12-minimal",
+      "notice_sha256": "f1cbf908e1daa8789b389fdcf17811ed36b675d736b39a103591399861350382",
+      "source": "python3.12",
+      "version": "3.12.3-1ubuntu0.18"
+    },
+    "zlib1g:arm64": {
+      "architecture": "arm64",
+      "notice": "/usr/share/doc/zlib1g/copyright",
+      "notice_owner": "zlib1g:arm64",
+      "notice_sha256": "9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6",
+      "source": "zlib",
+      "version": "1:1.3.dfsg-3.1ubuntu2.3"
+    }
+  },
+  "programs": {
+    "_bz2": {
+      "format": "ELF64",
+      "imports": [
+        "libbz2.so.1.0",
+        "libc.so.6"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "libpython3.12-stdlib:arm64",
+      "path": "/usr/lib/python3.12/lib-dynload/_bz2.cpython-312-aarch64-linux-gnu.so",
+      "resolved": [
+        "ld-linux-aarch64.so.1",
+        "libbz2.so.1.0",
+        "libc.so.6"
+      ],
+      "sha256": "bd34fd2ad2a0521979506d05e542f5c3e37869a2394694fd81c8a96895782eb6"
+    },
+    "_hashlib": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcrypto.so.3"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "libpython3.12-minimal:arm64",
+      "path": "/usr/lib/python3.12/lib-dynload/_hashlib.cpython-312-aarch64-linux-gnu.so",
+      "resolved": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libcrypto.so.3"
+      ],
+      "sha256": "f0e32e8b85a3d9dd6fa956acf5fadaac77aeb105f1599cf695239ef8eba07f60"
+    },
+    "_json": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 183,
+      "package": "libpython3.12-stdlib:arm64",
+      "path": "/usr/lib/python3.12/lib-dynload/_json.cpython-312-aarch64-linux-gnu.so",
+      "resolved": [],
+      "sha256": "400e3a99b3f981398f3581b3e2af2afc196767480748da21132557769e461d62"
+    },
+    "_lzma": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6",
+        "liblzma.so.5"
+      ],
+      "loader": null,
+      "machine": 183,
+      "package": "libpython3.12-stdlib:arm64",
+      "path": "/usr/lib/python3.12/lib-dynload/_lzma.cpython-312-aarch64-linux-gnu.so",
+      "resolved": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "liblzma.so.5"
+      ],
+      "sha256": "fc1ddf77908ae9e7c26c7c19cdf72284d2f3d7d608d6a125411432b587a53c5f"
+    },
+    "python": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libexpat.so.1",
+        "libm.so.6",
+        "libz.so.1"
+      ],
+      "loader": "/lib/ld-linux-aarch64.so.1",
+      "machine": 183,
+      "package": "python3.12-minimal",
+      "path": "/usr/bin/python3.12",
+      "resolved": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libexpat.so.1",
+        "libm.so.6",
+        "libz.so.1"
+      ],
+      "sha256": "fe64b1ed12bf1c6b3fee2aa6ad1d77e57515b9771cdbc98cd97bf59272870dff"
+    }
+  },
+  "schema": 1,
+  "target": "linux-arm64"
+}

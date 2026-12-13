@@ -1,0 +1,11 @@
+{
+  "arch": "x86_64",
+  "dev": false,
+  "kernel": "6.8.0-147-generic",
+  "page_bytes": 4096,
+  "pid": 1920591,
+  "smoke": true,
+  "started_ns": 1797095918957851215,
+  "system": "Linux",
+  "uid": 65534
+}

@@ -1,0 +1,40 @@
+{
+  "cases": {
+    "p50": {
+      "query_sha256": "9496576813d45dc9798d63b69285d166e56e9fce4b2accc178461dff70c71481",
+      "response": "unsat\n"
+    },
+    "p95": {
+      "query_sha256": "0f15b615275c8a93dc0b581a14f08bdd3ab4af105d6eb88992db609e30312f3d",
+      "response": "unsat\n"
+    },
+    "p99": {
+      "query_sha256": "5a87bcdec9a231ddbd1961bc0324c2684f432eb59d76735c31411b3faacce073",
+      "response": "unsat\n"
+    },
+    "p99-control": {
+      "query_sha256": "e472f95ee01218020a85af9dd2174c48470d63068247303328696d2e5585536f",
+      "response": "sat\n(\n  (define-fun n () Int\n    99)\n  (define-fun wall () Int\n    1)\n  (define-fun jobs () Int\n    1)\n  (define-fun rate () Int\n    1)\n)\n"
+    },
+    "recovery": {
+      "query_sha256": "658d0177913e456df0dfb2cbedb99e80931352c498b55fcc816705db4af0a4ee",
+      "response": "unsat\n"
+    },
+    "recovery-control": {
+      "query_sha256": "8e13c3c86ede888250b9529a0d89e86601df1772034f40e60a25bfcf5785747d",
+      "response": "sat\n(\n  (define-fun n () Int\n    1)\n  (define-fun wall () Int\n    1)\n  (define-fun jobs () Int\n    1)\n  (define-fun rate () Int\n    1)\n)\n"
+    },
+    "throughput": {
+      "query_sha256": "61b591cb1c7934808db65ed59495a97a7b95f42e8bcc8923a46ce2f8b706b9c1",
+      "response": "unsat\n"
+    },
+    "throughput-control": {
+      "query_sha256": "d044167fd595e3a71c6c68e2c15851a81bd9cb28d9232901fb6539bf33e3ce91",
+      "response": "sat\n(\n  (define-fun n () Int\n    1)\n  (define-fun wall () Int\n    2000000000)\n  (define-fun jobs () Int\n    2)\n  (define-fun rate () Int\n    1)\n  (define-fun /0 ((x!0 Real) (x!1 Real)) Real\n    1.0)\n)\n"
+    }
+  },
+  "checker_sha256": "ad5ed7a70e4cd2237211d79be9c4dc50a03221cebc4e09c67816e8c27181b865",
+  "solver_sha256": "c05be002097e2f2106efeeac03e58032e3f5cca10104f95d7a0ddc0bd3f907cb",
+  "source_sha256": "6ec8e49aa1c70b149f702f13c49783cd14e6fcb4f9b53ca09c91e97fa28ef037",
+  "version": "Z3 version 4.8.12 - 64 bit"
+}

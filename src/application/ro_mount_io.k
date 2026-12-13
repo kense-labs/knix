@@ -79,6 +79,15 @@ fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir:
     return true;
 }
 
+fn lock_workspace(host: const HostMounts&, exclusive: bool) -> bool {
+    for i in host.mounts.records.len {
+        if !is_read_only(host, i) {
+            return knix_linux_ro_mounts::lock_workspace(host.root_fds[i], exclusive);
+        }
+    }
+    return false;
+}
+
 fn close_all(host: HostMounts&) {
     for i in knix_resources::FD_LIMIT {
         if host.open_fds[i] >= 0 {

@@ -1,0 +1,43 @@
+{
+  "files": {
+    "check.py": "4c73b80839b52ce2c59e499086de793e62c1dec25d0d08fbf8745e10e903243b",
+    "extract.py": "c201b203c4742d52134628bbc82e20a83b5d35de727e1719bc5fb317420f3e6d",
+    "meter.c": "2439d019c1624c517ea42847678971caac285a643014903035a130f3eefe4438"
+  },
+  "kind": "development",
+  "logs": {
+    "linux-arm64/cover": "37ebd52407b4f873176c2332049b168d24671329d4e696ed9815eb2989a54e00",
+    "linux-arm64/debit": "eff2f408fc26073284898a0278f71e9af81f8004fadbdd197d5001c63bd8bf99",
+    "linux-arm64/offer": "db5f44dba6ee7005c9970012b5f203fe019fd0f2d6feecc67d09fd1f8dd5d877",
+    "linux-arm64/proof": "0bb83518cfac3cd140a7078763878c7215bba90349190de42054d142d094be64",
+    "linux-x64/cover": "bdf921206c80bf61e6a890479f927c44f15feaf375d73802715c939356fc5d0a",
+    "linux-x64/debit": "0deeae54a2d917d0c52b607c43cf10338f24db18944326e4ba53687d97f23289",
+    "linux-x64/offer": "40013af06ecd731c208887a81aa4f452ebface595a532ed3e90f51360472746f",
+    "linux-x64/proof": "f238a2792762157d018d467669a5a22bc0f8ac6f3790d66261f6d96f27ca7e47"
+  },
+  "schema": 1,
+  "targets": {
+    "linux-arm64": {
+      "arch": "arm64",
+      "generated": "166c34ec75474d8c260706a741d900f8373ae24f57b12ec1b748ec98a74fc12f",
+      "model": "7c2f625380fdd18b75e8ac8c507199b0248a99b798d7f614e083e3b22031476a",
+      "results": {
+        "cover": 7,
+        "debit": "counterexample",
+        "offer": "counterexample",
+        "proof": 44
+      }
+    },
+    "linux-x64": {
+      "arch": "x86_64",
+      "generated": "166c34ec75474d8c260706a741d900f8373ae24f57b12ec1b748ec98a74fc12f",
+      "model": "7c2f625380fdd18b75e8ac8c507199b0248a99b798d7f614e083e3b22031476a",
+      "results": {
+        "cover": 7,
+        "debit": "counterexample",
+        "offer": "counterexample",
+        "proof": 44
+      }
+    }
+  }
+}

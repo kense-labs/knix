@@ -1,0 +1,7 @@
+{"system": "Windows-11-10.0.22631-SP0", "psutil": "7.2.2", "sha256": {"c": "7fe2392e9a93413cfbd9e6ed83d2cb46bcb57f4abf2091fed728a2e658693592", "knix": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb"}}
+{"program": "c", "samples": [], "elapsed": 0.003606700000091223, "exit": 42}
+{"program": "knix", "samples": [], "elapsed": 0.0040805999997246545, "exit": 0}
+{"program": "knix", "samples": [], "elapsed": 0.004038299999592709, "exit": 0}
+{"program": "c", "samples": [], "elapsed": 0.0033820999997260515, "exit": 42}
+{"program": "c", "samples": [], "elapsed": 0.0033088000000134343, "exit": 42}
+{"program": "knix", "samples": [], "elapsed": 0.004402200000185985, "exit": 0}

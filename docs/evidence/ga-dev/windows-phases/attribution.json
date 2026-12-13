@@ -1,0 +1,79 @@
+{
+  "causal_external_modules": [
+    "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23"
+  ],
+  "control": "08612a1e0a86d6b9be44c458775b2a899b80b648b0ece2b2047a1bd5d7095423",
+  "controller": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb",
+  "direct_sha256": "0aa4861454bfe37470c40ad685d1274e18efab47fbfd566399193e87930722db",
+  "fixture": "3d226dda5185f29f77352decfce3062d466b05f0061badd747bcf381351766ef",
+  "innocent_external_modules": [
+    "external-4c872c134c1e27592ac86bf9d11e1d48633558e119fef2aff2bec1d66bf5cea1"
+  ],
+  "runs": {
+    "direct": {
+      "batch": {
+        "detach_read_attributed": {
+          "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23": 22
+        },
+        "late": 16,
+        "late_attributed": 16,
+        "loaded_external": {
+          "external-4c872c134c1e27592ac86bf9d11e1d48633558e119fef2aff2bec1d66bf5cea1": 32,
+          "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23": 32
+        },
+        "max_exit_s": 22.7304,
+        "max_relay_s": 0.5929,
+        "max_writeback_s": 0.0704,
+        "pipe_handles": 22,
+        "sampled": 22,
+        "status": "FAIL",
+        "width": 32
+      },
+      "control": {
+        "count": 3,
+        "detach_read_attributed": {
+          "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23": 3
+        },
+        "loaded_external": {
+          "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23": 3
+        },
+        "median_after_stdout_ms": 2013.672,
+        "pipe_handles": 3,
+        "slow_over_1s": 3
+      },
+      "control_sha256": "08612a1e0a86d6b9be44c458775b2a899b80b648b0ece2b2047a1bd5d7095423",
+      "system": "Windows-11-10.0.22631-SP0"
+    },
+    "nested": {
+      "batch": {
+        "detach_read_attributed": {},
+        "late": 0,
+        "late_attributed": 0,
+        "loaded_external": {
+          "external-4c872c134c1e27592ac86bf9d11e1d48633558e119fef2aff2bec1d66bf5cea1": 32
+        },
+        "max_exit_s": 0.6188,
+        "max_relay_s": 0.6112,
+        "max_writeback_s": 0.0841,
+        "pipe_handles": 0,
+        "sampled": 0,
+        "status": "PASS",
+        "width": 32
+      },
+      "control": {
+        "count": 3,
+        "detach_read_attributed": {},
+        "loaded_external": {},
+        "median_after_stdout_ms": 3.56,
+        "pipe_handles": 0,
+        "slow_over_1s": 0
+      },
+      "control_sha256": "08612a1e0a86d6b9be44c458775b2a899b80b648b0ece2b2047a1bd5d7095423",
+      "system": "Windows-11-10.0.22631-SP0"
+    }
+  },
+  "schema": 1,
+  "scope": "DIAGNOSTIC_ONLY",
+  "status": "FAIL",
+  "system": "Windows-11-10.0.22631-SP0"
+}

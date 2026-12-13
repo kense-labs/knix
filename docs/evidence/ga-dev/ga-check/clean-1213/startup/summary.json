@@ -1,0 +1,139 @@
+{
+  "clock": "pidfd",
+  "modes": {
+    "exclusive": {
+      "empty": {
+        "default": {
+          "p50_ns": 77341086,
+          "p95_ns": 82972911,
+          "p99_ns": 83999310
+        },
+        "faster_pairs": 101,
+        "median_saved_ns": 20077311,
+        "no_site": {
+          "p50_ns": 57296626,
+          "p95_ns": 60960117,
+          "p99_ns": 61764493
+        }
+      },
+      "imports": {
+        "default": {
+          "p50_ns": 106196554,
+          "p95_ns": 110909789,
+          "p99_ns": 112647818
+        },
+        "faster_pairs": 100,
+        "median_saved_ns": 11155989,
+        "no_site": {
+          "p50_ns": 95346937,
+          "p95_ns": 99632710,
+          "p99_ns": 101388720
+        }
+      },
+      "ledger": {
+        "default": {
+          "p50_ns": 114243704,
+          "p95_ns": 119993069,
+          "p99_ns": 124544108
+        },
+        "faster_pairs": 100,
+        "median_saved_ns": 11462967,
+        "no_site": {
+          "p50_ns": 102347437,
+          "p95_ns": 108540791,
+          "p99_ns": 109997978
+        }
+      }
+    },
+    "native": {
+      "empty": {
+        "default": {
+          "p50_ns": 21974501,
+          "p95_ns": 23737878,
+          "p99_ns": 24091940
+        },
+        "faster_pairs": 101,
+        "median_saved_ns": 10571821,
+        "no_site": {
+          "p50_ns": 11308139,
+          "p95_ns": 12920616,
+          "p99_ns": 13542671
+        }
+      },
+      "imports": {
+        "default": {
+          "p50_ns": 35011772,
+          "p95_ns": 36835456,
+          "p99_ns": 37220897
+        },
+        "faster_pairs": 101,
+        "median_saved_ns": 4351210,
+        "no_site": {
+          "p50_ns": 30470716,
+          "p95_ns": 32623686,
+          "p99_ns": 33576962
+        }
+      },
+      "ledger": {
+        "default": {
+          "p50_ns": 38189015,
+          "p95_ns": 40331578,
+          "p99_ns": 41054064
+        },
+        "faster_pairs": 100,
+        "median_saved_ns": 4459319,
+        "no_site": {
+          "p50_ns": 33331961,
+          "p95_ns": 35899409,
+          "p99_ns": 37246094
+        }
+      }
+    },
+    "standard": {
+      "empty": {
+        "default": {
+          "p50_ns": 77568499,
+          "p95_ns": 82126166,
+          "p99_ns": 84857272
+        },
+        "faster_pairs": 101,
+        "median_saved_ns": 19918096,
+        "no_site": {
+          "p50_ns": 57443819,
+          "p95_ns": 60716125,
+          "p99_ns": 61646821
+        }
+      },
+      "imports": {
+        "default": {
+          "p50_ns": 106733796,
+          "p95_ns": 113832598,
+          "p99_ns": 117040186
+        },
+        "faster_pairs": 99,
+        "median_saved_ns": 11586687,
+        "no_site": {
+          "p50_ns": 95293951,
+          "p95_ns": 100048579,
+          "p99_ns": 103383489
+        }
+      },
+      "ledger": {
+        "default": {
+          "p50_ns": 113471168,
+          "p95_ns": 120497495,
+          "p99_ns": 122683911
+        },
+        "faster_pairs": 100,
+        "median_saved_ns": 10875883,
+        "no_site": {
+          "p50_ns": 102759187,
+          "p95_ns": 107888558,
+          "p99_ns": 108774601
+        }
+      }
+    }
+  },
+  "rounds": 101,
+  "status": "ENGINEERING_ONLY"
+}

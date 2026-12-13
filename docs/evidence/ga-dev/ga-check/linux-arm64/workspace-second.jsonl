@@ -1,0 +1,1064 @@
+{"schema": 1, "system": "Linux", "arch": "aarch64", "inputs": {"baseline": {"zip": "f190530f9640ca23670260b5efead970903c365e2f2b8eaeb49e271d5d28a79b", "target": "linux-arm64", "binaries": {"knix": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f", "knix-bootstrap": "a2e5377b0769840c70c9624bf47c765467ddad7e00a6b01b7121364fe4ee96b4"}}, "standard": {"zip": "0e635f5649cb3759f67129e0b277829b5a9dffdd63d1df0d778c0d6f57b136bb", "target": "linux-arm64", "binaries": {"knix": "4a249d3ba22311606a804801261d1161372c92e173ad187a7e89798879baa6fc", "knix-bootstrap": "a2e5377b0769840c70c9624bf47c765467ddad7e00a6b01b7121364fe4ee96b4"}}}, "sample": "75da4aa93160ff9edb26b93b4a501c1e1f4b501c6cd3088ab09f666944342c6d", "fixture": "3df2fbedc3f9f4baf470a3a1b0984c919f51a8bdc367cda9c2ab539127506429"}
+{"group": 0, "pair": 0, "mode": "baseline", "warmup": true, "elapsed_ns": 2488081, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 0, "mode": "standard", "warmup": true, "elapsed_ns": 7101078, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 0, "mode": "exclusive", "warmup": true, "elapsed_ns": 2426748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 1, "mode": "standard", "warmup": true, "elapsed_ns": 7907160, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 1, "mode": "exclusive", "warmup": true, "elapsed_ns": 3385539, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 1, "mode": "baseline", "warmup": true, "elapsed_ns": 3050705, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 2, "mode": "exclusive", "warmup": true, "elapsed_ns": 2925581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 2, "mode": "baseline", "warmup": true, "elapsed_ns": 2427998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 2, "mode": "standard", "warmup": true, "elapsed_ns": 2419457, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 3, "mode": "baseline", "warmup": true, "elapsed_ns": 4367288, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 3, "mode": "standard", "warmup": true, "elapsed_ns": 2384582, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 3, "mode": "exclusive", "warmup": true, "elapsed_ns": 2471998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 4, "mode": "standard", "warmup": true, "elapsed_ns": 2481873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 4, "mode": "exclusive", "warmup": true, "elapsed_ns": 3020789, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 4, "mode": "baseline", "warmup": true, "elapsed_ns": 2655040, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 5, "mode": "exclusive", "warmup": false, "elapsed_ns": 2368998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 5, "mode": "baseline", "warmup": false, "elapsed_ns": 2365165, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 5, "mode": "standard", "warmup": false, "elapsed_ns": 2321415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 6, "mode": "baseline", "warmup": false, "elapsed_ns": 2484331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 6, "mode": "standard", "warmup": false, "elapsed_ns": 2064124, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 6, "mode": "exclusive", "warmup": false, "elapsed_ns": 2266123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 7, "mode": "standard", "warmup": false, "elapsed_ns": 2106707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 7, "mode": "exclusive", "warmup": false, "elapsed_ns": 2220415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 7, "mode": "baseline", "warmup": false, "elapsed_ns": 5379162, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 8, "mode": "exclusive", "warmup": false, "elapsed_ns": 2382081, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 8, "mode": "baseline", "warmup": false, "elapsed_ns": 3187372, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 8, "mode": "standard", "warmup": false, "elapsed_ns": 2200749, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 9, "mode": "baseline", "warmup": false, "elapsed_ns": 2422581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 9, "mode": "standard", "warmup": false, "elapsed_ns": 1710999, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 9, "mode": "exclusive", "warmup": false, "elapsed_ns": 2094374, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 10, "mode": "standard", "warmup": false, "elapsed_ns": 2327290, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 10, "mode": "exclusive", "warmup": false, "elapsed_ns": 2395873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 10, "mode": "baseline", "warmup": false, "elapsed_ns": 4992496, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 11, "mode": "exclusive", "warmup": false, "elapsed_ns": 2269165, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 11, "mode": "baseline", "warmup": false, "elapsed_ns": 2158957, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 11, "mode": "standard", "warmup": false, "elapsed_ns": 2174957, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 12, "mode": "baseline", "warmup": false, "elapsed_ns": 2018998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 12, "mode": "standard", "warmup": false, "elapsed_ns": 2115748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 12, "mode": "exclusive", "warmup": false, "elapsed_ns": 2200665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 13, "mode": "standard", "warmup": false, "elapsed_ns": 2247707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 13, "mode": "exclusive", "warmup": false, "elapsed_ns": 2061915, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 13, "mode": "baseline", "warmup": false, "elapsed_ns": 1988123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 14, "mode": "exclusive", "warmup": false, "elapsed_ns": 2082581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 14, "mode": "baseline", "warmup": false, "elapsed_ns": 2255540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 14, "mode": "standard", "warmup": false, "elapsed_ns": 2270873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 15, "mode": "baseline", "warmup": false, "elapsed_ns": 6070203, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 15, "mode": "standard", "warmup": false, "elapsed_ns": 2142207, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 15, "mode": "exclusive", "warmup": false, "elapsed_ns": 1793040, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 16, "mode": "standard", "warmup": false, "elapsed_ns": 2184581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 16, "mode": "exclusive", "warmup": false, "elapsed_ns": 2072582, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 16, "mode": "baseline", "warmup": false, "elapsed_ns": 6264204, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 17, "mode": "exclusive", "warmup": false, "elapsed_ns": 2912540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 17, "mode": "baseline", "warmup": false, "elapsed_ns": 2121082, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 17, "mode": "standard", "warmup": false, "elapsed_ns": 2232498, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 18, "mode": "baseline", "warmup": false, "elapsed_ns": 2667206, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 18, "mode": "standard", "warmup": false, "elapsed_ns": 2577956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 18, "mode": "exclusive", "warmup": false, "elapsed_ns": 2351457, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 19, "mode": "standard", "warmup": false, "elapsed_ns": 4276580, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 19, "mode": "exclusive", "warmup": false, "elapsed_ns": 2264248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 19, "mode": "baseline", "warmup": false, "elapsed_ns": 2058873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 20, "mode": "exclusive", "warmup": false, "elapsed_ns": 1863123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 20, "mode": "baseline", "warmup": false, "elapsed_ns": 1957790, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 20, "mode": "standard", "warmup": false, "elapsed_ns": 1591041, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 21, "mode": "baseline", "warmup": false, "elapsed_ns": 2400623, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 21, "mode": "standard", "warmup": false, "elapsed_ns": 2062499, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 21, "mode": "exclusive", "warmup": false, "elapsed_ns": 6212995, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 22, "mode": "standard", "warmup": false, "elapsed_ns": 2810707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 22, "mode": "exclusive", "warmup": false, "elapsed_ns": 1592332, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 22, "mode": "baseline", "warmup": false, "elapsed_ns": 2390415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 23, "mode": "exclusive", "warmup": false, "elapsed_ns": 2245290, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 23, "mode": "baseline", "warmup": false, "elapsed_ns": 2647081, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 23, "mode": "standard", "warmup": false, "elapsed_ns": 2380998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 24, "mode": "baseline", "warmup": false, "elapsed_ns": 2425415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 24, "mode": "standard", "warmup": false, "elapsed_ns": 2233790, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 24, "mode": "exclusive", "warmup": false, "elapsed_ns": 2723456, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 25, "mode": "standard", "warmup": false, "elapsed_ns": 2230665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 25, "mode": "exclusive", "warmup": false, "elapsed_ns": 2375331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 25, "mode": "baseline", "warmup": false, "elapsed_ns": 2342582, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 26, "mode": "exclusive", "warmup": false, "elapsed_ns": 6097495, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 26, "mode": "baseline", "warmup": false, "elapsed_ns": 6664620, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 26, "mode": "standard", "warmup": false, "elapsed_ns": 2547873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 27, "mode": "baseline", "warmup": false, "elapsed_ns": 2472540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 27, "mode": "standard", "warmup": false, "elapsed_ns": 2354540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 27, "mode": "exclusive", "warmup": false, "elapsed_ns": 2016623, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 28, "mode": "standard", "warmup": false, "elapsed_ns": 1971332, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 28, "mode": "exclusive", "warmup": false, "elapsed_ns": 8360368, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 28, "mode": "baseline", "warmup": false, "elapsed_ns": 2242415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 29, "mode": "exclusive", "warmup": false, "elapsed_ns": 1968873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 29, "mode": "baseline", "warmup": false, "elapsed_ns": 2203956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 29, "mode": "standard", "warmup": false, "elapsed_ns": 3387664, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 30, "mode": "baseline", "warmup": false, "elapsed_ns": 2099123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 30, "mode": "standard", "warmup": false, "elapsed_ns": 2868247, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 30, "mode": "exclusive", "warmup": false, "elapsed_ns": 2277540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 31, "mode": "standard", "warmup": false, "elapsed_ns": 6317162, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 31, "mode": "exclusive", "warmup": false, "elapsed_ns": 3304289, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 31, "mode": "baseline", "warmup": false, "elapsed_ns": 2953706, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 32, "mode": "exclusive", "warmup": false, "elapsed_ns": 2088999, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 32, "mode": "baseline", "warmup": false, "elapsed_ns": 1922374, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 32, "mode": "standard", "warmup": false, "elapsed_ns": 2388331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 33, "mode": "baseline", "warmup": false, "elapsed_ns": 2261332, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 33, "mode": "standard", "warmup": false, "elapsed_ns": 9337535, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 33, "mode": "exclusive", "warmup": false, "elapsed_ns": 7853327, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 34, "mode": "standard", "warmup": false, "elapsed_ns": 9649325, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 34, "mode": "exclusive", "warmup": false, "elapsed_ns": 5847162, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 34, "mode": "baseline", "warmup": false, "elapsed_ns": 9466659, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 35, "mode": "exclusive", "warmup": false, "elapsed_ns": 8558910, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 35, "mode": "baseline", "warmup": false, "elapsed_ns": 16305321, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 35, "mode": "standard", "warmup": false, "elapsed_ns": 12018574, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 36, "mode": "baseline", "warmup": false, "elapsed_ns": 10784408, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 36, "mode": "standard", "warmup": false, "elapsed_ns": 14546406, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 36, "mode": "exclusive", "warmup": false, "elapsed_ns": 19256734, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 37, "mode": "standard", "warmup": false, "elapsed_ns": 4776663, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 37, "mode": "exclusive", "warmup": false, "elapsed_ns": 4214121, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 37, "mode": "baseline", "warmup": false, "elapsed_ns": 3210539, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 38, "mode": "exclusive", "warmup": false, "elapsed_ns": 2244915, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 38, "mode": "baseline", "warmup": false, "elapsed_ns": 2851665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 38, "mode": "standard", "warmup": false, "elapsed_ns": 3033997, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 39, "mode": "baseline", "warmup": false, "elapsed_ns": 5521288, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 39, "mode": "standard", "warmup": false, "elapsed_ns": 3948080, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 39, "mode": "exclusive", "warmup": false, "elapsed_ns": 2159082, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 40, "mode": "standard", "warmup": false, "elapsed_ns": 2879373, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 40, "mode": "exclusive", "warmup": false, "elapsed_ns": 1846498, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 40, "mode": "baseline", "warmup": false, "elapsed_ns": 2704581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 41, "mode": "exclusive", "warmup": false, "elapsed_ns": 2882123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 41, "mode": "baseline", "warmup": false, "elapsed_ns": 2417874, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 41, "mode": "standard", "warmup": false, "elapsed_ns": 7283620, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 42, "mode": "baseline", "warmup": false, "elapsed_ns": 2597832, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 42, "mode": "standard", "warmup": false, "elapsed_ns": 3034790, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 42, "mode": "exclusive", "warmup": false, "elapsed_ns": 2399873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 43, "mode": "standard", "warmup": false, "elapsed_ns": 2370414, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 43, "mode": "exclusive", "warmup": false, "elapsed_ns": 2675540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 43, "mode": "baseline", "warmup": false, "elapsed_ns": 2507623, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 44, "mode": "exclusive", "warmup": false, "elapsed_ns": 2555957, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 44, "mode": "baseline", "warmup": false, "elapsed_ns": 2278832, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 44, "mode": "standard", "warmup": false, "elapsed_ns": 2481832, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 45, "mode": "baseline", "warmup": false, "elapsed_ns": 1695832, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 45, "mode": "standard", "warmup": false, "elapsed_ns": 2240540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 45, "mode": "exclusive", "warmup": false, "elapsed_ns": 2732456, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 46, "mode": "standard", "warmup": false, "elapsed_ns": 2440540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 46, "mode": "exclusive", "warmup": false, "elapsed_ns": 2767748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 46, "mode": "baseline", "warmup": false, "elapsed_ns": 3201330, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 47, "mode": "exclusive", "warmup": false, "elapsed_ns": 2600207, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 47, "mode": "baseline", "warmup": false, "elapsed_ns": 3882330, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 47, "mode": "standard", "warmup": false, "elapsed_ns": 2322956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 48, "mode": "baseline", "warmup": false, "elapsed_ns": 2426415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 48, "mode": "standard", "warmup": false, "elapsed_ns": 2645665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 48, "mode": "exclusive", "warmup": false, "elapsed_ns": 2279332, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 49, "mode": "standard", "warmup": false, "elapsed_ns": 2685706, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 49, "mode": "exclusive", "warmup": false, "elapsed_ns": 7411869, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 49, "mode": "baseline", "warmup": false, "elapsed_ns": 7091619, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 50, "mode": "exclusive", "warmup": false, "elapsed_ns": 2736748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 50, "mode": "baseline", "warmup": false, "elapsed_ns": 3647663, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 50, "mode": "standard", "warmup": false, "elapsed_ns": 2497998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 51, "mode": "baseline", "warmup": false, "elapsed_ns": 3002831, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 51, "mode": "standard", "warmup": false, "elapsed_ns": 3044247, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 51, "mode": "exclusive", "warmup": false, "elapsed_ns": 2728165, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 52, "mode": "standard", "warmup": false, "elapsed_ns": 2469707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 52, "mode": "exclusive", "warmup": false, "elapsed_ns": 2537039, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 52, "mode": "baseline", "warmup": false, "elapsed_ns": 2632664, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 53, "mode": "exclusive", "warmup": false, "elapsed_ns": 2443123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 53, "mode": "baseline", "warmup": false, "elapsed_ns": 2613248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 53, "mode": "standard", "warmup": false, "elapsed_ns": 2569789, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 54, "mode": "baseline", "warmup": false, "elapsed_ns": 2388874, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 54, "mode": "standard", "warmup": false, "elapsed_ns": 2625831, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 54, "mode": "exclusive", "warmup": false, "elapsed_ns": 2235665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 55, "mode": "standard", "warmup": false, "elapsed_ns": 1735916, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 55, "mode": "exclusive", "warmup": false, "elapsed_ns": 3505331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 55, "mode": "baseline", "warmup": false, "elapsed_ns": 2667665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 56, "mode": "exclusive", "warmup": false, "elapsed_ns": 2755456, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 56, "mode": "baseline", "warmup": false, "elapsed_ns": 3187122, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 56, "mode": "standard", "warmup": false, "elapsed_ns": 3039164, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 57, "mode": "baseline", "warmup": false, "elapsed_ns": 2281081, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 57, "mode": "standard", "warmup": false, "elapsed_ns": 2358331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 57, "mode": "exclusive", "warmup": false, "elapsed_ns": 2527665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 58, "mode": "standard", "warmup": false, "elapsed_ns": 2399790, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 58, "mode": "exclusive", "warmup": false, "elapsed_ns": 2051457, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 58, "mode": "baseline", "warmup": false, "elapsed_ns": 2146874, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 59, "mode": "exclusive", "warmup": false, "elapsed_ns": 2234957, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 59, "mode": "baseline", "warmup": false, "elapsed_ns": 2464873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 59, "mode": "standard", "warmup": false, "elapsed_ns": 2499374, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 60, "mode": "baseline", "warmup": false, "elapsed_ns": 2599248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 60, "mode": "standard", "warmup": false, "elapsed_ns": 2281415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 60, "mode": "exclusive", "warmup": false, "elapsed_ns": 2186124, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 61, "mode": "standard", "warmup": false, "elapsed_ns": 2953164, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 61, "mode": "exclusive", "warmup": false, "elapsed_ns": 2210831, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 61, "mode": "baseline", "warmup": false, "elapsed_ns": 2218707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 62, "mode": "exclusive", "warmup": false, "elapsed_ns": 2948748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 62, "mode": "baseline", "warmup": false, "elapsed_ns": 3983830, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 62, "mode": "standard", "warmup": false, "elapsed_ns": 4387289, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 63, "mode": "baseline", "warmup": false, "elapsed_ns": 2702707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 63, "mode": "standard", "warmup": false, "elapsed_ns": 3949039, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 63, "mode": "exclusive", "warmup": false, "elapsed_ns": 6733578, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 64, "mode": "standard", "warmup": false, "elapsed_ns": 3507455, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 64, "mode": "exclusive", "warmup": false, "elapsed_ns": 4353747, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 64, "mode": "baseline", "warmup": false, "elapsed_ns": 2809831, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 65, "mode": "exclusive", "warmup": false, "elapsed_ns": 3898580, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 65, "mode": "baseline", "warmup": false, "elapsed_ns": 2170582, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 65, "mode": "standard", "warmup": false, "elapsed_ns": 2603872, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 66, "mode": "baseline", "warmup": false, "elapsed_ns": 2183415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 66, "mode": "standard", "warmup": false, "elapsed_ns": 1884331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 66, "mode": "exclusive", "warmup": false, "elapsed_ns": 2928706, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 67, "mode": "standard", "warmup": false, "elapsed_ns": 2473956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 67, "mode": "exclusive", "warmup": false, "elapsed_ns": 2534540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 67, "mode": "baseline", "warmup": false, "elapsed_ns": 2545248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 68, "mode": "exclusive", "warmup": false, "elapsed_ns": 2225623, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 68, "mode": "baseline", "warmup": false, "elapsed_ns": 2768706, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 68, "mode": "standard", "warmup": false, "elapsed_ns": 3230081, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 69, "mode": "baseline", "warmup": false, "elapsed_ns": 2629372, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 69, "mode": "standard", "warmup": false, "elapsed_ns": 5062996, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 69, "mode": "exclusive", "warmup": false, "elapsed_ns": 2476207, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 70, "mode": "standard", "warmup": false, "elapsed_ns": 2479956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 70, "mode": "exclusive", "warmup": false, "elapsed_ns": 2674706, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 70, "mode": "baseline", "warmup": false, "elapsed_ns": 3000581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 71, "mode": "exclusive", "warmup": false, "elapsed_ns": 2266998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 71, "mode": "baseline", "warmup": false, "elapsed_ns": 2168540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 71, "mode": "standard", "warmup": false, "elapsed_ns": 2435248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 72, "mode": "baseline", "warmup": false, "elapsed_ns": 2164123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 72, "mode": "standard", "warmup": false, "elapsed_ns": 1771956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 72, "mode": "exclusive", "warmup": false, "elapsed_ns": 2933415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 73, "mode": "standard", "warmup": false, "elapsed_ns": 3258373, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 73, "mode": "exclusive", "warmup": false, "elapsed_ns": 2729456, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 73, "mode": "baseline", "warmup": false, "elapsed_ns": 2297999, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 74, "mode": "exclusive", "warmup": false, "elapsed_ns": 2996581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 74, "mode": "baseline", "warmup": false, "elapsed_ns": 2985123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 74, "mode": "standard", "warmup": false, "elapsed_ns": 2922123, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 75, "mode": "baseline", "warmup": false, "elapsed_ns": 3284456, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 75, "mode": "standard", "warmup": false, "elapsed_ns": 2568164, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 75, "mode": "exclusive", "warmup": false, "elapsed_ns": 3274623, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 76, "mode": "standard", "warmup": false, "elapsed_ns": 2898122, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 76, "mode": "exclusive", "warmup": false, "elapsed_ns": 2868539, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 76, "mode": "baseline", "warmup": false, "elapsed_ns": 2287956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 77, "mode": "exclusive", "warmup": false, "elapsed_ns": 2851831, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 77, "mode": "baseline", "warmup": false, "elapsed_ns": 2346582, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 77, "mode": "standard", "warmup": false, "elapsed_ns": 2583248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 78, "mode": "baseline", "warmup": false, "elapsed_ns": 2587831, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 78, "mode": "standard", "warmup": false, "elapsed_ns": 2363956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 78, "mode": "exclusive", "warmup": false, "elapsed_ns": 2619456, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 79, "mode": "standard", "warmup": false, "elapsed_ns": 1971998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 79, "mode": "exclusive", "warmup": false, "elapsed_ns": 2349040, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 79, "mode": "baseline", "warmup": false, "elapsed_ns": 3021872, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 80, "mode": "exclusive", "warmup": false, "elapsed_ns": 2051707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 80, "mode": "baseline", "warmup": false, "elapsed_ns": 3593206, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 80, "mode": "standard", "warmup": false, "elapsed_ns": 2928539, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 81, "mode": "baseline", "warmup": false, "elapsed_ns": 3763705, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 81, "mode": "standard", "warmup": false, "elapsed_ns": 5604662, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 81, "mode": "exclusive", "warmup": false, "elapsed_ns": 3727039, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 82, "mode": "standard", "warmup": false, "elapsed_ns": 4372538, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 82, "mode": "exclusive", "warmup": false, "elapsed_ns": 2511789, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 82, "mode": "baseline", "warmup": false, "elapsed_ns": 2577915, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 83, "mode": "exclusive", "warmup": false, "elapsed_ns": 2476956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 83, "mode": "baseline", "warmup": false, "elapsed_ns": 2045956, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 83, "mode": "standard", "warmup": false, "elapsed_ns": 2907748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 84, "mode": "baseline", "warmup": false, "elapsed_ns": 2367414, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 84, "mode": "standard", "warmup": false, "elapsed_ns": 2267207, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 84, "mode": "exclusive", "warmup": false, "elapsed_ns": 2196998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 85, "mode": "standard", "warmup": false, "elapsed_ns": 2503873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 85, "mode": "exclusive", "warmup": false, "elapsed_ns": 2070582, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 85, "mode": "baseline", "warmup": false, "elapsed_ns": 2122748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 86, "mode": "exclusive", "warmup": false, "elapsed_ns": 1597290, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 86, "mode": "baseline", "warmup": false, "elapsed_ns": 2265873, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 86, "mode": "standard", "warmup": false, "elapsed_ns": 2836581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 87, "mode": "baseline", "warmup": false, "elapsed_ns": 2334457, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 87, "mode": "standard", "warmup": false, "elapsed_ns": 2377498, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 87, "mode": "exclusive", "warmup": false, "elapsed_ns": 3340122, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 88, "mode": "standard", "warmup": false, "elapsed_ns": 2002499, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 88, "mode": "exclusive", "warmup": false, "elapsed_ns": 1957665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 88, "mode": "baseline", "warmup": false, "elapsed_ns": 4664079, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 89, "mode": "exclusive", "warmup": false, "elapsed_ns": 2851498, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 89, "mode": "baseline", "warmup": false, "elapsed_ns": 2303249, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 89, "mode": "standard", "warmup": false, "elapsed_ns": 2095040, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 90, "mode": "baseline", "warmup": false, "elapsed_ns": 4018997, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 90, "mode": "standard", "warmup": false, "elapsed_ns": 3835705, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 90, "mode": "exclusive", "warmup": false, "elapsed_ns": 3192539, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 91, "mode": "standard", "warmup": false, "elapsed_ns": 1999081, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 91, "mode": "exclusive", "warmup": false, "elapsed_ns": 3900372, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 91, "mode": "baseline", "warmup": false, "elapsed_ns": 2564248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 92, "mode": "exclusive", "warmup": false, "elapsed_ns": 4218497, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 92, "mode": "baseline", "warmup": false, "elapsed_ns": 5072913, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 92, "mode": "standard", "warmup": false, "elapsed_ns": 2834331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 93, "mode": "baseline", "warmup": false, "elapsed_ns": 3714372, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 93, "mode": "standard", "warmup": false, "elapsed_ns": 5553537, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 93, "mode": "exclusive", "warmup": false, "elapsed_ns": 4576204, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 94, "mode": "standard", "warmup": false, "elapsed_ns": 2394998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 94, "mode": "exclusive", "warmup": false, "elapsed_ns": 5342371, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 94, "mode": "baseline", "warmup": false, "elapsed_ns": 4366788, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 95, "mode": "exclusive", "warmup": false, "elapsed_ns": 3949872, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 95, "mode": "baseline", "warmup": false, "elapsed_ns": 3009414, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 95, "mode": "standard", "warmup": false, "elapsed_ns": 1879540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 96, "mode": "baseline", "warmup": false, "elapsed_ns": 2154581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 96, "mode": "standard", "warmup": false, "elapsed_ns": 1846374, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 96, "mode": "exclusive", "warmup": false, "elapsed_ns": 2167581, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 97, "mode": "standard", "warmup": false, "elapsed_ns": 2289248, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 97, "mode": "exclusive", "warmup": false, "elapsed_ns": 2484915, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 97, "mode": "baseline", "warmup": false, "elapsed_ns": 2408748, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 98, "mode": "exclusive", "warmup": false, "elapsed_ns": 2430415, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 98, "mode": "baseline", "warmup": false, "elapsed_ns": 2350165, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 98, "mode": "standard", "warmup": false, "elapsed_ns": 2207582, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 99, "mode": "baseline", "warmup": false, "elapsed_ns": 2238456, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 99, "mode": "standard", "warmup": false, "elapsed_ns": 2393707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 99, "mode": "exclusive", "warmup": false, "elapsed_ns": 2730165, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 100, "mode": "standard", "warmup": false, "elapsed_ns": 2751831, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 100, "mode": "exclusive", "warmup": false, "elapsed_ns": 2583165, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 100, "mode": "baseline", "warmup": false, "elapsed_ns": 2377082, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 101, "mode": "exclusive", "warmup": false, "elapsed_ns": 1912665, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 101, "mode": "baseline", "warmup": false, "elapsed_ns": 1991707, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 101, "mode": "standard", "warmup": false, "elapsed_ns": 2580997, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 102, "mode": "baseline", "warmup": false, "elapsed_ns": 2979081, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 102, "mode": "standard", "warmup": false, "elapsed_ns": 2902331, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 102, "mode": "exclusive", "warmup": false, "elapsed_ns": 2439164, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 103, "mode": "standard", "warmup": false, "elapsed_ns": 2438039, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 103, "mode": "exclusive", "warmup": false, "elapsed_ns": 2075540, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 103, "mode": "baseline", "warmup": false, "elapsed_ns": 2337998, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 104, "mode": "exclusive", "warmup": false, "elapsed_ns": 2302832, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 104, "mode": "baseline", "warmup": false, "elapsed_ns": 2156374, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 104, "mode": "standard", "warmup": false, "elapsed_ns": 3044039, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 105, "mode": "baseline", "warmup": false, "elapsed_ns": 2287623, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 105, "mode": "standard", "warmup": false, "elapsed_ns": 3647663, "exit": 0, "output_ok": true}
+{"group": 0, "pair": 105, "mode": "exclusive", "warmup": false, "elapsed_ns": 2776582, "exit": 0, "output_ok": true}
+{"group": 0, "repeat": 0, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.012960031002876349, "workers": 1, "rss_sum": 4739072, "writeback_seconds": 0.041973507999500725, "exit_seconds": 0.04237855000246782, "elapsed": 0.05541841400554404}
+{"group": 0, "repeat": 0, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.016089778997411486, "workers": 1, "rss_sum": 4726784, "writeback_seconds": 0.04953946099703899, "exit_seconds": 0.04968812699371483, "elapsed": 0.06635640499735018}
+{"group": 0, "repeat": 0, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.01818952799658291, "workers": 1, "rss_sum": 4710400, "writeback_seconds": 0.05839245300012408, "exit_seconds": 0.0586889530022745, "elapsed": 0.07693560599727789}
+{"group": 0, "repeat": 0, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.007733869002549909, "workers": 8, "rss_sum": 37830656, "writeback_seconds": 0.05345220700110076, "exit_seconds": 0.05377554000006057, "elapsed": 0.0616466589999618}
+{"group": 0, "repeat": 0, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.0072624110034666955, "workers": 8, "rss_sum": 37879808, "writeback_seconds": 0.05566849799652118, "exit_seconds": 0.05638532999728341, "elapsed": 0.0637911570011056}
+{"group": 0, "repeat": 0, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.019462317999568768, "workers": 8, "rss_sum": 37879808, "writeback_seconds": 0.043435257000965066, "exit_seconds": 0.04397700700064888, "elapsed": 0.0636348240004736}
+{"group": 0, "repeat": 0, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.03304872300213901, "workers": 32, "rss_sum": 151408640, "writeback_seconds": 0.04199225800402928, "exit_seconds": 0.043875132003449835, "elapsed": 0.0777886460055015}
+{"group": 0, "repeat": 0, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.03139976599777583, "workers": 32, "rss_sum": 151273472, "writeback_seconds": 0.03934646899870131, "exit_seconds": 0.04159955000068294, "elapsed": 0.0739018570020562}
+{"group": 0, "repeat": 0, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.03704126200318569, "workers": 32, "rss_sum": 151498752, "writeback_seconds": 0.038838886001030914, "exit_seconds": 0.04150025900162291, "elapsed": 0.07951143700483954}
+{"group": 0, "repeat": 0, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.09200996900472092, "workers": 64, "rss_sum": 302706688, "writeback_seconds": 0.05412970700126607, "exit_seconds": 0.05783228799555218, "elapsed": 0.15710620900063077}
+{"group": 0, "repeat": 0, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.259719376997964, "workers": 64, "rss_sum": 302800896, "writeback_seconds": 0.05873049499496119, "exit_seconds": 0.062024116996326484, "elapsed": 0.32355078399996273}
+{"group": 0, "repeat": 0, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.2148398700010148, "workers": 64, "rss_sum": 302731264, "writeback_seconds": 0.05845312000019476, "exit_seconds": 0.06319474199699471, "elapsed": 0.2795437359964126}
+{"group": 0, "repeat": 1, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.012534614994365256, "workers": 1, "rss_sum": 4706304, "writeback_seconds": 0.048975336001603864, "exit_seconds": 0.04918446100055007, "elapsed": 0.061783075994753744}
+{"group": 0, "repeat": 1, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.013015489996178076, "workers": 1, "rss_sum": 4747264, "writeback_seconds": 0.04157634099829011, "exit_seconds": 0.042558048997307196, "elapsed": 0.05566891399939777}
+{"group": 0, "repeat": 1, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.012229656997078564, "workers": 1, "rss_sum": 4730880, "writeback_seconds": 0.048130377996130846, "exit_seconds": 0.04833079400123097, "elapsed": 0.06062595100229373}
+{"group": 0, "repeat": 1, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.03939809300209163, "workers": 8, "rss_sum": 37847040, "writeback_seconds": 0.04255430000193883, "exit_seconds": 0.04315838200272992, "elapsed": 0.082700475002639}
+{"group": 0, "repeat": 1, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.0189944019948598, "workers": 8, "rss_sum": 37834752, "writeback_seconds": 0.04337154899985762, "exit_seconds": 0.04807454499677988, "elapsed": 0.06725769699551165}
+{"group": 0, "repeat": 1, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.016374612001527566, "workers": 8, "rss_sum": 37838848, "writeback_seconds": 0.04880729500291636, "exit_seconds": 0.04952712800150039, "elapsed": 0.06609207300061826}
+{"group": 0, "repeat": 1, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.13546180900448235, "workers": 32, "rss_sum": 151453696, "writeback_seconds": 0.06416328200430144, "exit_seconds": 0.06907490300363861, "elapsed": 0.20572304400411667}
+{"group": 0, "repeat": 1, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.09155767699849093, "workers": 32, "rss_sum": 151453696, "writeback_seconds": 0.05604770599893527, "exit_seconds": 0.057833120998111553, "elapsed": 0.1500132549990667}
+{"group": 0, "repeat": 1, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.23350502199900802, "workers": 32, "rss_sum": 151400448, "writeback_seconds": 0.07188765099999728, "exit_seconds": 0.08083089400315657, "elapsed": 0.3152447070024209}
+{"group": 0, "repeat": 1, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.46055571600300027, "workers": 64, "rss_sum": 302718976, "writeback_seconds": 0.05705957899772329, "exit_seconds": 0.06083957599912537, "elapsed": 0.5238951650026138}
+{"group": 0, "repeat": 1, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.46149854800023604, "workers": 64, "rss_sum": 302731264, "writeback_seconds": 0.056783079002343584, "exit_seconds": 0.060970368002017494, "elapsed": 0.527711871000065}
+{"group": 0, "repeat": 1, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.4218551220037625, "workers": 64, "rss_sum": 302764032, "writeback_seconds": 0.050021709997963626, "exit_seconds": 0.05753061999712372, "elapsed": 0.5076537200002349}
+{"group": 0, "repeat": 2, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.01142999099829467, "workers": 1, "rss_sum": 4759552, "writeback_seconds": 0.047964504003175534, "exit_seconds": 0.048758586002804805, "elapsed": 0.06023032699886244}
+{"group": 0, "repeat": 2, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.012959031002537813, "workers": 1, "rss_sum": 4718592, "writeback_seconds": 0.048436586002935655, "exit_seconds": 0.048836253001354635, "elapsed": 0.06186595100007253}
+{"group": 0, "repeat": 2, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.013007530993490946, "workers": 1, "rss_sum": 4734976, "writeback_seconds": 0.042111050002858974, "exit_seconds": 0.04862146200321149, "elapsed": 0.06169986799795879}
+{"group": 0, "repeat": 2, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.06899894500384107, "workers": 8, "rss_sum": 37875712, "writeback_seconds": 0.044340590000501834, "exit_seconds": 0.04912633600179106, "elapsed": 0.11839111400331603}
+{"group": 0, "repeat": 2, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.035512763999577146, "workers": 8, "rss_sum": 37855232, "writeback_seconds": 0.04362042399588972, "exit_seconds": 0.04606358800083399, "elapsed": 0.08183339300012449}
+{"group": 0, "repeat": 2, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.0426980080010253, "workers": 8, "rss_sum": 37863424, "writeback_seconds": 0.04759500399813987, "exit_seconds": 0.055558038999151904, "elapsed": 0.09848162999696797}
+{"group": 0, "repeat": 2, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.05165841800044291, "workers": 32, "rss_sum": 151461888, "writeback_seconds": 0.04845479500363581, "exit_seconds": 0.050154877004388254, "elapsed": 0.10291775200312259}
+{"group": 0, "repeat": 2, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.06020257699856302, "workers": 32, "rss_sum": 151379968, "writeback_seconds": 0.04626813000504626, "exit_seconds": 0.0489558780027437, "elapsed": 0.10965124599897536}
+{"group": 0, "repeat": 2, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.06549036499927752, "workers": 32, "rss_sum": 151396352, "writeback_seconds": 0.042755465998197906, "exit_seconds": 0.04541588099527871, "elapsed": 0.11170274499454536}
+{"group": 0, "repeat": 2, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.32197374400129775, "workers": 64, "rss_sum": 302833664, "writeback_seconds": 0.04924462700000731, "exit_seconds": 0.05294549900281709, "elapsed": 0.3762466170010157}
+{"group": 0, "repeat": 2, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.2952458479994675, "workers": 64, "rss_sum": 302624768, "writeback_seconds": 0.05687762099842075, "exit_seconds": 0.0603499099961482, "elapsed": 0.3575415899977088}
+{"group": 0, "repeat": 2, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.28078840100351954, "workers": 64, "rss_sum": 302919680, "writeback_seconds": 0.06773140499717556, "exit_seconds": 0.07087586099805776, "elapsed": 0.36820016500132624}
+{"group": 1, "pair": 0, "mode": "standard", "warmup": true, "elapsed_ns": 38505178, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 0, "mode": "exclusive", "warmup": true, "elapsed_ns": 2962665, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 0, "mode": "baseline", "warmup": true, "elapsed_ns": 2428707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 1, "mode": "exclusive", "warmup": true, "elapsed_ns": 41622925, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 1, "mode": "baseline", "warmup": true, "elapsed_ns": 2675706, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 1, "mode": "standard", "warmup": true, "elapsed_ns": 3417831, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 2, "mode": "baseline", "warmup": true, "elapsed_ns": 2450582, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 2, "mode": "standard", "warmup": true, "elapsed_ns": 2282373, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 2, "mode": "exclusive", "warmup": true, "elapsed_ns": 2695664, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 3, "mode": "standard", "warmup": true, "elapsed_ns": 6160953, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 3, "mode": "exclusive", "warmup": true, "elapsed_ns": 2058790, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 3, "mode": "baseline", "warmup": true, "elapsed_ns": 2098540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 4, "mode": "exclusive", "warmup": true, "elapsed_ns": 2640707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 4, "mode": "baseline", "warmup": true, "elapsed_ns": 2333123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 4, "mode": "standard", "warmup": true, "elapsed_ns": 2847456, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 5, "mode": "baseline", "warmup": false, "elapsed_ns": 1746290, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 5, "mode": "standard", "warmup": false, "elapsed_ns": 6539412, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 5, "mode": "exclusive", "warmup": false, "elapsed_ns": 2599748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 6, "mode": "standard", "warmup": false, "elapsed_ns": 2519123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 6, "mode": "exclusive", "warmup": false, "elapsed_ns": 6415120, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 6, "mode": "baseline", "warmup": false, "elapsed_ns": 5020662, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 7, "mode": "exclusive", "warmup": false, "elapsed_ns": 3104956, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 7, "mode": "baseline", "warmup": false, "elapsed_ns": 2430331, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 7, "mode": "standard", "warmup": false, "elapsed_ns": 2968706, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 8, "mode": "baseline", "warmup": false, "elapsed_ns": 1869916, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 8, "mode": "standard", "warmup": false, "elapsed_ns": 4142247, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 8, "mode": "exclusive", "warmup": false, "elapsed_ns": 5415204, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 9, "mode": "standard", "warmup": false, "elapsed_ns": 9782242, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 9, "mode": "exclusive", "warmup": false, "elapsed_ns": 4029705, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 9, "mode": "baseline", "warmup": false, "elapsed_ns": 3074539, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 10, "mode": "exclusive", "warmup": false, "elapsed_ns": 2597915, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 10, "mode": "baseline", "warmup": false, "elapsed_ns": 2564415, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 10, "mode": "standard", "warmup": false, "elapsed_ns": 13039407, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 11, "mode": "baseline", "warmup": false, "elapsed_ns": 2484123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 11, "mode": "standard", "warmup": false, "elapsed_ns": 2254498, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 11, "mode": "exclusive", "warmup": false, "elapsed_ns": 2903747, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 12, "mode": "standard", "warmup": false, "elapsed_ns": 2640206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 12, "mode": "exclusive", "warmup": false, "elapsed_ns": 2985206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 12, "mode": "baseline", "warmup": false, "elapsed_ns": 1840624, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 13, "mode": "exclusive", "warmup": false, "elapsed_ns": 2312790, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 13, "mode": "baseline", "warmup": false, "elapsed_ns": 2377540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 13, "mode": "standard", "warmup": false, "elapsed_ns": 1838332, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 14, "mode": "baseline", "warmup": false, "elapsed_ns": 2188623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 14, "mode": "standard", "warmup": false, "elapsed_ns": 1602207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 14, "mode": "exclusive", "warmup": false, "elapsed_ns": 17895944, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 15, "mode": "standard", "warmup": false, "elapsed_ns": 2401832, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 15, "mode": "exclusive", "warmup": false, "elapsed_ns": 2216373, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 15, "mode": "baseline", "warmup": false, "elapsed_ns": 3582206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 16, "mode": "exclusive", "warmup": false, "elapsed_ns": 2600998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 16, "mode": "baseline", "warmup": false, "elapsed_ns": 1894165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 16, "mode": "standard", "warmup": false, "elapsed_ns": 11377325, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 17, "mode": "baseline", "warmup": false, "elapsed_ns": 2881165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 17, "mode": "standard", "warmup": false, "elapsed_ns": 2262498, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 17, "mode": "exclusive", "warmup": false, "elapsed_ns": 2496956, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 18, "mode": "standard", "warmup": false, "elapsed_ns": 2506248, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 18, "mode": "exclusive", "warmup": false, "elapsed_ns": 5036829, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 18, "mode": "baseline", "warmup": false, "elapsed_ns": 3119747, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 19, "mode": "exclusive", "warmup": false, "elapsed_ns": 2180748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 19, "mode": "baseline", "warmup": false, "elapsed_ns": 1404582, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 19, "mode": "standard", "warmup": false, "elapsed_ns": 2169624, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 20, "mode": "baseline", "warmup": false, "elapsed_ns": 2212374, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 20, "mode": "standard", "warmup": false, "elapsed_ns": 1746749, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 20, "mode": "exclusive", "warmup": false, "elapsed_ns": 1502249, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 21, "mode": "standard", "warmup": false, "elapsed_ns": 1691207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 21, "mode": "exclusive", "warmup": false, "elapsed_ns": 1484541, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 21, "mode": "baseline", "warmup": false, "elapsed_ns": 1729623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 22, "mode": "exclusive", "warmup": false, "elapsed_ns": 9360868, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 22, "mode": "baseline", "warmup": false, "elapsed_ns": 3054622, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 22, "mode": "standard", "warmup": false, "elapsed_ns": 2817123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 23, "mode": "baseline", "warmup": false, "elapsed_ns": 2711039, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 23, "mode": "standard", "warmup": false, "elapsed_ns": 3307039, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 23, "mode": "exclusive", "warmup": false, "elapsed_ns": 3962872, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 24, "mode": "standard", "warmup": false, "elapsed_ns": 3116956, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 24, "mode": "exclusive", "warmup": false, "elapsed_ns": 2523123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 24, "mode": "baseline", "warmup": false, "elapsed_ns": 2377290, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 25, "mode": "exclusive", "warmup": false, "elapsed_ns": 4534497, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 25, "mode": "baseline", "warmup": false, "elapsed_ns": 3372664, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 25, "mode": "standard", "warmup": false, "elapsed_ns": 5940912, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 26, "mode": "baseline", "warmup": false, "elapsed_ns": 17448861, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 26, "mode": "standard", "warmup": false, "elapsed_ns": 3573997, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 26, "mode": "exclusive", "warmup": false, "elapsed_ns": 2560873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 27, "mode": "standard", "warmup": false, "elapsed_ns": 2736414, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 27, "mode": "exclusive", "warmup": false, "elapsed_ns": 2751581, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 27, "mode": "baseline", "warmup": false, "elapsed_ns": 2503081, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 28, "mode": "exclusive", "warmup": false, "elapsed_ns": 9470451, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 28, "mode": "baseline", "warmup": false, "elapsed_ns": 2063998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 28, "mode": "standard", "warmup": false, "elapsed_ns": 1659374, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 29, "mode": "baseline", "warmup": false, "elapsed_ns": 2723206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 29, "mode": "standard", "warmup": false, "elapsed_ns": 2650414, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 29, "mode": "exclusive", "warmup": false, "elapsed_ns": 1955748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 30, "mode": "standard", "warmup": false, "elapsed_ns": 3974830, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 30, "mode": "exclusive", "warmup": false, "elapsed_ns": 3982247, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 30, "mode": "baseline", "warmup": false, "elapsed_ns": 1847623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 31, "mode": "exclusive", "warmup": false, "elapsed_ns": 1600499, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 31, "mode": "baseline", "warmup": false, "elapsed_ns": 26615478, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 31, "mode": "standard", "warmup": false, "elapsed_ns": 1967332, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 32, "mode": "baseline", "warmup": false, "elapsed_ns": 1662082, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 32, "mode": "standard", "warmup": false, "elapsed_ns": 2578707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 32, "mode": "exclusive", "warmup": false, "elapsed_ns": 4811955, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 33, "mode": "standard", "warmup": false, "elapsed_ns": 4816413, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 33, "mode": "exclusive", "warmup": false, "elapsed_ns": 2364331, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 33, "mode": "baseline", "warmup": false, "elapsed_ns": 2551415, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 34, "mode": "exclusive", "warmup": false, "elapsed_ns": 1708165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 34, "mode": "baseline", "warmup": false, "elapsed_ns": 1549749, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 34, "mode": "standard", "warmup": false, "elapsed_ns": 3585039, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 35, "mode": "baseline", "warmup": false, "elapsed_ns": 2364582, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 35, "mode": "standard", "warmup": false, "elapsed_ns": 3854622, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 35, "mode": "exclusive", "warmup": false, "elapsed_ns": 3581331, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 36, "mode": "standard", "warmup": false, "elapsed_ns": 2945498, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 36, "mode": "exclusive", "warmup": false, "elapsed_ns": 2664748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 36, "mode": "baseline", "warmup": false, "elapsed_ns": 2857707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 37, "mode": "exclusive", "warmup": false, "elapsed_ns": 2311373, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 37, "mode": "baseline", "warmup": false, "elapsed_ns": 7828910, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 37, "mode": "standard", "warmup": false, "elapsed_ns": 1801165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 38, "mode": "baseline", "warmup": false, "elapsed_ns": 1446291, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 38, "mode": "standard", "warmup": false, "elapsed_ns": 2453998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 38, "mode": "exclusive", "warmup": false, "elapsed_ns": 3154247, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 39, "mode": "standard", "warmup": false, "elapsed_ns": 2048665, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 39, "mode": "exclusive", "warmup": false, "elapsed_ns": 43318674, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 39, "mode": "baseline", "warmup": false, "elapsed_ns": 3782247, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 40, "mode": "exclusive", "warmup": false, "elapsed_ns": 1737248, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 40, "mode": "baseline", "warmup": false, "elapsed_ns": 3039122, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 40, "mode": "standard", "warmup": false, "elapsed_ns": 2278915, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 41, "mode": "baseline", "warmup": false, "elapsed_ns": 2572123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 41, "mode": "standard", "warmup": false, "elapsed_ns": 2033040, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 41, "mode": "exclusive", "warmup": false, "elapsed_ns": 2356540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 42, "mode": "standard", "warmup": false, "elapsed_ns": 2140498, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 42, "mode": "exclusive", "warmup": false, "elapsed_ns": 1879999, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 42, "mode": "baseline", "warmup": false, "elapsed_ns": 1546124, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 43, "mode": "exclusive", "warmup": false, "elapsed_ns": 14220614, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 43, "mode": "baseline", "warmup": false, "elapsed_ns": 3179873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 43, "mode": "standard", "warmup": false, "elapsed_ns": 2429914, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 44, "mode": "baseline", "warmup": false, "elapsed_ns": 2743206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 44, "mode": "standard", "warmup": false, "elapsed_ns": 2555915, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 44, "mode": "exclusive", "warmup": false, "elapsed_ns": 2487456, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 45, "mode": "standard", "warmup": false, "elapsed_ns": 2281207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 45, "mode": "exclusive", "warmup": false, "elapsed_ns": 2392873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 45, "mode": "baseline", "warmup": false, "elapsed_ns": 2049666, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 46, "mode": "exclusive", "warmup": false, "elapsed_ns": 2870664, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 46, "mode": "baseline", "warmup": false, "elapsed_ns": 3025456, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 46, "mode": "standard", "warmup": false, "elapsed_ns": 3137747, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 47, "mode": "baseline", "warmup": false, "elapsed_ns": 33106682, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 47, "mode": "standard", "warmup": false, "elapsed_ns": 18525443, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 47, "mode": "exclusive", "warmup": false, "elapsed_ns": 6647078, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 48, "mode": "standard", "warmup": false, "elapsed_ns": 2759748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 48, "mode": "exclusive", "warmup": false, "elapsed_ns": 2769248, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 48, "mode": "baseline", "warmup": false, "elapsed_ns": 1954040, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 49, "mode": "exclusive", "warmup": false, "elapsed_ns": 2087456, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 49, "mode": "baseline", "warmup": false, "elapsed_ns": 3369122, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 49, "mode": "standard", "warmup": false, "elapsed_ns": 2423289, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 50, "mode": "baseline", "warmup": false, "elapsed_ns": 2179498, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 50, "mode": "standard", "warmup": false, "elapsed_ns": 2292623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 50, "mode": "exclusive", "warmup": false, "elapsed_ns": 2445707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 51, "mode": "standard", "warmup": false, "elapsed_ns": 2402748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 51, "mode": "exclusive", "warmup": false, "elapsed_ns": 8130827, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 51, "mode": "baseline", "warmup": false, "elapsed_ns": 2089207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 52, "mode": "exclusive", "warmup": false, "elapsed_ns": 2141957, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 52, "mode": "baseline", "warmup": false, "elapsed_ns": 2130540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 52, "mode": "standard", "warmup": false, "elapsed_ns": 1742998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 53, "mode": "baseline", "warmup": false, "elapsed_ns": 3018497, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 53, "mode": "standard", "warmup": false, "elapsed_ns": 2381998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 53, "mode": "exclusive", "warmup": false, "elapsed_ns": 1971873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 54, "mode": "standard", "warmup": false, "elapsed_ns": 1886207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 54, "mode": "exclusive", "warmup": false, "elapsed_ns": 2366414, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 54, "mode": "baseline", "warmup": false, "elapsed_ns": 4243288, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 55, "mode": "exclusive", "warmup": false, "elapsed_ns": 2562123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 55, "mode": "baseline", "warmup": false, "elapsed_ns": 1622415, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 55, "mode": "standard", "warmup": false, "elapsed_ns": 2528039, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 56, "mode": "baseline", "warmup": false, "elapsed_ns": 1634832, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 56, "mode": "standard", "warmup": false, "elapsed_ns": 1866499, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 56, "mode": "exclusive", "warmup": false, "elapsed_ns": 8898618, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 57, "mode": "standard", "warmup": false, "elapsed_ns": 5282704, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 57, "mode": "exclusive", "warmup": false, "elapsed_ns": 2362123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 57, "mode": "baseline", "warmup": false, "elapsed_ns": 3704247, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 58, "mode": "exclusive", "warmup": false, "elapsed_ns": 2032415, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 58, "mode": "baseline", "warmup": false, "elapsed_ns": 2911290, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 58, "mode": "standard", "warmup": false, "elapsed_ns": 2248831, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 59, "mode": "baseline", "warmup": false, "elapsed_ns": 15458446, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 59, "mode": "standard", "warmup": false, "elapsed_ns": 2733915, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 59, "mode": "exclusive", "warmup": false, "elapsed_ns": 2153706, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 60, "mode": "standard", "warmup": false, "elapsed_ns": 1899415, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 60, "mode": "exclusive", "warmup": false, "elapsed_ns": 1520123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 60, "mode": "baseline", "warmup": false, "elapsed_ns": 1992124, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 61, "mode": "exclusive", "warmup": false, "elapsed_ns": 2578414, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 61, "mode": "baseline", "warmup": false, "elapsed_ns": 2706748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 61, "mode": "standard", "warmup": false, "elapsed_ns": 2872998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 62, "mode": "baseline", "warmup": false, "elapsed_ns": 3226123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 62, "mode": "standard", "warmup": false, "elapsed_ns": 3228164, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 62, "mode": "exclusive", "warmup": false, "elapsed_ns": 2353624, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 63, "mode": "standard", "warmup": false, "elapsed_ns": 3683122, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 63, "mode": "exclusive", "warmup": false, "elapsed_ns": 3136789, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 63, "mode": "baseline", "warmup": false, "elapsed_ns": 1627041, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 64, "mode": "exclusive", "warmup": false, "elapsed_ns": 1340374, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 64, "mode": "baseline", "warmup": false, "elapsed_ns": 2855248, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 64, "mode": "standard", "warmup": false, "elapsed_ns": 3555622, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 65, "mode": "baseline", "warmup": false, "elapsed_ns": 20051817, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 65, "mode": "standard", "warmup": false, "elapsed_ns": 3000831, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 65, "mode": "exclusive", "warmup": false, "elapsed_ns": 2021373, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 66, "mode": "standard", "warmup": false, "elapsed_ns": 2742081, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 66, "mode": "exclusive", "warmup": false, "elapsed_ns": 2785956, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 66, "mode": "baseline", "warmup": false, "elapsed_ns": 1864999, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 67, "mode": "exclusive", "warmup": false, "elapsed_ns": 14103322, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 67, "mode": "baseline", "warmup": false, "elapsed_ns": 2507706, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 67, "mode": "standard", "warmup": false, "elapsed_ns": 7178286, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 68, "mode": "baseline", "warmup": false, "elapsed_ns": 2770289, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 68, "mode": "standard", "warmup": false, "elapsed_ns": 6867744, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 68, "mode": "exclusive", "warmup": false, "elapsed_ns": 8309244, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 69, "mode": "standard", "warmup": false, "elapsed_ns": 2534748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 69, "mode": "exclusive", "warmup": false, "elapsed_ns": 2372498, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 69, "mode": "baseline", "warmup": false, "elapsed_ns": 2255082, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 70, "mode": "exclusive", "warmup": false, "elapsed_ns": 7665785, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 70, "mode": "baseline", "warmup": false, "elapsed_ns": 3488289, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 70, "mode": "standard", "warmup": false, "elapsed_ns": 2411123, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 71, "mode": "baseline", "warmup": false, "elapsed_ns": 1743915, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 71, "mode": "standard", "warmup": false, "elapsed_ns": 1561207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 71, "mode": "exclusive", "warmup": false, "elapsed_ns": 2129915, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 72, "mode": "standard", "warmup": false, "elapsed_ns": 2106748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 72, "mode": "exclusive", "warmup": false, "elapsed_ns": 2345748, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 72, "mode": "baseline", "warmup": false, "elapsed_ns": 1729582, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 73, "mode": "exclusive", "warmup": false, "elapsed_ns": 2422914, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 73, "mode": "baseline", "warmup": false, "elapsed_ns": 2161331, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 73, "mode": "standard", "warmup": false, "elapsed_ns": 3502455, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 74, "mode": "baseline", "warmup": false, "elapsed_ns": 3080831, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 74, "mode": "standard", "warmup": false, "elapsed_ns": 2287915, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 74, "mode": "exclusive", "warmup": false, "elapsed_ns": 6120870, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 75, "mode": "standard", "warmup": false, "elapsed_ns": 2672206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 75, "mode": "exclusive", "warmup": false, "elapsed_ns": 4693872, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 75, "mode": "baseline", "warmup": false, "elapsed_ns": 2793831, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 76, "mode": "exclusive", "warmup": false, "elapsed_ns": 1820957, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 76, "mode": "baseline", "warmup": false, "elapsed_ns": 2493540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 76, "mode": "standard", "warmup": false, "elapsed_ns": 10634658, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 77, "mode": "baseline", "warmup": false, "elapsed_ns": 3805456, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 77, "mode": "standard", "warmup": false, "elapsed_ns": 2310998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 77, "mode": "exclusive", "warmup": false, "elapsed_ns": 2397331, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 78, "mode": "standard", "warmup": false, "elapsed_ns": 2603831, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 78, "mode": "exclusive", "warmup": false, "elapsed_ns": 1870206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 78, "mode": "baseline", "warmup": false, "elapsed_ns": 3664288, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 79, "mode": "exclusive", "warmup": false, "elapsed_ns": 2668540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 79, "mode": "baseline", "warmup": false, "elapsed_ns": 2690290, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 79, "mode": "standard", "warmup": false, "elapsed_ns": 7719077, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 80, "mode": "baseline", "warmup": false, "elapsed_ns": 17095737, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 80, "mode": "standard", "warmup": false, "elapsed_ns": 2790165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 80, "mode": "exclusive", "warmup": false, "elapsed_ns": 3046623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 81, "mode": "standard", "warmup": false, "elapsed_ns": 1771957, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 81, "mode": "exclusive", "warmup": false, "elapsed_ns": 1878540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 81, "mode": "baseline", "warmup": false, "elapsed_ns": 2781747, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 82, "mode": "exclusive", "warmup": false, "elapsed_ns": 2830789, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 82, "mode": "baseline", "warmup": false, "elapsed_ns": 2548873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 82, "mode": "standard", "warmup": false, "elapsed_ns": 18531527, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 83, "mode": "baseline", "warmup": false, "elapsed_ns": 2356540, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 83, "mode": "standard", "warmup": false, "elapsed_ns": 3327747, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 83, "mode": "exclusive", "warmup": false, "elapsed_ns": 2236081, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 84, "mode": "standard", "warmup": false, "elapsed_ns": 1668291, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 84, "mode": "exclusive", "warmup": false, "elapsed_ns": 1639957, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 84, "mode": "baseline", "warmup": false, "elapsed_ns": 1870832, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 85, "mode": "exclusive", "warmup": false, "elapsed_ns": 2535373, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 85, "mode": "baseline", "warmup": false, "elapsed_ns": 4091830, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 85, "mode": "standard", "warmup": false, "elapsed_ns": 2646623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 86, "mode": "baseline", "warmup": false, "elapsed_ns": 2423456, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 86, "mode": "standard", "warmup": false, "elapsed_ns": 1993499, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 86, "mode": "exclusive", "warmup": false, "elapsed_ns": 2122707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 87, "mode": "standard", "warmup": false, "elapsed_ns": 1980457, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 87, "mode": "exclusive", "warmup": false, "elapsed_ns": 20947191, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 87, "mode": "baseline", "warmup": false, "elapsed_ns": 11856783, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 88, "mode": "exclusive", "warmup": false, "elapsed_ns": 2264498, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 88, "mode": "baseline", "warmup": false, "elapsed_ns": 2556790, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 88, "mode": "standard", "warmup": false, "elapsed_ns": 2171623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 89, "mode": "baseline", "warmup": false, "elapsed_ns": 1703457, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 89, "mode": "standard", "warmup": false, "elapsed_ns": 2438832, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 89, "mode": "exclusive", "warmup": false, "elapsed_ns": 2919665, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 90, "mode": "standard", "warmup": false, "elapsed_ns": 5340162, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 90, "mode": "exclusive", "warmup": false, "elapsed_ns": 2382331, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 90, "mode": "baseline", "warmup": false, "elapsed_ns": 2253623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 91, "mode": "exclusive", "warmup": false, "elapsed_ns": 1990749, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 91, "mode": "baseline", "warmup": false, "elapsed_ns": 2360873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 91, "mode": "standard", "warmup": false, "elapsed_ns": 2173707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 92, "mode": "baseline", "warmup": false, "elapsed_ns": 16149571, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 92, "mode": "standard", "warmup": false, "elapsed_ns": 2717206, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 92, "mode": "exclusive", "warmup": false, "elapsed_ns": 2100790, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 93, "mode": "standard", "warmup": false, "elapsed_ns": 2048707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 93, "mode": "exclusive", "warmup": false, "elapsed_ns": 18208861, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 93, "mode": "baseline", "warmup": false, "elapsed_ns": 6017245, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 94, "mode": "exclusive", "warmup": false, "elapsed_ns": 2905997, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 94, "mode": "baseline", "warmup": false, "elapsed_ns": 2873248, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 94, "mode": "standard", "warmup": false, "elapsed_ns": 2036873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 95, "mode": "baseline", "warmup": false, "elapsed_ns": 13575198, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 95, "mode": "standard", "warmup": false, "elapsed_ns": 1940040, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 95, "mode": "exclusive", "warmup": false, "elapsed_ns": 2576998, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 96, "mode": "standard", "warmup": false, "elapsed_ns": 1778582, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 96, "mode": "exclusive", "warmup": false, "elapsed_ns": 1696790, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 96, "mode": "baseline", "warmup": false, "elapsed_ns": 2500873, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 97, "mode": "exclusive", "warmup": false, "elapsed_ns": 16160112, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 97, "mode": "baseline", "warmup": false, "elapsed_ns": 2954415, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 97, "mode": "standard", "warmup": false, "elapsed_ns": 2644207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 98, "mode": "baseline", "warmup": false, "elapsed_ns": 3203455, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 98, "mode": "standard", "warmup": false, "elapsed_ns": 2389165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 98, "mode": "exclusive", "warmup": false, "elapsed_ns": 2280456, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 99, "mode": "standard", "warmup": false, "elapsed_ns": 10372367, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 99, "mode": "exclusive", "warmup": false, "elapsed_ns": 2831789, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 99, "mode": "baseline", "warmup": false, "elapsed_ns": 1878874, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 100, "mode": "exclusive", "warmup": false, "elapsed_ns": 1568165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 100, "mode": "baseline", "warmup": false, "elapsed_ns": 1625082, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 100, "mode": "standard", "warmup": false, "elapsed_ns": 2470207, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 101, "mode": "baseline", "warmup": false, "elapsed_ns": 4677497, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 101, "mode": "standard", "warmup": false, "elapsed_ns": 2593039, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 101, "mode": "exclusive", "warmup": false, "elapsed_ns": 2522165, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 102, "mode": "standard", "warmup": false, "elapsed_ns": 2182707, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 102, "mode": "exclusive", "warmup": false, "elapsed_ns": 2760039, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 102, "mode": "baseline", "warmup": false, "elapsed_ns": 13870031, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 103, "mode": "exclusive", "warmup": false, "elapsed_ns": 2939164, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 103, "mode": "baseline", "warmup": false, "elapsed_ns": 5384912, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 103, "mode": "standard", "warmup": false, "elapsed_ns": 6940786, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 104, "mode": "baseline", "warmup": false, "elapsed_ns": 2867039, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 104, "mode": "standard", "warmup": false, "elapsed_ns": 2228332, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 104, "mode": "exclusive", "warmup": false, "elapsed_ns": 2284290, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 105, "mode": "standard", "warmup": false, "elapsed_ns": 2471623, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 105, "mode": "exclusive", "warmup": false, "elapsed_ns": 16392736, "exit": 0, "output_ok": true}
+{"group": 1, "pair": 105, "mode": "baseline", "warmup": false, "elapsed_ns": 14214697, "exit": 0, "output_ok": true}
+{"group": 1, "repeat": 0, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.012936114006151911, "workers": 1, "rss_sum": 4726784, "writeback_seconds": 0.0478663370013237, "exit_seconds": 0.048053504004201386, "elapsed": 0.06103374300437281}
+{"group": 1, "repeat": 0, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.011848699003166985, "workers": 1, "rss_sum": 4730880, "writeback_seconds": 0.047835336001298856, "exit_seconds": 0.04798762800055556, "elapsed": 0.05990949400438694}
+{"group": 1, "repeat": 0, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.01214336599514354, "workers": 1, "rss_sum": 4734976, "writeback_seconds": 0.04728362899913918, "exit_seconds": 0.04745800400269218, "elapsed": 0.059647410998877604}
+{"group": 1, "repeat": 0, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.01562769600423053, "workers": 8, "rss_sum": 37842944, "writeback_seconds": 0.04924900200421689, "exit_seconds": 0.04983904300024733, "elapsed": 0.06566444700001739}
+{"group": 1, "repeat": 0, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.016086153998912778, "workers": 8, "rss_sum": 37888000, "writeback_seconds": 0.042941924002661835, "exit_seconds": 0.04616604700277094, "elapsed": 0.06246432500483934}
+{"group": 1, "repeat": 0, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.018121277003956493, "workers": 8, "rss_sum": 37883904, "writeback_seconds": 0.04083617599826539, "exit_seconds": 0.04134942599921487, "elapsed": 0.059687453001970425}
+{"group": 1, "repeat": 0, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.20669725199695677, "workers": 32, "rss_sum": 151416832, "writeback_seconds": 0.04649317100120243, "exit_seconds": 0.04783312800282147, "elapsed": 0.26154616600251757}
+{"group": 1, "repeat": 0, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.056174955003371, "workers": 32, "rss_sum": 151339008, "writeback_seconds": 0.04390079800214153, "exit_seconds": 0.04522317199734971, "elapsed": 0.10707474799710326}
+{"group": 1, "repeat": 0, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.09198276000097394, "workers": 32, "rss_sum": 151351296, "writeback_seconds": 0.04287309000210371, "exit_seconds": 0.045109672006219625, "elapsed": 0.13859738900646335}
+{"group": 1, "repeat": 0, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.3138990000006743, "workers": 64, "rss_sum": 302895104, "writeback_seconds": 0.06305836699903011, "exit_seconds": 0.06569778099947143, "elapsed": 0.3809958630008623}
+{"group": 1, "repeat": 0, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.3297716950037284, "workers": 64, "rss_sum": 302891008, "writeback_seconds": 0.056289455002115574, "exit_seconds": 0.06036203500116244, "elapsed": 0.3914322290002019}
+{"group": 1, "repeat": 0, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.32827023799472954, "workers": 64, "rss_sum": 302702592, "writeback_seconds": 0.06018416099686874, "exit_seconds": 0.06355669999902602, "elapsed": 0.4327915719986777}
+{"group": 1, "repeat": 1, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.012416573001246434, "workers": 1, "rss_sum": 4718592, "writeback_seconds": 0.047824002998822834, "exit_seconds": 0.048083585999847855, "elapsed": 0.06054095100262202}
+{"group": 1, "repeat": 1, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.013172657003451604, "workers": 1, "rss_sum": 4739072, "writeback_seconds": 0.04784062800172251, "exit_seconds": 0.048034836996521335, "elapsed": 0.06127920199651271}
+{"group": 1, "repeat": 1, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.01191007399756927, "workers": 1, "rss_sum": 4734976, "writeback_seconds": 0.047812670993153006, "exit_seconds": 0.04840112799865892, "elapsed": 0.060363368000253104}
+{"group": 1, "repeat": 1, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.015826861999812536, "workers": 8, "rss_sum": 37810176, "writeback_seconds": 0.04728987900307402, "exit_seconds": 0.04780471200501779, "elapsed": 0.06381157400028314}
+{"group": 1, "repeat": 1, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.014982321998104453, "workers": 8, "rss_sum": 37863424, "writeback_seconds": 0.051787541997327935, "exit_seconds": 0.0690053199941758, "elapsed": 0.08419868299824884}
+{"group": 1, "repeat": 1, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.031922182999551296, "workers": 8, "rss_sum": 37859328, "writeback_seconds": 0.04985400199802825, "exit_seconds": 0.05119570899842074, "elapsed": 0.08330701699742349}
+{"group": 1, "repeat": 1, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.06914898599643493, "workers": 32, "rss_sum": 151470080, "writeback_seconds": 0.051456083994708024, "exit_seconds": 0.05325254099443555, "elapsed": 0.12304831799701788}
+{"group": 1, "repeat": 1, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.09588325699587585, "workers": 32, "rss_sum": 151429120, "writeback_seconds": 0.06241319999389816, "exit_seconds": 0.06409728199650999, "elapsed": 0.16059316299651982}
+{"group": 1, "repeat": 1, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.09635459000128321, "workers": 32, "rss_sum": 151449600, "writeback_seconds": 0.04889391899632756, "exit_seconds": 0.07206910899549257, "elapsed": 0.16896615699806716}
+{"group": 1, "repeat": 1, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.17705569199461024, "workers": 64, "rss_sum": 302714880, "writeback_seconds": 0.05591408000327647, "exit_seconds": 0.05932432700501522, "elapsed": 0.24641071999940323}
+{"group": 1, "repeat": 1, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.2576007110037608, "workers": 64, "rss_sum": 302923776, "writeback_seconds": 0.05615362199750962, "exit_seconds": 0.06008566099626478, "elapsed": 0.32698832300229697}
+{"group": 1, "repeat": 1, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.27098915899841813, "workers": 64, "rss_sum": 302944256, "writeback_seconds": 0.08276955899782479, "exit_seconds": 0.08609751499898266, "elapsed": 0.35933242199826054}
+{"group": 1, "repeat": 2, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.059169911000935826, "workers": 1, "rss_sum": 4730880, "writeback_seconds": 0.0459390469986829, "exit_seconds": 0.04914496099809185, "elapsed": 0.10836562199983746}
+{"group": 1, "repeat": 2, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.012692740005149972, "workers": 1, "rss_sum": 4702208, "writeback_seconds": 0.04514438100159168, "exit_seconds": 0.04535429700626992, "elapsed": 0.05817674500576686}
+{"group": 1, "repeat": 2, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.011115740999230184, "workers": 1, "rss_sum": 4751360, "writeback_seconds": 0.04386558999976842, "exit_seconds": 0.044075965000956785, "elapsed": 0.05526254000142217}
+{"group": 1, "repeat": 2, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.016737653997552115, "workers": 8, "rss_sum": 37851136, "writeback_seconds": 0.04314913300186163, "exit_seconds": 0.06422940799529897, "elapsed": 0.08121668599778786}
+{"group": 1, "repeat": 2, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.05951753599947551, "workers": 8, "rss_sum": 37826560, "writeback_seconds": 0.041251717004342936, "exit_seconds": 0.04578138000215404, "elapsed": 0.1054446240013931}
+{"group": 1, "repeat": 2, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.017255318998650182, "workers": 8, "rss_sum": 37908480, "writeback_seconds": 0.047008255001856014, "exit_seconds": 0.05552053900464671, "elapsed": 0.0729312330004177}
+{"group": 1, "repeat": 2, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.11034303699852899, "workers": 32, "rss_sum": 151408640, "writeback_seconds": 0.07425119099934818, "exit_seconds": 0.0761546899957466, "elapsed": 0.18903314099588897}
+{"group": 1, "repeat": 2, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.1490462559959269, "workers": 32, "rss_sum": 151384064, "writeback_seconds": 0.04246929899818497, "exit_seconds": 0.04454950600484153, "elapsed": 0.19418626200058497}
+{"group": 1, "repeat": 2, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.13624385000002803, "workers": 32, "rss_sum": 151306240, "writeback_seconds": 0.05267887499940116, "exit_seconds": 0.0562669140053913, "elapsed": 0.1933318460069131}
+{"group": 1, "repeat": 2, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.260855291999178, "workers": 64, "rss_sum": 302804992, "writeback_seconds": 0.061598116997629404, "exit_seconds": 0.07394581599510275, "elapsed": 0.3372431899988442}
+{"group": 1, "repeat": 2, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.47733153700391995, "workers": 64, "rss_sum": 302657536, "writeback_seconds": 0.052237500000046566, "exit_seconds": 0.06538748899765778, "elapsed": 0.5590605960023822}
+{"group": 1, "repeat": 2, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.34371735099557554, "workers": 64, "rss_sum": 302813184, "writeback_seconds": 0.07500502400216646, "exit_seconds": 0.0904460950041539, "elapsed": 0.4802537840005243}
+{"group": 2, "pair": 0, "mode": "exclusive", "warmup": true, "elapsed_ns": 42234466, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 0, "mode": "baseline", "warmup": true, "elapsed_ns": 39662052, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 0, "mode": "standard", "warmup": true, "elapsed_ns": 9781076, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 1, "mode": "baseline", "warmup": true, "elapsed_ns": 6717578, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 1, "mode": "standard", "warmup": true, "elapsed_ns": 9362909, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 1, "mode": "exclusive", "warmup": true, "elapsed_ns": 10398492, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 2, "mode": "standard", "warmup": true, "elapsed_ns": 26295271, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 2, "mode": "exclusive", "warmup": true, "elapsed_ns": 7628786, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 2, "mode": "baseline", "warmup": true, "elapsed_ns": 13425614, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 3, "mode": "exclusive", "warmup": true, "elapsed_ns": 9408701, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 3, "mode": "baseline", "warmup": true, "elapsed_ns": 37639261, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 3, "mode": "standard", "warmup": true, "elapsed_ns": 19566776, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 4, "mode": "baseline", "warmup": true, "elapsed_ns": 14735113, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 4, "mode": "standard", "warmup": true, "elapsed_ns": 6139329, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 4, "mode": "exclusive", "warmup": true, "elapsed_ns": 2170040, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 5, "mode": "standard", "warmup": false, "elapsed_ns": 5400746, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 5, "mode": "exclusive", "warmup": false, "elapsed_ns": 6170911, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 5, "mode": "baseline", "warmup": false, "elapsed_ns": 3303705, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 6, "mode": "exclusive", "warmup": false, "elapsed_ns": 2224415, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 6, "mode": "baseline", "warmup": false, "elapsed_ns": 12889906, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 6, "mode": "standard", "warmup": false, "elapsed_ns": 2258332, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 7, "mode": "baseline", "warmup": false, "elapsed_ns": 1760916, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 7, "mode": "standard", "warmup": false, "elapsed_ns": 2099207, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 7, "mode": "exclusive", "warmup": false, "elapsed_ns": 3301873, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 8, "mode": "standard", "warmup": false, "elapsed_ns": 3700372, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 8, "mode": "exclusive", "warmup": false, "elapsed_ns": 12981031, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 8, "mode": "baseline", "warmup": false, "elapsed_ns": 23121065, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 9, "mode": "exclusive", "warmup": false, "elapsed_ns": 12044699, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 9, "mode": "baseline", "warmup": false, "elapsed_ns": 4705413, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 9, "mode": "standard", "warmup": false, "elapsed_ns": 9682742, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 10, "mode": "baseline", "warmup": false, "elapsed_ns": 6208411, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 10, "mode": "standard", "warmup": false, "elapsed_ns": 6024870, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 10, "mode": "exclusive", "warmup": false, "elapsed_ns": 3604914, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 11, "mode": "standard", "warmup": false, "elapsed_ns": 10705742, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 11, "mode": "exclusive", "warmup": false, "elapsed_ns": 5113955, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 11, "mode": "baseline", "warmup": false, "elapsed_ns": 5216121, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 12, "mode": "exclusive", "warmup": false, "elapsed_ns": 9829284, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 12, "mode": "baseline", "warmup": false, "elapsed_ns": 9457909, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 12, "mode": "standard", "warmup": false, "elapsed_ns": 8085369, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 13, "mode": "baseline", "warmup": false, "elapsed_ns": 4107622, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 13, "mode": "standard", "warmup": false, "elapsed_ns": 3155248, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 13, "mode": "exclusive", "warmup": false, "elapsed_ns": 2703248, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 14, "mode": "standard", "warmup": false, "elapsed_ns": 2004582, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 14, "mode": "exclusive", "warmup": false, "elapsed_ns": 5215913, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 14, "mode": "baseline", "warmup": false, "elapsed_ns": 2405456, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 15, "mode": "exclusive", "warmup": false, "elapsed_ns": 2048457, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 15, "mode": "baseline", "warmup": false, "elapsed_ns": 2763040, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 15, "mode": "standard", "warmup": false, "elapsed_ns": 2251540, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 16, "mode": "baseline", "warmup": false, "elapsed_ns": 2244998, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 16, "mode": "standard", "warmup": false, "elapsed_ns": 3423997, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 16, "mode": "exclusive", "warmup": false, "elapsed_ns": 5766496, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 17, "mode": "standard", "warmup": false, "elapsed_ns": 3056872, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 17, "mode": "exclusive", "warmup": false, "elapsed_ns": 3109580, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 17, "mode": "baseline", "warmup": false, "elapsed_ns": 13682864, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 18, "mode": "exclusive", "warmup": false, "elapsed_ns": 21869358, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 18, "mode": "baseline", "warmup": false, "elapsed_ns": 3154456, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 18, "mode": "standard", "warmup": false, "elapsed_ns": 4340913, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 19, "mode": "baseline", "warmup": false, "elapsed_ns": 2390623, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 19, "mode": "standard", "warmup": false, "elapsed_ns": 11341950, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 19, "mode": "exclusive", "warmup": false, "elapsed_ns": 5097079, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 20, "mode": "standard", "warmup": false, "elapsed_ns": 25195980, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 20, "mode": "exclusive", "warmup": false, "elapsed_ns": 10413950, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 20, "mode": "baseline", "warmup": false, "elapsed_ns": 24867313, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 21, "mode": "exclusive", "warmup": false, "elapsed_ns": 9474993, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 21, "mode": "baseline", "warmup": false, "elapsed_ns": 3764164, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 21, "mode": "standard", "warmup": false, "elapsed_ns": 7761244, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 22, "mode": "baseline", "warmup": false, "elapsed_ns": 12798115, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 22, "mode": "standard", "warmup": false, "elapsed_ns": 19144068, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 22, "mode": "exclusive", "warmup": false, "elapsed_ns": 7682494, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 23, "mode": "standard", "warmup": false, "elapsed_ns": 4642205, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 23, "mode": "exclusive", "warmup": false, "elapsed_ns": 12898198, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 23, "mode": "baseline", "warmup": false, "elapsed_ns": 5279454, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 24, "mode": "exclusive", "warmup": false, "elapsed_ns": 7506661, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 24, "mode": "baseline", "warmup": false, "elapsed_ns": 11722074, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 24, "mode": "standard", "warmup": false, "elapsed_ns": 3886663, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 25, "mode": "baseline", "warmup": false, "elapsed_ns": 4927079, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 25, "mode": "standard", "warmup": false, "elapsed_ns": 2447456, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 25, "mode": "exclusive", "warmup": false, "elapsed_ns": 1788165, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 26, "mode": "standard", "warmup": false, "elapsed_ns": 2337748, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 26, "mode": "exclusive", "warmup": false, "elapsed_ns": 2476998, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 26, "mode": "baseline", "warmup": false, "elapsed_ns": 2373790, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 27, "mode": "exclusive", "warmup": false, "elapsed_ns": 4749705, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 27, "mode": "baseline", "warmup": false, "elapsed_ns": 10033159, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 27, "mode": "standard", "warmup": false, "elapsed_ns": 5757120, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 28, "mode": "baseline", "warmup": false, "elapsed_ns": 1859999, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 28, "mode": "standard", "warmup": false, "elapsed_ns": 1795499, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 28, "mode": "exclusive", "warmup": false, "elapsed_ns": 3360039, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 29, "mode": "standard", "warmup": false, "elapsed_ns": 2402706, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 29, "mode": "exclusive", "warmup": false, "elapsed_ns": 5569329, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 29, "mode": "baseline", "warmup": false, "elapsed_ns": 16282529, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 30, "mode": "exclusive", "warmup": false, "elapsed_ns": 27160728, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 30, "mode": "baseline", "warmup": false, "elapsed_ns": 124424734, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 30, "mode": "standard", "warmup": false, "elapsed_ns": 9413576, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 31, "mode": "baseline", "warmup": false, "elapsed_ns": 11593699, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 31, "mode": "standard", "warmup": false, "elapsed_ns": 7477161, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 31, "mode": "exclusive", "warmup": false, "elapsed_ns": 33013932, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 32, "mode": "standard", "warmup": false, "elapsed_ns": 13652864, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 32, "mode": "exclusive", "warmup": false, "elapsed_ns": 21597941, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 32, "mode": "baseline", "warmup": false, "elapsed_ns": 19680776, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 33, "mode": "exclusive", "warmup": false, "elapsed_ns": 8271952, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 33, "mode": "baseline", "warmup": false, "elapsed_ns": 12989282, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 33, "mode": "standard", "warmup": false, "elapsed_ns": 36140388, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 34, "mode": "baseline", "warmup": false, "elapsed_ns": 2443164, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 34, "mode": "standard", "warmup": false, "elapsed_ns": 6038370, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 34, "mode": "exclusive", "warmup": false, "elapsed_ns": 7454036, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 35, "mode": "standard", "warmup": false, "elapsed_ns": 13636406, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 35, "mode": "exclusive", "warmup": false, "elapsed_ns": 2597332, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 35, "mode": "baseline", "warmup": false, "elapsed_ns": 2260581, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 36, "mode": "exclusive", "warmup": false, "elapsed_ns": 2158040, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 36, "mode": "baseline", "warmup": false, "elapsed_ns": 2315789, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 36, "mode": "standard", "warmup": false, "elapsed_ns": 2355539, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 37, "mode": "baseline", "warmup": false, "elapsed_ns": 3862247, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 37, "mode": "standard", "warmup": false, "elapsed_ns": 8484993, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 37, "mode": "exclusive", "warmup": false, "elapsed_ns": 13960281, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 38, "mode": "standard", "warmup": false, "elapsed_ns": 18378235, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 38, "mode": "exclusive", "warmup": false, "elapsed_ns": 10139492, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 38, "mode": "baseline", "warmup": false, "elapsed_ns": 9055659, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 39, "mode": "exclusive", "warmup": false, "elapsed_ns": 3951372, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 39, "mode": "baseline", "warmup": false, "elapsed_ns": 7719994, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 39, "mode": "standard", "warmup": false, "elapsed_ns": 2743956, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 40, "mode": "baseline", "warmup": false, "elapsed_ns": 6990203, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 40, "mode": "standard", "warmup": false, "elapsed_ns": 3305498, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 40, "mode": "exclusive", "warmup": false, "elapsed_ns": 29448018, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 41, "mode": "standard", "warmup": false, "elapsed_ns": 14054739, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 41, "mode": "exclusive", "warmup": false, "elapsed_ns": 5432871, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 41, "mode": "baseline", "warmup": false, "elapsed_ns": 7539744, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 42, "mode": "exclusive", "warmup": false, "elapsed_ns": 28835310, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 42, "mode": "baseline", "warmup": false, "elapsed_ns": 12645698, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 42, "mode": "standard", "warmup": false, "elapsed_ns": 9647118, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 43, "mode": "baseline", "warmup": false, "elapsed_ns": 8586201, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 43, "mode": "standard", "warmup": false, "elapsed_ns": 9092451, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 43, "mode": "exclusive", "warmup": false, "elapsed_ns": 19671817, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 44, "mode": "standard", "warmup": false, "elapsed_ns": 3868581, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 44, "mode": "exclusive", "warmup": false, "elapsed_ns": 3798497, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 44, "mode": "baseline", "warmup": false, "elapsed_ns": 19395609, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 45, "mode": "exclusive", "warmup": false, "elapsed_ns": 5052079, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 45, "mode": "baseline", "warmup": false, "elapsed_ns": 21021233, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 45, "mode": "standard", "warmup": false, "elapsed_ns": 6968411, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 46, "mode": "baseline", "warmup": false, "elapsed_ns": 4558080, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 46, "mode": "standard", "warmup": false, "elapsed_ns": 3502205, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 46, "mode": "exclusive", "warmup": false, "elapsed_ns": 8062993, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 47, "mode": "standard", "warmup": false, "elapsed_ns": 6813619, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 47, "mode": "exclusive", "warmup": false, "elapsed_ns": 12299991, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 47, "mode": "baseline", "warmup": false, "elapsed_ns": 5532163, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 48, "mode": "exclusive", "warmup": false, "elapsed_ns": 17600153, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 48, "mode": "baseline", "warmup": false, "elapsed_ns": 11659366, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 48, "mode": "standard", "warmup": false, "elapsed_ns": 8620660, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 49, "mode": "baseline", "warmup": false, "elapsed_ns": 6383870, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 49, "mode": "standard", "warmup": false, "elapsed_ns": 25134563, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 49, "mode": "exclusive", "warmup": false, "elapsed_ns": 10980700, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 50, "mode": "standard", "warmup": false, "elapsed_ns": 3108705, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 50, "mode": "exclusive", "warmup": false, "elapsed_ns": 8256618, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 50, "mode": "baseline", "warmup": false, "elapsed_ns": 10197950, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 51, "mode": "exclusive", "warmup": false, "elapsed_ns": 10062409, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 51, "mode": "baseline", "warmup": false, "elapsed_ns": 10866533, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 51, "mode": "standard", "warmup": false, "elapsed_ns": 13340572, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 52, "mode": "baseline", "warmup": false, "elapsed_ns": 24404230, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 52, "mode": "standard", "warmup": false, "elapsed_ns": 4518913, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 52, "mode": "exclusive", "warmup": false, "elapsed_ns": 2419874, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 53, "mode": "standard", "warmup": false, "elapsed_ns": 2076748, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 53, "mode": "exclusive", "warmup": false, "elapsed_ns": 2936539, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 53, "mode": "baseline", "warmup": false, "elapsed_ns": 6800494, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 54, "mode": "exclusive", "warmup": false, "elapsed_ns": 10681158, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 54, "mode": "baseline", "warmup": false, "elapsed_ns": 17753403, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 54, "mode": "standard", "warmup": false, "elapsed_ns": 17284861, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 55, "mode": "baseline", "warmup": false, "elapsed_ns": 12688365, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 55, "mode": "standard", "warmup": false, "elapsed_ns": 20538275, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 55, "mode": "exclusive", "warmup": false, "elapsed_ns": 6077954, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 56, "mode": "standard", "warmup": false, "elapsed_ns": 3952538, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 56, "mode": "exclusive", "warmup": false, "elapsed_ns": 9860659, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 56, "mode": "baseline", "warmup": false, "elapsed_ns": 6376453, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 57, "mode": "exclusive", "warmup": false, "elapsed_ns": 11942657, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 57, "mode": "baseline", "warmup": false, "elapsed_ns": 8772827, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 57, "mode": "standard", "warmup": false, "elapsed_ns": 6839869, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 58, "mode": "baseline", "warmup": false, "elapsed_ns": 4362621, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 58, "mode": "standard", "warmup": false, "elapsed_ns": 7201161, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 58, "mode": "exclusive", "warmup": false, "elapsed_ns": 10608992, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 59, "mode": "standard", "warmup": false, "elapsed_ns": 18646568, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 59, "mode": "exclusive", "warmup": false, "elapsed_ns": 8807909, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 59, "mode": "baseline", "warmup": false, "elapsed_ns": 8412744, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 60, "mode": "exclusive", "warmup": false, "elapsed_ns": 3974622, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 60, "mode": "baseline", "warmup": false, "elapsed_ns": 2709998, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 60, "mode": "standard", "warmup": false, "elapsed_ns": 6458036, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 61, "mode": "baseline", "warmup": false, "elapsed_ns": 2356623, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 61, "mode": "standard", "warmup": false, "elapsed_ns": 33218348, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 61, "mode": "exclusive", "warmup": false, "elapsed_ns": 16299029, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 62, "mode": "standard", "warmup": false, "elapsed_ns": 9604034, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 62, "mode": "exclusive", "warmup": false, "elapsed_ns": 6374912, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 62, "mode": "baseline", "warmup": false, "elapsed_ns": 15610029, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 63, "mode": "exclusive", "warmup": false, "elapsed_ns": 10881033, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 63, "mode": "baseline", "warmup": false, "elapsed_ns": 13557281, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 63, "mode": "standard", "warmup": false, "elapsed_ns": 9070992, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 64, "mode": "baseline", "warmup": false, "elapsed_ns": 5797246, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 64, "mode": "standard", "warmup": false, "elapsed_ns": 18741277, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 64, "mode": "exclusive", "warmup": false, "elapsed_ns": 19895068, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 65, "mode": "standard", "warmup": false, "elapsed_ns": 17435069, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 65, "mode": "exclusive", "warmup": false, "elapsed_ns": 17280319, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 65, "mode": "baseline", "warmup": false, "elapsed_ns": 21007609, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 66, "mode": "exclusive", "warmup": false, "elapsed_ns": 12036115, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 66, "mode": "baseline", "warmup": false, "elapsed_ns": 15073863, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 66, "mode": "standard", "warmup": false, "elapsed_ns": 14344656, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 67, "mode": "baseline", "warmup": false, "elapsed_ns": 3417080, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 67, "mode": "standard", "warmup": false, "elapsed_ns": 18938693, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 67, "mode": "exclusive", "warmup": false, "elapsed_ns": 8830410, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 68, "mode": "standard", "warmup": false, "elapsed_ns": 25021272, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 68, "mode": "exclusive", "warmup": false, "elapsed_ns": 12438532, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 68, "mode": "baseline", "warmup": false, "elapsed_ns": 7841327, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 69, "mode": "exclusive", "warmup": false, "elapsed_ns": 10422534, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 69, "mode": "baseline", "warmup": false, "elapsed_ns": 2544457, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 69, "mode": "standard", "warmup": false, "elapsed_ns": 11275741, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 70, "mode": "baseline", "warmup": false, "elapsed_ns": 4170747, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 70, "mode": "standard", "warmup": false, "elapsed_ns": 2180332, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 70, "mode": "exclusive", "warmup": false, "elapsed_ns": 2449331, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 71, "mode": "standard", "warmup": false, "elapsed_ns": 8084410, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 71, "mode": "exclusive", "warmup": false, "elapsed_ns": 7341745, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 71, "mode": "baseline", "warmup": false, "elapsed_ns": 16688195, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 72, "mode": "exclusive", "warmup": false, "elapsed_ns": 9544992, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 72, "mode": "baseline", "warmup": false, "elapsed_ns": 2822456, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 72, "mode": "standard", "warmup": false, "elapsed_ns": 4441288, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 73, "mode": "baseline", "warmup": false, "elapsed_ns": 3227497, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 73, "mode": "standard", "warmup": false, "elapsed_ns": 17057737, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 73, "mode": "exclusive", "warmup": false, "elapsed_ns": 11444074, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 74, "mode": "standard", "warmup": false, "elapsed_ns": 17541445, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 74, "mode": "exclusive", "warmup": false, "elapsed_ns": 28062561, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 74, "mode": "baseline", "warmup": false, "elapsed_ns": 10242701, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 75, "mode": "exclusive", "warmup": false, "elapsed_ns": 22078774, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 75, "mode": "baseline", "warmup": false, "elapsed_ns": 9225368, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 75, "mode": "standard", "warmup": false, "elapsed_ns": 15581321, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 76, "mode": "baseline", "warmup": false, "elapsed_ns": 6615162, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 76, "mode": "standard", "warmup": false, "elapsed_ns": 12832782, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 76, "mode": "exclusive", "warmup": false, "elapsed_ns": 8150410, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 77, "mode": "standard", "warmup": false, "elapsed_ns": 8377118, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 77, "mode": "exclusive", "warmup": false, "elapsed_ns": 64867990, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 77, "mode": "baseline", "warmup": false, "elapsed_ns": 10309075, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 78, "mode": "exclusive", "warmup": false, "elapsed_ns": 17535945, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 78, "mode": "baseline", "warmup": false, "elapsed_ns": 12205407, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 78, "mode": "standard", "warmup": false, "elapsed_ns": 8206243, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 79, "mode": "baseline", "warmup": false, "elapsed_ns": 24542647, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 79, "mode": "standard", "warmup": false, "elapsed_ns": 4535705, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 79, "mode": "exclusive", "warmup": false, "elapsed_ns": 10756741, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 80, "mode": "standard", "warmup": false, "elapsed_ns": 4701538, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 80, "mode": "exclusive", "warmup": false, "elapsed_ns": 7510369, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 80, "mode": "baseline", "warmup": false, "elapsed_ns": 2229207, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 81, "mode": "exclusive", "warmup": false, "elapsed_ns": 14461906, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 81, "mode": "baseline", "warmup": false, "elapsed_ns": 11551991, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 81, "mode": "standard", "warmup": false, "elapsed_ns": 9976492, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 82, "mode": "baseline", "warmup": false, "elapsed_ns": 6815495, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 82, "mode": "standard", "warmup": false, "elapsed_ns": 8194202, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 82, "mode": "exclusive", "warmup": false, "elapsed_ns": 12767573, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 83, "mode": "standard", "warmup": false, "elapsed_ns": 30613309, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 83, "mode": "exclusive", "warmup": false, "elapsed_ns": 8841534, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 83, "mode": "baseline", "warmup": false, "elapsed_ns": 7297911, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 84, "mode": "exclusive", "warmup": false, "elapsed_ns": 3764538, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 84, "mode": "baseline", "warmup": false, "elapsed_ns": 9987950, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 84, "mode": "standard", "warmup": false, "elapsed_ns": 15115780, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 85, "mode": "baseline", "warmup": false, "elapsed_ns": 5396246, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 85, "mode": "standard", "warmup": false, "elapsed_ns": 2551831, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 85, "mode": "exclusive", "warmup": false, "elapsed_ns": 2503498, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 86, "mode": "standard", "warmup": false, "elapsed_ns": 3596497, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 86, "mode": "exclusive", "warmup": false, "elapsed_ns": 8882785, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 86, "mode": "baseline", "warmup": false, "elapsed_ns": 33201765, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 87, "mode": "exclusive", "warmup": false, "elapsed_ns": 10828449, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 87, "mode": "baseline", "warmup": false, "elapsed_ns": 21085775, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 87, "mode": "standard", "warmup": false, "elapsed_ns": 18043569, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 88, "mode": "baseline", "warmup": false, "elapsed_ns": 22199899, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 88, "mode": "standard", "warmup": false, "elapsed_ns": 10954824, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 88, "mode": "exclusive", "warmup": false, "elapsed_ns": 4014039, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 89, "mode": "standard", "warmup": false, "elapsed_ns": 3329414, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 89, "mode": "exclusive", "warmup": false, "elapsed_ns": 2056332, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 89, "mode": "baseline", "warmup": false, "elapsed_ns": 3241580, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 90, "mode": "exclusive", "warmup": false, "elapsed_ns": 2292665, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 90, "mode": "baseline", "warmup": false, "elapsed_ns": 2391706, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 90, "mode": "standard", "warmup": false, "elapsed_ns": 6083412, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 91, "mode": "baseline", "warmup": false, "elapsed_ns": 4990913, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 91, "mode": "standard", "warmup": false, "elapsed_ns": 4303247, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 91, "mode": "exclusive", "warmup": false, "elapsed_ns": 10940574, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 92, "mode": "standard", "warmup": false, "elapsed_ns": 5681620, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 92, "mode": "exclusive", "warmup": false, "elapsed_ns": 6082079, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 92, "mode": "baseline", "warmup": false, "elapsed_ns": 15810113, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 93, "mode": "exclusive", "warmup": false, "elapsed_ns": 27480936, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 93, "mode": "baseline", "warmup": false, "elapsed_ns": 12590865, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 93, "mode": "standard", "warmup": false, "elapsed_ns": 11004408, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 94, "mode": "baseline", "warmup": false, "elapsed_ns": 19234901, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 94, "mode": "standard", "warmup": false, "elapsed_ns": 16316321, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 94, "mode": "exclusive", "warmup": false, "elapsed_ns": 21799482, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 95, "mode": "standard", "warmup": false, "elapsed_ns": 7395827, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 95, "mode": "exclusive", "warmup": false, "elapsed_ns": 4911204, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 95, "mode": "baseline", "warmup": false, "elapsed_ns": 3431872, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 96, "mode": "exclusive", "warmup": false, "elapsed_ns": 4609538, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 96, "mode": "baseline", "warmup": false, "elapsed_ns": 3129331, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 96, "mode": "standard", "warmup": false, "elapsed_ns": 12837907, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 97, "mode": "baseline", "warmup": false, "elapsed_ns": 2797956, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 97, "mode": "standard", "warmup": false, "elapsed_ns": 12682406, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 97, "mode": "exclusive", "warmup": false, "elapsed_ns": 1790957, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 98, "mode": "standard", "warmup": false, "elapsed_ns": 11473241, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 98, "mode": "exclusive", "warmup": false, "elapsed_ns": 2570206, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 98, "mode": "baseline", "warmup": false, "elapsed_ns": 2283331, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 99, "mode": "exclusive", "warmup": false, "elapsed_ns": 4897121, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 99, "mode": "baseline", "warmup": false, "elapsed_ns": 2298874, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 99, "mode": "standard", "warmup": false, "elapsed_ns": 2388998, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 100, "mode": "baseline", "warmup": false, "elapsed_ns": 2352581, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 100, "mode": "standard", "warmup": false, "elapsed_ns": 2860789, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 100, "mode": "exclusive", "warmup": false, "elapsed_ns": 2203165, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 101, "mode": "standard", "warmup": false, "elapsed_ns": 9534825, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 101, "mode": "exclusive", "warmup": false, "elapsed_ns": 24284564, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 101, "mode": "baseline", "warmup": false, "elapsed_ns": 19306568, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 102, "mode": "exclusive", "warmup": false, "elapsed_ns": 19982443, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 102, "mode": "baseline", "warmup": false, "elapsed_ns": 9374493, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 102, "mode": "standard", "warmup": false, "elapsed_ns": 9515368, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 103, "mode": "baseline", "warmup": false, "elapsed_ns": 20247525, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 103, "mode": "standard", "warmup": false, "elapsed_ns": 26724063, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 103, "mode": "exclusive", "warmup": false, "elapsed_ns": 14597947, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 104, "mode": "standard", "warmup": false, "elapsed_ns": 4373289, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 104, "mode": "exclusive", "warmup": false, "elapsed_ns": 3179289, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 104, "mode": "baseline", "warmup": false, "elapsed_ns": 1801123, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 105, "mode": "exclusive", "warmup": false, "elapsed_ns": 4393746, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 105, "mode": "baseline", "warmup": false, "elapsed_ns": 2616706, "exit": 0, "output_ok": true}
+{"group": 2, "pair": 105, "mode": "standard", "warmup": false, "elapsed_ns": 2145331, "exit": 0, "output_ok": true}
+{"group": 2, "repeat": 0, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.04243313299957663, "workers": 1, "rss_sum": 4734976, "writeback_seconds": 0.046073297002294566, "exit_seconds": 0.04977766900265124, "elapsed": 0.09232467700348934}
+{"group": 2, "repeat": 0, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.012412323005264625, "workers": 1, "rss_sum": 4734976, "writeback_seconds": 0.0518210000009276, "exit_seconds": 0.05716762100200867, "elapsed": 0.06965273600508226}
+{"group": 2, "repeat": 0, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.012091491000319365, "workers": 1, "rss_sum": 4747264, "writeback_seconds": 0.0483329609996872, "exit_seconds": 0.06929081899579614, "elapsed": 0.0814513099976466}
+{"group": 2, "repeat": 0, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.11925057099870173, "workers": 8, "rss_sum": 37851136, "writeback_seconds": 0.05653932999848621, "exit_seconds": 0.07375290000345558, "elapsed": 0.19314584600215312}
+{"group": 2, "repeat": 0, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.03516426300484454, "workers": 8, "rss_sum": 37863424, "writeback_seconds": 0.04787354499421781, "exit_seconds": 0.07783168799505802, "elapsed": 0.11313557600078639}
+{"group": 2, "repeat": 0, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.049747168995963875, "workers": 8, "rss_sum": 37863424, "writeback_seconds": 0.039854884998931084, "exit_seconds": 0.05575078900437802, "elapsed": 0.10583520799991675}
+{"group": 2, "repeat": 0, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.21115908199863043, "workers": 32, "rss_sum": 151404544, "writeback_seconds": 0.07999676900362829, "exit_seconds": 0.09244359300646465, "elapsed": 0.30502275700564496}
+{"group": 2, "repeat": 0, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.3169223310032976, "workers": 32, "rss_sum": 151490560, "writeback_seconds": 0.0794713539944496, "exit_seconds": 0.08856467999430606, "elapsed": 0.4060135519976029}
+{"group": 2, "repeat": 0, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.2387591849983437, "workers": 32, "rss_sum": 151433216, "writeback_seconds": 0.05463453899574233, "exit_seconds": 0.055666246997134294, "elapsed": 0.29640772200218635}
+{"group": 2, "repeat": 0, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 1.1474719189936877, "workers": 64, "rss_sum": 302702592, "writeback_seconds": 0.13057310399744892, "exit_seconds": 0.16532120099873282, "elapsed": 1.3302565229969332}
+{"group": 2, "repeat": 0, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 1.2085083280035178, "workers": 64, "rss_sum": 302837760, "writeback_seconds": 0.08472059899941087, "exit_seconds": 0.09113326000078814, "elapsed": 1.3046099600032903}
+{"group": 2, "repeat": 0, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.7613381010014564, "workers": 64, "rss_sum": 302768128, "writeback_seconds": 0.1527760029930505, "exit_seconds": 0.1637742029997753, "elapsed": 0.9272093440013123}
+{"group": 2, "repeat": 1, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.03240159900451545, "workers": 1, "rss_sum": 4722688, "writeback_seconds": 0.05697920500097098, "exit_seconds": 0.06815965400164714, "elapsed": 0.10063779399933992}
+{"group": 2, "repeat": 1, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.014156321994960308, "workers": 1, "rss_sum": 4739072, "writeback_seconds": 0.052427417002036236, "exit_seconds": 0.0541183320019627, "elapsed": 0.06832565399963642}
+{"group": 2, "repeat": 1, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.011213324993150309, "workers": 1, "rss_sum": 4710400, "writeback_seconds": 0.05233416699775262, "exit_seconds": 0.05471304000093369, "elapsed": 0.06596469799842453}
+{"group": 2, "repeat": 1, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.050383625995891634, "workers": 8, "rss_sum": 37916672, "writeback_seconds": 0.045206255999801215, "exit_seconds": 0.051498291999450885, "elapsed": 0.1022252929979004}
+{"group": 2, "repeat": 1, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.02155444100208115, "workers": 8, "rss_sum": 37855232, "writeback_seconds": 0.04328521600109525, "exit_seconds": 0.0562487890056218, "elapsed": 0.07802323000214528}
+{"group": 2, "repeat": 1, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.04068271800497314, "workers": 8, "rss_sum": 37851136, "writeback_seconds": 0.039219510996190365, "exit_seconds": 0.043899299002077896, "elapsed": 0.08476489100576146}
+{"group": 2, "repeat": 1, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.10378154300269671, "workers": 32, "rss_sum": 151384064, "writeback_seconds": 0.062021700003242586, "exit_seconds": 0.06920973600063007, "elapsed": 0.17426448599871946}
+{"group": 2, "repeat": 1, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.22524440400593448, "workers": 32, "rss_sum": 151347200, "writeback_seconds": 0.05790766199788777, "exit_seconds": 0.0635031159981736, "elapsed": 0.28985406100400724}
+{"group": 2, "repeat": 1, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.48856156900001224, "workers": 32, "rss_sum": 151420928, "writeback_seconds": 0.04252696599724004, "exit_seconds": 0.04444183899613563, "elapsed": 0.5339699069954804}
+{"group": 2, "repeat": 1, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.5391734869990614, "workers": 64, "rss_sum": 302845952, "writeback_seconds": 0.1314861029968597, "exit_seconds": 0.13815289000194753, "elapsed": 0.6867750780002098}
+{"group": 2, "repeat": 1, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.5908850289997645, "workers": 64, "rss_sum": 302829568, "writeback_seconds": 0.07044794399553211, "exit_seconds": 0.08846276300027966, "elapsed": 0.6809779150062241}
+{"group": 2, "repeat": 1, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.5793527470013942, "workers": 64, "rss_sum": 302944256, "writeback_seconds": 0.09497559099690989, "exit_seconds": 0.10045317000185605, "elapsed": 0.6812698740031919}
+{"group": 2, "repeat": 2, "width": 1, "mode": "standard", "stage": "complete", "ready_seconds": 0.013431988998490851, "workers": 1, "rss_sum": 4730880, "writeback_seconds": 0.04257046600105241, "exit_seconds": 0.04398271499667317, "elapsed": 0.058003452999400906}
+{"group": 2, "repeat": 2, "width": 1, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.013680530995770823, "workers": 1, "rss_sum": 4726784, "writeback_seconds": 0.04176259100495372, "exit_seconds": 0.04239779900672147, "elapsed": 0.056138330000976566}
+{"group": 2, "repeat": 2, "width": 1, "mode": "baseline", "stage": "complete", "ready_seconds": 0.011645199003396556, "workers": 1, "rss_sum": 4730880, "writeback_seconds": 0.04823616999783553, "exit_seconds": 0.04840891999629093, "elapsed": 0.06012774400005583}
+{"group": 2, "repeat": 2, "width": 8, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.017315028002485633, "workers": 8, "rss_sum": 37863424, "writeback_seconds": 0.04559608799900161, "exit_seconds": 0.04622754600131884, "elapsed": 0.06379511600243859}
+{"group": 2, "repeat": 2, "width": 8, "mode": "baseline", "stage": "complete", "ready_seconds": 0.01635177800199017, "workers": 8, "rss_sum": 37888000, "writeback_seconds": 0.041694717001519166, "exit_seconds": 0.04226075800397666, "elapsed": 0.058782328000233974}
+{"group": 2, "repeat": 2, "width": 8, "mode": "standard", "stage": "complete", "ready_seconds": 0.016964360998827033, "workers": 8, "rss_sum": 37863424, "writeback_seconds": 0.04127605100075016, "exit_seconds": 0.04209080000146059, "elapsed": 0.05936553599894978}
+{"group": 2, "repeat": 2, "width": 32, "mode": "baseline", "stage": "complete", "ready_seconds": 0.0330626819995814, "workers": 32, "rss_sum": 151384064, "writeback_seconds": 0.030775599996559322, "exit_seconds": 0.032196599000599235, "elapsed": 0.13122364500304684}
+{"group": 2, "repeat": 2, "width": 32, "mode": "standard", "stage": "complete", "ready_seconds": 0.06438203200377757, "workers": 32, "rss_sum": 151511040, "writeback_seconds": 0.04328721600177232, "exit_seconds": 0.04496508900047047, "elapsed": 0.10992136999993818}
+{"group": 2, "repeat": 2, "width": 32, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.03544513800443383, "workers": 32, "rss_sum": 151506944, "writeback_seconds": 0.04298700799699873, "exit_seconds": 0.045105090001015924, "elapsed": 0.0813153940034681}
+{"group": 2, "repeat": 2, "width": 64, "mode": "standard", "stage": "complete", "ready_seconds": 0.17346223699860275, "workers": 64, "rss_sum": 302833664, "writeback_seconds": 0.06544274000043515, "exit_seconds": 0.07282452499930514, "elapsed": 0.24796521900134394}
+{"group": 2, "repeat": 2, "width": 64, "mode": "exclusive", "workspace": "exclusive", "stage": "complete", "ready_seconds": 0.13741818199923728, "workers": 64, "rss_sum": 302776320, "writeback_seconds": 0.05314099899987923, "exit_seconds": 0.06391953199636191, "elapsed": 0.2031754630006617}
+{"group": 2, "repeat": 2, "width": 64, "mode": "baseline", "stage": "complete", "ready_seconds": 0.41992570699949283, "workers": 64, "rss_sum": 302673920, "writeback_seconds": 0.04919104500004323, "exit_seconds": 0.05281858299713349, "elapsed": 0.47511478800151963}
+{"status": "COMPLETE", "fixture": "3df2fbedc3f9f4baf470a3a1b0984c919f51a8bdc367cda9c2ab539127506429"}

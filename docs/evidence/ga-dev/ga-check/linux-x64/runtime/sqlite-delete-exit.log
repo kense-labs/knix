@@ -1,0 +1,2 @@
+rc-1bcf17568ae4 linux-x64 checksums verified
+SQLite spill, interrupted transaction, recovery and reopen passed delete exit ['native', 'guest', 'upgrade', 'rollback']

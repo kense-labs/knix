@@ -1,0 +1,22 @@
+[
+  {
+    "run": "results",
+    "cases": 108,
+    "passed": 107,
+    "failure": "Round 27 quota. No o23-ready within 5 s. Controller wait timed out after 3 s during cleanup.",
+    "seconds": 10.952999999999975
+  },
+  {
+    "run": "repeat",
+    "cases": 400,
+    "passed": 400,
+    "failure": "Fatal error.\nYour Windows doesn't fully support CET. Please install all available Windows updates."
+  },
+  {
+    "run": "final",
+    "cases": 400,
+    "passed": 400,
+    "benchmark": "Windows PowerShell 5.1",
+    "additional_quota_cases": 100
+  }
+]

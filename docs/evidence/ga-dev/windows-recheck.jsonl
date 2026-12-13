@@ -1,0 +1,4 @@
+{"width": 1, "status": "PASS", "stage": "complete", "ready_seconds": 0.9671723000001293, "workers": 2, "rss_sum": 31281152, "writeback_seconds": 0.04849289999947359, "exit_seconds": 0.08206669999981386, "elapsed": 1.0498334000003524}
+{"width": 8, "status": "PASS", "stage": "complete", "ready_seconds": 1.9625538000000233, "workers": 16, "rss_sum": 250015744, "writeback_seconds": 0.06025649999992311, "exit_seconds": 0.18436019999990094, "elapsed": 2.150042299999768}
+{"width": 32, "status": "PASS", "stage": "complete", "ready_seconds": 2.557298799999444, "workers": 64, "rss_sum": 999591936, "writeback_seconds": 0.07288020000032702, "exit_seconds": 0.6306637000006958, "elapsed": 3.2028620000000956}
+{"width": 64, "status": "PASS", "stage": "complete", "ready_seconds": 4.6703974000001836, "workers": 128, "rss_sum": 1999409152, "writeback_seconds": 0.1168351000005714, "exit_seconds": 1.285341800000424, "elapsed": 5.998412100000678}

@@ -1,0 +1,182 @@
+{
+  "cases": [
+    {
+      "exit": 2,
+      "options": [
+        "--rlimit-nicx",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--rlimit-nicex",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--rlimit-nic",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--rlimit-rtprix",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--rlimit-rtpriox",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--rlimit-rtpri",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--mem-limix",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--mem-limitx",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--mem-limi",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--max-fdx",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--max-fdsx",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--max-fd",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--max-procx",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--max-procsx",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--max-proc",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--timeoux",
+        "1000"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--timeoutx",
+        "1000"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--timeou",
+        "1000"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--output-limix",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--output-limitx",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--output-limi",
+        "10"
+      ]
+    },
+    {
+      "exit": 2,
+      "options": [
+        "--timeout",
+        "1000",
+        "--timeout",
+        "99"
+      ]
+    },
+    {
+      "exit": 124,
+      "options": [
+        "--timeout",
+        "10000",
+        "--timeout",
+        "1000"
+      ]
+    },
+    {
+      "exit": 14,
+      "options": [
+        "--timeout",
+        "1000",
+        "--timeout",
+        "10000"
+      ]
+    }
+  ],
+  "controller": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb",
+  "sample": "5dfdbfac703f9a0a16e2aefb506e9162958a5d696df5d4c0b3c509b0cb08330f",
+  "schema": 1,
+  "target": "windows-x64"
+}

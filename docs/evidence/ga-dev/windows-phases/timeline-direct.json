@@ -1,0 +1,337 @@
+{
+  "controller": "8236e48c2a36ae1f97cbd9e42b3891216b2a282cd5fccb1bdd10dc8f304bab4a",
+  "fixture": "3d226dda5185f29f77352decfce3062d466b05f0061badd747bcf381351766ef",
+  "late": 16,
+  "observations": [
+    {
+      "batch": 0,
+      "events": 0,
+      "index": 0,
+      "interval_us": 2015368.9,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 0,
+      "interval_us": 8069374.2,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 1,
+      "interval_us": 5048758.9,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 2,
+      "interval_us": 5048826.0,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 3,
+      "interval_us": 7035309.3,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 4,
+      "interval_us": 8040016.4,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 5,
+      "interval_us": 6029006.5,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 6,
+      "interval_us": 6056685.4,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 1,
+      "events": 0,
+      "index": 7,
+      "interval_us": 7064820.6,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 0,
+      "interval_us": 12102824.0,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 1,
+      "interval_us": 15666506.0,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 2,
+      "interval_us": 16023142.4,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 3,
+      "interval_us": 14659288.3,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 4,
+      "interval_us": 5625.9,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 5,
+      "interval_us": 13038792.5,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 6,
+      "interval_us": 6456.4,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 7,
+      "interval_us": 19704655.0,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 8,
+      "interval_us": 18696017.1,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 9,
+      "interval_us": 7103.7,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 10,
+      "interval_us": 22067054.5,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 11,
+      "interval_us": 7161.3,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 12,
+      "interval_us": 5772.7,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 13,
+      "interval_us": 7391.6,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 14,
+      "interval_us": 7252.3,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 15,
+      "interval_us": 5728.4,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 16,
+      "interval_us": 21055567.1,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 17,
+      "interval_us": 21725473.1,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 18,
+      "interval_us": 17686968.3,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 19,
+      "interval_us": 7365.2,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 20,
+      "interval_us": 12708249.9,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 21,
+      "interval_us": 17026625.9,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 22,
+      "interval_us": 12071176.0,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 23,
+      "interval_us": 6081.2,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 24,
+      "interval_us": 19037960.4,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 25,
+      "interval_us": 20713487.6,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 26,
+      "interval_us": 16675692.2,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 27,
+      "interval_us": 15016225.7,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 28,
+      "interval_us": 20045687.1,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 29,
+      "interval_us": 18030848.0,
+      "late": true,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 30,
+      "interval_us": 14006283.0,
+      "late": false,
+      "observed_wait_us": null
+    },
+    {
+      "batch": 2,
+      "events": 0,
+      "index": 31,
+      "interval_us": 13657049.4,
+      "late": false,
+      "observed_wait_us": null
+    }
+  ],
+  "scope": "DIAGNOSTIC_ONLY",
+  "status": "FAIL"
+}

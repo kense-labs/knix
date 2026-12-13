@@ -1,0 +1,283 @@
+{
+  "inputs": {
+    "controller": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb",
+    "fixture": "3d226dda5185f29f77352decfce3062d466b05f0061badd747bcf381351766ef",
+    "python": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
+    "system": "Windows-11-10.0.22631-SP0",
+    "width": 16
+  },
+  "logs": {
+    "direct": "6adc918f5e39d038fd43f2d037658a7ad09047973edb52eedb90ef48602c6d95",
+    "nested": "6d4e28cc86d86a1d96c997f46c22047cb87cdc26b93b691ee744d91edc5add49"
+  },
+  "runs": {
+    "direct": {
+      "groups": {
+        "alone": [
+          {
+            "after_relay": 2.0189309999987017,
+            "control_tail": null,
+            "guest_cpu_ms": 15.625,
+            "guest_exit": 2.1005105000003823,
+            "guest_relay": 0.08157950000168057,
+            "last_control_exit": null,
+            "max_control_cpu_ms": null,
+            "observed_at_relay": 0,
+            "observed_at_release": 0,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 2.01510980000603,
+            "control_tail": null,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 2.1006505000041216,
+            "guest_relay": 0.08554069999809144,
+            "last_control_exit": null,
+            "max_control_cpu_ms": null,
+            "observed_at_relay": 0,
+            "observed_at_release": 0,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 2.014034799998626,
+            "control_tail": null,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 2.0931010999993305,
+            "guest_relay": 0.07906630000070436,
+            "last_control_exit": null,
+            "max_control_cpu_ms": null,
+            "observed_at_relay": 0,
+            "observed_at_release": 0,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          }
+        ],
+        "python": [
+          {
+            "after_relay": 2.9922844000029727,
+            "control_tail": 0.08504229999380186,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 3.043945800003712,
+            "guest_relay": 0.05166140000073938,
+            "last_control_exit": 0.01255479999963427,
+            "max_control_cpu_ms": 0.0,
+            "observed_at_relay": 0,
+            "observed_at_release": 3,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 2.021721199998865,
+            "control_tail": 0.08412680000037653,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 2.1005084999997052,
+            "guest_relay": 0.07878730000084033,
+            "last_control_exit": 0.005361299998185132,
+            "max_control_cpu_ms": 0.0,
+            "observed_at_relay": 0,
+            "observed_at_release": 9,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 2.0231600000042818,
+            "control_tail": 0.08555540000088513,
+            "guest_cpu_ms": 15.625,
+            "guest_exit": 2.0819297000052757,
+            "guest_relay": 0.05876970000099391,
+            "last_control_exit": 0.009553200005029794,
+            "max_control_cpu_ms": 15.625,
+            "observed_at_relay": 0,
+            "observed_at_release": 4,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          }
+        ],
+        "version": [
+          {
+            "after_relay": 0.009120300004724413,
+            "control_tail": 15.016716700003599,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.06728190000285394,
+            "guest_relay": 0.05816159999812953,
+            "last_control_exit": 14.706782799999928,
+            "max_control_cpu_ms": 0.0,
+            "observed_at_relay": 10,
+            "observed_at_release": 11,
+            "over_15_after_print": 1,
+            "over_15_kernel_lifetime": 1
+          },
+          {
+            "after_relay": 0.007896399998571724,
+            "control_tail": 17.086848199993256,
+            "guest_cpu_ms": 15.625,
+            "guest_exit": 0.05928789999597939,
+            "guest_relay": 0.051391499997407664,
+            "last_control_exit": 17.046808199993393,
+            "max_control_cpu_ms": 15.625,
+            "observed_at_relay": 11,
+            "observed_at_release": 16,
+            "over_15_after_print": 5,
+            "over_15_kernel_lifetime": 5
+          },
+          {
+            "after_relay": 0.0076259000052232295,
+            "control_tail": 17.122596600005636,
+            "guest_cpu_ms": 15.625,
+            "guest_exit": 0.0921712000053958,
+            "guest_relay": 0.08454530000017257,
+            "last_control_exit": 17.096020900004078,
+            "max_control_cpu_ms": 15.625,
+            "observed_at_relay": 11,
+            "observed_at_release": 16,
+            "over_15_after_print": 5,
+            "over_15_kernel_lifetime": 5
+          }
+        ]
+      },
+      "guest_status": "PASS",
+      "median_after_relay": {
+        "alone": 2.01510980000603,
+        "python": 2.0231600000042818,
+        "version": 0.007896399998571724
+      }
+    },
+    "nested": {
+      "groups": {
+        "alone": [
+          {
+            "after_relay": 0.005041600001277402,
+            "control_tail": null,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.07779429999936838,
+            "guest_relay": 0.07275269999809097,
+            "last_control_exit": null,
+            "max_control_cpu_ms": null,
+            "observed_at_relay": 0,
+            "observed_at_release": 0,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 0.004376599994429853,
+            "control_tail": null,
+            "guest_cpu_ms": 15.625,
+            "guest_exit": 0.07576390000031097,
+            "guest_relay": 0.07138730000588112,
+            "last_control_exit": null,
+            "max_control_cpu_ms": null,
+            "observed_at_relay": 0,
+            "observed_at_release": 0,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 0.004430400003911927,
+            "control_tail": null,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.07962430000043241,
+            "guest_relay": 0.07519389999652049,
+            "last_control_exit": null,
+            "max_control_cpu_ms": null,
+            "observed_at_relay": 0,
+            "observed_at_release": 0,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          }
+        ],
+        "python": [
+          {
+            "after_relay": 0.011428200006776024,
+            "control_tail": 0.08169130000169389,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.06862260000343667,
+            "guest_relay": 0.05719439999666065,
+            "last_control_exit": 0.012615999999979977,
+            "max_control_cpu_ms": 15.625,
+            "observed_at_relay": 0,
+            "observed_at_release": 10,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 0.0046539999966626056,
+            "control_tail": 0.08938050000142539,
+            "guest_cpu_ms": 15.625,
+            "guest_exit": 0.067582499999844,
+            "guest_relay": 0.0629285000031814,
+            "last_control_exit": 0.012458600001991726,
+            "max_control_cpu_ms": 0.0,
+            "observed_at_relay": 0,
+            "observed_at_release": 11,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 0.004339300001447555,
+            "control_tail": 0.08316570000170032,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.07922970000072382,
+            "guest_relay": 0.07489039999927627,
+            "last_control_exit": 0.012527799997769762,
+            "max_control_cpu_ms": 0.0,
+            "observed_at_relay": 0,
+            "observed_at_release": 11,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          }
+        ],
+        "version": [
+          {
+            "after_relay": 0.005358300004445482,
+            "control_tail": 0.06731160000344971,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.0926714000015636,
+            "guest_relay": 0.08731309999711812,
+            "last_control_exit": 0.0058436000035726465,
+            "max_control_cpu_ms": 0.0,
+            "observed_at_relay": 0,
+            "observed_at_release": 1,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 0.006959999998798594,
+            "control_tail": 0.0709181999991415,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.06790429999819025,
+            "guest_relay": 0.06094429999939166,
+            "last_control_exit": 0.018929300000309013,
+            "max_control_cpu_ms": 0.0,
+            "observed_at_relay": 0,
+            "observed_at_release": 9,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          },
+          {
+            "after_relay": 0.004585700000461657,
+            "control_tail": 0.06411490000027698,
+            "guest_cpu_ms": 0.0,
+            "guest_exit": 0.07919419999961974,
+            "guest_relay": 0.07460849999915808,
+            "last_control_exit": 0.020507000001089182,
+            "max_control_cpu_ms": 15.625,
+            "observed_at_relay": 0,
+            "observed_at_release": 8,
+            "over_15_after_print": 0,
+            "over_15_kernel_lifetime": 0
+          }
+        ]
+      },
+      "guest_status": "PASS",
+      "median_after_relay": {
+        "alone": 0.004430400003911927,
+        "python": 0.0046539999966626056,
+        "version": 0.005358300004445482
+      }
+    }
+  },
+  "schema": 1,
+  "scope": "DIAGNOSTIC_ONLY"
+}

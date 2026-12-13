@@ -1,0 +1,15 @@
+{
+  "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit arm64 macos",
+  "checks": 8,
+  "reachable": 8,
+  "ignored_sync": "counterexample",
+  "generation_only": "counterexample",
+  "sha256": {
+    "delivery.py": "aaeaa9fae1738a32be1f11650ee8bf03e3af13fb7a6a8b958922c94f799b5d29",
+    "delivery_state.py": "190116b715ce1d7a0cfee6ccdebaa9c449eec41597d4328745c19e2dafa89d55",
+    "publication.c": "f484d5ed2303e9480deb1e8b07219018af83e8346d0b1f22ec698f8643a5d7a1",
+    "publication.py": "c8ce081962e565a4a18b0c98152cb782bb9112d85e7b221261450d7ec16a8e6a",
+    "verify.py": "3b63548826aeab6d880c15b47db5648aae325934bfda4f42d40683939d1d30f2",
+    "decision.h": "518873574f5fbe13455c4ec98ba1b571f46ad39f9eebc1fe97bc751fe77791a9"
+  }
+}

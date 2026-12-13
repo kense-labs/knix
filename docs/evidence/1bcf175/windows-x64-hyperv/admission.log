@@ -1,0 +1,18 @@
+entry=16781672 segments=3 mapped_bytes=12288
+Windows worker admitted static x86-64 ELF layout entry=16781672 segments=3 mapped_bytes=12288
+knix: Windows user-mode admission requires x86-64 ELF
+knix: Windows user-mode admission requires a static ELF
+knix: malformed ELF image
+knix: guest interpreter requires a read-only file grant
+knix: guest interpreter requires a read-only file grant
+knix: unsupported guest interpreter image
+knix: unsupported instruction at guest address 16786397
+knix: invalid guest arguments
+knix: invalid read-only directory mount
+knix: invalid read-only file grant
+knix: invalid read-only directory mount
+knix: invalid read-only directory mount
+knix: malformed ELF image
+knix: unsupported instruction at guest address 16781674
+knix: ELF code is outside the Windows execution subset
+Windows AppContainer ELF admission and execution passed

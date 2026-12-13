@@ -1,0 +1,66 @@
+{
+  "gates": {
+    "O31": {
+      "evidence": "O31.json",
+      "owner": "product",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O32": {
+      "evidence": "O32.json",
+      "owner": "runtime",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O33": {
+      "evidence": "O33.json",
+      "owner": "runtime",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O34": {
+      "evidence": "O34.json",
+      "owner": "test",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O35": {
+      "evidence": "O35.json",
+      "owner": "review",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O36": {
+      "evidence": "O36.json",
+      "owner": "pilot",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O37": {
+      "evidence": "O37.json",
+      "owner": "performance",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O38": {
+      "evidence": "O38.json",
+      "owner": "release",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O39": {
+      "evidence": "O39.json",
+      "owner": "operations",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    },
+    "O40": {
+      "evidence": "O40.json",
+      "owner": "product",
+      "reason": "unapproved development build",
+      "status": "HOLD"
+    }
+  },
+  "schema": 1,
+  "status": "HOLD"
+}

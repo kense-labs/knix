@@ -1,0 +1,10 @@
+{"attempt": 1, "mode": "native", "case": "maps", "status": "PASS", "exit": 42, "workers_checked": 0, "cleanup": "passed", "seconds": 0.011686615645885468}
+{"attempt": 1, "mode": "Knix", "case": "maps", "status": "PASS", "workspace": "exclusive", "exit": 42, "workers_checked": 0, "cleanup": "passed", "seconds": 0.01703620981425047}
+{"attempt": 1, "mode": "Knix", "case": "exit", "status": "PASS", "workspace": "exclusive", "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.016970859840512276}
+{"attempt": 1, "mode": "Knix", "case": "timeout", "status": "PASS", "workspace": "exclusive", "exit": 124, "workers_checked": 2, "cleanup": "passed", "seconds": 2.003263865597546}
+{"attempt": 1, "mode": "Knix", "case": "quota", "status": "PASS", "workspace": "exclusive", "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.025909638963639736}
+{"attempt": 2, "mode": "native", "case": "maps", "status": "PASS", "exit": 42, "workers_checked": 0, "cleanup": "passed", "seconds": 0.01147007942199707}
+{"attempt": 2, "mode": "Knix", "case": "maps", "status": "PASS", "workspace": "exclusive", "exit": 42, "workers_checked": 0, "cleanup": "passed", "seconds": 0.01621931977570057}
+{"attempt": 2, "mode": "Knix", "case": "exit", "status": "PASS", "workspace": "exclusive", "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.016839800402522087}
+{"attempt": 2, "mode": "Knix", "case": "timeout", "status": "PASS", "workspace": "exclusive", "exit": 124, "workers_checked": 2, "cleanup": "passed", "seconds": 2.0033262511715293}
+{"attempt": 2, "mode": "Knix", "case": "quota", "status": "PASS", "workspace": "exclusive", "exit": 42, "workers_checked": 2, "cleanup": "passed", "seconds": 0.03150818683207035}

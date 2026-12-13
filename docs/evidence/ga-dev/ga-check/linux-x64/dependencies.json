@@ -1,0 +1,59 @@
+{
+  "commit": "df66ba6c4adb55e74fd7a84970d84b83d613d77f",
+  "compiler": {
+    "archive_sha256": "2240ab8656f4f47071ea20b92b47c6f55124d18a22d8dbaaafc5f7d1d8dc97ab",
+    "compiler_sha256": "ac8facff758ec0d9c80c762849d390cb67646b31a9ac7ddcd789c6cbf268bd53",
+    "name": "klang-v0.4.1-linux-x64"
+  },
+  "files": {
+    "example.elf": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 62,
+      "sha256": "847aa420868bb747324a7640190529301942b795396fbe4c588635b260c81772"
+    },
+    "knix": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6"
+      ],
+      "loader": "/lib64/ld-linux-x86-64.so.2",
+      "machine": 62,
+      "sha256": "d098cc9e347d077823fbcc856b8e018fa671d43bc202b143df1cb744d607c145"
+    },
+    "knix-bootstrap": {
+      "format": "ELF64",
+      "imports": [
+        "libc.so.6"
+      ],
+      "loader": "/lib64/ld-linux-x86-64.so.2",
+      "machine": 62,
+      "sha256": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f"
+    },
+    "knixctl.py": {
+      "format": "Python",
+      "imports": [
+        "argparse",
+        "datetime",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "subprocess",
+        "sys",
+        "time",
+        "zipfile"
+      ],
+      "sha256": "405c574f6c5298d8e09df22fa6fed013c3483283a061789284d4f3e84639289d"
+    }
+  },
+  "kind": "knix-direct-dependencies",
+  "rebuild_sha256": "3db5d3bfc4a9a428a9e503bd23d83545791afe20858951b3fa5b64d5328e44f5",
+  "sbom_sha256": "944ac642679cb85b9a19dd2cc4e5e0d69696458b28f3f0175640f8dfe02cc351",
+  "schema": 1,
+  "source_sha256": "d36700368c443ef926eb0337cf6811a2b7e8d400d38a91df69b8ebb9cc9080ef",
+  "target": "linux-x64",
+  "zip_sha256": "6d2eaffdf237113276ded3131180eef394526d39131dff6bfffd0d667dd07f96"
+}

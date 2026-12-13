@@ -1,0 +1,13 @@
+{"system": "Windows-11-10.0.22631-SP0", "sha256": {"exit_api.exe": "8f4a05c5325b4243008309e87604cb82a3ea5282b389402786df99b23d5b5428", "exit_api.c": "59dcf4e53ac91b4de16c37fc64e6c6916b534b9550402edff4d077f04b89bcf0", "windows_exit_api.py": "0bf292ab608c2d2e950c44d7a9699124a080fce96aaa1f585420faeeeef50e5f"}}
+{"mode": "crt", "elapsed": 0.07471689999874798, "interval_us": 1426.2, "exit": 42}
+{"mode": "api", "elapsed": 0.08575510000082431, "interval_us": 53.6, "exit": 42}
+{"mode": "api", "elapsed": 0.07708810000258381, "interval_us": 51.4, "exit": 42}
+{"mode": "crt", "elapsed": 0.07188169999790261, "interval_us": 998.4, "exit": 42}
+{"mode": "crt", "elapsed": 0.10512750000270898, "interval_us": 1040.3, "exit": 42}
+{"mode": "api", "elapsed": 0.06781140000020969, "interval_us": 46.9, "exit": 42}
+{"mode": "api", "elapsed": 0.06430940000063856, "interval_us": 43.2, "exit": 42}
+{"mode": "crt", "elapsed": 0.06487539999943692, "interval_us": 984.1, "exit": 42}
+{"mode": "crt", "elapsed": 0.07264869999926304, "interval_us": 1007.9, "exit": 42}
+{"mode": "api", "elapsed": 0.06493250000130502, "interval_us": 50.2, "exit": 42}
+{"mode": "api", "elapsed": 0.06771650000155205, "interval_us": 50.0, "exit": 42}
+{"mode": "crt", "elapsed": 0.06500720000258298, "interval_us": 1012.7, "exit": 42}

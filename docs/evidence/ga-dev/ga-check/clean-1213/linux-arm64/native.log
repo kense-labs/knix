@@ -1,0 +1,12 @@
+rc-222c371c9809 linux-arm64 checksums verified
+standard guest exit 124 rejected
+standard guest exit 125 rejected
+exclusive guest exit 124 rejected
+exclusive guest exit 125 rejected
+run passed
+recover passed
+valid passed
+linux-arm64 42 package vector transfers passed 764489ddb09a1baa2812597f907a1652eba6d288a0e4006605d9677fdd490b7b
+diagnostics passed {'schema': 1, 'host': 'linux', 'backend': 'ptrace', 'machine': 183, 'page_size': 4096, 'execution': True, 'runtime_probe': False}
+rc-222c371c9809 linux-arm64 checksums verified
+installed operator policy, audit and redaction passed

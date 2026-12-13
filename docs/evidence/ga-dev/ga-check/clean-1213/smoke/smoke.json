@@ -1,0 +1,81 @@
+{
+  "inputs": {
+    "concurrent.elf": "a60e58930e347c28c58750f8fd7f7228ae566917f74076fb698b353e6020a57e",
+    "knix": "d098cc9e347d077823fbcc856b8e018fa671d43bc202b143df1cb744d607c145",
+    "knix-bootstrap": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f",
+    "lifecycle.elf": "b2c5ac9b3935a26cf9ca88d6ae96bcaed0b620b95aac7e11ba6bd942f67afc0e"
+  },
+  "modes": {
+    "exclusive": {
+      "cases": 10,
+      "cycles": 3600,
+      "inputs": {
+        "concurrent.elf": "a60e58930e347c28c58750f8fd7f7228ae566917f74076fb698b353e6020a57e",
+        "knix": "d098cc9e347d077823fbcc856b8e018fa671d43bc202b143df1cb744d607c145",
+        "knix-bootstrap": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f",
+        "lifecycle.elf": "b2c5ac9b3935a26cf9ca88d6ae96bcaed0b620b95aac7e11ba6bd942f67afc0e"
+      },
+      "logs": {
+        "concurrency": {
+          "bytes": 1795,
+          "sha256": "0d3ce26db97ded39eb9032d29d54230136fa2709a20813fb2c4d3731bfb4fd4e"
+        },
+        "endurance": {
+          "bytes": 813,
+          "sha256": "b79f266f3a7619e7b9d1e88b1e8d85b52bdc2f4b122501c102ddc27e7a176a7b"
+        },
+        "preflight": {
+          "bytes": 816,
+          "sha256": "d53890633a0bd0e127fd7bd330a09ea75e6df2414d4a489edefca112cf115809"
+        },
+        "repeat": {
+          "bytes": 1743,
+          "sha256": "9edd9a5f7b02baed05ba21a478946f5b0303710feb727f3695a04446f3ed48d1"
+        },
+        "resident": {
+          "bytes": 7565,
+          "sha256": "3c73dd7fb1ce1d2683eeaa3d10d7843bd6ebeff4ab36b8fd04b1c09dcb5cb52e"
+        }
+      },
+      "schema": 1,
+      "status": "SMOKE_ONLY",
+      "workspace": "exclusive"
+    },
+    "standard": {
+      "cases": 10,
+      "cycles": 3700,
+      "inputs": {
+        "concurrent.elf": "a60e58930e347c28c58750f8fd7f7228ae566917f74076fb698b353e6020a57e",
+        "knix": "d098cc9e347d077823fbcc856b8e018fa671d43bc202b143df1cb744d607c145",
+        "knix-bootstrap": "375547346889d9c3b3667c167ce4410e2f2dc7b17f0b3f559de02e96e0dbcc3f",
+        "lifecycle.elf": "b2c5ac9b3935a26cf9ca88d6ae96bcaed0b620b95aac7e11ba6bd942f67afc0e"
+      },
+      "logs": {
+        "concurrency": {
+          "bytes": 1690,
+          "sha256": "81dec712d5ad4739031030dba8571deead1ad1613201e245d50ab0852bda24ff"
+        },
+        "endurance": {
+          "bytes": 788,
+          "sha256": "9753e6c058bfcc03fc443d56338610e38eafd58b3553e1e399969412bc1be72b"
+        },
+        "preflight": {
+          "bytes": 788,
+          "sha256": "55937a05ec6f227ac500611845c756b505c45d11c2f73935e2f9c02cb6bab162"
+        },
+        "repeat": {
+          "bytes": 1538,
+          "sha256": "03d89012da55316fa4decc75968591e6d7080d789f9c5d4b6191e3e9abe13592"
+        },
+        "resident": {
+          "bytes": 6812,
+          "sha256": "af31b49468f0328c3da0ee02e9a3078de87fff3af6f13fd12fe9d83de7938961"
+        }
+      },
+      "schema": 1,
+      "status": "SMOKE_ONLY"
+    }
+  },
+  "status": "SMOKE_ONLY",
+  "zip_sha256": "14aacd026ce587a9f45afc6dc73271e34dcd76433b20c21e66f789938e4dc1ac"
+}

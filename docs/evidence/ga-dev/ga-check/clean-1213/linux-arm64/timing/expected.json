@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "pilot_id": "engineering-sqlite-demo",
+  "image": "fe64b1ed12bf1c6b3fee2aa6ad1d77e57515b9771cdbc98cd97bf59272870dff",
+  "dataset": "5defa614297346a1d84854ad88777c1033109413887c965dbdd65e674e6be0c6",
+  "spec_sha256": "d4601c88a03b96e861a3d0a543e1a2f82b6b69273fe5d26ae2501d6038203bf5",
+  "run": {
+    "stdout": "cc3c9d6d8e9b8c4a589396f685827a456775ae95477064f1bdc392c4dff891fd",
+    "workspace": "ceb767ab526e4779f2a5694ee8ae9c0ae9253fc8154440c9e16831689beeb7cf"
+  },
+  "recover": {
+    "stdout": "adcc4dba60b840868af38b828aeb8e740af79ad3c0505599b755b13aa002d823",
+    "workspace": "5a3126381d928db0e2cb0d860a700392c8e437cc4295d3732acc46b6d3721d73"
+  }
+}

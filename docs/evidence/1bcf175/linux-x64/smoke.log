@@ -1,0 +1,5 @@
+rc-1bcf17568ae4 linux-x64 checksums verified
+inspect exit 0
+run exit 42
+run exit 0
+run exit 124

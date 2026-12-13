@@ -17,6 +17,45 @@ env:
   FULL: ${{ inputs.soak || github.ref == 'refs/heads/verify/rc-soak' }}
 
 jobs:
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [formal, entry_proof]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify generated policy and ELF functions
+        run: |
+          curl -fsSL --retry 3 https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb -o cbmc.deb
+          echo 'b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8  cbmc.deb' | sha256sum -c -
+          dpkg-deb -x cbmc.deb build/tools
+          export CBMC="$PWD/build/tools/usr/bin/cbmc"
+          sh tests/${{ matrix.suite }}/check.sh
+          if [ "${{ matrix.suite }}" = formal ]; then
+            python3 tests/workspace_proof/selection.py build/formal/linux/controller.c
+            python3 tests/delivery_proof/publication.py
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.suite }}-${{ github.sha }}
+          path: |
+            build/formal/check.c
+            build/formal/*/controller.c
+            build/entry-proof/*/controller.c
+            build/formal/**/*.log
+            build/formal/**/generated.h
+            build/formal/**/effective.h
+            build/formal/**/decimal.h
+            build/formal/report.json
+            build/entry-proof/**/*.log
+            build/entry-proof/**/*.h
+            build/entry-proof/report.json
+            build/workspace-proof/
+            build/delivery-proof/
+
   contracts:
     strategy:
       fail-fast: false
@@ -35,7 +74,47 @@ jobs:
           mkdir -p build
           (git rev-parse HEAD; uname -srm; getconf PAGESIZE; cc --version; sh scripts/toolchain.sh) > build/environment.txt 2>&1
           python3 tests/test_apps.py
+          python3 tests/test_qualification.py
+          python3 tests/test_ga_check.py
+          python3 tests/test_ga_evidence.py
+          python3 tests/test_stability.py
+          python3 tests/test_sqlite_recovery.py
+          python3 tests/test_git_recovery.py
+          python3 tests/test_proof_bundle.py
+          python3 tests/test_proof_arm64.py
+          python3 tests/test_provenance.py
+          python3 tests/test_macos_inventory.py
+          python3 tests/test_operator_inventory.py
+          python3 tests/test_decimal_proof.py
+          python3 tests/test_grant_proof.py
+          python3 tests/test_output_proof.py
+          python3 tests/test_writev_release.py
+          python3 tests/test_delivery_state.py
+          python3 tests/benchmark/test_launch.py
+          python3 tests/benchmark/test_windows_evidence.py
           make check K="$(sh scripts/toolchain.sh)"
+          python3 tests/diagnostics.py build/knix
+          python3 tests/entry_proof/inspect_entry.py build/knix
+          python3 tests/check_entry_matrix.py
+          python3 tests/entry_matrix.py build/knix > build/entry-matrix.json
+      - name: Compare native and guest vector transfers
+        if: runner.os == 'Linux'
+        run: |
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/host_vectors.k build/host-vectors.elf static
+          python3 tests/host_vectors.py build/knix build/host-vectors.elf build/host-vectors.json
+      - name: Compare Git conflict recovery and SQLite transaction recovery
+        if: runner.os == 'Linux'
+        run: |
+          python3 tests/sqlite_contention.py --knix build/knix --report build/sqlite-contention.json
+          python3 tests/sqlite_workspace.py --knix build/knix --guard --report build/sqlite-workspace.json
+          python3 tests/git_recovery.py --knix build/knix --report build/git-recovery.json
+          python3 tests/workspace_recovery.py --knix build/knix --report build/sqlite-exclusive-recovery.json
+          for journal in delete wal; do
+            for fault in exit timeout; do
+              python3 tests/sqlite_recovery.py --knix build/knix --journal "$journal" --fault "$fault" \
+                --report "build/sqlite-recovery-$journal-$fault.json"
+            done
+          done
       - name: Verify Linux x86-64 descriptors and futexes
         if: matrix.runner == 'ubuntu-24.04'
         run: |
@@ -260,15 +339,53 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/rc_sample.k build/example.elf
+            python3 tests/workspace_mounts.py build/knix build/example.elf build/workspace-mounts.json
+            CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/output_proof/quota.k build/output-quota.elf static
+            python3 tests/output_proof/guest.py build/knix build/output-quota.elf build/output-quota.json
             python3 scripts/package.py build --sample build/example.elf --target "linux-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
           else
             python3 scripts/package.py build --target macos-arm64
           fi
-          cp tests/package_smoke.py build/packages/
+          python3 tests/repackage.py build/packages
+          python3 scripts/rebuild.py build/packages/*.zip build/packages/rebuild.json
+          python3 tests/check_entry_matrix.py build/entry-matrix.json build/packages/rebuild.json
+          target=$(python3 -c "import json; print(json.load(open('build/packages/rebuild.json'))['target'])")
+          python3 scripts/delivery.py inventory build/packages/dependencies.json build/packages/*.zip \
+            build/packages/rebuild.json --target "$target" --commit "$(git rev-parse HEAD)"
+          if [ "$RUNNER_OS" = Linux ]; then
+            python3 tests/package_vectors.py build/packages/*.zip build/packages/rebuild.json build/host-vectors.elf build/package-vectors.json --target "$target" --commit "$(git rev-parse HEAD)"
+            if [ "$target" = linux-x64 ]; then
+              python3 scripts/ga_reproduce.py build/packages build/packages/reproduction.json --commit "$(git rev-parse HEAD)"
+            fi
+            python3 scripts/linux_inventory.py build build/packages/dependencies.json build/packages/linux-host.json
+            python3 tests/check_linux_inventory.py build build/packages/dependencies.json build/packages/linux-host.json
+            /usr/bin/python3 tests/operator_inventory.py build/packages build/packages/operator-ubuntu.json
+            /usr/bin/python3 scripts/operator_linux.py build/packages/operator-ubuntu.json build/packages/operator-elf.json --sources build/packages/operator-sources.json
+          elif [ "$RUNNER_OS" = macOS ]; then
+            unzip -p build/packages/*.zip example.elf > build/mac-sample.elf
+            python3 scripts/macos_inventory.py build/knix build/mac-sample.elf build/packages/dependencies.json build/packages/macos-host.json
+            python3 tests/check_macos_inventory.py build/knix build/mac-sample.elf build/packages/dependencies.json build/packages/macos-host.json
+          fi
+          python3 tests/test_delivery.py build/packages/*.zip build/packages/rebuild.json --native
+          cp tests/package_smoke.py tests/operator_policy.py tests/operator_inventory.py build/packages/
+          mkdir -p build/packages/decimal_proof
+          cp tests/decimal_proof/cli.py build/packages/decimal_proof/
+          mkdir -p build/packages/grant_proof
+          cp tests/grant_proof/cli_grants.py build/packages/grant_proof/
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-${{ matrix.runner }}
           path: build/packages/
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: proof-input-linux-${{ matrix.runner == 'ubuntu-24.04-arm' && 'arm64' || 'x64' }}
+          path: |
+            build/knix.c
+            build/knix
+            build/knix-bootstrap
+          if-no-files-found: error
           retention-days: 14
       - name: Build lifecycle test bundle
         if: runner.os == 'Linux'
@@ -276,6 +393,7 @@ jobs:
           mkdir suite
           cp build/knix build/knix-bootstrap suite/
           CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/o23_lifecycle.k suite/lifecycle.elf static
+          CC=musl-gcc K="$(sh scripts/toolchain.sh)" python3 tests/fixtures/build.py tests/fixtures/concurrent.k suite/concurrent.elf
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
@@ -289,7 +407,14 @@ jobs:
           retention-days: 14
           path: |
             build/environment.txt
+            build/entry-matrix.json
             build/applications.json
+            build/sqlite-*.json
+            build/git-recovery.json
+            build/host-vectors.elf
+            build/package-vectors.json
+            build/workspace-mounts.json
+            build/output-quota.json
             build/benchmark*.json
 
   windows-build:
@@ -305,13 +430,25 @@ jobs:
           tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
           ZIG="$RUNNER_TEMP/zig-x86_64-linux-0.16.0/zig"
           K_BIN="$(sh scripts/toolchain.sh)"
-          make windows-admission-test K="$K_BIN" ZIG="$ZIG"
+          make windows-admission-test K="$K_BIN" ZIG="$ZIG" WINDOWS_LDFLAGS=-s
           make optee-runner-source K="$K_BIN" ZIG="$ZIG"
           CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" KFLAGS="--offline" \
             python3 tests/fixtures/build.py tests/benchmark/workload.k build/windows-user-mode/benchmark-workload.elf static
-          CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" python3 tests/fixtures/build.py tests/fixtures/rc_sample.k build/example.elf
+          CC="$ZIG cc -target x86_64-linux-musl -s" K="$K_BIN" python3 tests/fixtures/build.py tests/fixtures/rc_sample.k build/example.elf
+          CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" python3 tests/fixtures/build.py tests/fixtures/concurrent.k build/windows-user-mode/concurrent.elf
+          CC="$ZIG cc -target x86_64-linux-musl -s" K="$K_BIN" python3 tests/fixtures/build.py tests/output_proof/quota.k build/windows-user-mode/output-quota.elf static
           python3 scripts/package.py build/windows-user-mode --target windows-x64 --sample build/example.elf
-          cp tests/package_smoke.py build/packages/
+          python3 tests/repackage.py build/packages
+          python3 scripts/rebuild.py build/packages/*.zip build/packages/rebuild.json --zig "$ZIG"
+          target=$(python3 -c "import json; print(json.load(open('build/packages/rebuild.json'))['target'])")
+          python3 scripts/delivery.py inventory build/packages/dependencies.json build/packages/*.zip \
+            build/packages/rebuild.json --target "$target" --commit "$(git rev-parse HEAD)"
+          python3 tests/test_delivery.py build/packages/*.zip build/packages/rebuild.json
+          cp tests/package_smoke.py tests/operator_policy.py tests/operator_inventory.py build/packages/
+          mkdir -p build/packages/decimal_proof
+          cp tests/decimal_proof/cli.py build/packages/decimal_proof/
+          mkdir -p build/packages/grant_proof
+          cp tests/grant_proof/cli_grants.py build/packages/grant_proof/
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-windows-2025
@@ -326,6 +463,91 @@ jobs:
             build/windows-user-mode/*.elf
             build/windows-user-mode/interpreter.so
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proof-input-windows-x64
+          path: |
+            build/windows-user-mode/knix.c
+            build/windows-user-mode/knix.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  release-proofs:
+    needs: [formal, contracts, windows-build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-ubuntu-24.04
+          path: candidates/linux-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-windows-2025
+          path: candidates/windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: proof-input-linux-x64
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          name: proof-input-windows-x64
+          path: build/windows-user-mode
+      - uses: actions/download-artifact@v4
+        with:
+          name: formal-${{ github.sha }}
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          name: entry_proof-${{ github.sha }}
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-ubuntu-24.04-arm
+          path: candidates/linux-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: proof-input-linux-arm64
+          path: build/arm64
+      - name: Verify x64 proof bindings and replay the ARM64 model
+        run: |
+          curl -fsSL --retry 3 https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb -o cbmc.deb
+          echo 'b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8  cbmc.deb' | sha256sum -c -
+          dpkg-deb -x cbmc.deb build/tools
+          export CBMC="$PWD/build/tools/usr/bin/cbmc"
+          export K="$(KNIX_USE_PINNED_TOOLCHAIN=1 sh scripts/toolchain.sh)"
+          mkdir -p build/verified
+          python3 tests/proof_release.py candidates --commit "$(git rev-parse HEAD)" --report build/verified/release-proofs.json
+          python3 tests/archive_solver_logs.py build/verified/release-proofs.json
+          python3 tests/output_proof/file_vectors.py build/knix.c build/verified/file-vectors
+          sudo apt-get update
+          (cd build && apt-get download z3=4.8.12-3.1build1)
+          echo '3b15884d5f77563b2941f5c679ce9c3d252d098340094f46b891bc57603e3793  build/z3_4.8.12-3.1build1_amd64.deb' | sha256sum -c -
+          dpkg-deb -x build/z3_4.8.12-3.1build1_amd64.deb build/z3
+          python3 tests/ga_arithmetic_proof.py build/verified/slo-proof.json --z3 build/z3/usr/bin/z3
+          python3 tests/ga_resident_proof.py build/verified/resident-proof.json --z3 build/z3/usr/bin/z3
+          python3 tests/ga_rate_proof.py build/verified/rate-proof.json --z3 build/z3/usr/bin/z3
+          python3 tests/ga_checkpoint_proof.py build/verified/checkpoint-proof.json --z3 build/z3/usr/bin/z3
+          python3 tests/ga_cancellation_proof.py build/verified/cancellation-proof.json --z3 build/z3/usr/bin/z3
+          python3 tests/proof_arm64.py candidates/linux-arm64 build/verified/release-proofs.json build/arm64 build/verified/linux-arm64 --commit "$(git rev-parse HEAD)"
+          python3 tests/compare_solver_logs.py build/verified/release-proofs.json build/verified/linux-arm64/report.json
+          python3 tests/decimal_proof/check.py build/knix.c build/windows-user-mode/knix.c build/arm64/knix.c build/verified/release-proofs.json build/verified/linux-arm64/report.json build/verified/decimal
+          python3 tests/grant_proof/check.py build/knix.c build/windows-user-mode/knix.c build/arm64/knix.c build/verified/release-proofs.json build/verified/linux-arm64/report.json build/verified/decimal/report.json build/verified/grants
+          python3 tests/output_proof/check.py build/knix.c build/windows-user-mode/knix.c build/arm64/knix.c build/verified/release-proofs.json build/verified/linux-arm64/report.json build/verified/output
+          python3 tests/output_proof/check.py build/knix.c build/windows-user-mode/knix.c build/arm64/knix.c build/verified/release-proofs.json build/verified/linux-arm64/report.json build/verified/output/vector --vector
+          python3 tests/output_proof/check.py build/knix.c build/windows-user-mode/knix.c build/arm64/knix.c build/verified/release-proofs.json build/verified/linux-arm64/report.json build/verified/output/table --table
+          python3 scripts/ga_source.py candidates/linux-x64/rebuild.json
+          python3 scripts/ga_proofs.py candidates build/verified --commit "$(git rev-parse HEAD)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-proofs-${{ github.sha }}
+          path: |
+            build/verified/
+            build/delivery-proof/
+          if-no-files-found: error
+          retention-days: 14
+
   windows-runtime:
     needs: windows-build
     runs-on: windows-2025
@@ -336,6 +558,28 @@ jobs:
         with:
           name: windows-user-mode-suite
           path: suite
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-windows-2025
+          path: delivery-candidate
+      - name: Exercise native Windows offline signature verification
+        shell: pwsh
+        run: |
+          $archives = @(Get-ChildItem delivery-candidate -Filter '*.zip')
+          if ($archives.Count -ne 1) { throw 'Expected one Windows candidate' }
+          python tests/test_delivery.py $archives[0].FullName delivery-candidate/rebuild.json --native
+      - name: Test offline withdrawal durability
+        run: python tests/test_delivery_state.py
+      - name: Check Windows JSON diagnostics
+        run: python tests/diagnostics.py suite/knix.exe
+      - name: Check Windows ELF entry boundaries
+        run: python tests/entry_proof/inspect_entry.py suite/knix.exe
+      - name: Verify each Windows ELF segment position against the rebuilt package
+        shell: pwsh
+        run: |
+          python tests/entry_matrix.py suite/knix.exe > suite/entry-matrix.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/check_entry_matrix.py suite/entry-matrix.json delivery-candidate/rebuild.json
       - name: Run native Windows AppContainer admission and runtime suite
         working-directory: suite
         shell: pwsh
@@ -343,11 +587,19 @@ jobs:
           .\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf .\interpreter.so .\files-x86-64.elf
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: python -m pip install psutil==7.2.2
+      - name: Record controller modules during Windows guest execution
+        run: python tests/windows_inventory.py suite/knix.exe suite/concurrent.elf delivery-candidate/dependencies.json suite/windows-host.json
       - name: Verify O23 Windows writeback, output quota and teardown
         shell: pwsh
         run: |
           python tests/o23_lifecycle.py suite/o23-lifecycle-x86-64.elf --knix suite/knix.exe
+          python tests/output_proof/guest.py suite/knix.exe suite/output-quota.elf suite/output-quota.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Windows descendants exit after abrupt controller termination
+        run: python tests/windows_controller_exit.py suite
+      - name: Measure controller output and exit under concurrent Windows workloads
+        if: env.FULL == 'true'
+        run: python tests/benchmark/windows_phases.py suite/knix.exe suite/concurrent.elf suite/phases.jsonl
       - name: Verify O24 Ubuntu Bash dynamic linking and interactive PTY
         shell: pwsh
         run: |
@@ -368,7 +620,12 @@ jobs:
         if: always()
         with:
           name: evidence-Windows-X64-${{ github.sha }}
-          path: suite/benchmark*.json
+          path: |
+            suite/benchmark*.json
+            suite/phases.jsonl
+            suite/windows-host.json
+            suite/entry-matrix.json
+            suite/output-quota.json
           retention-days: 14
 
   lifecycle:
@@ -395,6 +652,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install psutil==7.2.2
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: candidate-${{ matrix.os }}
+          path: pilot-candidate
+      - name: Check packaged SQLite results against independent expectations
+        if: runner.os == 'Linux'
+        run: python tests/ga_pilot_smoke.py pilot-candidate
       - name: Exercise teardown and idle resource use
         shell: bash
         run: |
@@ -405,6 +670,9 @@ jobs:
             chmod +x suite/*
             set -- suite/lifecycle.elf --knix suite/knix
           fi
+          widths="1 8"
+          if [ "$FULL" = true ]; then widths="1 8 32 64"; fi
+          python tests/concurrency.py suite/concurrent.elf --knix "$3" --report concurrency.jsonl --width $widths
           python tests/test_lifecycle.py "$@"
           rounds=2
           seconds=30
@@ -436,6 +704,21 @@ jobs:
         with:
           python-version: '3.12'
       - run: python candidate/package_smoke.py candidate ${{ github.sha }}
+      - run: python candidate/operator_policy.py candidate
+      - run: python candidate/operator_inventory.py candidate operator-runtime.json
+      - if: runner.os != 'macOS'
+        run: python candidate/decimal_proof/cli.py candidate decimal.json
+      - if: runner.os != 'macOS'
+        run: python candidate/grant_proof/cli_grants.py candidate grants.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: operator-runtime-${{ matrix.runner }}-${{ github.sha }}
+          path: |
+            operator-runtime.json
+            decimal.json
+            grants.json
+          if-no-files-found: error
+          retention-days: 14
 
   compare-arm:
     if: github.ref == 'refs/heads/verify/o28-arm'

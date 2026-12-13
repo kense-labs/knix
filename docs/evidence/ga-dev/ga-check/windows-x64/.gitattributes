@@ -1,0 +1,2 @@
+# Hash the raw Windows observations including their CRLF endings.
+all-*.jsonl -text

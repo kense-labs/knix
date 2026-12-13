@@ -1,0 +1,18 @@
+{
+  "cases": {
+    "division": {
+      "query_sha256": "1b863c90618cd80aca4123be8dcacea7d753b61687aa93b461426d334ee797a3",
+      "response": "unsat"
+    },
+    "omitted-period": {
+      "query_sha256": "676990b69ec392c290a58bfe49403c6134fbd67877a15f2b1d44b699a15f3af8",
+      "response": "sat"
+    },
+    "rate": {
+      "query_sha256": "2f7a5ac5e6e11840156a7c850105bc29337702fdd850c33fbbdd3791b8d05734",
+      "response": "unsat"
+    }
+  },
+  "checker_sha256": "0c9726d8da8b2791b1857b2bfa7828189c8619285a5f8d10b6ab79e88468b2ce",
+  "solver_sha256": "c05be002097e2f2106efeeac03e58032e3f5cca10104f95d7a0ddc0bd3f907cb"
+}

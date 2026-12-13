@@ -1,0 +1,178 @@
+{
+  "standard/1/psutil": {
+    "launch_seconds": 0.000545908696949482,
+    "spawn_seconds": 0.00045721838250756264,
+    "waiting_seconds": 0.010123976971954107,
+    "sampling_seconds": 0.018264279700815678,
+    "ready_seconds": 0.028910208493471146,
+    "exit_seconds": 0.030619806610047817,
+    "elapsed": 0.05938530387356877,
+    "rss_sum": 5627904.0,
+    "workers": 1.0
+  },
+  "standard/1/local": {
+    "launch_seconds": 0.0005699833855032921,
+    "spawn_seconds": 0.00047186994925141335,
+    "waiting_seconds": 0.010128536261618137,
+    "sampling_seconds": 0.00041783135384321213,
+    "ready_seconds": 0.011193242389708757,
+    "exit_seconds": 0.04608921008184552,
+    "elapsed": 0.0573670594021678,
+    "rss_sum": 5627904.0,
+    "workers": 1.0
+  },
+  "standard/8/psutil": {
+    "launch_seconds": 0.00463531631976366,
+    "spawn_seconds": 0.003310676198452711,
+    "waiting_seconds": 0.010473599657416344,
+    "sampling_seconds": 0.15909819025546312,
+    "ready_seconds": 0.1740424484014511,
+    "exit_seconds": 0.04004167718812823,
+    "elapsed": 0.21417903201654553,
+    "rss_sum": 44929024.0,
+    "workers": 8.0
+  },
+  "standard/8/local": {
+    "launch_seconds": 0.004149775020778179,
+    "spawn_seconds": 0.0031572720035910606,
+    "waiting_seconds": 0.010367212817072868,
+    "sampling_seconds": 0.00357264606282115,
+    "ready_seconds": 0.018410273361951113,
+    "exit_seconds": 0.043463978450745344,
+    "elapsed": 0.06257900828495622,
+    "rss_sum": 44955648.0,
+    "workers": 8.0
+  },
+  "standard/32/psutil": {
+    "launch_seconds": 0.015733130741864443,
+    "spawn_seconds": 0.011132760439068079,
+    "waiting_seconds": 0.0011908505111932755,
+    "sampling_seconds": 0.579136383254081,
+    "ready_seconds": 0.5959899206645787,
+    "exit_seconds": 0.034817932173609734,
+    "elapsed": 0.628018906340003,
+    "rss_sum": 179664896.0,
+    "workers": 32.0
+  },
+  "standard/32/local": {
+    "launch_seconds": 0.014543811790645123,
+    "spawn_seconds": 0.010832296218723059,
+    "waiting_seconds": 0.0006816433742642403,
+    "sampling_seconds": 0.010554267093539238,
+    "ready_seconds": 0.02663804031908512,
+    "exit_seconds": 0.0479707308113575,
+    "elapsed": 0.07411138853058219,
+    "rss_sum": 179677184.0,
+    "workers": 32.0
+  },
+  "standard/64/psutil": {
+    "launch_seconds": 0.02255432028323412,
+    "spawn_seconds": 0.017335532698780298,
+    "waiting_seconds": 0.0023490842431783676,
+    "sampling_seconds": 1.1976240468211472,
+    "ready_seconds": 1.224122884683311,
+    "exit_seconds": 0.054752754513174295,
+    "elapsed": 1.2827226161025465,
+    "rss_sum": 359387136.0,
+    "workers": 64.0
+  },
+  "standard/64/local": {
+    "launch_seconds": 0.02379411645233631,
+    "spawn_seconds": 0.019031090196222067,
+    "waiting_seconds": 0.0009526414796710014,
+    "sampling_seconds": 0.014811078552156687,
+    "ready_seconds": 0.040920022409409285,
+    "exit_seconds": 0.04432701971381903,
+    "elapsed": 0.08661675918847322,
+    "rss_sum": 359067648.0,
+    "workers": 64.0
+  },
+  "exclusive/1/psutil": {
+    "launch_seconds": 0.000681611243635416,
+    "spawn_seconds": 0.000532825943082571,
+    "waiting_seconds": 0.010160351637750864,
+    "sampling_seconds": 0.028378792107105255,
+    "ready_seconds": 0.03927450627088547,
+    "exit_seconds": 0.018245508894324303,
+    "elapsed": 0.058861376252025366,
+    "rss_sum": 5625856.0,
+    "workers": 1.0
+  },
+  "exclusive/1/local": {
+    "launch_seconds": 0.0004335269331932068,
+    "spawn_seconds": 0.0003317687660455704,
+    "waiting_seconds": 0.010122543666511774,
+    "sampling_seconds": 0.00035379640758037567,
+    "ready_seconds": 0.010963378939777613,
+    "exit_seconds": 0.04631486441940069,
+    "elapsed": 0.0573495770804584,
+    "rss_sum": 5627904.0,
+    "workers": 1.0
+  },
+  "exclusive/8/psutil": {
+    "launch_seconds": 0.004543785005807877,
+    "spawn_seconds": 0.003136103041470051,
+    "waiting_seconds": 0.010438956320285797,
+    "sampling_seconds": 0.16054395120590925,
+    "ready_seconds": 0.1706814873032272,
+    "exit_seconds": 0.037313930690288544,
+    "elapsed": 0.21325232926756144,
+    "rss_sum": 44951552.0,
+    "workers": 8.0
+  },
+  "exclusive/8/local": {
+    "launch_seconds": 0.004079306032508612,
+    "spawn_seconds": 0.0030140429735183716,
+    "waiting_seconds": 0.010368488729000092,
+    "sampling_seconds": 0.003588770516216755,
+    "ready_seconds": 0.018216893542557955,
+    "exit_seconds": 0.043633542489260435,
+    "elapsed": 0.06260552490130067,
+    "rss_sum": 44953600.0,
+    "workers": 8.0
+  },
+  "exclusive/32/psutil": {
+    "launch_seconds": 0.015123454388231039,
+    "spawn_seconds": 0.01088300021365285,
+    "waiting_seconds": 0.0011919406242668629,
+    "sampling_seconds": 0.5800550919957459,
+    "ready_seconds": 0.5993730719201267,
+    "exit_seconds": 0.03217636328190565,
+    "elapsed": 0.6271040611900389,
+    "rss_sum": 179802112.0,
+    "workers": 32.0
+  },
+  "exclusive/32/local": {
+    "launch_seconds": 0.013727350160479546,
+    "spawn_seconds": 0.010810575913637877,
+    "waiting_seconds": 0.0004998161457479,
+    "sampling_seconds": 0.00788115430623293,
+    "ready_seconds": 0.022550474852323532,
+    "exit_seconds": 0.05052775517106056,
+    "elapsed": 0.07552084233611822,
+    "rss_sum": 179716096.0,
+    "workers": 32.0
+  },
+  "exclusive/64/psutil": {
+    "launch_seconds": 0.022473070304840803,
+    "spawn_seconds": 0.01696248073130846,
+    "waiting_seconds": 0.0023608841001987457,
+    "sampling_seconds": 1.2015499654226005,
+    "ready_seconds": 1.2278165770694613,
+    "exit_seconds": 0.054813940078020096,
+    "elapsed": 1.2866116305813193,
+    "rss_sum": 359225344.0,
+    "workers": 64.0
+  },
+  "exclusive/64/local": {
+    "launch_seconds": 0.023337034974247217,
+    "spawn_seconds": 0.018332049250602722,
+    "waiting_seconds": 0.0009757280349731445,
+    "sampling_seconds": 0.015230497345328331,
+    "ready_seconds": 0.04079124890267849,
+    "exit_seconds": 0.04453547112643719,
+    "elapsed": 0.08680031867697835,
+    "rss_sum": 359385088.0,
+    "workers": 64.0
+  }
+}

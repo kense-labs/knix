@@ -1,0 +1,195 @@
+{
+  "controller": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb",
+  "direct_sha256": "57a7fe8a2906da294b2945c7c2be7f79e90cfe3acb8d3769cf301eb45ac8e932",
+  "fixture": "a60e58930e347c28c58750f8fd7f7228ae566917f74076fb698b353e6020a57e",
+  "groups": {
+    "contracts": [
+      "api-ms-win-crt-environment-l1-1-0.dll",
+      "api-ms-win-crt-heap-l1-1-0.dll",
+      "api-ms-win-crt-math-l1-1-0.dll",
+      "api-ms-win-crt-private-l1-1-0.dll",
+      "api-ms-win-crt-runtime-l1-1-0.dll",
+      "api-ms-win-crt-stdio-l1-1-0.dll"
+    ],
+    "direct": [
+      "kernel32.dll"
+    ],
+    "other_loaded": [
+      "apphelp.dll",
+      "bcryptprimitives.dll",
+      "combase.dll",
+      "external-4c872c134c1e27592ac86bf9d11e1d48633558e119fef2aff2bec1d66bf5cea1",
+      "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23",
+      "firewallapi.dll",
+      "fwbase.dll",
+      "gdi32.dll",
+      "gdi32full.dll",
+      "msvcp_win.dll",
+      "ntmarta.dll",
+      "oleaut32.dll",
+      "profapi.dll",
+      "profext.dll",
+      "rpcrt4.dll",
+      "sechost.dll",
+      "shcore.dll",
+      "shell32.dll",
+      "shlwapi.dll",
+      "ucrtbase.dll",
+      "user32.dll",
+      "version.dll",
+      "win32u.dll",
+      "windows.storage.dll",
+      "wintypes.dll"
+    ],
+    "review_external": [
+      "external-4c872c134c1e27592ac86bf9d11e1d48633558e119fef2aff2bec1d66bf5cea1",
+      "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23"
+    ],
+    "strings_absent": [
+      "api-ms-win-core-realtime-l1-1-0.dll"
+    ],
+    "strings_seen": [
+      "advapi32.dll",
+      "bcrypt.dll",
+      "kernelbase.dll",
+      "msvcrt.dll",
+      "ntdll.dll",
+      "userenv.dll"
+    ]
+  },
+  "kind": "knix-windows-controller-modules",
+  "modules": {
+    "advapi32.dll": {
+      "sha256": "7fbc67d2d8fc4115f346443d0b5e3c5811fdfb475b611056b8dc3dd9109e7d6f",
+      "system32": true
+    },
+    "apphelp.dll": {
+      "sha256": "1182d7638ea3e2af267f23bd07fb122d257ca46da9cbcfedba466d7c4c925231",
+      "system32": true
+    },
+    "bcrypt.dll": {
+      "sha256": "8d2ac5c5884baed588ad581bf79307107ddf9347291ad56829e355999ea6e163",
+      "system32": true
+    },
+    "bcryptprimitives.dll": {
+      "sha256": "e353c108029299a2d8a35ceb9306095580b56ad2e20ca0baf7219b3602fa697a",
+      "system32": true
+    },
+    "combase.dll": {
+      "sha256": "27895f10ddfb4d37234b2d2dae2141f742b70fb3bc2230594c01597e75780625",
+      "system32": true
+    },
+    "external-4c872c134c1e27592ac86bf9d11e1d48633558e119fef2aff2bec1d66bf5cea1": {
+      "sha256": "f8040e46a0160ebdd22f363dfcefa5c164417e3394a54457454af47f85a0d327",
+      "system32": false
+    },
+    "external-6b3e074c3ffd2c24d69d79d1b0be1a19f02c2caa287fd63cdeb25f61e08a7c23": {
+      "sha256": "02cb0b52f94d8602182a507b28f0ad6c69ddbe478e2b7d7d0f96251d3786635d",
+      "system32": false
+    },
+    "firewallapi.dll": {
+      "sha256": "3f8c2392c3cb9bb7a55a2604f8018698baa10e419a76a77fa05725467b2d7688",
+      "system32": true
+    },
+    "fwbase.dll": {
+      "sha256": "a36e053380bb59d78c41627e9aa9187ba3b5da8d3c70b8ead3dc48f70dff746a",
+      "system32": true
+    },
+    "gdi32.dll": {
+      "sha256": "df7d6856f5d7beb2c4ceb3ab9f15936d3efa01a8df2adf5115d29969b0527fdc",
+      "system32": true
+    },
+    "gdi32full.dll": {
+      "sha256": "f0bcfc386a07a43d0087b128450b107ee46572b3ee92759e87522f0f61470445",
+      "system32": true
+    },
+    "kernel32.dll": {
+      "sha256": "d6f88b954f0755b04e9e94d5b6068bc54dec70c5c86c161a58b2c61013d2fac9",
+      "system32": true
+    },
+    "kernelbase.dll": {
+      "sha256": "a46b55029f27f04d9dfc49485a1e173124cae20265c0b2b82b5ce99a16a60813",
+      "system32": true
+    },
+    "msvcp_win.dll": {
+      "sha256": "08f2fe38501a88a7d3c13976733c2ca08b5597c3328d51fa1f5f5d8474c33ecf",
+      "system32": true
+    },
+    "msvcrt.dll": {
+      "sha256": "bfc7d55f0756a4f0b4c9288a67e91c6144a980cdef10b3fe3f260c8cb26f5b3f",
+      "system32": true
+    },
+    "ntdll.dll": {
+      "sha256": "78ac78fbfd9e875c9ed327610b2fda1f043dfec68acb6c2a0f202d0483dd2e31",
+      "system32": true
+    },
+    "ntmarta.dll": {
+      "sha256": "5269a7caf89b558eebe87324437d1d949cf209f144347b2ca2106f0bf939d01c",
+      "system32": true
+    },
+    "oleaut32.dll": {
+      "sha256": "dd8a59caa4675cf40511e3b8d528d71fb09c662d1b5c364bd2fa327cf176eec5",
+      "system32": true
+    },
+    "profapi.dll": {
+      "sha256": "9526613284b35283a16815d386ca7471402d8006a23642ead1a925f410bc0ebb",
+      "system32": true
+    },
+    "profext.dll": {
+      "sha256": "39010e14c18c096a88ae4824aefd6cc07602baa471f761274215ffd90dd114d8",
+      "system32": true
+    },
+    "rpcrt4.dll": {
+      "sha256": "78f43f67aecffea67deaef60f37eaadcfa64f15c36ef1e987c24d2460fb64584",
+      "system32": true
+    },
+    "sechost.dll": {
+      "sha256": "9a43856fcf23ce96ade992f4affc854c961442791fca097709515dffae12a30b",
+      "system32": true
+    },
+    "shcore.dll": {
+      "sha256": "c62173f1d63be02ef6d37756e6a40a71523c5963a49d718c22c9ffb41f35cbbe",
+      "system32": true
+    },
+    "shell32.dll": {
+      "sha256": "3a39404247cee2285617bf53dd0f4ea5ba7b93c70a160a0e2b08dd3b5bdf2bd7",
+      "system32": true
+    },
+    "shlwapi.dll": {
+      "sha256": "05862cbfebd6f0619265ef2e7eedbe6772d3e31c01bf843d7132734f72ac8bce",
+      "system32": true
+    },
+    "ucrtbase.dll": {
+      "sha256": "d93ce42cd625510b2355de086bcd19e2c11307ccade7bad62b09c7f340a866ba",
+      "system32": true
+    },
+    "user32.dll": {
+      "sha256": "b4046aa5410bff4c0f7594fdc97ee4c224c7e1d7448f2aa3ba37f23fbd5a6857",
+      "system32": true
+    },
+    "userenv.dll": {
+      "sha256": "6112850621db6da94b1c2308e9c44110bb78c00c1a41e3cd8e5e914450b5fac9",
+      "system32": true
+    },
+    "version.dll": {
+      "sha256": "becadaa1d7471d428c61270ff0a71b851f9d2598ccb4a8921b1ebcdc9985c659",
+      "system32": true
+    },
+    "win32u.dll": {
+      "sha256": "db30d434cdc6989ae8db0f41d9716b68332b74dc9f2d4add49f4b461b07173cd",
+      "system32": true
+    },
+    "windows.storage.dll": {
+      "sha256": "6f8aba8f258e8f294cbd7fedef16c95aa79ffa8fc72b669853604773d5ee2e0e",
+      "system32": true
+    },
+    "wintypes.dll": {
+      "sha256": "8b9f8cc7b93ae85e21dc6f9f71416c3cd6ba0ce67ce7e12ed8e3ff4fd8d7deca",
+      "system32": true
+    }
+  },
+  "schema": 1,
+  "stage": "complete",
+  "system": "Windows-11-10.0.22631-SP0",
+  "workers": 2
+}

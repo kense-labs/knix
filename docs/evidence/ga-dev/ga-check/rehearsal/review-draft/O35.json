@@ -1,0 +1,17 @@
+{
+  "binding": {
+    "commit": "acc37bce82d4ec6fdd240f09df7faa39d4e8506b",
+    "dependencies_sha256": "546cd19761b6ff28ace3bd4b94e6bae0f45c9ac217c0fb6eff17faea72880a26",
+    "rebuild_sha256": "879cd09ea804fa9b0d2bd18bd8638c3897d399cac1f5b56aeebb586cc78b2d6c",
+    "zip_sha256": "f12f0a703af75455e17f905c5b442b8c4946918c3e172304cabd8c25682894fd"
+  },
+  "checks": {
+    "formal_scope": "PENDING",
+    "high_critical_closed": "PENDING",
+    "independent_review": "PENDING"
+  },
+  "findings": null,
+  "gate": "O35",
+  "review_ref": "",
+  "target": "linux-x64"
+}

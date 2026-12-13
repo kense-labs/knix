@@ -109,6 +109,16 @@ fn open_root(host_path: const u8[:]) -> i32 {
                                      knix_linux_file::AT_FDCWD as! u64, address, flags) as i32;
 }
 
+// Keep the advisory lock on the same open directory description as the
+// mount. Closing the last reference releases it, including on process exit.
+fn lock_workspace(fd: i32, exclusive: bool) -> bool {
+    let shared: u64 = 1;
+    let unique: u64 = 2;
+    let nonblocking: u64 = 4;
+    let operation = if exclusive { unique } else { shared };
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(73, 32), fd as u64, operation | nonblocking) == 0;
+}
+
 fn open_component(dirfd: i32, name: const u8[:], directory_only: bool) -> i32 {
     return open_component_rw(dirfd, name, 0, false, false, false, directory_only, 0);
 }

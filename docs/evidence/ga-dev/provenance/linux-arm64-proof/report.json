@@ -1,0 +1,193 @@
+{
+  "arch": "arm64",
+  "auditor_sha256": "3e1dd99207cdcf7080f8c7db876200a3da90245ca6d7bcd96954884912f49a4f",
+  "baseline_sha256": "9b323fbd36b9ba1151bdf63cd79f3fe5499a844129decf1fbe6c2eb246ca37a4",
+  "binding": {
+    "commit": "df66ba6c4adb55e74fd7a84970d84b83d613d77f",
+    "dependencies_sha256": "5d4975b97c3e09d55c2165b933ce715404fb2899da179ad0fd00fcbfc27db4aa",
+    "rebuild_sha256": "0eb638c7077e34094cf79a48db3c8d6e8a1ad3c1a7cf56950d6328448ae2b2b6",
+    "zip_sha256": "a0bd57c56e775cda9f8c7e176b63b925a4c8cf0e2c9c54630c8564a7dc9a9097"
+  },
+  "controller_c": "1a8291366a431c6a5bc577f2b7e55a3c0d9b829d01dd4674a8789dd117bd236b",
+  "dirty": true,
+  "files": {
+    "README.md": "f4a5a257b28754f8f79f490617a2505d17f88af53a38f7e3361d22bf79fe2e5e",
+    "example.elf": "75da4aa93160ff9edb26b93b4a501c1e1f4b501c6cd3088ab09f666944342c6d",
+    "knix": "1748c152ac996f2a1e82bd0299f1f8ed4cf991f4f663f829732e0c9bc00e1fb0",
+    "knix-bootstrap": "a2e5377b0769840c70c9624bf47c765467ddad7e00a6b01b7121364fe4ee96b4",
+    "knixctl.py": "4d980863c06d9d373047c01904c26a335d5dfb037284346a10f641b7ddc991e1"
+  },
+  "generator_sha256": "ac8facff758ec0d9c80c762849d390cb67646b31a9ac7ddcd789c6cbf268bd53",
+  "kind": "knix-arm64-proof",
+  "log_sha256": {
+    "entry-proof/linux/coverage.log": "e9161bae045684dc06a1dd52811f39c13ece499da6ec32761b42cdb6a1111336",
+    "entry-proof/linux/negative.log": "7d13addddbe80233d75a202d7d72bdf7fce185807df03fce02db8d376d1f0f7c",
+    "entry-proof/linux/proof.log": "e75023f17cc57be77e9a9836a5a8a860e9ad9623f539d590261e1b25dc4579ae",
+    "entry-proof/windows/coverage.log": "e9161bae045684dc06a1dd52811f39c13ece499da6ec32761b42cdb6a1111336",
+    "entry-proof/windows/negative.log": "760d0b10cb601544a302f0c03907fa50b3326f55623f68ef14b23f17a10c6564",
+    "entry-proof/windows/proof.log": "e5b077c5e9d29ba61f6b25a5b6eaf9506d4292d181c9b3bfb2f277bfbd875fe5",
+    "formal/bounds.cover.log": "f4579884412caf7c0ab372539008c170f3c597831e30b63a06d6a366873cad89",
+    "formal/bounds.log": "93e945c05a4660602242fcb19aa7450ffc1b760cf183abab4ae14c8d4d0a671e",
+    "formal/credentials.cover.log": "4a5677c9986d79590c9b77a2e76be139ee0326a1cd6726a04fac1f22620f00eb",
+    "formal/credentials.log": "1c354213edec20449c6510117ae2965e9364801d04c1d8afe675b1ebc749cad9",
+    "formal/grants.cover.log": "cc5140adf7daff5b3b7b3cb55f928132148ea554fc23e74b1d84c5641449bd69",
+    "formal/grants.log": "7b0e19c09d23168bb572019bc97fcf8dbbdf91f4af60fb8636a58b1a43a8b28c",
+    "formal/limits.cover.log": "2de660e459d531dbfe99bbb001a433f9c21b1cc8357fc681ae81fabdbe3bd7c4",
+    "formal/limits.log": "97540b04f21614961674e5170b5f2de454bb94d121e2f5ef5a670507287e1b5d",
+    "formal/linux/bounds.cover.log": "f4579884412caf7c0ab372539008c170f3c597831e30b63a06d6a366873cad89",
+    "formal/linux/bounds.log": "ccabf2ff7a3ad814edcb8e128996e041017d68e45dfee9cd883a6f41bc5121df",
+    "formal/linux/credentials.cover.log": "4a5677c9986d79590c9b77a2e76be139ee0326a1cd6726a04fac1f22620f00eb",
+    "formal/linux/credentials.log": "77789a69b8a2cff018f00c84cd09ae0d46254dca6c9366f34af675c424dfee69",
+    "formal/linux/decimal.cover.log": "bf041cbc97d27f29137d0758e94fd996c3766683976d10f87dd37b54c5f5fa5e",
+    "formal/linux/decimal.log": "610800e5ae64192e803097b0c73433b1bd2ec374b3e958e9951978f1449fabf3",
+    "formal/linux/rounding.cover.log": "144ac3031de58ebdb40dbc1226283893592008106e9014a5db863f94ee5e513c",
+    "formal/linux/rounding.log": "efca6e84bbc864c903d3520f13a174437538b4e21912a2a4fa34ee8fc5581159",
+    "formal/linux/segments.cover.log": "4d3d0bf942bdd3033ef322e0a794d70b55df6f5499a2567bb05782aee0392a0b",
+    "formal/linux/segments.log": "f90d6022eb7b78ede3688008fc24f254d73499a3f868b470c288a7ec85cb34c1",
+    "formal/negative.log": "75a47ee3dcedef9d96bb6298e4dd2d25f0dbc090dbd2b8e00dd42cab77f175b4",
+    "formal/rounding.cover.log": "144ac3031de58ebdb40dbc1226283893592008106e9014a5db863f94ee5e513c",
+    "formal/rounding.log": "b571eaa828981595e5c365a15db54ae77fad2cd7a291d56146d379d66e1d8f87",
+    "formal/segments.cover.log": "4d3d0bf942bdd3033ef322e0a794d70b55df6f5499a2567bb05782aee0392a0b",
+    "formal/segments.log": "63ab3c87a1beaac28f770f13ceeb048d2f479a9d0ca4e4d36f149ab522539f8a",
+    "formal/streams.cover.log": "05dbae1570e60a04c4b928c546b6b80e6e1e7b6f4f1473b6bdb5f1749122f318",
+    "formal/streams.log": "a896677521bcf074a750c68191b795545a4b0a9cbd9199c06fa649df58f1d1e3",
+    "workspace-proof/coverage.log": "f88c79973567f4314e40dcc1c621c38eb25c57dd5bf782c58aa93571a7f83b68",
+    "workspace-proof/negative.log": "42103a17a025553cb766bf9e6f3a679c959620ab718d60b045c41d711d2da408",
+    "workspace-proof/proof.log": "356a3625be0a51e47adcbb2ba65b4126c708d39899af1e104bbb94495ffa67d8",
+    "workspace-proof/scan.log": "2c2b88311f197ef0e6f44894ab8d66b5fca1b5779059eb9fe7f3aca911d33a2e",
+    "workspace-proof/scan_cover.log": "5415cef1535a12ef78cb5855fa1bc6dbaf1ac1fa32eecb072f050dc52b06dea4",
+    "workspace-proof/wrong_exit.log": "d2de92a9cd5f5281c183c29c1e9203488e34e9d86d182a194353a442fde027dd",
+    "workspace-proof/wrong_root.log": "b4065d16845542ca1065bcbc75f3f5f93187c886b7702e561503f01acb9515c0"
+  },
+  "reports": {
+    "entry-proof": {
+      "harness": {
+        "tests/entry_proof/check.sh": "3ae0875df8dd53d5ec57f24e9ca3ad3c656be4f73c4cf2c31a4cdb0dc666eba1",
+        "tests/entry_proof/entry.c": "b70b2a26f5ff62fba69a5756e1205977dd98c39a7233f5e47c6b2f841f05d1b4",
+        "tests/entry_proof/extract.py": "eb63fd03bac400b15d66709d5606d510fa4b3a669d43c89ff1ebab3884a6857f",
+        "tests/entry_proof/inspect_entry.py": "71a13dece9a29c3c835af8528875ba6e805480ea33a24975778500028aafadea",
+        "tests/entry_proof/report.py": "aab6c139c832612e17fac62e325fcbc361f8dd5a344a9e85014ab3ba5f6ac61f",
+        "tests/formal/extract.py": "e42ef5288ce10c94688b8fcc328e2ac5a40f61f19e2b08d0fba8b27430555c7f"
+      },
+      "linux": {
+        "checks": 26,
+        "model": {
+          "decision.h": "1bd6df7c1750833e988694c7b55d5505d775f858fcb41fc0401ed187d166fcde",
+          "generated.h": "1abe94c96f91ec33c57183daaa80a85cafd70415134d3d84e76282bcd346927f"
+        },
+        "reachable": 4,
+        "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux",
+        "unconditional_entry": "counterexample"
+      },
+      "windows": {
+        "checks": 35,
+        "model": {
+          "decision.h": "4979d4eef63888aadd07fd5f440b394c46550ade44c4413bcd9bc41b2139e16b",
+          "generated.h": "9eb44e237e4b13aee30b7c7a2c360107d5696b49ad4d550ddb5929398375773a"
+        },
+        "reachable": 4,
+        "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux",
+        "unconditional_entry": "counterexample"
+      }
+    },
+    "formal": {
+      "contracts": {
+        "bounds": {
+          "checked": 6,
+          "reachable": 2
+        },
+        "credentials": {
+          "checked": 126,
+          "reachable": 2
+        },
+        "grants": {
+          "checked": 17,
+          "reachable": 3
+        },
+        "limits": {
+          "checked": 179,
+          "reachable": 3
+        },
+        "rounding": {
+          "checked": 13,
+          "reachable": 2
+        },
+        "segments": {
+          "checked": 91,
+          "reachable": 3
+        },
+        "streams": {
+          "checked": 2,
+          "reachable": 2
+        }
+      },
+      "harness": {
+        "check.sh": "74734e4a2f5d187bdeb1e492d03396e1e3d2518a33f707600d0e4feb3f531df5",
+        "contracts.c": "2905be30c4a96c0eebc2a505beb457e15e21dfbdf88fc71b98450eafdcd7a12a",
+        "decimal.c": "e0046f9f33fcad0c5cdc8dfbb5f338ec84eee4a0edd885ca82ea1850f4e7a3ee",
+        "decimal.py": "4b8430176d0ae45fef452cc16935cda1a3aa55bb03bd772839f91e1a514a8633",
+        "extract.py": "e42ef5288ce10c94688b8fcc328e2ac5a40f61f19e2b08d0fba8b27430555c7f",
+        "negative.sh": "e7b18a0e138d1d95224dd991f0c531986f6f6909a5d58272c3769dce792a1651",
+        "report.py": "958faed99c2058616fac428573434c77daf18b7d5caef53b62c79fb551c3c840"
+      },
+      "linux": {
+        "bounds": {
+          "checked": 4,
+          "reachable": 2
+        },
+        "credentials": {
+          "checked": 125,
+          "reachable": 2
+        },
+        "decimal": {
+          "checked": 46,
+          "reachable": 3
+        },
+        "rounding": {
+          "checked": 13,
+          "reachable": 2
+        },
+        "segments": {
+          "checked": 89,
+          "reachable": 3
+        }
+      },
+      "models": {
+        "linux": "843ad03c72533f838459e3abd60b482bde7f65d56daddcc6449e3277ec3df3fa",
+        "windows": "843ad03c72533f838459e3abd60b482bde7f65d56daddcc6449e3277ec3df3fa"
+      },
+      "stdout_mutation": "counterexample",
+      "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux",
+      "windows": "same as linux"
+    },
+    "selection": {
+      "checks": 38,
+      "reachable": 5,
+      "sha256": {
+        "controller.c": "1a8291366a431c6a5bc577f2b7e55a3c0d9b829d01dd4674a8789dd117bd236b",
+        "lock.c": "9d5b5eb63f5c43b29fbf54622b4d1b57df40b4dfd3b432ec52ee678bb70b74f6",
+        "lock.h": "e787018029f41e374d291ab0ac306436ef7a01c5a20e06fd4820c7a1f8977e92",
+        "selection.c": "69e67ba9b4c285c67521551ecaf99ce759c2e4ab63f6d1e7b7de66408046eb67",
+        "selection.h": "e72a6415c07940f35ea704008b308fd2f060d790d1cbe719d7a5edba842f3b0b",
+        "selection.py": "54366b9cab22a9d0554fc91196614b122356bd8bc43be3a3ed368354a57d51b5"
+      },
+      "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux",
+      "wrong_root": "counterexample"
+    },
+    "workspace-proof": {
+      "checked": 9,
+      "reachable": 4,
+      "sha256": {
+        "lock.c": "9d5b5eb63f5c43b29fbf54622b4d1b57df40b4dfd3b432ec52ee678bb70b74f6",
+        "lock.h": "e787018029f41e374d291ab0ac306436ef7a01c5a20e06fd4820c7a1f8977e92",
+        "verify.py": "4868562d7bec2e76ce98df9a31233e30556eb4b98e1f01d40f643bfc45aa2607"
+      },
+      "tool": "CBMC version 6.11.0 (cbmc-6.11.0) 64-bit x86_64 linux",
+      "wrong_exit": "counterexample",
+      "wrong_mode": "counterexample"
+    }
+  },
+  "schema": 1,
+  "solver_sha256": "a62af25d27425610608221d79c202f993efe1d5a85cece186119bec196382995",
+  "target": "linux-arm64"
+}

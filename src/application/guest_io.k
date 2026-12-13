@@ -1100,19 +1100,14 @@ fn positional_vectors(pid: i32, memory: const knix_execution::GuestMemory&, file
         return knix_abi::ERR_SPIPE;
     }
     if iovcnt == 0 { return 0; }
-    let iov_addr = frame[2];
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < ((iovcnt as u64) * 16) {
-        return knix_abi::ERR_FAULT;
-    }
+    var raw: u8[16384] = [0; 16384];
+    let count = snapshot_file_vectors(pid, memory, frame[2], iovcnt as u64, raw[..]);
+    if count <= 0 { return count; }
     var cur_off = if use_explicit { off_signed as u64 } else { description.offset };
     var total: i64 = 0;
-    var pair: u8[16] = [0; 16];
-    for i in iovcnt as i64 {
-        if knix_memory::read(pid, iov_addr + (i as u64) * 16, pair[..]) != 16 {
-            return if total > 0 { total } else { knix_abi::ERR_FAULT };
-        }
-        let base = knix_elf::le64(pair[..], 0);
-        let len = knix_elf::le64(pair[..], 8);
+    for i in count {
+        let base = knix_elf::le64(raw[..], i * 16);
+        let len = knix_elf::le64(raw[..], i * 16 + 8);
         if len == 0 { continue; }
         let cur_desc, cur_ok = knix_resources::describe(table, fd);
         if !cur_ok { return if total > 0 { total } else { knix_abi::ERR_BADF }; }
@@ -2932,14 +2927,18 @@ fn write_vectors(pid: i32, memory: const knix_execution::GuestMemory&, fd: i32,
     if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < table_bytes {
         return knix_abi::ERR_FAULT;
     }
-    var raw: u8[16] = [0; 16];
+    // Snapshot all descriptors before the first write. A later invalid length
+    // must not leave an earlier span visible on stdout or stderr.
+    var raw: u8[16384] = [0; 16384];
+    let bytes = table_bytes as i64;
+    if knix_memory::read(pid, iov_addr, raw[..bytes]) != bytes { return knix_abi::ERR_FAULT; }
+    for i in count {
+        if knix_elf::le64(raw[..bytes], i * 16 + 8) > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+    }
     var total: i64 = 0;
     for i in count {
-        if knix_memory::read(pid, iov_addr + (i as u64) * 16, raw[..]) != 16 {
-            return if total == 0 { knix_abi::ERR_FAULT } else { total };
-        }
-        let base = knix_elf::le64(raw[..], 0);
-        let len = knix_elf::le64(raw[..], 8);
+        let base = knix_elf::le64(raw[..bytes], i * 16);
+        let len = knix_elf::le64(raw[..bytes], i * 16 + 8);
         if len == 0 { continue; }
         if output_left == 0 { return if total == 0 { knix_abi::ERR_FBIG } else { total }; }
         let want = min(len, output_left);
@@ -2952,24 +2951,34 @@ fn write_vectors(pid: i32, memory: const knix_execution::GuestMemory&, fd: i32,
     return total;
 }
 
+// A read can overwrite its own descriptor table. Capture every entry and
+// reject negative lengths before changing any data or file position.
+fn snapshot_file_vectors(pid: i32, memory: const knix_execution::GuestMemory&, iov_addr: u64,
+                         iovcnt_raw: u64, raw: u8[:]) -> i64 {
+    if iovcnt_raw > 1024 { return knix_abi::ERR_INVAL; }
+    if iovcnt_raw == 0 { return 0; }
+    let count = iovcnt_raw as i64;
+    let bytes = count * 16;
+    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < (bytes as u64) {
+        return knix_abi::ERR_FAULT;
+    }
+    if knix_memory::read(pid, iov_addr, raw[..bytes]) != bytes { return knix_abi::ERR_FAULT; }
+    for i in count {
+        if knix_elf::le64(raw[..bytes], i * 16 + 8) > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
+    }
+    return count;
+}
+
 fn write_host_vectors(pid: i32, memory: const knix_execution::GuestMemory&, ro_mounts: const knix_ro_mount_io::HostMounts&,
                       table: knix_resources::DescriptorTable&, fs: ProcessFs&, fd: knix_resources::GuestFd,
                       iov_addr: u64, iovcnt_raw: u64, buffer: u8[:]) -> i64 {
-    let count = iovcnt_raw as! i64;
-    if count < 0 || count > 1024 { return knix_abi::ERR_INVAL; }
-    if count == 0 { return 0; }
-    let table_bytes = (count as u64) * 16;
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < table_bytes {
-        return knix_abi::ERR_FAULT;
-    }
-    var raw: u8[16] = [0; 16];
+    var raw: u8[16384] = [0; 16384];
+    let count = snapshot_file_vectors(pid, memory, iov_addr, iovcnt_raw, raw[..]);
+    if count <= 0 { return count; }
     var total: i64 = 0;
     for i in count {
-        if knix_memory::read(pid, iov_addr + (i as u64) * 16, raw[..]) != 16 {
-            return if total == 0 { knix_abi::ERR_FAULT } else { total };
-        }
-        let base = knix_elf::le64(raw[..], 0);
-        let len = knix_elf::le64(raw[..], 8);
+        let base = knix_elf::le64(raw[..], i * 16);
+        let len = knix_elf::le64(raw[..], i * 16 + 8);
         if len == 0 { continue; }
         let desc, ok = knix_resources::describe(table, fd);
         if !ok { return if total == 0 { knix_abi::ERR_BADF } else { total }; }
@@ -2984,21 +2993,13 @@ fn write_host_vectors(pid: i32, memory: const knix_execution::GuestMemory&, ro_m
 fn read_host_vectors(pid: i32, memory: const knix_execution::GuestMemory&, ro_mounts: const knix_ro_mount_io::HostMounts&,
                      table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd, host_fd: i32,
                      iov_addr: u64, iovcnt_raw: u64, buffer: u8[:]) -> i64 {
-    let count = iovcnt_raw as! i64;
-    if count < 0 || count > 1024 { return knix_abi::ERR_INVAL; }
-    if count == 0 { return 0; }
-    let table_bytes = (count as u64) * 16;
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < table_bytes {
-        return knix_abi::ERR_FAULT;
-    }
-    var raw: u8[16] = [0; 16];
+    var raw: u8[16384] = [0; 16384];
+    let count = snapshot_file_vectors(pid, memory, iov_addr, iovcnt_raw, raw[..]);
+    if count <= 0 { return count; }
     var total: i64 = 0;
     for i in count {
-        if knix_memory::read(pid, iov_addr + (i as u64) * 16, raw[..]) != 16 {
-            return if total == 0 { knix_abi::ERR_FAULT } else { total };
-        }
-        let base = knix_elf::le64(raw[..], 0);
-        let len = knix_elf::le64(raw[..], 8);
+        let base = knix_elf::le64(raw[..], i * 16);
+        let len = knix_elf::le64(raw[..], i * 16 + 8);
         if len == 0 { continue; }
         let desc, ok = knix_resources::describe(table, fd);
         if !ok { return if total == 0 { knix_abi::ERR_BADF } else { total }; }
@@ -3013,21 +3014,13 @@ fn read_host_vectors(pid: i32, memory: const knix_execution::GuestMemory&, ro_mo
 fn read_virtual_vectors(pid: i32, memory: const knix_execution::GuestMemory&, files: const knix_resources::VirtualFiles&,
                         table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd, id: knix_resources::FileId,
                         iov_addr: u64, iovcnt_raw: u64) -> i64 {
-    let count = iovcnt_raw as! i64;
-    if count < 0 || count > 1024 { return knix_abi::ERR_INVAL; }
-    if count == 0 { return 0; }
-    let table_bytes = (count as u64) * 16;
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < table_bytes {
-        return knix_abi::ERR_FAULT;
-    }
-    var raw: u8[16] = [0; 16];
+    var raw: u8[16384] = [0; 16384];
+    let count = snapshot_file_vectors(pid, memory, iov_addr, iovcnt_raw, raw[..]);
+    if count <= 0 { return count; }
     var total: i64 = 0;
     for i in count {
-        if knix_memory::read(pid, iov_addr + (i as u64) * 16, raw[..]) != 16 {
-            return if total == 0 { knix_abi::ERR_FAULT } else { total };
-        }
-        let base = knix_elf::le64(raw[..], 0);
-        let len = knix_elf::le64(raw[..], 8);
+        let base = knix_elf::le64(raw[..], i * 16);
+        let len = knix_elf::le64(raw[..], i * 16 + 8);
         if len == 0 { continue; }
         let desc, ok = knix_resources::describe(table, fd);
         if !ok { return if total == 0 { knix_abi::ERR_BADF } else { total }; }
@@ -3056,21 +3049,13 @@ fn read_stdin(pid: i32, memory: const knix_execution::GuestMemory&, data: const 
 fn read_stdin_vectors(pid: i32, memory: const knix_execution::GuestMemory&, data: const u8[:],
                       table: knix_resources::DescriptorTable&, fd: knix_resources::GuestFd,
                       iov_addr: u64, iovcnt_raw: u64) -> i64 {
-    let count = iovcnt_raw as! i64;
-    if count < 0 || count > 1024 { return knix_abi::ERR_INVAL; }
-    if count == 0 { return 0; }
-    let table_bytes = (count as u64) * 16;
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { iov_addr }, knix_execution::CAN_READ) < table_bytes {
-        return knix_abi::ERR_FAULT;
-    }
-    var raw: u8[16] = [0; 16];
+    var raw: u8[16384] = [0; 16384];
+    let count = snapshot_file_vectors(pid, memory, iov_addr, iovcnt_raw, raw[..]);
+    if count <= 0 { return count; }
     var total: i64 = 0;
     for i in count {
-        if knix_memory::read(pid, iov_addr + (i as u64) * 16, raw[..]) != 16 {
-            return if total == 0 { knix_abi::ERR_FAULT } else { total };
-        }
-        let base = knix_elf::le64(raw[..], 0);
-        let len = knix_elf::le64(raw[..], 8);
+        let base = knix_elf::le64(raw[..], i * 16);
+        let len = knix_elf::le64(raw[..], i * 16 + 8);
         if len == 0 { continue; }
         let desc, ok = knix_resources::describe(table, fd);
         if !ok { return if total == 0 { knix_abi::ERR_BADF } else { total }; }

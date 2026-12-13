@@ -1,0 +1,61 @@
+{
+  "binding": {
+    "commit": "222c371c9809261159048203f4ef0f30fd83123c",
+    "dependencies_sha256": "4b39c71309e1dbf94c75e8937b74cb097ffc92a1e6c35e9b84ed2be8df119a27",
+    "rebuild_sha256": "e4804235c44426e5cee9c78b98a0c7ec694a00410d0f170a65bb5fff82fb2327",
+    "zip_sha256": "14aacd026ce587a9f45afc6dc73271e34dcd76433b20c21e66f789938e4dc1ac"
+  },
+  "expectations_sha256": "95ed3f1e9a8e8c80676ad6ff340fed66a8d1d8de4b0161d05d01f3d6691b693f",
+  "metrics": {
+    "exclusive": {
+      "jobs": 101,
+      "p50_ns": 112665104,
+      "p95_ns": 118597384,
+      "p99_ns": 121051174,
+      "peak_rss_bytes": 34926592,
+      "recovery_ms": 112,
+      "wall_ns": 11286713876
+    },
+    "native": {
+      "jobs": 101,
+      "p50_ns": 38334712,
+      "p95_ns": 39904745,
+      "p99_ns": 40337980,
+      "peak_rss_bytes": 14524416,
+      "recovery_ms": 39,
+      "wall_ns": 3812427280
+    },
+    "standard": {
+      "jobs": 101,
+      "p50_ns": 112862949,
+      "p95_ns": 118402088,
+      "p99_ns": 121921156,
+      "peak_rss_bytes": 34926592,
+      "recovery_ms": 119,
+      "wall_ns": 11309976334
+    }
+  },
+  "pilot_id": "engineering-sqlite-demo",
+  "pilot_sha256": "34f0522d0f434b7f44a440c8f389d0b783c378a02c278ca0070f2ed006ee205b",
+  "sampling": {
+    "modes": {
+      "exclusive": {
+        "min_rss_samples": 41,
+        "sampler_fallbacks": 10
+      },
+      "native": {
+        "min_rss_samples": 9,
+        "sampler_fallbacks": 0
+      },
+      "standard": {
+        "min_rss_samples": 40,
+        "sampler_fallbacks": 10
+      }
+    },
+    "schema": 5,
+    "timing": "pidfd"
+  },
+  "schema": 1,
+  "slo_sha256": null,
+  "status": "MEASURED_ONLY"
+}

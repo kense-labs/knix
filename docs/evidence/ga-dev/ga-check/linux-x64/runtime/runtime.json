@@ -1,0 +1,91 @@
+{
+  "binding": {
+    "commit": "df66ba6c4adb55e74fd7a84970d84b83d613d77f",
+    "dependencies_sha256": "8f998503b991638fe3c73136c2b747ef61337ddefd63838f81d21d4fa409b059",
+    "rebuild_sha256": "3db5d3bfc4a9a428a9e503bd23d83545791afe20858951b3fa5b64d5328e44f5",
+    "zip_sha256": "6d2eaffdf237113276ded3131180eef394526d39131dff6bfffd0d667dd07f96"
+  },
+  "logs": {
+    "O32": {
+      "elapsed_ns": 113921331,
+      "exit": 0,
+      "sha256": "7b0acd4a3548001e7fbca467ca450c8262f5a1b0367416f39fc005d1f22d98d4",
+      "test": "diagnostics"
+    },
+    "O33": {
+      "elapsed_ns": 3769312229,
+      "exit": 0,
+      "sha256": "318144f3bb0e84079dc7cbe9fff5e0dc1bb95724a33199af34ac2ece3bd80e61",
+      "test": "operator_policy"
+    },
+    "O39": {
+      "elapsed_ns": 164462569,
+      "exit": 0,
+      "sha256": "953b75940cfd58c00d6d00d8b17cb23f38876ba7a09fce86ac4673f72c38ab1d",
+      "test": "rollback"
+    },
+    "delivery": {
+      "elapsed_ns": 12332296954,
+      "exit": 0,
+      "sha256": "915e029a49125686b8f18d3f023f1c2b3fb7073b481a55a08a98810c752498a5",
+      "test": "test_delivery"
+    },
+    "entry": {
+      "elapsed_ns": 8427233850,
+      "exit": 0,
+      "sha256": "ce71b528ebbfbc26c64ce373f536787b0d1dd223eb49443f1dc224ba65aa3911",
+      "test": "entry_matrix"
+    },
+    "exclusive": {
+      "elapsed_ns": 14034378249,
+      "exit": 0,
+      "sha256": "c541c43f75e5c7850dbd4eae83ad9d2019980d062cf27370a09d5a479d147698",
+      "test": "workspace_recovery"
+    },
+    "git": {
+      "elapsed_ns": 5523389252,
+      "exit": 0,
+      "sha256": "299b5bf2e206b1f55f8cd161d9a91f2fedb6ccb03c2b5896e241c37ac5db7223",
+      "test": "git_recovery"
+    },
+    "integration": {
+      "elapsed_ns": 22647972738,
+      "exit": 0,
+      "sha256": "e2c1774d303c6b994e2e03070f54b467efc3874fc78096cea356ae77d54ee86f",
+      "test": "integration"
+    },
+    "mounts": {
+      "elapsed_ns": 414734913,
+      "exit": 0,
+      "sha256": "be966da6a8e2cd0dd4fe99a913174bce3562f592ab4eacccadb02132808b05be",
+      "test": "workspace_mounts"
+    },
+    "sqlite-delete-exit": {
+      "elapsed_ns": 1766519446,
+      "exit": 0,
+      "sha256": "0c1a62e7af3b8e43ea67899492182bb01b262582cdcee864964f9e131d5ec6d7",
+      "test": "sqlite_recovery"
+    },
+    "sqlite-delete-timeout": {
+      "elapsed_ns": 13333647686,
+      "exit": 0,
+      "sha256": "a530ded07c1c0b7fca6aefabc23e0c60fa3414457a2f015819bf0011ba99d556",
+      "test": "sqlite_recovery"
+    },
+    "sqlite-wal-exit": {
+      "elapsed_ns": 1566595668,
+      "exit": 0,
+      "sha256": "ed9dc810676c5032a6a672e700db8fec3630ff8e8fec29c0078b78489b652a43",
+      "test": "sqlite_recovery"
+    },
+    "sqlite-wal-timeout": {
+      "elapsed_ns": 13283918780,
+      "exit": 0,
+      "sha256": "4c115876750ee4719acf5fc8d9f634352ca253c2c4281422c0f4023f6602f011",
+      "test": "sqlite_recovery"
+    }
+  },
+  "previous_commit": "1bcf17568ae4b892afb75743466d03758e853fb0",
+  "previous_controller": "bcd4498ec31c5cfdb4d8cb0dd79c719195e1a34c0bee3f00bc83c75611603676",
+  "schema": 1
+}

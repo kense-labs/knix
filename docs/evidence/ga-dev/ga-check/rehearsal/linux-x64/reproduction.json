@@ -1,0 +1,38 @@
+{
+  "binding": {
+    "commit": "acc37bce82d4ec6fdd240f09df7faa39d4e8506b",
+    "dependencies_sha256": "546cd19761b6ff28ace3bd4b94e6bae0f45c9ac217c0fb6eff17faea72880a26",
+    "rebuild_sha256": "879cd09ea804fa9b0d2bd18bd8638c3897d399cac1f5b56aeebb586cc78b2d6c",
+    "zip_sha256": "f12f0a703af75455e17f905c5b442b8c4946918c3e172304cabd8c25682894fd"
+  },
+  "dirty": false,
+  "rebuilt_sha256": "879cd09ea804fa9b0d2bd18bd8638c3897d399cac1f5b56aeebb586cc78b2d6c",
+  "repacked_sha256": "f12f0a703af75455e17f905c5b442b8c4946918c3e172304cabd8c25682894fd",
+  "sbom_sha256": "5ac043cd598ac1be4d33544f98736a94f9d3a2c3c986a9f2629a819cdcf3671b",
+  "schema": 1,
+  "source_sha256": "d36700368c443ef926eb0337cf6811a2b7e8d400d38a91df69b8ebb9cc9080ef",
+  "status": "BYTE_IDENTICAL",
+  "target": "linux-x64",
+  "tools": {
+    "cc": {
+      "sha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26",
+      "version": "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+    },
+    "k": {
+      "sha256": "ac8facff758ec0d9c80c762849d390cb67646b31a9ac7ddcd789c6cbf268bd53",
+      "version": "k v0.4.1 (runtime 2fe8c416b845)"
+    },
+    "make": {
+      "sha256": "d78b8f1d099fbcfb6f2f49ab87223b9b68fb3956642f92d6ec6de812e8afa965",
+      "version": "GNU Make 4.3"
+    },
+    "musl-gcc": {
+      "sha256": "044964d21307de947dcb03203c96e52d00aa2a94f57bb1141daabf07a724477f",
+      "version": "x86_64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+    },
+    "python": {
+      "sha256": "6aadb2fdb67d93edade833a074619e6be6b060d25ef47b0cebb6f0aa952bd410",
+      "version": "Python 3.12.3"
+    }
+  }
+}

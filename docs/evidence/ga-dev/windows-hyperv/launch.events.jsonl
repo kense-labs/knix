@@ -1,0 +1,237 @@
+{"controllers": {"baseline": "e323e3b3c01b4af3ab0d78d45279d633ef293ec3aa2e1ad80b1da84decc6f6d4", "candidate": "9dea9487fe95b7241da111871c04c5cb30ecff9eb7b40f81f4ed5a82d67538cb"}}
+{"pair": 0, "name": "baseline", "elapsed_ns": 83073600, "warmup": true}
+{"pair": 0, "name": "candidate", "elapsed_ns": 77035800, "warmup": true}
+{"pair": 1, "name": "candidate", "elapsed_ns": 63811600, "warmup": true}
+{"pair": 1, "name": "baseline", "elapsed_ns": 61838600, "warmup": true}
+{"pair": 2, "name": "baseline", "elapsed_ns": 62116100, "warmup": true}
+{"pair": 2, "name": "candidate", "elapsed_ns": 62824300, "warmup": true}
+{"pair": 3, "name": "candidate", "elapsed_ns": 67268100, "warmup": true}
+{"pair": 3, "name": "baseline", "elapsed_ns": 62336400, "warmup": true}
+{"pair": 4, "name": "baseline", "elapsed_ns": 65319000, "warmup": true}
+{"pair": 4, "name": "candidate", "elapsed_ns": 61770100, "warmup": true}
+{"pair": 5, "name": "candidate", "elapsed_ns": 63253100, "warmup": false}
+{"pair": 5, "name": "baseline", "elapsed_ns": 65388200, "warmup": false}
+{"pair": 6, "name": "baseline", "elapsed_ns": 62686000, "warmup": false}
+{"pair": 6, "name": "candidate", "elapsed_ns": 65024700, "warmup": false}
+{"pair": 7, "name": "candidate", "elapsed_ns": 62305500, "warmup": false}
+{"pair": 7, "name": "baseline", "elapsed_ns": 65804300, "warmup": false}
+{"pair": 8, "name": "baseline", "elapsed_ns": 60843900, "warmup": false}
+{"pair": 8, "name": "candidate", "elapsed_ns": 64806700, "warmup": false}
+{"pair": 9, "name": "candidate", "elapsed_ns": 61295900, "warmup": false}
+{"pair": 9, "name": "baseline", "elapsed_ns": 61476000, "warmup": false}
+{"pair": 10, "name": "baseline", "elapsed_ns": 65501900, "warmup": false}
+{"pair": 10, "name": "candidate", "elapsed_ns": 60639900, "warmup": false}
+{"pair": 11, "name": "candidate", "elapsed_ns": 63369500, "warmup": false}
+{"pair": 11, "name": "baseline", "elapsed_ns": 61893600, "warmup": false}
+{"pair": 12, "name": "baseline", "elapsed_ns": 64710300, "warmup": false}
+{"pair": 12, "name": "candidate", "elapsed_ns": 63667800, "warmup": false}
+{"pair": 13, "name": "candidate", "elapsed_ns": 61036700, "warmup": false}
+{"pair": 13, "name": "baseline", "elapsed_ns": 68795800, "warmup": false}
+{"pair": 14, "name": "baseline", "elapsed_ns": 64129000, "warmup": false}
+{"pair": 14, "name": "candidate", "elapsed_ns": 63369600, "warmup": false}
+{"pair": 15, "name": "candidate", "elapsed_ns": 62698600, "warmup": false}
+{"pair": 15, "name": "baseline", "elapsed_ns": 65051900, "warmup": false}
+{"pair": 16, "name": "baseline", "elapsed_ns": 63041700, "warmup": false}
+{"pair": 16, "name": "candidate", "elapsed_ns": 64517400, "warmup": false}
+{"pair": 17, "name": "candidate", "elapsed_ns": 58904900, "warmup": false}
+{"pair": 17, "name": "baseline", "elapsed_ns": 66879000, "warmup": false}
+{"pair": 18, "name": "baseline", "elapsed_ns": 62586300, "warmup": false}
+{"pair": 18, "name": "candidate", "elapsed_ns": 63391800, "warmup": false}
+{"pair": 19, "name": "candidate", "elapsed_ns": 60282500, "warmup": false}
+{"pair": 19, "name": "baseline", "elapsed_ns": 64832300, "warmup": false}
+{"pair": 20, "name": "baseline", "elapsed_ns": 62636200, "warmup": false}
+{"pair": 20, "name": "candidate", "elapsed_ns": 61983900, "warmup": false}
+{"pair": 21, "name": "candidate", "elapsed_ns": 63417400, "warmup": false}
+{"pair": 21, "name": "baseline", "elapsed_ns": 60945200, "warmup": false}
+{"pair": 22, "name": "baseline", "elapsed_ns": 64695200, "warmup": false}
+{"pair": 22, "name": "candidate", "elapsed_ns": 61168400, "warmup": false}
+{"pair": 23, "name": "candidate", "elapsed_ns": 63747100, "warmup": false}
+{"pair": 23, "name": "baseline", "elapsed_ns": 65080100, "warmup": false}
+{"pair": 24, "name": "baseline", "elapsed_ns": 64398100, "warmup": false}
+{"pair": 24, "name": "candidate", "elapsed_ns": 63633100, "warmup": false}
+{"pair": 25, "name": "candidate", "elapsed_ns": 62183000, "warmup": false}
+{"pair": 25, "name": "baseline", "elapsed_ns": 63302900, "warmup": false}
+{"pair": 26, "name": "baseline", "elapsed_ns": 63114400, "warmup": false}
+{"pair": 26, "name": "candidate", "elapsed_ns": 62126000, "warmup": false}
+{"pair": 27, "name": "candidate", "elapsed_ns": 62319900, "warmup": false}
+{"pair": 27, "name": "baseline", "elapsed_ns": 65156300, "warmup": false}
+{"pair": 28, "name": "baseline", "elapsed_ns": 61709000, "warmup": false}
+{"pair": 28, "name": "candidate", "elapsed_ns": 61969300, "warmup": false}
+{"pair": 29, "name": "candidate", "elapsed_ns": 62046900, "warmup": false}
+{"pair": 29, "name": "baseline", "elapsed_ns": 61805300, "warmup": false}
+{"pair": 30, "name": "baseline", "elapsed_ns": 66118600, "warmup": false}
+{"pair": 30, "name": "candidate", "elapsed_ns": 61399200, "warmup": false}
+{"pair": 31, "name": "candidate", "elapsed_ns": 63363900, "warmup": false}
+{"pair": 31, "name": "baseline", "elapsed_ns": 62458700, "warmup": false}
+{"pair": 32, "name": "baseline", "elapsed_ns": 62286000, "warmup": false}
+{"pair": 32, "name": "candidate", "elapsed_ns": 64583600, "warmup": false}
+{"pair": 33, "name": "candidate", "elapsed_ns": 59677200, "warmup": false}
+{"pair": 33, "name": "baseline", "elapsed_ns": 63082500, "warmup": false}
+{"pair": 34, "name": "baseline", "elapsed_ns": 63363500, "warmup": false}
+{"pair": 34, "name": "candidate", "elapsed_ns": 62352400, "warmup": false}
+{"pair": 35, "name": "candidate", "elapsed_ns": 66902900, "warmup": false}
+{"pair": 35, "name": "baseline", "elapsed_ns": 71821300, "warmup": false}
+{"pair": 36, "name": "baseline", "elapsed_ns": 66578600, "warmup": false}
+{"pair": 36, "name": "candidate", "elapsed_ns": 67081100, "warmup": false}
+{"pair": 37, "name": "candidate", "elapsed_ns": 66264100, "warmup": false}
+{"pair": 37, "name": "baseline", "elapsed_ns": 62625000, "warmup": false}
+{"pair": 38, "name": "baseline", "elapsed_ns": 64172300, "warmup": false}
+{"pair": 38, "name": "candidate", "elapsed_ns": 63207700, "warmup": false}
+{"pair": 39, "name": "candidate", "elapsed_ns": 63996400, "warmup": false}
+{"pair": 39, "name": "baseline", "elapsed_ns": 59909100, "warmup": false}
+{"pair": 40, "name": "baseline", "elapsed_ns": 65163600, "warmup": false}
+{"pair": 40, "name": "candidate", "elapsed_ns": 63525600, "warmup": false}
+{"pair": 41, "name": "candidate", "elapsed_ns": 60134300, "warmup": false}
+{"pair": 41, "name": "baseline", "elapsed_ns": 64105800, "warmup": false}
+{"pair": 42, "name": "baseline", "elapsed_ns": 61451400, "warmup": false}
+{"pair": 42, "name": "candidate", "elapsed_ns": 63170900, "warmup": false}
+{"pair": 43, "name": "candidate", "elapsed_ns": 61569900, "warmup": false}
+{"pair": 43, "name": "baseline", "elapsed_ns": 64149500, "warmup": false}
+{"pair": 44, "name": "baseline", "elapsed_ns": 60686700, "warmup": false}
+{"pair": 44, "name": "candidate", "elapsed_ns": 61181100, "warmup": false}
+{"pair": 45, "name": "candidate", "elapsed_ns": 61193800, "warmup": false}
+{"pair": 45, "name": "baseline", "elapsed_ns": 61347400, "warmup": false}
+{"pair": 46, "name": "baseline", "elapsed_ns": 64093100, "warmup": false}
+{"pair": 46, "name": "candidate", "elapsed_ns": 61035100, "warmup": false}
+{"pair": 47, "name": "candidate", "elapsed_ns": 65112800, "warmup": false}
+{"pair": 47, "name": "baseline", "elapsed_ns": 66584000, "warmup": false}
+{"pair": 48, "name": "baseline", "elapsed_ns": 63979900, "warmup": false}
+{"pair": 48, "name": "candidate", "elapsed_ns": 63588400, "warmup": false}
+{"pair": 49, "name": "candidate", "elapsed_ns": 64308300, "warmup": false}
+{"pair": 49, "name": "baseline", "elapsed_ns": 66194400, "warmup": false}
+{"pair": 50, "name": "baseline", "elapsed_ns": 63049600, "warmup": false}
+{"pair": 50, "name": "candidate", "elapsed_ns": 62591600, "warmup": false}
+{"pair": 51, "name": "candidate", "elapsed_ns": 61910900, "warmup": false}
+{"pair": 51, "name": "baseline", "elapsed_ns": 69210300, "warmup": false}
+{"pair": 52, "name": "baseline", "elapsed_ns": 63912400, "warmup": false}
+{"pair": 52, "name": "candidate", "elapsed_ns": 61290600, "warmup": false}
+{"pair": 53, "name": "candidate", "elapsed_ns": 60987700, "warmup": false}
+{"pair": 53, "name": "baseline", "elapsed_ns": 62373700, "warmup": false}
+{"pair": 54, "name": "baseline", "elapsed_ns": 62430900, "warmup": false}
+{"pair": 54, "name": "candidate", "elapsed_ns": 62104700, "warmup": false}
+{"pair": 55, "name": "candidate", "elapsed_ns": 62346100, "warmup": false}
+{"pair": 55, "name": "baseline", "elapsed_ns": 61070900, "warmup": false}
+{"pair": 56, "name": "baseline", "elapsed_ns": 61452100, "warmup": false}
+{"pair": 56, "name": "candidate", "elapsed_ns": 65113000, "warmup": false}
+{"pair": 57, "name": "candidate", "elapsed_ns": 60572800, "warmup": false}
+{"pair": 57, "name": "baseline", "elapsed_ns": 63961300, "warmup": false}
+{"pair": 58, "name": "baseline", "elapsed_ns": 60696800, "warmup": false}
+{"pair": 58, "name": "candidate", "elapsed_ns": 91815700, "warmup": false}
+{"pair": 59, "name": "candidate", "elapsed_ns": 101010500, "warmup": false}
+{"pair": 59, "name": "baseline", "elapsed_ns": 113884400, "warmup": false}
+{"pair": 60, "name": "baseline", "elapsed_ns": 78920100, "warmup": false}
+{"pair": 60, "name": "candidate", "elapsed_ns": 68915300, "warmup": false}
+{"pair": 61, "name": "candidate", "elapsed_ns": 63789300, "warmup": false}
+{"pair": 61, "name": "baseline", "elapsed_ns": 62396500, "warmup": false}
+{"pair": 62, "name": "baseline", "elapsed_ns": 67556000, "warmup": false}
+{"pair": 62, "name": "candidate", "elapsed_ns": 64360900, "warmup": false}
+{"pair": 63, "name": "candidate", "elapsed_ns": 70137700, "warmup": false}
+{"pair": 63, "name": "baseline", "elapsed_ns": 63373100, "warmup": false}
+{"pair": 64, "name": "baseline", "elapsed_ns": 62805400, "warmup": false}
+{"pair": 64, "name": "candidate", "elapsed_ns": 66386200, "warmup": false}
+{"pair": 65, "name": "candidate", "elapsed_ns": 60675400, "warmup": false}
+{"pair": 65, "name": "baseline", "elapsed_ns": 72181000, "warmup": false}
+{"pair": 66, "name": "baseline", "elapsed_ns": 65744900, "warmup": false}
+{"pair": 66, "name": "candidate", "elapsed_ns": 65365800, "warmup": false}
+{"pair": 67, "name": "candidate", "elapsed_ns": 65332500, "warmup": false}
+{"pair": 67, "name": "baseline", "elapsed_ns": 63906300, "warmup": false}
+{"pair": 68, "name": "baseline", "elapsed_ns": 66486900, "warmup": false}
+{"pair": 68, "name": "candidate", "elapsed_ns": 66047000, "warmup": false}
+{"pair": 69, "name": "candidate", "elapsed_ns": 66495100, "warmup": false}
+{"pair": 69, "name": "baseline", "elapsed_ns": 62196600, "warmup": false}
+{"pair": 70, "name": "baseline", "elapsed_ns": 65914700, "warmup": false}
+{"pair": 70, "name": "candidate", "elapsed_ns": 65311400, "warmup": false}
+{"pair": 71, "name": "candidate", "elapsed_ns": 66511500, "warmup": false}
+{"pair": 71, "name": "baseline", "elapsed_ns": 63677600, "warmup": false}
+{"pair": 72, "name": "baseline", "elapsed_ns": 68230700, "warmup": false}
+{"pair": 72, "name": "candidate", "elapsed_ns": 65754900, "warmup": false}
+{"pair": 73, "name": "candidate", "elapsed_ns": 75982000, "warmup": false}
+{"pair": 73, "name": "baseline", "elapsed_ns": 61486000, "warmup": false}
+{"pair": 74, "name": "baseline", "elapsed_ns": 70187600, "warmup": false}
+{"pair": 74, "name": "candidate", "elapsed_ns": 60891400, "warmup": false}
+{"pair": 75, "name": "candidate", "elapsed_ns": 60416900, "warmup": false}
+{"pair": 75, "name": "baseline", "elapsed_ns": 62893700, "warmup": false}
+{"pair": 76, "name": "baseline", "elapsed_ns": 63019100, "warmup": false}
+{"pair": 76, "name": "candidate", "elapsed_ns": 63401700, "warmup": false}
+{"pair": 77, "name": "candidate", "elapsed_ns": 59579400, "warmup": false}
+{"pair": 77, "name": "baseline", "elapsed_ns": 63324200, "warmup": false}
+{"pair": 78, "name": "baseline", "elapsed_ns": 63003000, "warmup": false}
+{"pair": 78, "name": "candidate", "elapsed_ns": 61275300, "warmup": false}
+{"pair": 79, "name": "candidate", "elapsed_ns": 65519800, "warmup": false}
+{"pair": 79, "name": "baseline", "elapsed_ns": 60865500, "warmup": false}
+{"pair": 80, "name": "baseline", "elapsed_ns": 64677600, "warmup": false}
+{"pair": 80, "name": "candidate", "elapsed_ns": 60554600, "warmup": false}
+{"pair": 81, "name": "candidate", "elapsed_ns": 63627100, "warmup": false}
+{"pair": 81, "name": "baseline", "elapsed_ns": 60731900, "warmup": false}
+{"pair": 82, "name": "baseline", "elapsed_ns": 64097300, "warmup": false}
+{"pair": 82, "name": "candidate", "elapsed_ns": 60305800, "warmup": false}
+{"pair": 83, "name": "candidate", "elapsed_ns": 61243000, "warmup": false}
+{"pair": 83, "name": "baseline", "elapsed_ns": 64435200, "warmup": false}
+{"pair": 84, "name": "baseline", "elapsed_ns": 61532400, "warmup": false}
+{"pair": 84, "name": "candidate", "elapsed_ns": 64571500, "warmup": false}
+{"pair": 85, "name": "candidate", "elapsed_ns": 59854100, "warmup": false}
+{"pair": 85, "name": "baseline", "elapsed_ns": 63966100, "warmup": false}
+{"pair": 86, "name": "baseline", "elapsed_ns": 60506800, "warmup": false}
+{"pair": 86, "name": "candidate", "elapsed_ns": 60351100, "warmup": false}
+{"pair": 87, "name": "candidate", "elapsed_ns": 62979000, "warmup": false}
+{"pair": 87, "name": "baseline", "elapsed_ns": 62433300, "warmup": false}
+{"pair": 88, "name": "baseline", "elapsed_ns": 63300100, "warmup": false}
+{"pair": 88, "name": "candidate", "elapsed_ns": 60368500, "warmup": false}
+{"pair": 89, "name": "candidate", "elapsed_ns": 62888700, "warmup": false}
+{"pair": 89, "name": "baseline", "elapsed_ns": 62563500, "warmup": false}
+{"pair": 90, "name": "baseline", "elapsed_ns": 63200900, "warmup": false}
+{"pair": 90, "name": "candidate", "elapsed_ns": 61082500, "warmup": false}
+{"pair": 91, "name": "candidate", "elapsed_ns": 61053600, "warmup": false}
+{"pair": 91, "name": "baseline", "elapsed_ns": 63020900, "warmup": false}
+{"pair": 92, "name": "baseline", "elapsed_ns": 60245500, "warmup": false}
+{"pair": 92, "name": "candidate", "elapsed_ns": 63175700, "warmup": false}
+{"pair": 93, "name": "candidate", "elapsed_ns": 61364800, "warmup": false}
+{"pair": 93, "name": "baseline", "elapsed_ns": 64260800, "warmup": false}
+{"pair": 94, "name": "baseline", "elapsed_ns": 61663200, "warmup": false}
+{"pair": 94, "name": "candidate", "elapsed_ns": 61172700, "warmup": false}
+{"pair": 95, "name": "candidate", "elapsed_ns": 59352000, "warmup": false}
+{"pair": 95, "name": "baseline", "elapsed_ns": 63759900, "warmup": false}
+{"pair": 96, "name": "baseline", "elapsed_ns": 60125900, "warmup": false}
+{"pair": 96, "name": "candidate", "elapsed_ns": 61140300, "warmup": false}
+{"pair": 97, "name": "candidate", "elapsed_ns": 60228000, "warmup": false}
+{"pair": 97, "name": "baseline", "elapsed_ns": 62638900, "warmup": false}
+{"pair": 98, "name": "baseline", "elapsed_ns": 62252000, "warmup": false}
+{"pair": 98, "name": "candidate", "elapsed_ns": 63718100, "warmup": false}
+{"pair": 99, "name": "candidate", "elapsed_ns": 60909200, "warmup": false}
+{"pair": 99, "name": "baseline", "elapsed_ns": 61172600, "warmup": false}
+{"pair": 100, "name": "baseline", "elapsed_ns": 65864500, "warmup": false}
+{"pair": 100, "name": "candidate", "elapsed_ns": 60664600, "warmup": false}
+{"pair": 101, "name": "candidate", "elapsed_ns": 62954400, "warmup": false}
+{"pair": 101, "name": "baseline", "elapsed_ns": 60366000, "warmup": false}
+{"pair": 102, "name": "baseline", "elapsed_ns": 64016800, "warmup": false}
+{"pair": 102, "name": "candidate", "elapsed_ns": 61698300, "warmup": false}
+{"pair": 103, "name": "candidate", "elapsed_ns": 61441600, "warmup": false}
+{"pair": 103, "name": "baseline", "elapsed_ns": 63147100, "warmup": false}
+{"pair": 104, "name": "baseline", "elapsed_ns": 61254800, "warmup": false}
+{"pair": 104, "name": "candidate", "elapsed_ns": 65141700, "warmup": false}
+{"pair": 105, "name": "candidate", "elapsed_ns": 61394600, "warmup": false}
+{"pair": 105, "name": "baseline", "elapsed_ns": 62806100, "warmup": false}
+{"repeat": 0, "name": "baseline", "width": 1, "stage": "complete", "ready_seconds": 0.07179390000000296, "workers": 2, "rss_sum": 28626944, "writeback_seconds": 0.05376600000000309, "exit_seconds": 0.05618710000000249, "elapsed": 0.12862710000000277}
+{"repeat": 0, "name": "candidate", "width": 1, "stage": "complete", "ready_seconds": 0.0670817000000028, "workers": 2, "rss_sum": 28610560, "writeback_seconds": 0.054066799999993975, "exit_seconds": 0.056264699999999834, "elapsed": 0.12358730000000406}
+{"repeat": 0, "name": "candidate", "width": 8, "stage": "complete", "ready_seconds": 0.38950160000000267, "workers": 16, "rss_sum": 229933056, "writeback_seconds": 0.06831960000000237, "exit_seconds": 0.0830210999999963, "elapsed": 0.4743259999999978}
+{"repeat": 0, "name": "baseline", "width": 8, "stage": "complete", "ready_seconds": 0.4040156999999951, "workers": 16, "rss_sum": 229036032, "writeback_seconds": 0.06094709999999992, "exit_seconds": 0.08427229999999497, "elapsed": 0.4896533999999946}
+{"repeat": 0, "name": "baseline", "width": 32, "stage": "complete", "ready_seconds": 1.3404683000000048, "workers": 64, "rss_sum": 920133632, "writeback_seconds": 0.17089019999999522, "exit_seconds": 0.2966478999999964, "elapsed": 1.6482977000000005}
+{"repeat": 0, "name": "candidate", "width": 32, "stage": "complete", "ready_seconds": 1.1575567999999947, "workers": 64, "rss_sum": 918773760, "writeback_seconds": 0.10864459999999809, "exit_seconds": 0.31742289999999684, "elapsed": 1.4784871999999964}
+{"repeat": 0, "name": "candidate", "width": 64, "stage": "complete", "ready_seconds": 3.2974353000000036, "workers": 128, "rss_sum": 1840107520, "writeback_seconds": 0.30848850000000283, "exit_seconds": 0.4778871000000038, "elapsed": 3.856573200000007}
+{"repeat": 0, "name": "baseline", "width": 64, "stage": "complete", "ready_seconds": 2.5440261000000035, "workers": 128, "rss_sum": 1838178304, "writeback_seconds": 0.42204680000000394, "exit_seconds": 0.606679800000002, "elapsed": 3.157271200000004}
+{"repeat": 1, "name": "candidate", "width": 1, "stage": "complete", "ready_seconds": 0.08369549999999748, "workers": 2, "rss_sum": 28622848, "writeback_seconds": 0.04277890000000184, "exit_seconds": 0.052338399999996454, "elapsed": 0.13628299999999882}
+{"repeat": 1, "name": "baseline", "width": 1, "stage": "complete", "ready_seconds": 0.1185009000000008, "workers": 2, "rss_sum": 28631040, "writeback_seconds": 0.04915679999999867, "exit_seconds": 0.058627899999997624, "elapsed": 0.1773773000000034}
+{"repeat": 1, "name": "baseline", "width": 8, "stage": "complete", "ready_seconds": 0.6469543999999985, "workers": 16, "rss_sum": 229466112, "writeback_seconds": 0.0745620999999943, "exit_seconds": 0.11144489999999507, "elapsed": 0.7593728999999954}
+{"repeat": 1, "name": "candidate", "width": 8, "stage": "complete", "ready_seconds": 0.7954899999999938, "workers": 16, "rss_sum": 229462016, "writeback_seconds": 0.16546679999999014, "exit_seconds": 0.2243699999999933, "elapsed": 1.020902999999997}
+{"repeat": 1, "name": "candidate", "width": 32, "stage": "complete", "ready_seconds": 1.0981654999999932, "workers": 64, "rss_sum": 917749760, "writeback_seconds": 0.2626113000000032, "exit_seconds": 0.3236534999999918, "elapsed": 1.4254783999999887}
+{"repeat": 1, "name": "baseline", "width": 32, "stage": "complete", "ready_seconds": 1.5294947000000008, "workers": 64, "rss_sum": 920444928, "writeback_seconds": 0.1272531999999984, "exit_seconds": 0.21477240000000108, "elapsed": 1.759749400000004}
+{"repeat": 1, "name": "baseline", "width": 64, "stage": "complete", "ready_seconds": 2.9064558999999974, "workers": 128, "rss_sum": 1840361472, "writeback_seconds": 0.4325180999999958, "exit_seconds": 0.6372534999999999, "elapsed": 3.562881400000009}
+{"repeat": 1, "name": "candidate", "width": 64, "stage": "complete", "ready_seconds": 3.8750539000000117, "workers": 128, "rss_sum": 1838305280, "writeback_seconds": 0.5452508999999992, "exit_seconds": 0.6628185000000002, "elapsed": 4.546894100000003}
+{"repeat": 2, "name": "baseline", "width": 1, "stage": "complete", "ready_seconds": 0.4463629000000111, "workers": 2, "rss_sum": 28737536, "writeback_seconds": 0.09992710000000216, "exit_seconds": 0.11706459999999197, "elapsed": 0.5637337000000002}
+{"repeat": 2, "name": "candidate", "width": 1, "stage": "complete", "ready_seconds": 0.11397549999999512, "workers": 2, "rss_sum": 28614656, "writeback_seconds": 0.05720120000000861, "exit_seconds": 0.06444860000000574, "elapsed": 0.1786692999999957}
+{"repeat": 2, "name": "candidate", "width": 8, "stage": "complete", "ready_seconds": 0.5131824999999992, "workers": 16, "rss_sum": 229457920, "writeback_seconds": 0.0702518000000083, "exit_seconds": 0.1055033000000094, "elapsed": 0.6200215000000071}
+{"repeat": 2, "name": "baseline", "width": 8, "stage": "complete", "ready_seconds": 0.4131906000000072, "workers": 16, "rss_sum": 229748736, "writeback_seconds": 0.07201580000000263, "exit_seconds": 0.10989179999999976, "elapsed": 0.5243229000000014}
+{"repeat": 2, "name": "baseline", "width": 32, "stage": "complete", "ready_seconds": 1.2228724, "workers": 64, "rss_sum": 918478848, "writeback_seconds": 0.2536635999999959, "exit_seconds": 0.3266436999999911, "elapsed": 1.5528990999999905}
+{"repeat": 2, "name": "candidate", "width": 32, "stage": "complete", "ready_seconds": 1.3730820999999906, "workers": 64, "rss_sum": 919523328, "writeback_seconds": 0.07306769999999574, "exit_seconds": 0.25683909999999344, "elapsed": 1.6332657999999896}
+{"repeat": 2, "name": "candidate", "width": 64, "stage": "complete", "ready_seconds": 3.2130903000000046, "workers": 128, "rss_sum": 1838837760, "writeback_seconds": 0.11195139999999526, "exit_seconds": 0.5413257999999956, "elapsed": 3.767528200000001}
+{"repeat": 2, "name": "baseline", "width": 64, "stage": "complete", "ready_seconds": 2.7576617, "workers": 128, "rss_sum": 1838170112, "writeback_seconds": 0.29450239999999894, "exit_seconds": 0.593528500000005, "elapsed": 3.365787900000001}

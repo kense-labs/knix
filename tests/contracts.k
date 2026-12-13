@@ -1260,12 +1260,12 @@ fn check_dynamic_quotas() {
     assert(knix_limit_calls::grant_option(grant, "--timeout", "15000"));
     assert(knix_limit_calls::grant_option(grant, "--output-limit", "16"));
     assert(!knix_limit_calls::grant_option(grant, "--timeout", "50"));
-    assert(!knix_limit_calls::grant_option(grant, "--timeout", "10800001"));
+    assert(!knix_limit_calls::grant_option(grant, "--timeout", "259290001"));
     assert(!knix_limit_calls::grant_option(grant, "--output-limit", "0"));
     assert(!knix_limit_calls::grant_option(grant, "--output-limit", "128"));
     assert(knix_limit_calls::timeout_ms(grant, 5000) == 15000);
-    assert(knix_limit_calls::grant_option(grant, "--timeout", "10800000"));
-    assert(knix_limit_calls::timeout_ms(grant, 5000) == 10800000);
+    assert(knix_limit_calls::grant_option(grant, "--timeout", "259290000"));
+    assert(knix_limit_calls::timeout_ms(grant, 5000) == 259290000);
     assert(knix_limit_calls::output_bytes(grant) == 16 * 1024 * 1024);
     assert(knix_limit_calls::valid_env_entry("FOO=bar"));
     assert(knix_limit_calls::valid_env_entry("EMPTY="));

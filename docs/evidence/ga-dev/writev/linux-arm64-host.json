@@ -1,0 +1,55 @@
+{
+  "direct_sha256": "6658d165f224eb0644f1613886ba01dcfa7ef0ac717cb7950c1407e5b58b0eb1",
+  "kind": "knix-linux-host-elf",
+  "libraries": {
+    "ld-linux-aarch64.so.1": {
+      "format": "ELF64",
+      "imports": [],
+      "loader": null,
+      "machine": 183,
+      "path": "/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
+      "sha256": "acdf33063ca493829e874f3f458e6f4f7d5fbb7ced05837a10a09d246a277455"
+    },
+    "libc.so.6": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1"
+      ],
+      "loader": "/lib/ld-linux-aarch64.so.1",
+      "machine": 183,
+      "path": "/usr/lib/aarch64-linux-gnu/libc.so.6",
+      "sha256": "6eed7e5389a9d692988c624d153b1b963a3d4a8759985b0d6db215c7514f7c4e"
+    }
+  },
+  "package": {
+    "name": "libc6:arm64",
+    "notice": "/usr/share/doc/libc6/copyright",
+    "notice_sha256": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265",
+    "source": "glibc",
+    "version": "2.39-0ubuntu8.13"
+  },
+  "roots": {
+    "knix": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": "/lib/ld-linux-aarch64.so.1",
+      "machine": 183,
+      "sha256": "eb32e3a8c32dba26da3c9288090044dbaf9aa1dd224a58643d956a713ca17b5f"
+    },
+    "knix-bootstrap": {
+      "format": "ELF64",
+      "imports": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6"
+      ],
+      "loader": "/lib/ld-linux-aarch64.so.1",
+      "machine": 183,
+      "sha256": "a2e5377b0769840c70c9624bf47c765467ddad7e00a6b01b7121364fe4ee96b4"
+    }
+  },
+  "schema": 1,
+  "target": "linux-arm64"
+}

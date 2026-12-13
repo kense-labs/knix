@@ -1,0 +1,16 @@
+cat 0d5c6788b9e87eb2f6672ae7dd1fb1fc9e4d13b930d988f28e4c040ff5b79c19
+tr 35ee22fe3bc5387017902f243d19f5d967e74d9f682b10d1c25fe0bce2b03733
+bash.elf bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1
+ld-linux-x86-64.so.2 5fc0940888e9d2e1a00e66d6b1a559c36364ee867683652e1074fa576952cc3f
+libc.so.6 755a371e86cc9f564ab54f66140747700fb0a103f698f659f2060f707897e09a
+libtinfo.so.6 e6089d7bb95eee5b545f3770dd69095b0bca47d26701cad145af429561d16306
+pipeline and reopen passed 1
+pipeline and reopen passed 2
+pipeline and reopen passed 3
+pipeline and reopen passed 4
+pipeline and reopen passed 5
+pipeline and reopen passed 6
+pipeline and reopen passed 7
+pipeline and reopen passed 8
+pipeline and reopen passed 9
+pipeline and reopen passed 10

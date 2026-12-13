@@ -1,0 +1,31 @@
+{
+  "controller": "3b87be3964e9f049423995831908b783d35710833d75f9adef94741789cea03a",
+  "cross_controller_exclusion": false,
+  "guarded": {
+    "--rw-exclusive/--rw": {
+      "after": "reserved",
+      "during": "mount_denied",
+      "unchanged": true
+    },
+    "--rw-exclusive/--rw-exclusive": {
+      "after": "reserved",
+      "during": "mount_denied",
+      "unchanged": true
+    },
+    "--rw/--rw-exclusive": {
+      "after": "reserved",
+      "during": "mount_denied",
+      "unchanged": true
+    }
+  },
+  "guest": {
+    "after": "reserved",
+    "during": "reserved",
+    "unchanged": true
+  },
+  "native": {
+    "after": "reserved",
+    "during": "busy",
+    "unchanged": true
+  }
+}

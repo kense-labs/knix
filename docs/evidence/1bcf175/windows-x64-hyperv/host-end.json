@@ -1,0 +1,16 @@
+{
+  "model": "Virtual Machine",
+  "os": "10.0.19042",
+  "boot": "2026-12-12T07:04:27.7323520Z",
+  "cpu": [
+    "Intel(R) Xeon(R) w5-2445"
+  ],
+  "hypervisor": true,
+  "firmware": [
+    false
+  ],
+  "vm_monitor": [
+    false
+  ],
+  "platform_feature": 2
+}

@@ -9,8 +9,10 @@ record so that adding evidence does not change the tested commit.
 | --- | --- | --- |
 | O25 Linux application matrix | Passed | [Main CI](https://github.com/kense-labs/knix/actions/runs/48924666908), b595ced, 15 asserted cases on each Linux architecture |
 | Candidate packages and lifecycle | Passed | [1bcf175 test record](#candidate-1bcf175), four clean installs and three full lifecycle runs |
-| Linux x86-64 and ARM64 hardware | Pending | Separate 4 KiB hosts, sample and integration checks, physical-host benchmark reports |
+| Linux x86-64 hardware | Passed for this host | [H8230 test record](#linux-x86-64-hardware) |
+| Linux ARM64 hardware | Pending | 4 KiB host, sample and integration checks, physical-host benchmark reports |
 | Windows x64 hardware | Partial | Windows 11 passed with a hypervisor present. Hardware-off run still required |
+| Windows 10 Hyper-V guest | Automated retest passed | [Virtual machine record](#windows-10-hyper-v-guest). Initial timeout remains unexplained |
 | Independent isolation review | Pending | Reviewer independent of authors, dated findings and retest links |
 | OP-TEE | Experimental | Physical TrustZone board, private and shared mapping checks |
 | SEV-SNP | Experimental | External signed deployment evidence, expected measurement and verification policy |
@@ -106,6 +108,28 @@ Three groups of 31 observations reduced the median 64 MiB read-stream time
 from 8.157 ms to 6.464 ms. Other measured regressions were at most 2.7%.
 The candidate retains this copy loop. Bare-metal qualification is pending.
 
+### Linux x86-64 hardware
+
+On 2026-12-12 a physical H8230 host with a Xeon Gold 5418Y ran Ubuntu
+24.04.5, kernel 6.8.0-147-generic, with 4096-byte pages. The operator identified
+the host as bare metal. systemd-detect-virt returned none. Tests ran as UID
+65534 without additional groups. The package ZIP, controller and bootstrap
+digests matched the candidate. The controller and bootstrap were checked
+again after integration and benchmarking. Only test fixtures and tools were
+compiled locally.
+
+[Recorded evidence](evidence/1bcf175/linux-x64/) covers smoke and timeout,
+strict integration including 15 application cases, O19/O20/O23, ten Bash
+pipeline and workspace reopen cycles, 100 rounds of lifecycle checks
+(500 records including native maps), and three groups of 31 paired timings
+per workload. The benchmarks ran after the lifecycle test. Median startup
+was 3.930 ms and 64 MiB read-stream was 6.774 ms. These are single-host
+observations. The two-hour soak remains CI evidence. The independent
+review and ARM64 hardware checks are open.
+
+[Reproduction and decision criteria](production-qualification.zh-CN.md)
+include how to rerun the measurements without rebuilding the controller.
+
 ### Windows 11 host
 
 A separate Windows 11 x64 host (build 22631, Xeon w5-2445, MW53-HP0-000)
@@ -120,6 +144,17 @@ in the Windows CI environment. Both values use the median of three 31-sample
 groups. These environments differ, so this observation does not isolate the
 cause of the difference.
 
+A follow-up [Windows 11 hardware run](evidence/1bcf175/windows-x64-hypervisor/)
+on the same package completed 100 lifecycle rounds in the original boot
+environment. All 400 cases passed and the harness observed 800 descendant
+exits, including console processes. A first attempt stopped at the missing
+psutil import. The complete run used psutil 7.2.2 in the temporary test
+directory. A separate [controller termination test](../tests/windows_controller_exit.py)
+terminated only its own test controller while a guest child held a file.
+Both descendants exited and the host reopened the file exclusively in 46 ms.
+This supplements the deadline and normal exit tests. A one-time boot with
+hypervisor launch set to Off still reported a running hypervisor.
+
 An interactive Windows console through SSH exercised the live `--tty` bridge
 using the verified Ubuntu files and the command built by `bash_command` in
 live mode. Backspace editing and history replay produced EDIT_OK. Bash reported
@@ -128,6 +163,39 @@ returned 130. Ctrl+Z stopped a foreground loop, jobs confirmed it, bg resumed
 it and fg brought it back. A second Ctrl+C returned 130. After Bash exited,
 host input editing produced RESTORED and the console retained its resized
 dimensions.
+
+### Windows 10 Hyper-V guest
+
+On 2026-12-12 a separate generation 2 VM on the restored Windows 11 host
+booted Windows 10 build 19042 from a new differencing disk. The host
+assigned two virtual CPUs and 4 GiB of RAM with no virtual switch and
+no nested virtualization extensions. PowerShell Direct transferred the
+verified offline bundle. The guest reported a hypervisor. See the
+[guest records](evidence/1bcf175/windows-x64-hyperv/) for boot time, VM
+identity, package hashes and measurements. The host returned to its original
+default boot entry with hypervisor launch set to Auto and VBS running.
+
+The [attempt history](evidence/1bcf175/windows-x64-hyperv/attempts.json)
+includes a quota readiness timeout in round 27 followed by a timeout
+waiting for the controller to exit during cleanup. No Knix process remained
+at inspection. The trigger is unknown. The second run passed 100 rounds,
+then PowerShell 7.6.6 stopped before benchmarking with a CET compatibility
+error. A three-sample preflight verified all seven outputs on Windows
+PowerShell 5.1. Only the test harness and its dependencies changed.
+
+The final full run passed the package smoke test, abrupt controller exit
+and exclusive file reopen, AppContainer admission and denial cases, dynamic
+Bash, PTY job control, Readline, ten pipeline cycles and 400 lifecycle cases.
+Three groups of 31 measured samples per workload yielded a median startup
+of 73.269 ms. A separate 100 repetitions of the quota case passed without
+a threshold change. No knix.exe survived. Preserve the initial failure for
+follow-up. There was no manual guest console session. This VM result covers
+execution without exposed nested virtualization. Physical firmware-off
+qualification and independent review remain open.
+
+The original results archive has SHA-256
+`e32fc6663733827b8fecec06a715f6ef55548ee66cc375c0d5cd830a95ad1fe1`.
+The selected text records here use LF line endings and UTF-8 without BOM.
 
 ### Failures found during qualification
 
