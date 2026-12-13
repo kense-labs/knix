@@ -63,12 +63,15 @@ class MacInventory(unittest.TestCase):
         nested = f"dyld[7]: <{uid}> {nested_name}"
         direct_name = "/System/Library/PrivateFrameworks/FontServices.framework/libFontParser.dylib"
         direct = f"dyld[7]: <{uid}> {direct_name}"
+        library_name = "/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vImage.framework/Versions/A/Libraries/libCGInterfaces.dylib"
+        library = f"dyld[7]: <{uid}> {library_name}"
         def parse(lines):
             return trace("\n".join(lines), "/tmp/a b/knix", uid)
         self.assertEqual(parse([first, second]), {"/usr/lib/a.dylib": uid})
         self.assertEqual(parse([first, framework]), {framework_name: uid})
         self.assertEqual(parse([first, nested]), {nested_name: uid})
         self.assertEqual(parse([first, direct]), {direct_name: uid})
+        self.assertEqual(parse([first, library]), {library_name: uid})
         for lines in ([first], [first, second, second], [first, "unexpected stderr"],
                       [first, second.replace("[7]", "[8]")], [second, first],
                       [first, second.replace("/usr/lib/", "/usr/lib/../")],
