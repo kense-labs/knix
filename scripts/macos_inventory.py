@@ -16,7 +16,7 @@ from runtime_inventory import fields, macho, region, require, string
 SYSTEM_IMAGE = re.compile(
     r"(?:/usr/lib/(?:[\w.-]+/)*[\w.+-]+\.dylib|"
     r"/System/Library/(?:Frameworks|PrivateFrameworks)/"
-    r"[\w.-]+\.framework/Versions/[\w.+-]+/[\w.+-]+)"
+    r"(?:[\w.-]+\.framework/Versions/[\w.+-]+/(?:Frameworks/)?)+[\w.+-]+)"
 )
 
 
