@@ -21,6 +21,8 @@ import knix_core.domain.execution.futex_priority;
 import knix_core.domain.policy.credentials;
 import knix_core.domain.policy.grants;
 import knix_core.domain.policy.identity;
+import knix_core.domain.policy.net_policy;
+import knix_core.domain.policy.ssh_agent;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.device_nodes;
 import knix_core.domain.resources.event_counters;
@@ -47,6 +49,7 @@ import knix_core.shim.sev_snp.report;
 import knix_core.shim.x86_64.code_map;
 import knix_core.shim.x86_64.sfi_emit;
 import knix_core.shim.x86_64.user_mode;
+import knix_core.shim.aarch64.user_mode;
 
 namespace knix_tests;
 
@@ -1687,4 +1690,65 @@ fn check_domain_modules() {
     assert(knix_workspace::mount_member("/worker") == -1);
     assert(knix_workspace::ends_in_dot(".") && knix_workspace::ends_in_dot("/a/.") && knix_workspace::ends_in_dot("/a/./"));
     assert(!knix_workspace::ends_in_dot("/a/..") && !knix_workspace::ends_in_dot("/a/b.") && !knix_workspace::ends_in_dot(""));
+
+    // domain.policy.net_policy
+    assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(127, 0, 0, 1)));
+    assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(10, 0, 0, 1)));
+    assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(172, 16, 0, 1)));
+    assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(192, 168, 1, 1)));
+    assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(169, 254, 169, 254)));
+    assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(100, 64, 0, 1)));
+    assert(!knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(1, 1, 1, 1)));
+    assert(!knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(8, 8, 8, 8)));
+    assert(knix_net_policy::is_blocked_egress_ipv6(0, 1));
+    assert(knix_net_policy::is_blocked_egress_ipv6(0xfd00000000000000, 1));
+    assert(knix_net_policy::is_blocked_egress_ipv6(0xfe80000000000000, 1));
+    assert(knix_net_policy::is_blocked_egress_ipv6(0, 0x0000ffff0a000001));
+    assert(!knix_net_policy::is_blocked_egress_ipv6(0x2606470047000000, 0x1111));
+    assert(knix_net_policy::is_allowed_preview_port(80) && knix_net_policy::is_allowed_preview_port(443));
+    assert(knix_net_policy::is_allowed_preview_port(8080) && !knix_net_policy::is_allowed_preview_port(22));
+    assert(!knix_net_policy::is_allowed_preview_port(4050) && !knix_net_policy::is_allowed_preview_port(5432));
+    assert(knix_net_policy::domain_matches_rule("API.GitHub.COM.", "*.github.com"));
+    assert(knix_net_policy::domain_matches_rule("github.com", "*.github.com"));
+    assert(!knix_net_policy::domain_matches_rule("evilgithub.com", "*.github.com"));
+    var dns_req: u8[28] = [0; 28];
+    dns_req[0] = 0x12; dns_req[1] = 0x34; dns_req[2] = 0x01; dns_req[5] = 1;
+    dns_req[12] = 3; dns_req[13] = 119; dns_req[14] = 119; dns_req[15] = 119;
+    dns_req[16] = 0; dns_req[18] = 1; dns_req[20] = 1;
+    var dns_out: u8[32] = [0; 32];
+    let rlen = knix_net_policy::build_dns_refused_reply(dns_req[..21], dns_out[..]);
+    assert(rlen == 21 && dns_out[0] == 0x12 && dns_out[1] == 0x34 && (dns_out[3] & 0x0f) == 5);
+    assert(!knix_net_policy::dns_reply_has_blocked_ip(dns_req[..21], true));
+
+    // domain.policy.ssh_agent
+    let flen, fok = knix_ssh_agent::parse_frame_header(0, 0, 0, 1);
+    assert(fok && flen == 1);
+    let _, fzero = knix_ssh_agent::parse_frame_header(0, 0, 0, 0);
+    assert(!fzero);
+    assert(knix_ssh_agent::classify_client_message(1, 11) == .Allow);
+    assert(knix_ssh_agent::classify_client_message(64, 13) == .Allow);
+    assert(knix_ssh_agent::classify_client_message(64, 17) == .RejectFailure);
+    assert(knix_ssh_agent::classify_client_message(0, 11) == .ProtocolError);
+    assert(knix_ssh_agent::classify_client_message(262145, 11) == .ProtocolError);
+    assert(knix_ssh_agent::validate_endpoint("auto", false) && knix_ssh_agent::validate_endpoint("auto", true));
+    assert(knix_ssh_agent::validate_endpoint("/tmp/ssh-agent.sock", false));
+    assert(!knix_ssh_agent::validate_endpoint("/tmp/../etc/passwd", false));
+    assert(knix_ssh_agent::validate_endpoint("\\\\.\\pipe\\openssh-ssh-agent", true));
+    assert(!knix_ssh_agent::validate_endpoint("\\\\.\\pipe\\a\\b", true));
+
+    // shim.aarch64.user_mode
+    assert(knix_arm64_user::classify_insn(0xd4000001) == .LinuxSvc);
+    assert(knix_arm64_user::classify_insn(0xd4001001) == .Forbidden); // macOS SVC #0x80
+    assert(knix_arm64_user::classify_insn(0xd4000002) == .Forbidden); // HVC #0
+    assert(knix_arm64_user::classify_insn(0xd4000003) == .Forbidden); // SMC #0
+    assert(knix_arm64_user::classify_insn(0xd69f03e0) == .Forbidden); // ERET
+    assert(knix_arm64_user::classify_insn(0xd4296000) == .Forbidden); // reserved BRK #0x4b00
+    assert(knix_arm64_user::classify_insn(0xd53bd040) == .ReadTpidrEl0);
+    assert(knix_arm64_user::classify_insn(0xd51bd040) == .WriteTpidrEl0);
+    assert(knix_arm64_user::classify_insn(0xd503201f) == .Safe);      // NOP
+    assert(knix_arm64_user::classify_insn(0xd65f03c0) == .Safe);      // RET
+    var a64_seg: u8[8] = [0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6]; // svc #0; ret
+    let a64_patched, a64_ok = knix_arm64_user::validate_and_patch_segment(a64_seg[..], 0x100000, 0x101000);
+    assert(a64_ok && a64_patched == 1);
+    assert(knix_arm64_user::read_le32(a64_seg[..], 0) == 0x14000400); // b +0x1000
 }

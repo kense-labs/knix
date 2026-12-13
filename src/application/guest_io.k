@@ -653,6 +653,9 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
        call != knix_abi::SYS_FALLOCATE && call != knix_abi::SYS_FADVISE64 &&
        call != knix_abi::SYS_FSYNC && call != knix_abi::SYS_FDATASYNC &&
        call != knix_abi::SYS_FCHMOD && call != knix_abi::SYS_FLOCK {
+        if call == 0xfffffffffffffffe || call == 101 || call == 165 || call == 272 || call == 321 || call == 425 || (call & 0x40000000) != 0 {
+            return knix_abi::ERR_PERM;
+        }
         return knix_abi::ERR_NOSYS;
     }
 
@@ -1274,6 +1277,10 @@ fn open_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const kn
     return open_at_path(files, ro_mounts, table, fs, terminals, caller, sockets, directory, buffer[..length], flags, mode_raw, machine);
 }
 
+fn is_masked_krun_path(norm: const u8[:]) -> bool {
+    return norm == "/run/krun" || (norm.len > 9 && norm[..10] == "/run/krun/");
+}
+
 fn open_at_path(files: const knix_resources::VirtualFiles&,
                 ro_mounts: knix_ro_mount_io::HostMounts&, table: knix_resources::DescriptorTable&,
                 fs: const ProcessFs&, terminals: knix_terminals::Terminals&, caller: knix_execution::ProcessEntry&,
@@ -1301,6 +1308,10 @@ fn open_at_path(files: const knix_resources::VirtualFiles&,
     if knix_ro_mount_io::has_mounts(ro_mounts) {
         let base, from_host, err = resolve_base_path(files, ro_mounts, table, fs, directory, path);
         if err < 0 { return err; }
+        var norm_mask: u8[>..] = [];
+        if knix_ro_mount_io::join_and_normalize(base, path, norm_mask) && is_masked_krun_path(norm_mask[..]) {
+            return knix_abi::ERR_ACCES;
+        }
         if sockets.bound_pathname_count > 0 && path.len > 0 {
             var norm_s: u8[>..] = [];
             if knix_ro_mount_io::join_and_normalize(base, path, norm_s) &&
@@ -1720,6 +1731,12 @@ fn unlink_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const 
     if path.len == 0 { return knix_abi::ERR_NOENT; }
     let base, _, err = resolve_base_path(files, ro_mounts, table, fs, directory, path);
     if err < 0 { return err; }
+    if ro_mounts.ro_files.len > 0 {
+        var norm_ro: u8[>..] = [];
+        if knix_ro_mount_io::join_and_normalize(base, path, norm_ro) && knix_ro_mount_io::is_ro_file(ro_mounts, norm_ro[..]) {
+            return knix_abi::ERR_ROFS;
+        }
+    }
     if sockets.bound_pathname_count > 0 {
         var norm_s: u8[>..] = [];
         if knix_ro_mount_io::join_and_normalize(base, path, norm_s) &&
@@ -1771,6 +1788,14 @@ fn rename_at(pid: i32, memory: const knix_execution::GuestMemory&, files: const 
     if old_err < 0 { return old_err; }
     let new_base, _, new_err = resolve_base_path(files, ro_mounts, table, fs, new_dir, new_path);
     if new_err < 0 { return new_err; }
+    if ro_mounts.ro_files.len > 0 {
+        var norm_old: u8[>..] = [];
+        var norm_new: u8[>..] = [];
+        if (knix_ro_mount_io::join_and_normalize(old_base, old_path, norm_old) && knix_ro_mount_io::is_ro_file(ro_mounts, norm_old[..])) ||
+           (knix_ro_mount_io::join_and_normalize(new_base, new_path, norm_new) && knix_ro_mount_io::is_ro_file(ro_mounts, norm_new[..])) {
+            return knix_abi::ERR_ROFS;
+        }
+    }
 
     var old_fd: i32 = -1;
     var old_mount: i64 = -1;
@@ -2517,6 +2542,10 @@ fn resolve_stat_meta(files: const knix_resources::VirtualFiles&, ro_mounts: cons
     if knix_ro_mount_io::has_mounts(ro_mounts) {
         let base, from_host, err = resolve_base_path(files, ro_mounts, table, fs, directory, target_path);
         if err < 0 { return err; }
+        var norm_mask: u8[>..] = [];
+        if knix_ro_mount_io::join_and_normalize(base, target_path, norm_mask) && is_masked_krun_path(norm_mask[..]) {
+            return knix_abi::ERR_ACCES;
+        }
         if sockets.bound_pathname_count > 0 && target_path.len > 0 {
             var norm_s: u8[>..] = [];
             if knix_ro_mount_io::join_and_normalize(base, target_path, norm_s) {

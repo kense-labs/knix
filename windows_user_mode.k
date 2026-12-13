@@ -2,10 +2,12 @@ import knix_core from "./src";
 import knix_core.application.file_snapshots;
 import knix_core.application.inspect;
 import knix_core.application.diagnostics;
+import knix_core.application.net_config;
 import knix_core.application.program_image;
 import knix_core.application.resource_limit_calls;
 import knix_core.application.windows_admission;
 import knix_core.application.windows_exec;
+import knix_core.application.windows_net;
 import knix_core.application.windows_run;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.policy.identity;
@@ -23,7 +25,7 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--net offline|loopback|online] [--block-private] [--egress-allow-domains CSV] [--egress-deny-domains CSV] [--ssh-agent [auto|PIPE]] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};
@@ -109,7 +111,8 @@ fn relay_output(output: const u8[:]) -> const u8[:] {
 
 fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8[:], live: bool,
        workspace: const u8[:], identity: knix_policy::Identity, scheduling: knix_limit_calls::SchedulingGrant,
-       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "", exclusive_workspace: bool = false) -> i64 {
+       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "", exclusive_workspace: bool = false,
+       net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}) -> i64 {
     var image: u8[>..] = [];
     if !knix_windows_admission::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         write_stderr("knix: cannot read ELF image\n");
@@ -123,6 +126,10 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
     var packed_env: u8[>..] = [];
     for item in env_vars {
         packed_env.append(item);
+        packed_env.push(0);
+    }
+    if net_cfg.ssh_agent_enabled && net_cfg.mode == .Online {
+        packed_env.append("SSH_AUTH_SOCK=/run/krun-agent/ssh-agent.sock");
         packed_env.push(0);
     }
     if packed.len > knix_stack::MAX_ARG_BYTES || packed_env.len > knix_stack::MAX_ARG_BYTES ||
@@ -184,9 +191,16 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
     let worker_timeout_ms = knix_limit_calls::timeout_ms(scheduling, 4000) as u64;
     let host_timeout_ms = (worker_timeout_ms + 1000) as u32;
     let output_limit = knix_limit_calls::output_bytes(scheduling);
-    let status, step = knix_windows_admission::run(image[..], packed[..], snapshots[..], reply[..], output, host_timeout_ms,
-                                                  live, workspace, owners, knix_limit_calls::pack_grant(scheduling), normalized_ro[..],
-                                                  packed_env[..], initial_cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+    var net_broker = knix_windows_net::HostNetBroker { cfg: net_cfg };
+    defer knix_windows_net::close_all_host(net_broker);
+    let net_active = net_cfg.mode != .Offline || net_cfg.ssh_agent_enabled;
+    let serve_net = fn[net_broker: knix_windows_net::HostNetBroker&](link: knix_workspace_transport::Link) -> bool {
+        return knix_windows_net::serve_host(net_broker, link);
+    };
+    let status, step = knix_windows_admission::run_with_net(image[..], packed[..], snapshots[..], reply[..], output, host_timeout_ms,
+                                                            live, workspace, owners, knix_limit_calls::pack_grant(scheduling),
+                                                            net_active, serve_net, normalized_ro[..],
+                                                            packed_env[..], initial_cwd, worker_timeout_ms, output_limit, exclusive_workspace);
     if status == knix_windows_admission::WORKSPACE_BUSY {
         write_stderr(str("knix: ", step, "\n"));
         return 126;
@@ -241,6 +255,7 @@ fn main() {
         var identity = knix_policy::Identity {};
         var scheduling = knix_limit_calls::SchedulingGrant {};
         var exclusive_workspace = false;
+        var net_cfg = knix_net_config::NetConfig {};
         while offset + 1 < argv.len {
             if argv[offset] == "--ro" && offset + 2 < argv.len {
                 inputs.push(argv[offset + 1]);
@@ -249,6 +264,9 @@ fn main() {
             } else if argv[offset] == "--ro-dir" && offset + 2 < argv.len {
                 ro_dirs.push(argv[offset + 1]);
                 ro_dirs.push(argv[offset + 2]);
+                offset += 3;
+            } else if argv[offset] == "--rw-dir" && offset + 2 < argv.len && workspace.len == 0 && argv[offset + 2].len != 0 {
+                workspace = argv[offset + 2];
                 offset += 3;
             } else if argv[offset] == "--rw" && workspace.len == 0 && argv[offset + 1].len != 0 {
                 workspace = argv[offset + 1];
@@ -280,11 +298,14 @@ fn main() {
                 workspace = argv[offset + 1];
                 exclusive_workspace = true;
                 offset += 2;
-            } else { break; }
+            } else {
+                let net_rc = knix_net_config::parse_net_option(net_cfg, argv, offset, true);
+                if net_rc <= 0 { break; }
+            }
         }
         if offset + 1 < argv.len && argv[offset] == "--" {
             exit(run(argv[offset + 1..], inputs[..], ro_dirs[..], stdin_path, live, workspace, identity, scheduling,
-                     env_vars[..], initial_cwd, exclusive_workspace));
+                     env_vars[..], initial_cwd, exclusive_workspace, net_cfg));
         }
     }
     if argv.len == 3 && (argv[1] == "admit" || argv[1] == "inspect") { exit(inspect_or_admit(argv[2], argv[1] == "inspect")); }

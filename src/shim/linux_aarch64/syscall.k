@@ -209,6 +209,9 @@ let CALLS = [
 ];
 
 fn operation(number: u64) -> u64 {
+    if number == 40 || number == 97 || number == 117 || number == 280 || number == 425 {
+        return 0xfffffffffffffffe;
+    }
     for call in CALLS {
         if call.number == number { return call.operation; }
     }

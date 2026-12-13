@@ -32,9 +32,9 @@ version = data("version", "--json")
 assert version["name"] == "knix" and version["version"]
 doctor = data("doctor", "--json")
 assert doctor["host"] == {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}[system]
-assert doctor["execution"] == (system != "Darwin")
-if system != "Darwin":
-    assert doctor["machine"] == (183 if platform.machine() == "aarch64" else 62)
+assert doctor["execution"] == (system != "Darwin" or platform.machine() == "arm64")
+if doctor["execution"]:
+    assert doctor["machine"] == (183 if platform.machine() in ("aarch64", "arm64") else 62)
     assert doctor["runtime_probe"] is False
 with tempfile.TemporaryDirectory(prefix="private-test ") as tmp:
     path = Path(tmp) / "private-test.elf"

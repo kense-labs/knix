@@ -33,6 +33,27 @@ root struct HostMounts {
     owner_uid: u32 = knix_policy::GUEST_UID,
     owner_gid: u32 = knix_policy::GUEST_GID,
     dir_paths: u8[>..] = [],
+    ro_files: u8[>..] = [],
+}
+
+fn path_within_mount(path: const u8[:], mount_root: const u8[:]) -> bool {
+    if mount_root.len == 0 || path.len < mount_root.len { return false; }
+    if path[..mount_root.len] != mount_root { return false; }
+    if mount_root == "/" { return true; }
+    return path.len == mount_root.len || path[mount_root.len] == 47;
+}
+
+fn is_ro_file(host: const HostMounts&, guest_path: const u8[:]) -> bool {
+    if host.ro_files.len == 0 || guest_path.len == 0 { return false; }
+    var pos: i64 = 0;
+    while pos < host.ro_files.len {
+        var end = pos;
+        while end < host.ro_files.len && host.ro_files[end] != 10 { end += 1; }
+        let entry = host.ro_files[pos..end];
+        if entry.len > 0 && entry == guest_path { return true; }
+        pos = end + 1;
+    }
+    return false;
 }
 
 fn has_mounts(host: const HostMounts&) -> bool {
@@ -265,6 +286,16 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                 let need_dir = !is_last || require_dir || trailing_slash;
                 let final_write = is_last && want_write;
                 let ro_mount = is_read_only(host, cur_mount);
+                if final_write && !ro_mount && host.ro_files.len > 0 {
+                    var cand: u8[>..] = [];
+                    cand.append(resolved[..]);
+                    cand.push(47);
+                    cand.append(comp);
+                    if is_ro_file(host, cand[..]) {
+                        knix_linux_ro_mounts::close_fd(cur_fd);
+                        return knix_abi::ERR_ROFS;
+                    }
+                }
                 if final_write && !ro_mount && trailing_slash {
                     knix_linux_ro_mounts::close_fd(cur_fd);
                     return knix_abi::ERR_ISDIR;
@@ -286,6 +317,16 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                             return knix_abi::ERR_NAMETOOLONG;
                         }
                         if link_len > 0 {
+                            if !ro_mount {
+                                var norm_t: u8[>..] = [];
+                                let base_t: const u8[:] = if target[0] == 47 { "/" } else if resolved.len == 0 { "/" } else { resolved[..] };
+                                let mpath = knix_ro_mounts::mount_path(host.mounts, cur_mount);
+                                if !join_and_normalize(base_t, target[..link_len], norm_t) ||
+                                   !path_within_mount(norm_t[..], mpath) {
+                                    knix_linux_ro_mounts::close_fd(cur_fd);
+                                    return knix_abi::ERR_ACCES;
+                                }
+                            }
                             knix_linux_ro_mounts::close_fd(cur_fd);
                             cur_fd = -1;
                             hops += 1;
@@ -583,6 +624,15 @@ fn stat_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8
             knix_linux_ro_mounts::close_fd(dir_fd);
             if link_len == target.len { return knix_abi::ERR_NAMETOOLONG; }
             if link_len <= 0 { return if link_len < 0 { link_len } else { knix_abi::ERR_NOENT }; }
+            if !is_read_only(host, parent_mount) {
+                var norm_t: u8[>..] = [];
+                let base_t: const u8[:] = if target[0] == 47 { "/" } else { resolved_parent[..] };
+                let mpath = knix_ro_mounts::mount_path(host.mounts, parent_mount);
+                if !join_and_normalize(base_t, target[..link_len], norm_t) ||
+                   !path_within_mount(norm_t[..], mpath) {
+                    return knix_abi::ERR_ACCES;
+                }
+            }
             hops += 1;
             if hops > SYMLINK_LIMIT { return knix_abi::ERR_LOOP; }
             var next_path: u8[>..] = [];

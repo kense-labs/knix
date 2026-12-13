@@ -32,9 +32,14 @@ def check_cli(executable, directory, special):
         ), result
     if sys.platform == "darwin":
         result = subprocess.run([executable, "run", "--", source], capture_output=True, timeout=5)
-        assert (result.returncode, result.stdout, result.stderr) == (
-            125, b"", b"knix: no supported guest execution backend is available\n",
-        ), result
+        if os.uname().machine == "arm64":
+            assert (result.returncode, result.stdout, result.stderr) == (
+                126, b"", b"knix: invalid or forbidden AArch64 ELF image\n",
+            ), result
+        else:
+            assert (result.returncode, result.stdout, result.stderr) == (
+                125, b"", b"knix: no supported guest execution backend is available\n",
+            ), result
 
 
 with TemporaryDirectory(prefix="knix-host-files-") as temporary:

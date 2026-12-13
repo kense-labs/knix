@@ -231,3 +231,24 @@ extern "msvcrt.dll" {
     fn copy_native_wide(destination: u64, source: const u16&, size: u64) -> u64 = "memcpy";
     fn read_native_wide(destination: u16&, source: u64, size: u64) -> u64 = "memcpy";
 }
+
+extern "ws2_32.dll" {
+    fn wsa_startup(version: u16, data: u8&) -> i32 = "WSAStartup";
+    fn wsa_last_error() -> i32 = "WSAGetLastError";
+    fn wsa_socket(af: i32, stype: i32, proto: i32) -> u64 = "socket";
+    fn wsa_closesocket(s: u64) -> i32 = "closesocket";
+    fn wsa_connect(s: u64, name: const u8&, namelen: i32) -> i32 = "connect";
+    fn wsa_bind(s: u64, name: const u8&, namelen: i32) -> i32 = "bind";
+    fn wsa_listen(s: u64, backlog: i32) -> i32 = "listen";
+    fn wsa_accept(s: u64, addr: u8&, addrlen: i32&) -> u64 = "accept";
+    fn wsa_send(s: u64, buf: const u8&, len: i32, flags: i32) -> i32 = "send";
+    fn wsa_recv(s: u64, buf: u8&, len: i32, flags: i32) -> i32 = "recv";
+    fn wsa_sendto(s: u64, buf: const u8&, len: i32, flags: i32, to: const u8&, tolen: i32) -> i32 = "sendto";
+    fn wsa_recvfrom(s: u64, buf: u8&, len: i32, flags: i32, from: u8&, fromlen: i32&) -> i32 = "recvfrom";
+    fn wsa_setsockopt(s: u64, level: i32, optname: i32, optval: const u8&, optlen: i32) -> i32 = "setsockopt";
+    fn wsa_getsockopt(s: u64, level: i32, optname: i32, optval: u8&, optlen: i32&) -> i32 = "getsockopt";
+    fn wsa_getsockname(s: u64, name: u8&, namelen: i32&) -> i32 = "getsockname";
+    fn wsa_getpeername(s: u64, name: u8&, namelen: i32&) -> i32 = "getpeername";
+    fn wsa_shutdown(s: u64, how: i32) -> i32 = "shutdown";
+    fn wsa_ioctlsocket(s: u64, cmd: i32, argp: u32&) -> i32 = "ioctlsocket";
+}

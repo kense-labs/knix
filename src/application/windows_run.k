@@ -23,6 +23,7 @@ import application.windows_files;
 import application.windows_instructions;
 import application.windows_limits;
 import application.windows_mounts;
+import application.windows_net;
 import application.windows_pages;
 import application.windows_parity;
 import application.windows_pidfds;
@@ -258,6 +259,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                trap: guest::Trap&, process: guest::Process&, session: guest::Session&, code_map: knix_x64_code::CodeMap&,
                files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64, pipes: knix_pipes::Pipes&, terminals: knix_terminals::Terminals&,
                sockets: knix_unix_sockets::UnixSockets&, sock_rt: knix_windows_sockets::SocketRuntime&,
+               worker_net: knix_windows_net::WorkerNet&,
                io_requests: knix_windows_io::IoRequests&, banks: guest::ParkedProcess[:], codes: slice_pool<u8>&,
                group_storage: slice_pool<u32>&, next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&) -> DispatchResult {
     let ip = trap.address;
@@ -324,7 +326,8 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         }
         var result = knix_abi::ERR_NOSYS;
         let endpoint = knix_windows_io::endpoint(table, operation, arg0);
-        let sock_endpoint = knix_windows_sockets::socket_io_endpoint(table, operation, arg0);
+        let net_endpoint = knix_windows_net::net_io_endpoint(table, operation, arg0);
+        let sock_endpoint = if net_endpoint < 0 { knix_windows_sockets::socket_io_endpoint(table, operation, arg0) } else { -1 };
         let signal_fd = knix_windows_signal_fds::description(table, operation, arg0);
         let event_fd = knix_windows_event_fds::description(table, operation, arg0);
         let timer_fd = knix_windows_timer_fds::description(table, operation, arg0);
@@ -529,18 +532,27 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if knix_windows_sockets::is_socket_call(operation) {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
-            let response, wslot, broken = knix_windows_sockets::dispatch(sock_rt, memory, code_map, files,
-                                                                         session.workspace, table, process.cwd, sockets,
-                                                                         process.credentials[slot], pid, frame[..]);
-            if wslot >= 0 {
-                process.socket_waits[slot] = wslot;
-                trap.parked = true;
-                result = 0;
-            } else { result = response; }
-            if broken {
-                knix_windows_signals::queue(signals, actions, knix_windows_io::SIGPIPE as u64,
-                                            false, pid, process.credentials[slot].user.real, process.signal_arrivals);
+            let net_handled, net_res = knix_windows_net::try_dispatch_worker(worker_net, session.workspace.link,
+                                                                             memory, code_map, table, frame[..]);
+            if net_handled {
+                result = net_res;
+            } else {
+                let response, wslot, broken = knix_windows_sockets::dispatch(sock_rt, memory, code_map, files,
+                                                                             session.workspace, table, process.cwd, sockets,
+                                                                             process.credentials[slot], pid, frame[..]);
+                if wslot >= 0 {
+                    process.socket_waits[slot] = wslot;
+                    trap.parked = true;
+                    result = 0;
+                } else { result = response; }
+                if broken {
+                    knix_windows_signals::queue(signals, actions, knix_windows_io::SIGPIPE as u64,
+                                                false, pid, process.credentials[slot].user.real, process.signal_arrivals);
+                }
             }
+        } else if net_endpoint >= 0 {
+            result = knix_windows_net::handle_worker_io(session.workspace.link, memory, code_map, table, net_endpoint,
+                                                        operation, arg1, arg2);
         } else if sock_endpoint >= 0 {
             let response, wslot, broken = knix_windows_sockets::submit_io(sock_rt, memory, code_map, table, sockets,
                                                                           process.credentials[slot], pid, sock_endpoint,
@@ -1209,6 +1221,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         }
         if !knix_windows_pages::refresh_shared(memory, session.backings) { return .Failure; }
         knix_windows_sockets::reap(sockets, table);
+        knix_windows_net::reap_worker(worker_net, session.workspace.link, table);
         knix_workspace_files::reap(session.workspace, table);
         knix_windows_parity::reap_memfds(session.memfds, table);
         knix_windows_parity::reap_locks(session.locks, table);
@@ -1248,6 +1261,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
     var vectors = slice_pool<knix_windows_io::WriteSpan> {};
     var requests = knix_windows_io::IoRequests {};
     var sock_rt = knix_windows_sockets::SocketRuntime {};
+    var worker_net = knix_windows_net::WorkerNet {};
     defer knix_windows_address_spaces::discard(session.spaces);
     defer knix_windows_parity::close_all_memfds(session.memfds);
     defer {
@@ -1350,7 +1364,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
         else if current.stopped { trap.registers[knix_windows_gate::RIP] = trap.address; }
         else {
             handled = handle_trap(gate, mappings, trap, process, session, code_map, files, input, output,
-                                  pipes, terminals, sockets, sock_rt, requests, banks[..], codes, group_storage, next, next_code);
+                                  pipes, terminals, sockets, sock_rt, worker_net, requests, banks[..], codes, group_storage, next, next_code);
         }
         if handled == .Failure { return -1; }
         if handled == .Timeout { return 124; }

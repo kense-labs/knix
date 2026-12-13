@@ -1,10 +1,10 @@
 import knix_core from "./src";
-import knix_core.adapters.cli;
+import knix_core.adapters.darwin_cli;
 import knix_core.platform.darwin_file;
 
 fn main() {
     let read = fn(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
         return knix_darwin_file::read_image(path, limit, image);
     };
-    exit(knix_cli::inspect_cli(read));
+    exit(knix_darwin_cli::darwin_cli(read));
 }

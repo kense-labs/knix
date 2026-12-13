@@ -320,8 +320,9 @@ fn disconnect_terminal(link: knix_terminal_transport::Link) {
     knix_win::signal_event(link.handles.wake);
 }
 
-fn wait_worker(process: u64, terminal: knix_terminal_transport::Link, host: knix_windows_console::HostTerminal&,
-               link: knix_workspace_transport::Link, workspace: knix_windows_workspace::Workspace&, timeout_ms: u32) -> u32 {
+fn wait_worker<ServeNet>(process: u64, terminal: knix_terminal_transport::Link, host: knix_windows_console::HostTerminal&,
+                         link: knix_workspace_transport::Link, workspace: knix_windows_workspace::Workspace&,
+                         timeout_ms: u32, serve_net: ServeNet) -> u32 {
     let live = knix_terminal_transport::enabled(terminal);
     if !live && link.base == 0 { return knix_win::wait(process, timeout_ms); }
     let handles: u64[2] = [process, link.events.request];
@@ -334,7 +335,15 @@ fn wait_worker(process: u64, terminal: knix_terminal_transport::Link, host: knix
                      else { knix_win::wait_for_handles(2, handles[0], 0, interval) };
         if waited == 0 { return if !live || relay_terminal_output(terminal) { 0 } else { 0xffffffff }; }
         if waited != 1 && waited != 258 { return waited; }
-        if waited == 1 && !knix_windows_workspace::serve(workspace, process, link) { return 0xffffffff; }
+        if waited == 1 {
+            let req = knix_workspace_transport::read_request(link);
+            let served = if req.operation >= knix_workspace_transport::NET_OP_BASE {
+                serve_net(link)
+            } else {
+                knix_windows_workspace::serve(workspace, process, link)
+            };
+            if !served { return 0xffffffff; }
+        }
         if live && (!relay_terminal_output(terminal) || !update_terminal_input(terminal, host)) {
             disconnect_terminal(terminal);
             knix_win::wait(process, 1000);
@@ -344,10 +353,10 @@ fn wait_worker(process: u64, terminal: knix_terminal_transport::Link, host: knix
     return 0xffffffff;
 }
 
-fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:], input: u64, diagnostics: u64,
-                 reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
-                 host: knix_windows_console::HostTerminal&, workspace_link: knix_workspace_transport::Link,
-                 workspace: knix_windows_workspace::Workspace&) -> i64, const u8[:] {
+fn launch_worker<ServeNet>(sandbox: u64, directory: const u16[:], executable: const u16[:], input: u64, diagnostics: u64,
+                           reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
+                           host: knix_windows_console::HostTerminal&, workspace_link: knix_workspace_transport::Link,
+                           workspace: knix_windows_workspace::Workspace&, serve_net: ServeNet) -> i64, const u8[:] {
     let inherit = knix_win::SecurityAttributes { inherit: 1 };
     var source: u64 = 0;
     var output: u64 = 0;
@@ -414,7 +423,7 @@ fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:]
     if !appcontainer_token(process.process, sandbox) || knix_win::process_in_job(process.process, job, in_job) == 0 ||
        in_job == 0 { return 5, "verifying worker identity and job"; }
     if knix_win::resume_thread(process.thread) == 0xffffffff { return win_error(), "resuming worker"; }
-    let waited = wait_worker(process.process, terminal, host, workspace_link, workspace, timeout_ms);
+    let waited = wait_worker(process.process, terminal, host, workspace_link, workspace, timeout_ms, serve_net);
     if waited == 0xffffffff && workspace_link.base != 0 { return 31, "servicing writable workspace"; }
     if waited == 0xffffffff && knix_terminal_transport::enabled(terminal) { return 31, "servicing host terminal"; }
     if waited == 258 { return 1460, "waiting for worker"; }
@@ -434,12 +443,12 @@ fn launch_worker(sandbox: u64, directory: const u16[:], executable: const u16[:]
     return 0, "";
 }
 
-fn launch(image: const u8[:], arguments: const u8[:], files: const u8[:], diagnostics: u64,
-          reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
-          host: knix_windows_console::HostTerminal&, workspace_link: knix_workspace_transport::Link,
-          workspace: knix_windows_workspace::Workspace&, scheduling: u64,
-          env: const u8[:] = "", cwd: const u8[:] = "", worker_timeout_ms: u64 = 4000,
-          output_limit: u64 = OUTPUT_LIMIT) -> i64, const u8[:] {
+fn launch<ServeNet>(image: const u8[:], arguments: const u8[:], files: const u8[:], diagnostics: u64,
+                    reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
+                    host: knix_windows_console::HostTerminal&, workspace_link: knix_workspace_transport::Link,
+                    workspace: knix_windows_workspace::Workspace&, scheduling: u64, serve_net: ServeNet,
+                    env: const u8[:] = "", cwd: const u8[:] = "", worker_timeout_ms: u64 = 4000,
+                    output_limit: u64 = OUTPUT_LIMIT) -> i64, const u8[:] {
     if image.len <= 0 ||
        (image.len as u64) + (arguments.len as u64) + (files.len as u64) + (env.len as u64) + (cwd.len as u64) >
            0xffffffff - SNAPSHOT_HEADER_SIZE ||
@@ -481,7 +490,11 @@ fn launch(image: const u8[:], arguments: const u8[:], files: const u8[:], diagno
                          env, cwd, worker_timeout_ms, output_limit);
     if input == 0 { return win_error(), "creating read-only image snapshot"; }
     defer knix_win::close_handle(input);
-    return launch_worker(sandbox, directory[..], staged[..], input, diagnostics, reply, timeout_ms, terminal, host, workspace_link, workspace);
+    return launch_worker(sandbox, directory[..], staged[..], input, diagnostics, reply, timeout_ms, terminal, host, workspace_link, workspace, serve_net);
+}
+
+fn no_net_broker(link: knix_workspace_transport::Link) -> bool {
+    return knix_workspace_transport::send_reply(link, knix_workspace_transport::Reply { result: knix_workspace_transport::UNSUPPORTED });
 }
 
 fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:] {
@@ -493,14 +506,25 @@ fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:]
     defer knix_win::close_handle(diagnostics);
     var host = knix_windows_console::HostTerminal {};
     var workspace = knix_windows_workspace::Workspace {};
+    let noop = fn(link: knix_workspace_transport::Link) -> bool { return no_net_broker(link); };
     return launch(image, "", "", diagnostics, reply, timeout_ms, knix_terminal_transport::Link {}, host,
-                  knix_workspace_transport::Link {}, workspace, 0);
+                  knix_workspace_transport::Link {}, workspace, 0, noop);
 }
 
 fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
        timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
        ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
        worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
+    let noop = fn(link: knix_workspace_transport::Link) -> bool { return no_net_broker(link); };
+    return run_with_net(image, arguments, files, reply, output, timeout_ms, live, workspace_path, identity, scheduling,
+                        false, noop, ro_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+}
+
+fn run_with_net<ServeNet>(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
+                          timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
+                          net_broker_active: bool, serve_net: ServeNet,
+                          ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
+                          worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
     let writable = workspace_path.len != 0;
     var workspace = knix_windows_workspace::Workspace { identity: identity };
     defer knix_windows_workspace::release(workspace);
@@ -510,7 +534,7 @@ fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u6
             return 5, "opening read-only directory mount";
         }
     }
-    let broker = writable || workspace.ro_count > 0;
+    let broker = writable || workspace.ro_count > 0 || net_broker_active;
     let size = output_mapping_size(live, broker, output_limit);
     let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
     if section == 0 { return win_error(), "creating guest output section"; }
@@ -557,7 +581,7 @@ fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u6
         }
     }
     let status, step = launch(image, arguments, files, inherited, reply, timeout_ms, terminal, host, workspace_link, workspace, scheduling,
-                              env, cwd, worker_timeout_ms, output_limit);
+                              serve_net, env, cwd, worker_timeout_ms, output_limit);
     let persisted = knix_windows_workspace::flush_mappings(workspace);
     if status == 0 && persisted < 0 { return 31, "persisting workspace mappings"; }
     if status != 0 || reply[0] != 0 { return status, step; }
