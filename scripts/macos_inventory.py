@@ -13,6 +13,13 @@ import uuid
 from runtime_inventory import fields, macho, region, require, string
 
 
+SYSTEM_IMAGE = re.compile(
+    r"(?:/usr/lib/(?:[\w.-]+/)*[\w.+-]+\.dylib|"
+    r"/System/Library/(?:Frameworks|PrivateFrameworks)/"
+    r"[\w.-]+\.framework/Versions/[\w.+-]+/[\w.+-]+)"
+)
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -61,7 +68,7 @@ def trace(text, binary, identity):
             require(name == str(binary) and value == identity, "wrong traced controller")
             process = pid
         else:
-            require(pid == process and re.fullmatch(r"/usr/lib/(?:[\w.-]+/)*[\w.+-]+\.dylib", name)
+            require(pid == process and SYSTEM_IMAGE.fullmatch(name)
                     and ".." not in Path(name).parts and name not in paths,
                     f"unexpected loaded image: pid={pid} expected={process} name={name}")
             paths[name] = value
