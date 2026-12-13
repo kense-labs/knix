@@ -62,7 +62,8 @@ def trace(text, binary, identity):
             process = pid
         else:
             require(pid == process and re.fullmatch(r"/usr/lib/(?:[\w.-]+/)*[\w.+-]+\.dylib", name)
-                    and ".." not in Path(name).parts and name not in paths, "unexpected loaded image")
+                    and ".." not in Path(name).parts and name not in paths,
+                    f"unexpected loaded image: pid={pid} expected={process} name={name}")
             paths[name] = value
     require(paths, "missing dyld trace")
     return paths

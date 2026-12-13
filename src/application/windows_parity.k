@@ -651,21 +651,19 @@ fn handle_positional_vectors(memory: const knix_execution::GuestMemory&, code: c
         return knix_abi::ERR_SPIPE;
     }
     if iovcnt == 0 { return 0; }
-    if knix_execution::accessible(memory, knix_execution::GuestAddress { arg1 }, knix_execution::CAN_READ) < ((iovcnt as u64) * 16) {
-        return knix_abi::ERR_FAULT;
-    }
     if is_write && desc.kind != .Stream && (desc.status_flags & knix_workspace_abi::O_ACCMODE) == 0 {
         return knix_abi::ERR_BADF;
     }
     if !is_write && (desc.status_flags & knix_workspace_abi::O_ACCMODE) == 1 { return knix_abi::ERR_BADF; }
+    var spans: knix_windows_io::WriteSpan[>..] = [];
+    let loaded = knix_windows_io::load_vectors(memory, code, arg1, iovcnt as u64, spans);
+    if loaded < 0 { return loaded; }
     var cur_off = if use_explicit { off_signed as u64 } else { desc.offset };
     var total: i64 = 0;
-    var pair: u8[16] = [0; 16];
     var buf: u8[knix_workspace_transport::IO_LIMIT] = [0; knix_workspace_transport::IO_LIMIT];
-    for i in iovcnt as i64 {
-        knix_windows_code::read(code, arg1 + (i as u64) * 16, pair[..]);
-        let base = knix_elf::le64(pair[..], 0);
-        let len = knix_elf::le64(pair[..], 8);
+    for span in spans {
+        let base = span.address;
+        let len = span.size;
         if len == 0 { continue; }
         let want = min(len, buf.len) as i64;
         var step: i64 = knix_abi::ERR_BADF;

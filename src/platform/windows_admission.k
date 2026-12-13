@@ -500,11 +500,11 @@ fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:]
 fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
        timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
        ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
-       worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT) -> i64, const u8[:] {
+       worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
     let writable = workspace_path.len != 0;
     var workspace = knix_windows_workspace::Workspace { identity: identity };
     defer knix_windows_workspace::release(workspace);
-    if writable && !knix_windows_workspace::open_root(workspace, workspace_path) { return 5, "opening writable workspace"; }
+    if writable { let ws_err, ws_step = prepare_workspace(workspace, workspace_path, exclusive_workspace); if ws_err != 0 { return ws_err, ws_step; } }
     for i in ro_dirs.len / 2 {
         if !knix_windows_workspace::open_ro_root(workspace, ro_dirs[i * 2], ro_dirs[i * 2 + 1]) {
             return 5, "opening read-only directory mount";
@@ -601,4 +601,15 @@ fn relay_stream(fd: u64, bytes: const u8[:]) -> bool {
         offset += written;
     }
     return true;
+}
+
+let WORKSPACE_BUSY: i64 = -1;
+
+fn prepare_workspace(workspace: knix_windows_workspace::Workspace&, workspace_path: const u8[:],
+                     exclusive_workspace: bool) -> i64, const u8[:] {
+    if !knix_windows_workspace::open_root(workspace, workspace_path) { return 5, "opening writable workspace"; }
+    if !knix_windows_workspace::lock_root(workspace, exclusive_workspace) {
+        return WORKSPACE_BUSY, "workspace busy or locking unavailable";
+    }
+    return 0, "";
 }

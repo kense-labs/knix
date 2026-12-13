@@ -291,3 +291,14 @@ Linux x64 和 ARM64 各 37 项检查、Windows x64 共 61 项通过。每个目�
 5. `mode-disjoint`：不存在同时满足原生与来宾取消条件的观测记录。
 
 四个直接改写源码字节的错误对照在两版 Z3 下均为 `sat`：将原生下界 `<=` 改为 `<`（拒绝精确到点的 `sent = 100_000_000`）、反转 `sent <= elapsed`（接受晚于进程退出的终止请求）、将容差从 `50` 改为 `51` 毫秒（接受提前 51 毫秒的来宾退出）以及将退出码 `124` 改为 `125`（把退出码 `125` 误判为超时）。该证明覆盖整数域上的判定规则，不覆盖宿主内核计时器、信号送达、来宾自身输出伪造或业务数据一致性。
+
+## Windows 工作区锁
+
+使用 `CBMC=cbmc python3 tests/workspace_proof/windows.py build/formal/windows/controller.c` 检查 Windows 发布生成代码中内联的 `lock_root` 与 `prepare_workspace` / `run` 拒绝链。[模型驱动](../tests/workspace_proof/windows_lock.c)以符号化的目录句柄、临时缓冲有无、独占标志以及任意 `NtCreateFile` / `LockFileEx` 返回值为输入，在 CBMC 6.11.0 上通过 213 项检查并命中全部 6 个覆盖点（100.0%）：
+
+1. 仅当已打开有效根目录句柄且临时缓冲就绪时调用一次 `NtCreateFile`，以 `OBJ_DONT_REPARSE` 相对目录句柄按 `FILE_OPEN_IF` 打开 `:knix-workspace-lock` 非目录流。
+2. 仅当 `NtCreateFile` 成功且句柄非零时调用一次 `LockFileEx`，`--rw` 恒使用非阻塞共享模式（`1`），`--rw-exclusive` 恒使用非阻塞排他模式（`3`），锁区间恒为偏移 0 起 1 字节。
+3. `LockFileEx` 失败时必然调用 `CloseHandle` 释放同一流句柄且不写入 `workspace.lock`，排除句柄泄漏；上层 `run` 对 `WORKSPACE_BUSY (-1)` 写出 `"workspace busy or locking unavailable"` 后恒返回 126。
+4. 三个直接注入故障的变体（将排他模式改为共享 `wrong_mode`、删除失败路径 `CloseHandle` 的 `handle_leak`、将拒绝码改为 125 的 `wrong_exit`）均产生 CBMC 反例。
+
+该证明覆盖生成代码中的流打开、锁模式、句柄清理与拒绝码路径，不覆盖 NTFS 驱动实现、跨进程竞争或宿主断电恢复；运行时对照由 `tests/windows_workspace_locks.py` 与 `tests/host_vectors.py` 在实机 NTFS 上独立检验。

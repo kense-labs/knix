@@ -38,7 +38,7 @@ python3 -I knixctl.py run launch.json --expect DIGEST --report run-001
 | uid、gid | 来宾身份，0 至 4294967294 |
 | ro、ro_dir | 来宾绝对路径到宿主绝对路径的对象，分别对应只读文件快照和按需读取的目录 |
 | rw、cwd | 授予宿主目录作为 /work，指定来宾绝对工作目录 |
-| exclusive_workspace | 布尔值，默认 false。true 仅适用于 Linux，必须同时提供 rw |
+| exclusive_workspace | 布尔值，默认 false。适用于 Linux 与 Windows，必须同时提供 rw |
 | stdin、tty | 标准输入文件绝对路径或交互终端开关，互斥 |
 | env | 字符串键值对象，键为字母或下划线开头的 ASCII 标识符 |
 | timeout_ms、output_mb、memory_mb | 100 至 259290000 毫秒，1 至 64 MiB 输出，1 至 256 MiB 来宾内存分配区 |
@@ -49,16 +49,16 @@ python3 -I knixctl.py run launch.json --expect DIGEST --report run-001
 
 ## 工作区独占
 
-在新版 Linux 控制器上，`--rw-exclusive /srv/ledger` 替代 `--rw /srv/ledger`，两者同时出现会以用法错误退出。策略示例为 `{"schema":1,"image":"/srv/job.elf","rw":"/srv/ledger","exclusive_workspace":true}`。审批时核对新的策略摘要。
+在 Linux 与 Windows 控制器上，`--rw-exclusive /srv/ledger`（或 Windows 上的 `--rw-exclusive C:\Knix\ledger`）替代 `--rw`，两者同时出现会以用法错误退出。策略示例为 `{"schema":1,"image":"/srv/job.elf","rw":"/srv/ledger","exclusive_workspace":true}`。审批时核对新的策略摘要。
 
 | 已运行控制器 | 新请求普通 rw | 新请求独占 rw |
 |---|---|---|
 | 普通 rw | 允许 | 拒绝 |
 | 独占 rw | 拒绝 | 拒绝 |
 
-控制器在已打开的目录文件描述符上申请非阻塞 flock。普通模式申请共享锁，独占模式申请排他锁。冲突或文件系统无法加锁时拒绝启动，返回 126。锁随最后一个相关文件描述符关闭而释放。使用支持目录 flock 的本地文件系统，切换前停掉旧控制器。
+Linux 控制器在已打开的目录文件描述符上申请非阻塞 `flock`；Windows 控制器通过 `NtCreateFile` 相对已打开的目录句柄打开 NTFS 备用数据流 `:knix-workspace-lock` 并调用非阻塞 `LockFileEx`（普通模式共享锁，独占模式排他锁），目录列表不新增可见文件，来宾路径解析禁止冒号字符。冲突或文件系统无法加锁时拒绝启动，返回 126。锁随控制器退出或异常终止由内核自动释放。Linux 需使用支持目录 `flock` 的本地文件系统，Windows 需使用支持备用数据流的 NTFS 目录，切换前停掉旧控制器。
 
-同一目录的路径别名受同一把锁约束。不同挂载根下的重叠数据、父目录和子目录、不同目录的硬链接、没有采用此协议的宿主写者、旧控制器和 Windows 均不在保证范围内。为数据库分配唯一且稳定的目录根。普通 rw 之间仍能共享目录，来宾内的记录锁只协调一个控制器内的进程。独占模式拒绝整个第二次挂载，应用不会收到 SQLite 的锁忙返回。
+同一目录的路径别名（包括 Windows 上经由祖先 NTFS 联结点的别名、大小写及尾部反斜杠）受同一把锁约束。不同挂载根下的重叠数据、父目录和子目录、不同目录的硬链接、没有采用此协议的宿主写者、旧控制器和带只读属性的 Windows 目录均不在保证范围内。为数据库分配唯一且稳定的目录根。普通 rw 之间仍能共享目录，来宾内的记录锁只协调一个控制器内的进程。独占模式拒绝整个第二次挂载，应用不会收到 SQLite 的锁忙返回。
 
 ## 诊断边界
 

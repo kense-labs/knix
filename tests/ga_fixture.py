@@ -109,6 +109,7 @@ def prepare(root, limits, samples, *, with_findings=False):
     operator = json.loads((directory / "operator-ubuntu.json").read_bytes())
     native = json.loads((directory / "operator-elf.json").read_bytes())
     host["direct_sha256"] = operator["direct_sha256"] = sha(encode(inv))
+    operator["operator_sha256"] = inv["files"]["knixctl.py"]["sha256"]
     host["roots"] = {name: inv["files"][name] for name in ("knix", "knix-bootstrap")}
     host["libraries"] = {}  # Static ELF test fixture.
     native["operator_inventory_sha256"] = sha(encode(operator))
@@ -242,6 +243,7 @@ def prepare(root, limits, samples, *, with_findings=False):
                 if name == "O32":
                     row["controller"] = binary
                 else:
+                    row["tool"] = inv["files"]["knixctl.py"]["sha256"]
                     for item in row["reports"].values():
                         report = item["report"]
                         for key, file in (("controller", "knix"), ("bootstrap", "knix-bootstrap"),

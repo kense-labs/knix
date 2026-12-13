@@ -174,7 +174,7 @@ for the architecture being qualified.
 executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
 the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
 `knix admit ELF` validates a static x86-64 ELF layout inside an AppContainer
-worker. `knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] -- ELF [ARG ...]`
+worker. `knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] -- ELF [ARG ...]`
 admits the main image and any interpreter named by `PT_INTERP` in the launch grants. It
 maps their segments, initializes the Linux argument stack, and starts the main
 image or interpreter on a native worker thread. Reached instructions must use
@@ -229,9 +229,14 @@ processes through `prctl(PR_SET_DUMPABLE)`. `prctl(PR_GET_DUMPABLE)` reports
 the current setting.
 [Linux pidfd_getfd(2)](https://man7.org/linux/man-pages/man2/pidfd_getfd.2.html)
 
-`--rw HOST_DIRECTORY` exposes one existing Windows directory at `/work`.
-The broker resolves paths relative to directory handles and applies file and
-directory changes on the host. `statx` reports inode, device, link count, size,
+`--rw HOST_DIRECTORY` and `--rw-exclusive HOST_DIRECTORY` expose one existing
+Windows NTFS directory at `/work`. Both modes coordinate via a non-blocking
+`LockFileEx` lock on the directory's `:knix-workspace-lock` NTFS alternate data
+stream opened relative to the root handle (`LOCKFILE_FAIL_IMMEDIATELY` for `--rw`,
+`LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY` for `--rw-exclusive`),
+returning exit 126 with `knix: workspace busy or locking unavailable` before worker
+startup on conflict or when locking is unavailable. The broker resolves paths
+relative to directory handles and applies file and directory changes on the host. `statx` reports inode, device, link count, size,
 permissions and ownership. For workspace files, it also reports NTFS
 allocation and timestamps when the host supplies them. `access`, `faccessat`,
 and `faccessat2` check the resolved object. `--uid UID` and `--gid GID` select a

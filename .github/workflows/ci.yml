@@ -30,11 +30,13 @@ jobs:
         run: |
           curl -fsSL --retry 3 https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb -o cbmc.deb
           echo 'b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8  cbmc.deb' | sha256sum -c -
+          mkdir -p build/tools
           dpkg-deb -x cbmc.deb build/tools
           export CBMC="$PWD/build/tools/usr/bin/cbmc"
           sh tests/${{ matrix.suite }}/check.sh
           if [ "${{ matrix.suite }}" = formal ]; then
             python3 tests/workspace_proof/selection.py build/formal/linux/controller.c
+            python3 tests/workspace_proof/windows.py build/formal/windows/controller.c
             python3 tests/delivery_proof/publication.py
           fi
       - uses: actions/upload-artifact@v4
@@ -435,7 +437,9 @@ jobs:
           CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" KFLAGS="--offline" \
             python3 tests/fixtures/build.py tests/benchmark/workload.k build/windows-user-mode/benchmark-workload.elf static
           CC="$ZIG cc -target x86_64-linux-musl -s" K="$K_BIN" python3 tests/fixtures/build.py tests/fixtures/rc_sample.k build/example.elf
+          cp build/example.elf build/windows-user-mode/example.elf
           CC="$ZIG cc -target x86_64-linux-musl" K="$K_BIN" python3 tests/fixtures/build.py tests/fixtures/concurrent.k build/windows-user-mode/concurrent.elf
+          CC="$ZIG cc -target x86_64-linux-musl -s" K="$K_BIN" python3 tests/fixtures/build.py tests/fixtures/host_vectors.k build/windows-user-mode/host-vectors-x86-64.elf static
           CC="$ZIG cc -target x86_64-linux-musl -s" K="$K_BIN" python3 tests/fixtures/build.py tests/output_proof/quota.k build/windows-user-mode/output-quota.elf static
           python3 scripts/package.py build/windows-user-mode --target windows-x64 --sample build/example.elf
           python3 tests/repackage.py build/packages
@@ -514,6 +518,7 @@ jobs:
         run: |
           curl -fsSL --retry 3 https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb -o cbmc.deb
           echo 'b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8  cbmc.deb' | sha256sum -c -
+          mkdir -p build/tools
           dpkg-deb -x cbmc.deb build/tools
           export CBMC="$PWD/build/tools/usr/bin/cbmc"
           export K="$(KNIX_USE_PINNED_TOOLCHAIN=1 sh scripts/toolchain.sh)"
@@ -593,8 +598,15 @@ jobs:
         shell: pwsh
         run: |
           python tests/o23_lifecycle.py suite/o23-lifecycle-x86-64.elf --knix suite/knix.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/o23_lifecycle.py suite/o23-lifecycle-x86-64.elf --knix suite/knix.exe --exclusive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/output_proof/guest.py suite/knix.exe suite/output-quota.elf suite/output-quota.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Windows host vector I/O (shared and exclusive)
+        run: python tests/host_vectors.py suite/knix.exe suite/host-vectors-x86-64.elf suite/host-vectors.json
+      - name: Verify Windows cooperating --rw and --rw-exclusive workspace locks
+        run: python tests/windows_workspace_locks.py suite/knix.exe suite/example.elf suite/concurrent.elf suite/windows-workspace-locks.json
       - name: Verify Windows descendants exit after abrupt controller termination
         run: python tests/windows_controller_exit.py suite
       - name: Measure controller output and exit under concurrent Windows workloads
@@ -626,6 +638,8 @@ jobs:
             suite/windows-host.json
             suite/entry-matrix.json
             suite/output-quota.json
+            suite/host-vectors.json
+            suite/windows-workspace-locks.json
           retention-days: 14
 
   lifecycle:

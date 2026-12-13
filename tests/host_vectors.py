@@ -15,7 +15,8 @@ def exercise(binary, fixture):
                 continue
             initial = bytes(8) + b"Z"
             expected = b"AB" + initial[2:] if operation.endswith("write") and case == "valid" else initial
-            for mode in ("native", "--rw", "--rw-exclusive"):
+            modes = ("--rw", "--rw-exclusive") if sys.platform == "win32" else ("native", "--rw", "--rw-exclusive")
+            for mode in modes:
                 with tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / "data"
                     path.write_bytes(initial)

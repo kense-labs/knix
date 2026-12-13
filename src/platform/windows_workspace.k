@@ -48,6 +48,7 @@ let TOKEN_LIMIT: i64 = protocol::HANDLE_LIMIT;
 let EA_OFFSET: u64 = 2 * (protocol::MAX_PATH as u64) + 32;
 let HARD_LINK_LIMIT: u64 = 1024;
 let ACCESS_TIME_DAY: u64 = 86400 * (posix::FILETIME_TICKS_PER_SECOND as u64);
+let SHARED_LOCK_NOWAIT: u32 = 1;
 let EXCLUSIVE_LOCK_NOWAIT: u32 = 3;
 let MAX_FILE_SIZE: u64 = 0x7fffffffffffffff;
 
@@ -85,6 +86,7 @@ struct Entry {
 
 root struct Workspace {
     root: u64 = 0,
+    lock: u64 = 0,
     identity: u64 = protocol::DEFAULT_OWNERS,
     groups: u32[>..] = [],
     pending_groups: u32[>..] = [],
@@ -446,6 +448,31 @@ fn open_root(workspace: Workspace&, path: const u8[:]) -> bool {
     return workspace.scratch != 0;
 }
 
+fn lock_root(workspace: Workspace&, exclusive: bool) -> bool {
+    if workspace.root == 0 || workspace.scratch == 0 { return false; }
+    let stream = ":knix-workspace-lock";
+    var wide: u16[32] = [0; 32];
+    for byte, i in stream { wide[i] = byte; }
+    let bytes = (stream.len as u64) * 2;
+    let name: u64[2] = [bytes | (bytes << 16), workspace.scratch + 16];
+    knix_win::copy_native_words(workspace.scratch, name[0], 16);
+    knix_win::copy_native_wide(workspace.scratch + 16, wide[0], bytes);
+    let attributes: u64[6] = [48, workspace.root, workspace.scratch, OBJ_DONT_REPARSE, 0, 0];
+    var status: u64[2] = [0; 2];
+    var handle: u64 = 0;
+    let result = create(handle, READ_DATA | SYNCHRONIZE, attributes[0], status[0], 0, 0,
+                        SHARE_ALL, FILE_OPEN_IF, NON_DIRECTORY | SYNCHRONOUS | OPEN_REPARSE_POINT, 0, 0);
+    if result < 0 || handle == 0 { return false; }
+    var overlap: u64[4] = [0; 4];
+    let mode = if exclusive { EXCLUSIVE_LOCK_NOWAIT } else { SHARED_LOCK_NOWAIT };
+    if knix_win::lock_file(handle, mode, 0, 1, 0, overlap[0]) == 0 {
+        knix_win::close_handle(handle);
+        return false;
+    }
+    workspace.lock = handle;
+    return true;
+}
+
 fn open_ro_root(workspace: Workspace&, guest_path: const u8[:], host_path: const u8[:]) -> bool {
     if workspace.ro_count >= protocol::MAX_RO_ROOTS || guest_path.len == 0 ||
        workspace.ro_paths_len + guest_path.len + 1 > workspace.ro_paths.len { return false; }
@@ -485,6 +512,7 @@ fn open_ro_root(workspace: Workspace&, guest_path: const u8[:], host_path: const
 fn release(workspace: Workspace&) {
     shared::dispose(workspace.cache);
     for entry in workspace.entries { if entry.handle != 0 { knix_win::close_handle(entry.handle); } }
+    if workspace.lock != 0 { knix_win::close_handle(workspace.lock); }
     if workspace.root != 0 { knix_win::close_handle(workspace.root); }
     for i in workspace.ro_count {
         if workspace.ro_roots[i] != 0 { knix_win::close_handle(workspace.ro_roots[i]); }

@@ -77,7 +77,7 @@ def command(policy):
     exclusive = policy.get("exclusive_workspace", False)
     require(type(exclusive) is bool)
     if exclusive:
-        require(sys.platform == "linux" and "rw" in policy)
+        require(sys.platform in ("linux", "win32") and "rw" in policy)
     for key in ("rw", "stdin"):
         if key in policy:
             flag = "--rw-exclusive" if key == "rw" and exclusive else "--" + key

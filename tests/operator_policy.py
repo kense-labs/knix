@@ -110,7 +110,7 @@ def exercise(root):
     (root / private).write_bytes(b"not ELF")
     _, failure = launch("malformed", 126, "image_rejected")
     assert failure["inspect"]["error"] == "elf_rejected"
-    if sys.platform != "linux":
+    if sys.platform not in ("linux", "win32"):
         write(dict(base, rw=str(root), exclusive_workspace=True))
         call(2, "check", policy)
     write(base)
@@ -135,18 +135,33 @@ def exercise(root):
                             "--expect", delta["policy_sha256"])
     assert output == b"hello from knix\n" and all(record[k] == v for k, v in delta.items())
     assert (work / "result").read_bytes() == source.read_bytes() == b"knix"
-    if sys.platform == "linux":
-        import fcntl
-        import os
+    if sys.platform in ("linux", "win32"):
         (work / "result").unlink()  # The fixture creates its output with O_EXCL.
         write(dict(grants, exclusive_workspace=True))
         unavailable["under_exclusive"] = call(125, "run", policy, "--report", work / "exclusive-reports")
-        fd = os.open(work, os.O_DIRECTORY | os.O_RDONLY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            launch("busy", 126, "controller_exit")
-        finally:
-            os.close(fd)
+        if sys.platform == "linux":
+            import fcntl
+            import os
+            fd = os.open(work, os.O_DIRECTORY | os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                launch("busy", 126, "controller_exit")
+            finally:
+                os.close(fd)
+        else:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateFileW.restype = wintypes.HANDLE
+            k32.LockFileEx.restype = wintypes.BOOL
+            handle = k32.CreateFileW(str(work) + ":knix-workspace-lock", 0x80000000, 7, None, 4, 0, None)
+            assert handle != wintypes.HANDLE(-1).value
+            try:
+                ov = (wintypes.DWORD * 8)()
+                assert k32.LockFileEx(handle, 1, 0, 1, 0, ov)
+                launch("busy", 126, "controller_exit")
+            finally:
+                k32.CloseHandle(handle)
         assert not list(work.iterdir())
         launch("exclusive", 0, "controller_exit")
         assert (work / "result").read_bytes() == b"knix"

@@ -23,7 +23,7 @@ import os;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};
@@ -109,7 +109,7 @@ fn relay_output(output: const u8[:]) -> const u8[:] {
 
 fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8[:], live: bool,
        workspace: const u8[:], identity: knix_policy::Identity, scheduling: knix_limit_calls::SchedulingGrant,
-       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "") -> i64 {
+       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "", exclusive_workspace: bool = false) -> i64 {
     var image: u8[>..] = [];
     if !knix_windows_admission::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
         write_stderr("knix: cannot read ELF image\n");
@@ -186,7 +186,11 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
     let output_limit = knix_limit_calls::output_bytes(scheduling);
     let status, step = knix_windows_admission::run(image[..], packed[..], snapshots[..], reply[..], output, host_timeout_ms,
                                                   live, workspace, owners, knix_limit_calls::pack_grant(scheduling), normalized_ro[..],
-                                                  packed_env[..], initial_cwd, worker_timeout_ms, output_limit);
+                                                  packed_env[..], initial_cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+    if status == knix_windows_admission::WORKSPACE_BUSY {
+        write_stderr(str("knix: ", step, "\n"));
+        return 126;
+    }
     if status != 0 {
         write_stderr(str("knix: ", step, " failed (error ", status, ")\n"));
         return 125;
@@ -236,6 +240,7 @@ fn main() {
         var workspace: const u8[:] = "";
         var identity = knix_policy::Identity {};
         var scheduling = knix_limit_calls::SchedulingGrant {};
+        var exclusive_workspace = false;
         while offset + 1 < argv.len {
             if argv[offset] == "--ro" && offset + 2 < argv.len {
                 inputs.push(argv[offset + 1]);
@@ -271,11 +276,15 @@ fn main() {
                 offset += 1;
             } else if knix_limit_calls::grant_option(scheduling, argv[offset], argv[offset + 1]) {
                 offset += 2;
+            } else if argv[offset] == "--rw-exclusive" && workspace.len == 0 && argv[offset + 1].len != 0 {
+                workspace = argv[offset + 1];
+                exclusive_workspace = true;
+                offset += 2;
             } else { break; }
         }
         if offset + 1 < argv.len && argv[offset] == "--" {
             exit(run(argv[offset + 1..], inputs[..], ro_dirs[..], stdin_path, live, workspace, identity, scheduling,
-                     env_vars[..], initial_cwd));
+                     env_vars[..], initial_cwd, exclusive_workspace));
         }
     }
     if argv.len == 3 && (argv[1] == "admit" || argv[1] == "inspect") { exit(inspect_or_admit(argv[2], argv[1] == "inspect")); }
