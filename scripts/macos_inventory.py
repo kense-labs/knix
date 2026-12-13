@@ -61,7 +61,7 @@ def trace(text, binary, identity):
     paths, process = {}, None
     for line in text.splitlines():
         match = re.fullmatch(r"dyld\[(\d+)\]: <([0-9a-fA-F-]{36})> (.+)", line)
-        require(match, "unexpected dyld output")
+        require(match, f"unexpected dyld output: {line}")
         pid, raw, name = match.groups()
         value = str(uuid.UUID(raw)).upper()
         if process is None:
