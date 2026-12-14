@@ -22,6 +22,7 @@ import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import std;
 import os;
+import kcli from "../kcli";
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
@@ -229,89 +230,147 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
 }
 
 fn main() {
+    var app = kcli::AppSpec { .. };
+    kcli::app_init(app, "knix", "", "Zero-HV Linux ELF execution runtime (Windows)");
+    let f_worker = kcli::app_add_flag(app, kcli::FlagSpec { command: 0, name: "admission-worker", kind: kcli::KIND_SWITCH, summary: "Internal admission worker mode", .. });
+
+    let c_doc = kcli::ensure_command_path(app, "doctor", "Emit runtime diagnostics JSON");
+    let f_doc_json = kcli::app_add_flag(app, kcli::FlagSpec { command: c_doc, name: "json", kind: kcli::KIND_SWITCH, required: true, summary: "Emit JSON output", .. });
+
+    let c_ver = kcli::ensure_command_path(app, "version", "Emit runtime version JSON");
+    let f_ver_json = kcli::app_add_flag(app, kcli::FlagSpec { command: c_ver, name: "json", kind: kcli::KIND_SWITCH, required: true, summary: "Emit JSON output", .. });
+
+    let c_insp = kcli::ensure_command_path(app, "inspect", "Inspect an ELF image");
+    app.commands[c_insp].min_args = 1;
+    app.commands[c_insp].max_args = 1;
+    let f_insp_json = kcli::app_add_flag(app, kcli::FlagSpec { command: c_insp, name: "json", kind: kcli::KIND_SWITCH, summary: "Emit JSON output", .. });
+
+    let c_admit = kcli::ensure_command_path(app, "admit", "Admit a static x86-64 ELF image");
+    app.commands[c_admit].min_args = 1;
+    app.commands[c_admit].max_args = 1;
+
+    let c_run = kcli::ensure_command_path(app, "run", "Run a Linux ELF binary in Windows user-mode sandbox");
+    app.commands[c_run].min_args = 1;
+    app.commands[c_run].max_args = -1;
+    let f_ro       = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "ro", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, summary: "Read-only file grant", .. });
+    let f_ro_dir   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "ro-dir", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, summary: "Read-only directory mount", .. });
+    let f_rw_dir   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rw-dir", kind: kcli::KIND_TEXT, arity: 2, conflicts_with: "rw|rw-exclusive", summary: "Read-write directory mount", .. });
+    let f_rw       = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rw", kind: kcli::KIND_TEXT, conflicts_with: "rw-exclusive|rw-dir", summary: "Workspace directory", .. });
+    let f_rw_excl  = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rw-exclusive", kind: kcli::KIND_TEXT, conflicts_with: "rw|rw-dir", summary: "Exclusive workspace directory", .. });
+    let f_cwd      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "cwd", kind: kcli::KIND_TEXT, summary: "Initial guest working directory", .. });
+    let f_env      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "env", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest environment KEY=VAL", .. });
+    let f_tty      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "tty", kind: kcli::KIND_SWITCH, conflicts_with: "stdin", summary: "Attach live TTY", .. });
+    let f_stdin    = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "stdin", kind: kcli::KIND_TEXT, conflicts_with: "tty", summary: "Host file for guest stdin", .. });
+    let f_deadline = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "sched-deadline", kind: kcli::KIND_SWITCH, repeatable: true, summary: "Grant SCHED_DEADLINE", .. });
+    let f_nice     = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rlimit-nice", kind: kcli::KIND_TEXT, repeatable: true, summary: "RLIMIT_NICE grant", .. });
+    let f_rtprio   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rlimit-rtprio", kind: kcli::KIND_TEXT, repeatable: true, summary: "RLIMIT_RTPRIO grant", .. });
+    let f_mem      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "mem-limit", kind: kcli::KIND_TEXT, repeatable: true, summary: "Memory limit in MB", .. });
+    let f_fds      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "max-fds", kind: kcli::KIND_TEXT, repeatable: true, summary: "Maximum file descriptors", .. });
+    let f_procs    = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "max-procs", kind: kcli::KIND_TEXT, repeatable: true, summary: "Maximum guest processes", .. });
+    let f_timeout  = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "timeout", kind: kcli::KIND_TEXT, repeatable: true, summary: "Timeout in milliseconds", .. });
+    let f_outlim   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "output-limit", kind: kcli::KIND_TEXT, repeatable: true, summary: "Output limit in MB", .. });
+    let f_uid      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "uid", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest UID", .. });
+    let f_gid      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "gid", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest GID", .. });
+    let f_net      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "net", kind: kcli::KIND_TEXT, repeatable: true, summary: "Network mode", .. });
+    let f_blk_priv = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "block-private", kind: kcli::KIND_SWITCH, repeatable: true, summary: "Block private CIDR ranges", .. });
+    let f_allow    = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "egress-allow-domains", kind: kcli::KIND_TEXT, repeatable: true, summary: "Allowed egress domains CSV", .. });
+    let f_deny     = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "egress-deny-domains", kind: kcli::KIND_TEXT, repeatable: true, summary: "Denied egress domains CSV", .. });
+    let f_ssh      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "ssh-agent", kind: kcli::KIND_TEXT, implicit_value: "auto", repeatable: true, summary: "SSH agent endpoint", .. });
+
     let argv = args();
-    if argv.len == 2 && argv[1] == "--admission-worker" {
+    var ctx = kcli::Context { .. };
+    kcli::ctx_init_stdio(ctx);
+    let empty_cfg: kcli::ConfigEntry[0] = [];
+    var inv = kcli::Invocation { .. };
+    var ok = kcli::parse_argv(app, argv[1..], inv);
+    if ok && inv.action == kcli::ACTION_EXECUTE {
+        ok = kcli::resolve_and_check(app, ctx, empty_cfg, inv);
+    }
+    if ok && inv.action == kcli::ACTION_HELP {
+        write_stdout(USAGE);
+        exit(0);
+    }
+    if !ok || inv.action != kcli::ACTION_EXECUTE {
+        write_stderr(USAGE);
+        exit(2);
+    }
+    if inv.command == 0 && kcli::resolved_active(inv, f_worker) {
         // Reply I/O and native guest teardown are complete before the disposable worker stops.
         let status = worker() as u32;
         knix_win::terminate_process(knix_win::current_process(), status);
         knix_win::exit_process(125);
         return;
     }
-    if argv.len == 3 && argv[2] == "--json" && (argv[1] == "doctor" || argv[1] == "version") {
-        exit(knix_diagnostics::describe(argv[1], "windows", 62));
+    if inv.command == c_doc && kcli::resolved_active(inv, f_doc_json) {
+        exit(knix_diagnostics::describe("doctor", "windows", 62));
     }
-    if argv.len == 4 && argv[1] == "inspect" && argv[2] == "--json" {
-        exit(inspect_or_admit(argv[3], true, true));
+    if inv.command == c_ver && kcli::resolved_active(inv, f_ver_json) {
+        exit(knix_diagnostics::describe("version", "windows", 62));
     }
-    if argv.len >= 4 && argv[1] == "run" {
-        var offset: i64 = 2;
+    if inv.command == c_insp {
+        exit(inspect_or_admit(kcli::positional_text(inv, 0), true, kcli::resolved_active(inv, f_insp_json)));
+    }
+    if inv.command == c_admit {
+        exit(inspect_or_admit(kcli::positional_text(inv, 0), false));
+    }
+    if inv.command == c_run {
+        if !inv.literal || inv.positionals.len == 0 || inv.positionals.len >= argv.len ||
+           argv[argv.len - inv.positionals.len - 1] != "--" {
+            write_stderr(USAGE);
+            exit(2);
+        }
         var inputs: u8[:][>..] = [];
         var ro_dirs: u8[:][>..] = [];
         var env_vars: u8[:][>..] = [];
-        var stdin_path: const u8[:] = "";
-        var initial_cwd: const u8[:] = "";
-        var live = false;
-        var workspace: const u8[:] = "";
+        let has_stdin = kcli::resolved_present(inv, f_stdin);
+        let stdin_path = kcli::resolved_text(inv, f_stdin);
+        let has_cwd = kcli::resolved_present(inv, f_cwd);
+        let initial_cwd = kcli::resolved_text(inv, f_cwd);
+        let live = kcli::resolved_active(inv, f_tty);
+        let has_rw_dir = kcli::resolved_present(inv, f_rw_dir);
+        let has_rw = kcli::resolved_present(inv, f_rw);
+        let has_rw_excl = kcli::resolved_present(inv, f_rw_excl);
+        let workspace = if has_rw_dir { kcli::resolved_text(inv, f_rw_dir) }
+                        else if has_rw { kcli::resolved_text(inv, f_rw) }
+                        else { kcli::resolved_text(inv, f_rw_excl) };
+        let exclusive_workspace = has_rw_excl;
         var identity = knix_policy::Identity {};
         var scheduling = knix_limit_calls::SchedulingGrant {};
-        var exclusive_workspace = false;
         var net_cfg = knix_net_config::NetConfig {};
-        while offset + 1 < argv.len {
-            if argv[offset] == "--ro" && offset + 2 < argv.len {
-                inputs.push(argv[offset + 1]);
-                inputs.push(argv[offset + 2]);
-                offset += 3;
-            } else if argv[offset] == "--ro-dir" && offset + 2 < argv.len {
-                ro_dirs.push(argv[offset + 1]);
-                ro_dirs.push(argv[offset + 2]);
-                offset += 3;
-            } else if argv[offset] == "--rw-dir" && offset + 2 < argv.len && workspace.len == 0 && argv[offset + 2].len != 0 {
-                workspace = argv[offset + 2];
-                offset += 3;
-            } else if argv[offset] == "--rw" && workspace.len == 0 && argv[offset + 1].len != 0 {
-                workspace = argv[offset + 1];
-                offset += 2;
-            } else if argv[offset] == "--cwd" && initial_cwd.len == 0 && argv[offset + 1].len != 0 && argv[offset + 1][0] == 47 {
-                initial_cwd = argv[offset + 1];
-                offset += 2;
-            } else if argv[offset] == "--env" && knix_limit_calls::valid_env_entry(argv[offset + 1]) {
-                env_vars.push(argv[offset + 1]);
-                offset += 2;
-            } else if argv[offset] == "--uid" || argv[offset] == "--gid" {
-                let value = knix_policy::parse_guest_id(argv[offset + 1]);
-                if value == knix_workspace_transport::UNCHANGED_ID { break; }
-                if argv[offset] == "--uid" { identity.uid = value; }
+        scheduling.deadline = kcli::resolved_active(inv, f_deadline);
+
+        if (has_rw_dir || has_rw || has_rw_excl) && workspace.len == 0 { write_stderr(USAGE); exit(2); }
+        if has_cwd && (initial_cwd.len == 0 || initial_cwd[0] != 47) { write_stderr(USAGE); exit(2); }
+        if has_stdin && stdin_path.len == 0 { write_stderr(USAGE); exit(2); }
+
+        for occ in inv.values {
+            let val = inv.pool[occ.span.off..occ.span.off + occ.span.len];
+            if occ.flag == f_ro { inputs.push(val); }
+            else if occ.flag == f_ro_dir { ro_dirs.push(val); }
+            else if occ.flag == f_env {
+                if !knix_limit_calls::valid_env_entry(val) { write_stderr(USAGE); exit(2); }
+                env_vars.push(val);
+            } else if occ.flag == f_uid || occ.flag == f_gid {
+                let value = knix_policy::parse_guest_id(val);
+                if value == knix_workspace_transport::UNCHANGED_ID { write_stderr(USAGE); exit(2); }
+                if occ.flag == f_uid { identity.uid = value; }
                 else { identity.gid = value; }
-                offset += 2;
-            } else if argv[offset] == "--tty" && !live && stdin_path.len == 0 {
-                live = true;
-                offset += 1;
-            } else if argv[offset] == "--stdin" && !live && stdin_path.len == 0 && argv[offset + 1].len != 0 {
-                stdin_path = argv[offset + 1];
-                offset += 2;
-            } else if argv[offset] == "--sched-deadline" {
-                scheduling.deadline = true;
-                offset += 1;
-            } else if knix_limit_calls::grant_option(scheduling, argv[offset], argv[offset + 1]) {
-                offset += 2;
-            } else if argv[offset] == "--rw-exclusive" && workspace.len == 0 && argv[offset + 1].len != 0 {
-                workspace = argv[offset + 1];
-                exclusive_workspace = true;
-                offset += 2;
-            } else {
-                let net_rc = knix_net_config::parse_net_option(net_cfg, argv, offset, true);
-                if net_rc <= 0 { break; }
+            } else if occ.flag == f_nice || occ.flag == f_rtprio || occ.flag == f_mem ||
+                      occ.flag == f_fds || occ.flag == f_procs || occ.flag == f_timeout || occ.flag == f_outlim {
+                let opt = str("--", app.flags[occ.flag].name[..]);
+                if !knix_limit_calls::grant_option(scheduling, opt[..], val) { write_stderr(USAGE); exit(2); }
+            } else if occ.flag == f_net || occ.flag == f_allow || occ.flag == f_deny || occ.flag == f_ssh {
+                let opt = str("--", app.flags[occ.flag].name[..]);
+                let pair: const u8[:][2] = [opt[..], val];
+                var pi: i64 = 0;
+                if knix_net_config::parse_net_option(net_cfg, pair[..], pi, true) <= 0 { write_stderr(USAGE); exit(2); }
+            } else if occ.flag == f_blk_priv {
+                net_cfg.block_private = true;
             }
         }
-        if offset + 1 < argv.len && argv[offset] == "--" {
-            exit(run(argv[offset + 1..], inputs[..], ro_dirs[..], stdin_path, live, workspace, identity, scheduling,
-                     env_vars[..], initial_cwd, exclusive_workspace, net_cfg));
-        }
-    }
-    if argv.len == 3 && (argv[1] == "admit" || argv[1] == "inspect") { exit(inspect_or_admit(argv[2], argv[1] == "inspect")); }
-    if argv.len == 2 && (argv[1] == "--help" || argv[1] == "-h") {
-        write_stdout(USAGE);
-        exit(0);
+        let guest_start = argv.len - inv.positionals.len;
+        exit(run(argv[guest_start..], inputs[..], ro_dirs[..], stdin_path, live, workspace, identity, scheduling,
+                 env_vars[..], initial_cwd, exclusive_workspace, net_cfg));
     }
     write_stderr(USAGE);
     exit(2);

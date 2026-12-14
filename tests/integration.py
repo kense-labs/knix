@@ -188,11 +188,47 @@ def check_nonregular_grant(guest):
             assert result.returncode == 126 and b"invalid read-only file grant" in result.stderr, result
 
 
+def check_termination(binary):
+    for mode, expected in (("default", 143), ("handler", 42), ("ignore", 9)):
+        with subprocess.Popen([BUILD / "knix", "run", "--", binary, mode],
+                              stdout=subprocess.PIPE, start_new_session=True) as runner:
+            try:
+                assert select.select([runner.stdout], [], [], 5)[0], mode
+                assert runner.stdout.readline() == b"ready\n", mode
+                os.killpg(runner.pid, signal.SIGTERM)
+                assert runner.wait(timeout=2) == expected, (mode, runner.returncode)
+            finally:
+                if runner.poll() is None:
+                    runner.kill()
+                    runner.wait()
+
+
+def build_termination(binary, compiler):
+    subprocess.run([*compiler, "-static", "-no-pie", "-x", "c", "-", "-o", binary],
+                   check=True, text=True, input=r"""
+#include <signal.h>
+#include <unistd.h>
+static void done(int sig) { _exit(sig == SIGTERM ? 42 : 1); }
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    if (*argv[1] == 'h') signal(SIGTERM, done);
+    if (*argv[1] == 'i') signal(SIGTERM, SIG_IGN);
+    if (write(1, "ready\n", 6) != 6) return 3;
+    if (*argv[1] == 'i') usleep(250000);
+    else sleep(30);
+    return 9;
+}
+""")
+
+
 def check_static_musl():
     compiler = os.environ.get("MUSL_CC") or shutil.which("musl-gcc")
     if not compiler:
         print("static musl check skipped because musl-gcc is unavailable")
         return
+    termination = FIXTURES / "musl-termination"
+    build_termination(termination, shlex.split(compiler))
+    check_termination(termination)
     clone3 = ("clone3", "clone3.k", b"guest clone3 threads and ABI passed\n", ())
     for name, source, output, options in (*LIBC_FIXTURES, clone3):
         binary = FIXTURES / f"musl-{name}"

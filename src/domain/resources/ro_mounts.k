@@ -2,7 +2,7 @@ import domain.resources.virtual_files;
 
 namespace knix_ro_mounts;
 
-let MAX_RO_MOUNTS: i64 = 16;
+let MAX_RO_MOUNTS: i64 = 32;
 let MAX_MOUNT_NAMES: i64 = 4096;
 
 struct RoMountRecord {
@@ -12,9 +12,33 @@ struct RoMountRecord {
 }
 
 struct RoMounts {
+    root_layer: i64 = -1,
     records: RoMountRecord[..MAX_RO_MOUNTS] = [],
     names: u8[MAX_MOUNT_NAMES] = [0; MAX_MOUNT_NAMES],
     names_len: i64 = 0,
+}
+
+// The writable layer contains only new top-level entries. Never route a
+// virtual device, snapshot file or explicit mount through its host fd.
+fn reserve_root_child(reserved: u8[>..]&, path: const u8[:]) {
+    if path.len <= 1 { return; }
+    var end: i64 = 1;
+    while end < path.len && path[end] != 47 { end += 1; }
+    reserved.append(path[1..end]);
+    reserved.push(0);
+}
+
+fn layer_child(reserved: const u8[:], name: const u8[:]) -> bool {
+    if name.len == 0 || name == "." || name == ".." ||
+       name == "proc" || name == "dev" || name == "sys" { return false; }
+    var p: i64 = 0;
+    while p < reserved.len {
+        var e = p;
+        while e < reserved.len && reserved[e] != 0 { e += 1; }
+        if reserved[p..e] == name { return false; }
+        p = e+1;
+    }
+    return true;
 }
 
 fn mount_path(mounts: const RoMounts&, index: i64) -> const u8[:] {
@@ -32,7 +56,9 @@ fn normalize_mount_path(path: const u8[:], out: u8[>..]&) -> bool {
 fn add_mount(mounts: RoMounts&, guest_path: const u8[:], read_only: bool = true) -> i64 {
     if mounts.records.len == MAX_RO_MOUNTS { return -1; }
     var key: u8[>..] = [];
-    if !normalize_mount_path(guest_path, key) { return -1; }
+    let layer = !read_only && guest_path == "/";
+    if layer { key.push(47); }
+    else if !normalize_mount_path(guest_path, key) { return -1; }
     for i in mounts.records.len {
         let existing = mount_path(mounts, i);
         if existing == key || knix_resources::descendant(existing, key) || knix_resources::descendant(key, existing) {
@@ -41,6 +67,7 @@ fn add_mount(mounts: RoMounts&, guest_path: const u8[:], read_only: bool = true)
     }
     if mounts.names_len + key.len > MAX_MOUNT_NAMES { return -1; }
     let idx = mounts.records.len;
+    if layer { mounts.root_layer = idx; }
     let start = mounts.names_len;
     for byte in key {
         mounts.names[mounts.names_len] = byte;
@@ -67,6 +94,7 @@ fn conflicts_with_file(mounts: const RoMounts&, file_path: const u8[:]) -> bool 
 // mount-relative path (empty string for the mount root itself), or (-1, 0).
 fn match_normalized(mounts: const RoMounts&, path: const u8[:]) -> i64, i64 {
     for i in mounts.records.len {
+        if i == mounts.root_layer { continue; }
         let root = mount_path(mounts, i);
         if path == root { return i, path.len; }
         if knix_resources::descendant(path, root) { return i, root.len + 1; }
@@ -116,6 +144,7 @@ fn is_ancestor_dir(mounts: const RoMounts&, normalized_dir: const u8[:]) -> bool
 fn next_child_component(mounts: const RoMounts&, normalized_dir: const u8[:], start_index: i64) -> const u8[:], i64 {
     let prefix = if normalized_dir == "/" { normalized_dir[..0] } else { normalized_dir };
     for i in start_index..mounts.records.len {
+        if i == mounts.root_layer { continue; }
         let path = mount_path(mounts, i);
         if !knix_resources::descendant(path, prefix) { continue; }
         let s = prefix.len + 1;

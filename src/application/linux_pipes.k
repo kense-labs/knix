@@ -1,6 +1,7 @@
 import std;
 import os;
 import application.file_calls;
+import application.linux_net;
 import application.guest_memory;
 import domain.execution.address_space;
 import domain.execution.clock_wait;
@@ -101,6 +102,7 @@ struct SignalFdBox {
 }
 
 root struct PipeRuntime {
+    net_events: u32[knix_linux_net::MAX_NET_SOCKETS] = [0;knix_linux_net::MAX_NET_SOCKETS],
     polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
     timers: knix_timer_descriptors::Timer[knix_resources::FD_LIMIT] =
         [knix_timer_descriptors::Timer {}; knix_resources::FD_LIMIT],
@@ -848,6 +850,10 @@ fn fd_events(table: const knix_resources::DescriptorTable&, pipes: const knix_pi
              sockets: const knix_unix_sockets::UnixSockets&, rt: const PipeRuntime&,
              desc_idx: i64, proc_idx: i64 = 0) -> u32 {
     let file = table.descriptions[desc_idx];
+    if file.kind == .NetSocket {
+        if file.resource < 0 || file.resource >= rt.net_events.len { return knix_ready_abi::POLLNVAL; }
+        return rt.net_events[file.resource];
+    }
     if file.kind == .UnixSocket {
         let r = knix_unix_sockets::socket_readiness(sockets, file.resource);
         var ev: u32 = 0;

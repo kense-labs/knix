@@ -1,3 +1,4 @@
+import application.pod_net;
 import std;
 import os;
 import domain.policy.net_policy;
@@ -20,6 +21,7 @@ struct EndpointStr {
 }
 
 struct NetConfig {
+    pod: knix_pod_net::Scope = knix_pod_net::Scope {},
     mode: knix_net_policy::NetworkMode = .Offline,
     block_private: bool = false,
     allow_domains: DomainStr[MAX_DOMAINS] = [DomainStr {}; MAX_DOMAINS],
@@ -67,7 +69,9 @@ fn parse_net_option(cfg: NetConfig&, argv: const u8[:][:], i: i64&, is_windows: 
     if flag == "--net" {
         if i + 1 >= argv.len { return -1; }
         let v = argv[i + 1];
-        if v == "offline" || v == "none" { cfg.mode = .Offline; }
+        cfg.pod = knix_pod_net::Scope {};
+        if !is_windows && knix_pod_net::parse(v,cfg.pod) { cfg.mode = .Loopback; }
+        else if v == "offline" || v == "none" { cfg.mode = .Offline; }
         else if v == "loopback" { cfg.mode = .Loopback; }
         else if v == "online" { cfg.mode = .Online; }
         else { return -1; }
@@ -122,6 +126,7 @@ fn parse_net_option(cfg: NetConfig&, argv: const u8[:][:], i: i64&, is_windows: 
 
 fn encode_env_value(cfg: const NetConfig&, out: u8[>..]&) {
     out.clear();
+    if cfg.pod.id.len > 0 { out.append("pod:"); out.append(cfg.pod.id[..]); return; }
     let mode_ch: u8 = if cfg.mode == .Online { 50 } else if cfg.mode == .Loopback { 49 } else { 48 };
     out.push(mode_ch);
     out.push(if cfg.block_private { 49 } else { 48 });
@@ -135,6 +140,11 @@ fn encode_env_value(cfg: const NetConfig&, out: u8[>..]&) {
 fn decode_env_value(raw: const u8[:], cfg: NetConfig&) -> bool {
     cfg = NetConfig {};
     if raw.len < 4 { return false; }
+    if raw[..4] == "pod:" {
+        if !knix_pod_net::parse(raw,cfg.pod) { return false; }
+        cfg.mode = .Loopback;
+        return true;
+    }
     if raw[0] == 50 { cfg.mode = .Online; }
     else if raw[0] == 49 { cfg.mode = .Loopback; }
     else { cfg.mode = .Offline; }

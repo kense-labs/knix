@@ -1,9 +1,11 @@
+import application.pod_net;
 import std;
 import os;
 import domain.policy.credentials;
 import domain.policy.net_policy;
 import domain.policy.ssh_agent;
 import domain.resources.virtual_files;
+import domain.resources.ro_mounts;
 import platform.darwin_runtime;
 
 namespace knix_darwin_fs;
@@ -61,6 +63,7 @@ struct MountEntry {
 struct FdEntry {
     kind: FdKind = .Free,
     host_fd: i32 = -1,
+    port_lock: i32 = -1,
     dir_ptr: u64 = 0,
     snap_id: i64 = -1,
     offset: u64 = 0,
@@ -78,6 +81,7 @@ struct FdEntry {
 }
 
 struct NetConfig {
+    pod: knix_pod_net::Scope = knix_pod_net::Scope {},
     mode: knix_net_policy::NetworkMode = .Offline,
     block_private: bool = false,
     allow_count: i64 = 0,
@@ -87,6 +91,7 @@ struct NetConfig {
 }
 
 root struct DarwinFs {
+    root_reserved: u8[>..] = [],
     mounts: MountEntry[MAX_MOUNTS] = [MountEntry {}; MAX_MOUNTS],
     mount_count: i64 = 0,
     fds: FdEntry[MAX_FDS] = [FdEntry {}; MAX_FDS],
@@ -106,6 +111,8 @@ root struct DarwinFs {
 }
 
 fn parse_net_mode(m: const u8[:], cfg: NetConfig&) -> bool {
+    cfg.pod = knix_pod_net::Scope {};
+    if knix_pod_net::parse(m,cfg.pod) { cfg.mode = .Loopback; return true; }
     if m == "offline" { cfg.mode = .Offline; return true; }
     if m == "loopback" { cfg.mode = .Loopback; return true; }
     if m == "online" { cfg.mode = .Online; return true; }
@@ -198,6 +205,9 @@ fn add_mount(fs: DarwinFs&, guest_dir: const u8[:], host_dir: const u8[:], read_
     if fs.mount_count >= MAX_MOUNTS || host_dir.len == 0 || host_dir.len > MAX_PATH_LEN { return false; }
     var norm: u8[>..] = [];
     if !normalize_guest_path("/", guest_dir, norm) || norm.len > MAX_PATH_LEN { return false; }
+    for i in fs.mount_count {
+        if fstr_view(fs.mounts[i].guest_prefix) == norm[..] { return false; }
+    }
     var host_c: u8[>..] = [];
     cstr(host_dir, host_c);
     let fd = knix_darwin_rt::knix_darwin_openat(knix_darwin_rt::AT_FDCWD, host_c[0],
@@ -207,6 +217,7 @@ fn add_mount(fs: DarwinFs&, guest_dir: const u8[:], host_dir: const u8[:], read_
     fs.mounts[idx] = MountEntry { active: true, read_only: read_only, root_fd: fd };
     fstr_set(fs.mounts[idx].guest_prefix, norm[..]);
     fstr_set(fs.mounts[idx].host_root, host_dir);
+    knix_ro_mounts::reserve_root_child(fs.root_reserved,norm[..]);
     fs.mount_count += 1;
     return true;
 }
@@ -239,6 +250,10 @@ fn close_all_mounts(fs: DarwinFs&) {
                    fs.fds[i].kind == .Socket || fs.fds[i].kind == .SshAgentProxy) {
             let _ = knix_darwin_rt::sys_close(fs.fds[i].host_fd);
             fs.fds[i].host_fd = -1;
+            if fs.fds[i].port_lock >= 0 {
+                let _ = knix_darwin_rt::sys_close(fs.fds[i].port_lock);
+                fs.fds[i].port_lock = -1;
+            }
         }
     }
 }
@@ -251,7 +266,9 @@ fn resolve_mount(fs: const DarwinFs&, norm: const u8[:], rel_out: u8[>..]&) -> i
         let pref = fstr_view(fs.mounts[i].guest_prefix);
         var matched = false;
         if pref == "/" {
-            matched = true;
+            var end: i64 = 1;
+            while end < norm.len && norm[end] != 47 { end += 1; }
+            matched = norm == "/" || (norm.len > 1 && knix_ro_mounts::layer_child(fs.root_reserved[..],norm[1..end]));
         } else if norm.len == pref.len && norm == pref {
             matched = true;
         } else if norm.len > pref.len && norm[..pref.len] == pref && norm[pref.len] == 47 {

@@ -288,7 +288,7 @@ fn append_sb_escaped(dst: u8[>..]&, s: const u8[:]) {
 
 // Apply macOS Seatbelt deny-default MAC profile allowing ONLY explicitly granted
 // canonical host paths, network mode, and optional literal SSH agent socket.
-fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i32, ssh_sock: const u8[:]) -> bool {
+fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i32, ssh_sock: const u8[:], pod_dir: const u8[:]) -> bool {
     var prof: u8[>..] = [];
     prof.append("(version 1)(deny default)");
     prof.append("(allow process-fork)(allow signal (target self))(allow signal (target same-sandbox))");
@@ -309,7 +309,16 @@ fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i3
             prof.append("\"))");
         }
     }
-    if net_mode == 1 {
+    if pod_dir.len > 0 {
+        if !canonical_path(pod_dir,canon) { return false; }
+        prof.append("(allow file-read* file-write* network-bind network-inbound network-outbound (subpath \"");
+        append_sb_escaped(prof,canon[..]);
+        prof.append("\"))");
+        if canon.len < 41 { return false; }
+        prof.append("(allow file-read-metadata network-outbound (subpath \"");
+        append_sb_escaped(prof,canon[..canon.len-41]);
+        prof.append("\"))");
+    } else if net_mode == 1 {
         // Loopback only
         prof.append("(allow network-bind (local ip \"localhost:*\"))");
         prof.append("(allow network-inbound (local ip \"localhost:*\"))");

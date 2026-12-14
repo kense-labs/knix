@@ -1307,6 +1307,21 @@ fn check_dynamic_quotas() {
 }
 
 fn check_ro_mounts() {
+    var layered = knix_ro_mounts::RoMounts {};
+    assert(knix_ro_mounts::add_mount(layered, "/", false) == 0);
+    assert(knix_ro_mounts::add_mount(layered, "/", false) < 0);
+    assert(knix_ro_mounts::add_mount(layered, "/bin") == 1);
+    let child, _ = knix_ro_mounts::next_child_component(layered, "/", 0);
+    assert(child == "bin");
+    var reserved: u8[>..] = [];
+    knix_ro_mounts::reserve_root_child(reserved,"/bin");
+    knix_ro_mounts::reserve_root_child(reserved,"/config/key");
+    assert(knix_ro_mounts::layer_child(reserved[..],"config.txt"));
+    assert(!knix_ro_mounts::layer_child(reserved[..],"config"));
+    assert(!knix_ro_mounts::layer_child(reserved[..],"bin"));
+    assert(!knix_ro_mounts::layer_child(reserved[..],"proc"));
+    assert(!knix_ro_mounts::layer_child(reserved[..],"dev"));
+    assert(!knix_ro_mounts::layer_child(reserved[..],"sys"));
     var mounts = knix_ro_mounts::RoMounts {};
     assert(knix_ro_mounts::add_mount(mounts, "/") < 0);
     assert(knix_ro_mounts::add_mount(mounts, "relative") < 0);

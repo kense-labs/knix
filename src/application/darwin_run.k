@@ -1,3 +1,4 @@
+import application.pod_net;
 import std;
 import os;
 import application.darwin_fs;
@@ -9,6 +10,7 @@ import domain.policy.grants;
 import domain.policy.net_policy;
 import domain.policy.ssh_agent;
 import domain.resources.virtual_files;
+import domain.resources.ro_mounts;
 import platform.darwin_runtime;
 import shim.aarch64.user_mode;
 import shim.elf64;
@@ -497,6 +499,26 @@ fn do_openat(fs: knix_darwin_fs::DarwinFs&, files: const knix_resources::Virtual
     return slot;
 }
 
+fn duplicate_fd(fs: knix_darwin_fs::DarwinFs&, src: i64, dst: i64, cloexec: bool) -> i64 {
+    var copy = fs.fds[src];
+    copy.cloexec = cloexec;
+    if copy.host_fd >= 0 && copy.kind != .StdOut && copy.kind != .StdErr && copy.kind != .StdInHost {
+        copy.host_fd = knix_darwin_rt::sys_dup(copy.host_fd);
+        if copy.host_fd < 0 { return knix_darwin_rt::last_linux_errno(); }
+    }
+    if copy.port_lock >= 0 {
+        copy.port_lock = knix_darwin_rt::sys_dup(copy.port_lock);
+        if copy.port_lock < 0 {
+            let err = knix_darwin_rt::last_linux_errno();
+            let _ = knix_darwin_rt::sys_close(copy.host_fd);
+            return err;
+        }
+    }
+    copy.dir_ptr = 0;
+    fs.fds[dst] = copy;
+    return dst;
+}
+
 fn do_close(fs: knix_darwin_fs::DarwinFs&, fd: i64) -> i64 {
     if fd < 0 || fd >= knix_darwin_fs::MAX_FDS { return EBADF; }
     let e: knix_darwin_fs::FdEntry& = fs.fds[fd];
@@ -506,6 +528,7 @@ fn do_close(fs: knix_darwin_fs::DarwinFs&, fd: i64) -> i64 {
     } else if e.host_fd >= 0 && e.kind != .StdOut && e.kind != .StdErr && e.kind != .StdInHost {
         let _ = knix_darwin_rt::sys_close(e.host_fd);
     }
+    if e.port_lock >= 0 { let _ = knix_darwin_rt::sys_close(e.port_lock); }
     if e.kind == .SshAgentProxy && fs.ssh_active_conns > 0 {
         fs.ssh_active_conns -= 1;
     }
@@ -639,7 +662,9 @@ fn do_socket(fs: knix_darwin_fs::DarwinFs&, ldom: u64, ltype: u64, proto: u64) -
     let ddom = if dom == 10 { knix_darwin_rt::D_AF_INET6 } else { dom };
     let slot = knix_darwin_fs::alloc_fd(fs);
     if slot < 0 { return EMFILE; }
-    let hfd = knix_darwin_rt::sys_socket(ddom, base_type, proto as i32);
+    let pod = fs.net.pod.id.len > 0;
+    if pod && dom != 2 { return EAFNOSUPPORT; }
+    let hfd = knix_darwin_rt::sys_socket(if pod { 1 } else { ddom }, base_type, if pod { 0 } else { proto as i32 });
     if hfd < 0 { return knix_darwin_rt::last_linux_errno(); }
     let _ = knix_darwin_rt::knix_darwin_fcntl_arg(hfd, knix_darwin_rt::D_F_SETFD, 1);
     if nonblock {
@@ -657,11 +682,12 @@ fn do_socket(fs: knix_darwin_fs::DarwinFs&, ldom: u64, ltype: u64, proto: u64) -
 }
 
 fn translate_and_check_sockaddr(fs: const knix_darwin_fs::DarwinFs&, laddr: u64, llen: u64,
-                                out: u8[:], is_bind: bool, is_dns_out: bool&) -> i64 {
+                                out: u8[:], udp: bool, is_bind: bool, is_dns_out: bool&) -> i64 {
     is_dns_out = false;
     if laddr == 0 || llen < 2 || llen > 128 { return EINVAL; }
     var raw: u8[128] = [0; 128];
     let _ = knix_darwin_rt::knix_darwin_read_mem(raw[0], laddr, llen);
+    if fs.net.pod.id.len > 0 { return knix_pod_net::endpoint(fs.net.pod,udp,raw[..llen],true,out,is_bind); }
     let fam = read_le16(raw[..], 0);
     if fam == 2 {
         if llen < 16 { return EINVAL; }
@@ -737,10 +763,52 @@ fn do_connect(fs: knix_darwin_fs::DarwinFs&, fd: i64, addr_va: u64, addr_len: u6
     }
     var daddr: u8[128] = [0; 128];
     var is_dns = false;
-    let dlen = translate_and_check_sockaddr(fs, addr_va, addr_len, daddr[..], false, is_dns);
+    let dlen = translate_and_check_sockaddr(fs, addr_va, addr_len, daddr[..], e.sock_type == 2, false, is_dns);
     if dlen < 0 { return dlen; }
+    if fs.net.pod.id.len > 0 && e.port_lock < 0 {
+        let rc = pod_autobind(fs,fd);
+        if rc < 0 { return rc; }
+    }
     e.sock_dns_peer = is_dns;
     return if knix_darwin_rt::sys_connect(e.host_fd, daddr[0], dlen as u32) == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
+}
+
+fn pod_bind(e: knix_darwin_fs::FdEntry&, daddr: const u8[:], dlen: i64) -> i64 {
+    if e.port_lock >= 0 { return EINVAL; }
+    let public_path = knix_pod_net::binding_path(daddr[2..dlen-1],false);
+    let local_path = knix_pod_net::binding_path(daddr[2..dlen-1],true);
+    var path = str(public_path[..public_path.len-1], ".lock");
+    path.push(0);
+    let lock = knix_darwin_rt::knix_darwin_openat(knix_darwin_rt::AT_FDCWD,path[0],
+        knix_darwin_rt::D_O_RDWR | knix_darwin_rt::D_O_CREAT | knix_darwin_rt::D_O_NOFOLLOW |
+        knix_darwin_rt::D_O_CLOEXEC,0x180);
+    if lock < 0 { return knix_darwin_rt::last_linux_errno(); }
+    if knix_darwin_rt::sys_flock(lock,knix_darwin_rt::D_LOCK_EX | knix_darwin_rt::D_LOCK_NB) != 0 {
+        let _ = knix_darwin_rt::sys_close(lock);
+        return -98;
+    }
+    // Only the exclusive owner may replace a pathname left behind after a crash.
+    let _ = knix_darwin_rt::sys_unlinkat(knix_darwin_rt::AT_FDCWD,public_path[0],0);
+    let _ = knix_darwin_rt::sys_unlinkat(knix_darwin_rt::AT_FDCWD,local_path[0],0);
+    if knix_darwin_rt::sys_bind(e.host_fd,daddr[0],dlen as u32) != 0 {
+        let err = knix_darwin_rt::last_linux_errno();
+        let _ = knix_darwin_rt::sys_close(lock);
+        return err;
+    }
+    e.port_lock = lock;
+    return 0;
+}
+
+fn pod_autobind(fs: knix_darwin_fs::DarwinFs&, fd: i64, local: bool = false) -> i64 {
+    let e: knix_darwin_fs::FdEntry& = fs.fds[fd];
+    var addr: u8[128] = [0;128];
+    for i in 16384 {
+        let n = knix_pod_net::encode(fs.net.pod,e.sock_type == 2,32768+i,true,addr[..],local);
+        if n < 0 { return n; }
+        let rc = pod_bind(e,addr[..],n);
+        if rc != -98 { return rc; }
+    }
+    return -98;
 }
 
 fn do_bind(fs: knix_darwin_fs::DarwinFs&, fd: i64, addr_va: u64, addr_len: u64) -> i64 {
@@ -749,8 +817,12 @@ fn do_bind(fs: knix_darwin_fs::DarwinFs&, fd: i64, addr_va: u64, addr_len: u64) 
     if e.kind != .Socket { return ENOTSOCK; }
     var daddr: u8[128] = [0; 128];
     var is_dns = false;
-    let dlen = translate_and_check_sockaddr(fs, addr_va, addr_len, daddr[..], true, is_dns);
+    let dlen = translate_and_check_sockaddr(fs, addr_va, addr_len, daddr[..], e.sock_type == 2, true, is_dns);
     if dlen < 0 { return dlen; }
+    if fs.net.pod.id.len > 0 {
+        if dlen == 0 { return pod_autobind(fs,fd,daddr[0] == 1); }
+        return pod_bind(fs.fds[fd],daddr[..],dlen);
+    }
     return if knix_darwin_rt::sys_bind(e.host_fd, daddr[0], dlen as u32) == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
 }
 
@@ -1090,19 +1162,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if newfd < 0 || newfd >= knix_darwin_fs::MAX_FDS { return if nr == 23 { EMFILE } else { EBADF }; }
         if nr == 24 && oldfd == newfd { return EINVAL; }
         if fs.fds[newfd].kind != .Free { let _ = do_close(fs, newfd); }
-        let src: const knix_darwin_fs::FdEntry& = fs.fds[oldfd];
-        var nhfd = src.host_fd;
-        if nhfd >= 0 && src.kind != .StdOut && src.kind != .StdErr && src.kind != .StdInHost {
-            nhfd = knix_darwin_rt::sys_dup(nhfd);
-            if nhfd < 0 { return knix_darwin_rt::last_linux_errno(); }
-        }
-        fs.fds[newfd] = knix_darwin_fs::FdEntry {
-            kind: src.kind, host_fd: nhfd, snap_id: src.snap_id, offset: src.offset,
-            flags: src.flags, cloexec: nr == 24 && (a2 & 0x80000) != 0,
-            read_only: src.read_only, guest_path: src.guest_path,
-            sock_domain: src.sock_domain, sock_type: src.sock_type,
-        };
-        return newfd;
+        return duplicate_fd(fs, oldfd, newfd, nr == 24 && (a2 & 0x80000) != 0);
     }
     if nr == 59 {
         var pfds: i32[2] = [-1, -1];
@@ -1131,17 +1191,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if cmd == 0 || cmd == 1030 {
             let nfd = knix_darwin_fs::alloc_fd(fs, a2 as i64);
             if nfd < 0 { return EMFILE; }
-            let src: const knix_darwin_fs::FdEntry& = fs.fds[fd];
-            var nhfd = src.host_fd;
-            if nhfd >= 0 && src.kind != .StdOut && src.kind != .StdErr && src.kind != .StdInHost {
-                nhfd = knix_darwin_rt::sys_dup(nhfd);
-                if nhfd < 0 { return knix_darwin_rt::last_linux_errno(); }
-            }
-            fs.fds[nfd] = knix_darwin_fs::FdEntry {
-                kind: src.kind, host_fd: nhfd, snap_id: src.snap_id, offset: src.offset,
-                flags: src.flags, cloexec: cmd == 1030, read_only: src.read_only,
-            };
-            return nfd;
+            return duplicate_fd(fs, fd, nfd, cmd == 1030);
         }
         return 0;
     }
@@ -1288,7 +1338,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     if nr == 160 {
         var u: u8[390] = [0; 390];
         let sysname = "Linux";
-        let nodename = "knix";
+        let nodename = fs.net.pod.hostname[..];
         let release = "6.12.0-knix";
         let version = "#1 SMP Knix Zero-HV";
         let mach = "aarch64";
@@ -1516,8 +1566,12 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if fs.fds[fd].kind != .Socket { return ENOTSOCK; }
         var daddr: u8[128] = [0; 128];
         var is_dns = false;
-        let dlen = translate_and_check_sockaddr(fs, a4, a5, daddr[..], false, is_dns);
+        let dlen = translate_and_check_sockaddr(fs, a4, a5, daddr[..], fs.fds[fd].sock_type == 2, false, is_dns);
         if dlen < 0 { return dlen; }
+        if fs.net.pod.id.len > 0 && fs.fds[fd].port_lock < 0 {
+            let rc = pod_autobind(fs,fd);
+            if rc < 0 { return rc; }
+        }
         fs.fds[fd].sock_dns_peer = is_dns;
         let r = knix_darwin_rt::sys_sendto(fs.fds[fd].host_fd, buf[0], n as u64, 0, daddr[0], dlen as u32);
         return if r < 0 { knix_darwin_rt::last_linux_errno() } else { r };
@@ -1529,6 +1583,21 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if n == 0 { return 0; }
         var buf: u8[>..] = [];
         buf.resize(n, 0);
+        if fs.net.pod.id.len > 0 && a4 != 0 && fs.fds[fd].sock_type == 2 {
+            if a5 == 0 { return EFAULT; }
+            var addr: u8[128] = [0;128]; var alen: u32 = 128;
+            let r = knix_darwin_rt::sys_recvfrom(fs.fds[fd].host_fd,buf[0],n as u64,0,addr[0],alen);
+            if r < 0 { return knix_darwin_rt::last_linux_errno(); }
+            var peer: u8[16] = [0;16];
+            if alen > 128 || !knix_pod_net::peer(fs.net.pod,true,addr[..alen],peer[..]) { return EINVAL; }
+            var cap: u8[4] = [0;4];
+            let _ = knix_darwin_rt::knix_darwin_read_mem(cap[0],a5,4);
+            let _ = knix_darwin_rt::knix_darwin_write_mem(a4,peer[0],min(read_le32(cap[..],0),16));
+            knix_darwin_fs::put_le32(cap[..],0,16);
+            let _ = knix_darwin_rt::knix_darwin_write_mem(a5,cap[0],4);
+            if r > 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(a1,buf[0],r as u64); }
+            return r;
+        }
         let got = do_read_bytes(fs, files, fd, buf[..]);
         if got > 0 {
             if fs.fds[fd].kind == .Socket && fs.fds[fd].sock_dns_peer && fs.net.block_private {
@@ -1581,6 +1650,13 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             knix_darwin_rt::sys_getpeername(fs.fds[fd].host_fd, daddr[0], dlen)
         };
         if rc != 0 { return knix_darwin_rt::last_linux_errno(); }
+        if fs.net.pod.id.len > 0 && fs.fds[fd].sock_domain == 2 {
+            var inet: u8[16] = [0;16];
+            if dlen > 128 { return EINVAL; }
+            let _ = knix_pod_net::peer(fs.net.pod,fs.fds[fd].sock_type == 2,daddr[..dlen],inet[..]);
+            for i in 16 { daddr[i] = inet[i]; }
+            daddr[1] = 2; dlen = 16;
+        }
         let dfam = daddr[1];
         let lfam: u16 = if dfam == 30 { 10 } else { dfam };
         knix_darwin_fs::put_le16(daddr[..], 0, lfam);
@@ -1602,7 +1678,7 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
                     scheduling: knix_limit_calls::SchedulingGrant,
                     identity: knix_identity_calls::IdentityGrant,
                     read: Read, env_vars: u8[:][:], initial_cwd: const u8[:],
-                    exclusive: bool, net_cfg: knix_darwin_fs::NetConfig) -> i64 {
+                    exclusive: bool, net_cfg: knix_darwin_fs::NetConfig, elf_path: const u8[:] = "") -> i64 {
     if argv.len == 0 { return 126; }
     var st = GuestState {};
     var fs = knix_darwin_fs::DarwinFs {};
@@ -1629,6 +1705,9 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
         }
     }
 
+    for i in files.records.len {
+        knix_ro_mounts::reserve_root_child(fs.root_reserved,knix_resources::file_path(files, knix_resources::FileId { i }));
+    }
     var sb_ro: const u8[:][>..] = [];
     var sb_rw: const u8[:][>..] = [];
     for i in ro_dirs.len / 2 {
@@ -1681,8 +1760,8 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
     knix_darwin_fs::fstr_set(fs.exe_path, argv[0]);
 
     var image: u8[>..] = [];
-    if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
-        if !knix_darwin_fs::read_mount_whole_file(fs, argv[0], knix_execution::MAX_IMAGE_BYTES as i64, image) {
+    if !read(if elf_path.len > 0 { elf_path } else { argv[0] }, knix_execution::MAX_IMAGE_BYTES, image) {
+        if elf_path.len > 0 || !knix_darwin_fs::read_mount_whole_file(fs, argv[0], knix_execution::MAX_IMAGE_BYTES as i64, image) {
             report("cannot read ELF image");
             return 126;
         }
@@ -1749,7 +1828,9 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
     let ssh_sock_sb: const u8[:] = if fs.net.ssh_agent_enabled && fs.net.mode == .Online {
         knix_darwin_fs::fstr_view(fs.net.ssh_agent_endpoint)
     } else { "" };
-    if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], net_mode_i, ssh_sock_sb) {
+    var pod_dir: u8[>..] = [];
+    if fs.net.pod.id.len > 0 { pod_dir.append(knix_pod_net::directory(fs.net.pod)); }
+    if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], net_mode_i, ssh_sock_sb, pod_dir[..]) {
         report("failed to apply macOS Seatbelt sandbox");
         return 125;
     }

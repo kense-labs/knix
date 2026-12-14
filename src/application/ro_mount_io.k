@@ -34,6 +34,7 @@ root struct HostMounts {
     owner_gid: u32 = knix_policy::GUEST_GID,
     dir_paths: u8[>..] = [],
     ro_files: u8[>..] = [],
+    root_reserved: u8[>..] = [],
 }
 
 fn path_within_mount(path: const u8[:], mount_root: const u8[:]) -> bool {
@@ -79,7 +80,9 @@ fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir:
        read_only: bool = true) -> bool {
     if guest_dir.len == 0 || guest_dir[0] != 47 || host_dir.len == 0 { return false; }
     var normalized: u8[>..] = [];
-    if !knix_ro_mounts::normalize_mount_path(guest_dir, normalized) { return false; }
+    let layer = !read_only && guest_dir == "/";
+    if layer { normalized.push(47); }
+    else if !knix_ro_mounts::normalize_mount_path(guest_dir, normalized) { return false; }
     // Ensure mount does not collide with any existing --ro file grant.
     for i in files.records.len {
         let existing = knix_resources::file_path(files, knix_resources::FileId { i });
@@ -97,6 +100,11 @@ fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir:
     }
     if !read_only { knix_linux_ro_mounts::clear_host_umask(); }
     host.root_fds[idx] = fd;
+    if layer {
+        for i in files.records.len {
+            knix_ro_mounts::reserve_root_child(host.root_reserved, knix_resources::file_path(files, knix_resources::FileId { i }));
+        }
+    } else { knix_ro_mounts::reserve_root_child(host.root_reserved,normalized[..]); }
     return true;
 }
 
@@ -204,7 +212,14 @@ fn reopen_mount_path(host: const HostMounts&, resolved: const u8[:], out_fd: i32
     out_fd = -1;
     out_mount = -1;
     let check = if resolved.len == 0 { "/" } else { resolved };
-    let mount_idx, rel_start = knix_ro_mounts::match_normalized(host.mounts, check);
+    var mount_idx, rel_start = knix_ro_mounts::match_normalized(host.mounts, check);
+    if mount_idx < 0 && check.len > 1 && host.mounts.root_layer >= 0 {
+        var end: i64 = 1;
+        while end < check.len && check[end] != 47 { end += 1; }
+        if knix_ro_mounts::layer_child(host.root_reserved[..],check[1..end]) {
+            mount_idx = host.mounts.root_layer; rel_start = 1;
+        }
+    }
     if mount_idx < 0 { return 0; }
     var cur_fd = knix_linux_ro_mounts::reopen_dir(host.root_fds[mount_idx]);
     if cur_fd < 0 { return cur_fd; }
@@ -281,6 +296,12 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                 let rc = reopen_mount_path(host, resolved[..], cur_fd, cur_mount);
                 if rc < 0 { return rc; }
                 continue;
+            }
+            if cur_fd < 0 && resolved.len == 0 && host.mounts.root_layer >= 0 &&
+               knix_ro_mounts::layer_child(host.root_reserved[..],comp) {
+                cur_mount = host.mounts.root_layer;
+                cur_fd = knix_linux_ro_mounts::reopen_dir(host.root_fds[cur_mount]);
+                if cur_fd < 0 { return cur_fd; }
             }
             if cur_fd >= 0 {
                 let need_dir = !is_last || require_dir || trailing_slash;
@@ -482,6 +503,14 @@ fn resolve_parent_leaf_path(host: const HostMounts&, base_path: const u8[:], raw
     else { parent.append(full[..split - 1]); }
     var st = knix_linux_ro_mounts::HostStat {};
     let rc = resolve_open(host, "/", parent[..], true, true, out_dir_fd, out_mount, st, out_parent_path);
+    if rc == VIRTUAL_ANCESTOR && out_parent_path == "/" && host.mounts.root_layer >= 0 &&
+       knix_ro_mounts::layer_child(host.root_reserved[..],leaf) {
+        out_mount = host.mounts.root_layer;
+        out_dir_fd = knix_linux_ro_mounts::reopen_dir(host.root_fds[out_mount]);
+        if out_dir_fd < 0 { return out_dir_fd; }
+        out_leaf.append(leaf);
+        return 0;
+    }
     if rc == 0 || rc == VIRTUAL_ANCESTOR {
         out_leaf.append(leaf);
     }

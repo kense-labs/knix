@@ -109,7 +109,7 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
                                          env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "",
                                          exclusive_workspace: bool = false,
                                          rw_dirs: u8[:][:] = [],
-                                         net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}) -> i64 {
+                                         net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "") -> i64 {
     if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -176,7 +176,7 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
         timeout_ms: knix_limit_calls::timeout_ms(scheduling, 5000),
     };
     return launch(argv, grants, files, ro_mounts, has_stdin, stdin_bytes[..], use_tty, machine as u16, scheduling, identity,
-                  read, fork, env_vars, norm_cwd[..], net_cfg);
+                  read, fork, env_vars, norm_cwd[..], net_cfg, elf_path);
 }
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
@@ -184,9 +184,9 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
                       scheduling: knix_limit_calls::SchedulingGrant,
                       identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork,
                       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "/",
-                      net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}) -> i64 {
+                      net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "") -> i64 {
     var image: u8[>..] = [];
-    if !read(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
+    if !read(if elf_path.len > 0 { elf_path } else { argv[0] }, knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
         return 126;
     }
@@ -438,6 +438,7 @@ fn cancel_thread_waits(proc: knix_linux_procs::LinuxProcess&, slot: i64,
     proc.pipe_wait[slot] = -1;
     proc.ready_wait[slot] = -1;
     proc.sock_wait[slot] = -1;
+    proc.accept_wait[slot] = -1;
     proc.child_wait[slot] = knix_linux_procs::ChildWait {};
     proc.lock_wait[slot] = knix_file_locks::LockWait {};
     proc.reply_restart[slot] = 0;
@@ -740,6 +741,19 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             knix_execution::finish_process(process, 125);
             break;
         }
+        // Each traced guest group has its own PGID. Host cancellation reaches
+        // the supervisor, even when guest init is parked in wait or nanosleep.
+        if os::is_cancelled() && pool.entries[0].alive {
+            os::reset_cancel();
+            let init = pool.entries[0].host_pid;
+            var blocked: u64 = 0;
+            if pool.entries[0].actions.handlers[15] == 0 &&
+               knix_ptrace::get_mask(init,blocked) == 0 && (blocked & knix_execution::signal_bit(15)) == 0 {
+                knix_execution::finish_process(process,143);
+                break;
+            }
+            let _ = knix_linux_signal::send(init,0,15);
+        }
         if now >= deadline {
             report("guest timed out");
             knix_execution::finish_process(process, 124);
@@ -826,6 +840,30 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 if cw < 0 { wake_err = cw; break; }
                 let lw = knix_linux_procs::wake_lock_waiters(pool, ro_mounts.locks, p_i);
                 if lw < 0 { wake_err = lw; break; }
+                for t in knix_execution::THREAD_LIMIT {
+                    let listener = pool.entries[p_i].accept_wait[t];
+                    if listener < 0 { continue; }
+                    let tid = pool.entries[p_i].threads.entries[t].kernel_id;
+                    var reply = knix_linux_terminals::RESTART_DIRECT;
+                    if !net_rt.slots[listener].active { reply = knix_abi::ERR_BADF; }
+                    else if knix_linux_net::h_poll_in(net_rt.slots[listener].host_fd,0) == 0 {
+                        var pending: u64 = 0;
+                        var sig: i64 = 0;
+                        for shared in 2 {
+                            let status = knix_linux_signal::pending(tid, shared as i32, pending);
+                            if status < 0 { wake_err = status; break; }
+                            sig = knix_execution::interrupting_signal(pool.entries[p_i].actions,pending);
+                            if sig != 0 { break; }
+                        }
+                        if sig == 0 { continue; }
+                        reply = if (pool.entries[p_i].actions.flags[sig] & knix_execution::RESTART) != 0 {
+                            knix_abi::RESTART_SYSCALL
+                        } else { knix_abi::ERR_INTR };
+                    }
+                    pool.entries[p_i].accept_wait[t] = -1;
+                    pool.entries[p_i].threads.entries[t].reply = reply;
+                    pool.entries[p_i].threads.entries[t].reply_pending = true;
+                }
                 if knix_linux_sockets::has_waits(sock_rt) {
                     switch_process(pool, table, fs, active_proc, p_i, max_fds);
                     let sw = knix_linux_sockets::wake_waiters(p_i, pool.entries[p_i].host_pid, pool.entries[p_i].threads,
@@ -837,6 +875,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 }
                 if knix_linux_pipes::has_waits(pipe_rt) || pipe_rt.polls.registrations.len > 0 {
                     switch_process(pool, table, fs, active_proc, p_i, max_fds);
+                    knix_linux_net::sample_events(net_rt,pipe_rt.net_events[..]);
                     let pw = knix_linux_pipes::wake_waiters(p_i, pool.entries[p_i].host_pid, pool.entries[p_i].threads,
                                                             pool.entries[p_i].actions, pool.entries[p_i].memory, table,
                                                             pipes, terminals, sockets, pipe_rt, pool.entries[p_i].pipe_wait,
@@ -1159,7 +1198,14 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             var exec_replaced = false;
             var pclone = knix_linux_procs::ProcessClone {};
             let pclone_rc, is_pclone = knix_linux_procs::is_process_clone(target, pool.entries[proc_idx].memory, frame[..], pclone);
-            if is_pclone {
+            let listener = if multi_proc || pool.entries[proc_idx].threads.active > 1 {
+                knix_linux_net::pending_accept(table,net_rt,frame[..])
+            } else { -1 };
+            if listener >= 0 {
+                pool.entries[proc_idx].accept_wait[slot] = listener;
+                pool.entries[proc_idx].reply_restart[slot] = frame[0];
+                parked = true;
+            } else if is_pclone {
                 if pclone_rc < 0 {
                     result = pclone_rc;
                 } else {
@@ -1321,7 +1367,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let perr = knix_execution::start_session(registry, proc_idx);
                 result = if perr == .None { registry.entries[proc_idx].sid as i64 } else { knix_linux_procs::process_error_code(perr) };
             } else if frame[0] == knix_abi::SYS_UNAME {
-                result = write_uname(target, pool.entries[proc_idx].memory, frame[1], machine);
+                result = write_uname(target, pool.entries[proc_idx].memory, frame[1], machine, net_cfg.pod.hostname[..]);
             } else if frame[0] == knix_abi::SYS_GETTIMEOFDAY {
                 result = write_gettimeofday(target, pool.entries[proc_idx].memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_GETRUSAGE {
@@ -1510,6 +1556,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_linux_pipes::epoll_create(table, frame[0], frame[1]);
                 if proc_idx == 0 { fast_files_dirty = true; }
             } else if frame[0] == knix_abi::SYS_EPOLL_CTL {
+                knix_linux_net::sample_events(net_rt,pipe_rt.net_events[..]);
                 result = knix_linux_pipes::epoll_ctl(target, proc_idx, pool.entries[proc_idx].memory, table, pipes, terminals, sockets, pipe_rt,
                                                      frame[1], frame[2] & 0xffffffff, frame[3], frame[4], machine);
             } else if frame[0] == knix_abi::SYS_EVENTFD || frame[0] == knix_abi::SYS_EVENTFD2 {
@@ -1525,16 +1572,12 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 result = knix_linux_pipes::timerfd_gettime(target, pool.entries[proc_idx].memory, table, pipe_rt,
                                                            frame[1], frame[2], now);
             } else if knix_linux_pipes::is_readiness_call(frame[0]) {
-                let net_p, net_pr = knix_linux_net::try_poll_single(target, pool.entries[proc_idx].memory, table, net_rt, frame[0], frame[..]);
-                if net_p {
-                    result = net_pr;
-                } else {
-                    let response, wslot = knix_linux_pipes::submit_readiness(target, proc_idx, slot, pool.entries[proc_idx].memory,
-                                                                             table, pipes, terminals, sockets, pipe_rt,
-                                                                             frame[0], frame[..], now, machine);
-                    result = response;
-                    if wslot >= 0 { pool.entries[proc_idx].ready_wait[slot] = wslot; parked = true; }
-                }
+                knix_linux_net::sample_events(net_rt,pipe_rt.net_events[..]);
+                let response, wslot = knix_linux_pipes::submit_readiness(target, proc_idx, slot, pool.entries[proc_idx].memory,
+                                                                         table, pipes, terminals, sockets, pipe_rt,
+                                                                         frame[0], frame[..], now, machine);
+                result = response;
+                if wslot >= 0 { pool.entries[proc_idx].ready_wait[slot] = wslot; parked = true; }
             } else if knix_linux_sockets::is_socket_call(frame[0]) {
                 let net_handled, net_res = knix_linux_net::try_dispatch(target, pool.entries[proc_idx].memory, table, fs, net_rt, frame[..]);
                 if net_handled {
@@ -1724,13 +1767,13 @@ fn copy_uts_field(buf: u8[:], offset: i64, value: const u8[:]) {
     for i in n { buf[offset + i] = value[i]; }
 }
 
-fn write_uname(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64, machine: u16) -> i64 {
+fn write_uname(pid: i32, memory: const knix_execution::GuestMemory&, addr: u64, machine: u16, hostname: const u8[:]) -> i64 {
     if addr == 0 || knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_WRITE) < 390 {
         return knix_abi::ERR_FAULT;
     }
     var buf: u8[390] = [0; 390];
     copy_uts_field(buf[..], 0, "Linux");
-    copy_uts_field(buf[..], 65, "knix");
+    copy_uts_field(buf[..], 65, hostname);
     copy_uts_field(buf[..], 130, "6.6.0");
     copy_uts_field(buf[..], 195, "#1 SMP");
     copy_uts_field(buf[..], 260, if machine == knix_elf::AARCH64 { "aarch64" } else { "x86_64" });

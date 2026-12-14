@@ -1,3 +1,4 @@
+import application.pod_net;
 import std;
 import application.guest_io;
 import application.guest_memory;
@@ -9,6 +10,7 @@ import domain.policy.ssh_agent;
 import domain.resources.descriptor_table;
 import platform.linux_kernel;
 import shim.elf64;
+import shim.linux_x86_64.readiness;
 import shim.linux_stat;
 import shim.linux_x86_64.syscall;
 
@@ -28,8 +30,10 @@ let MAX_SSH_BUF: i64 = 262148;
 struct NetSlot {
     active: bool = false,
     host_fd: i32 = -1,
+    port_lock: i32 = -1,
     domain: u64 = 0,
     stype: u64 = 0,
+    listening: bool = false,
     proto: u64 = 0,
     dns_peer: bool = false,
     ssh_proxy: bool = false,
@@ -202,6 +206,17 @@ fn h_poll_in(fd: i32, timeout_ms: i64) -> i64 {
         knix_linux_kernel::buffer_address(ts[..]), 0, 8);
 }
 
+// A blocking accept on the supervisor thread stalls every forked guest.
+// SOCK_NONBLOCK in accept4 controls the new fd, not the listener.
+fn pending_accept(table: const knix_resources::DescriptorTable&, rt: const NetRuntime&, frame: const u64[:]) -> i64 {
+    if frame[0] != knix_abi::SYS_ACCEPT && frame[0] != knix_abi::SYS_ACCEPT4 { return -1; }
+    let desc, ok = knix_resources::describe(table,knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 });
+    if !ok || desc.kind != .NetSocket || (desc.status_flags & knix_io::O_NONBLOCK) != 0 { return -1; }
+    let idx = desc.resource;
+    if idx < 0 || idx >= MAX_NET_SOCKETS || !rt.slots[idx].active || !rt.slots[idx].listening { return -1; }
+    return if h_poll_in(rt.slots[idx].host_fd,0) == 0 { idx } else { -1 };
+}
+
 fn sync_nonblock(table: const knix_resources::DescriptorTable&, rt: const NetRuntime&, fd_raw: u64) {
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
     if desc_idx < 0 || table.descriptions[desc_idx].kind != .NetSocket { return; }
@@ -211,53 +226,31 @@ fn sync_nonblock(table: const knix_resources::DescriptorTable&, rt: const NetRun
     let _ = knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), rt.slots[slot].host_fd as u64, 4, nb);
 }
 
-fn try_poll_single(pid: i32, memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
-                   rt: const NetRuntime&, call: u64, frame: const u64[:]) -> bool, i64 {
-    if (call != knix_abi::SYS_POLL && call != knix_abi::SYS_PPOLL) || (frame[2] & 0xffffffff) != 1 || frame[1] == 0 {
-        return false, 0;
+// Sample all host-backed sockets once per readiness pass. The guest scheduler
+// owns waiting, timeouts and interruption for poll, select and epoll alike.
+fn sample_events(rt: const NetRuntime&, events: u32[:]) {
+    var fds: u8[MAX_NET_SOCKETS*8] = [0;MAX_NET_SOCKETS*8];
+    var slots: i64[MAX_NET_SOCKETS] = [0;MAX_NET_SOCKETS];
+    var count: i64 = 0;
+    for i in MAX_NET_SOCKETS {
+        events[i] = 0;
+        if !rt.slots[i].active || rt.slots[i].host_fd < 0 { continue; }
+        if rt.slots[i].dns_reply_len > 0 { events[i] = knix_ready_abi::READABLE; }
+        slots[count] = i;
+        knix_stat::put_field(fds[..],count*8,rt.slots[i].host_fd as u64,4);
+        let mask = knix_ready_abi::READABLE | knix_ready_abi::WRITABLE | knix_ready_abi::POLLPRI |
+                   knix_ready_abi::POLLRDHUP | knix_ready_abi::POLLRDBAND | knix_ready_abi::POLLWRBAND;
+        knix_stat::put_field(fds[..],count*8+4,mask as u64,2);
+        count += 1;
     }
-    var gpfd: u8[8] = [0; 8];
-    if knix_memory::read(pid, frame[1], gpfd[..]) != 8 { return false, 0; }
-    let gfd = knix_elf::le32(gpfd[..], 0) as! i32;
-    if gfd < 0 { return false, 0; }
-    let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { gfd as i64 });
-    if desc_idx < 0 || table.descriptions[desc_idx].kind != .NetSocket { return false, 0; }
-    let slot = table.descriptions[desc_idx].resource;
-    if slot < 0 || slot >= MAX_NET_SOCKETS || !rt.slots[slot].active || rt.slots[slot].host_fd < 0 { return false, 0; }
-    let events = knix_elf::le16(gpfd[..], 4);
-    if rt.slots[slot].dns_reply_len > 0 && (events & 1) != 0 {
-        var rev: u8[2] = [1, 0];
-        if knix_memory::write(pid, frame[1] + 6, rev[..]) != 2 { return true, knix_abi::ERR_FAULT; }
-        return true, 1;
+    if count == 0 { return; }
+    var ts: u8[16] = [0;16];
+    let rc = knix_linux_kernel::invoke(knix_linux_kernel::number(271,73),
+        knix_linux_kernel::buffer_address(fds[..]),count as u64,
+        knix_linux_kernel::buffer_address(ts[..]),0,8);
+    if rc > 0 {
+        for i in count { events[slots[i]] |= knix_elf::le16(fds[..],i*8+6) as u32; }
     }
-    var tmo_ms: i64 = 5000;
-    if call == knix_abi::SYS_POLL {
-        let raw_t = (frame[3] & 0xffffffff) as! i32;
-        if raw_t >= 0 { tmo_ms = min(raw_t as i64, 5000); }
-    } else if frame[3] != 0 {
-        var gts: u8[16] = [0; 16];
-        if knix_memory::read(pid, frame[3], gts[..]) == 16 {
-            let sec = knix_elf::le64(gts[..], 0) as! i64;
-            let ns = knix_elf::le64(gts[..], 8) as! i64;
-            if sec >= 0 && ns >= 0 {
-                let ms = sec * 1000 + ns / 1000000;
-                tmo_ms = min(ms, 5000);
-            }
-        }
-    }
-    var hpfd: u8[8] = [0; 8];
-    knix_stat::put_field(hpfd[..], 0, rt.slots[slot].host_fd as! u64, 4);
-    knix_stat::put_field(hpfd[..], 4, events, 2);
-    var ts: u8[16] = [0; 16];
-    knix_stat::put_field(ts[..], 0, (tmo_ms / 1000) as u64, 8);
-    knix_stat::put_field(ts[..], 8, ((tmo_ms % 1000) * 1000000) as u64, 8);
-    let rc = knix_linux_kernel::invoke(knix_linux_kernel::number(271, 73),
-        knix_linux_kernel::buffer_address(hpfd[..]), 1,
-        knix_linux_kernel::buffer_address(ts[..]), 0, 8);
-    if rc >= 0 {
-        if knix_memory::write(pid, frame[1] + 6, hpfd[6..8]) != 2 { return true, knix_abi::ERR_FAULT; }
-    }
-    return true, rc;
 }
 
 fn alloc_slot(rt: NetRuntime&) -> i64 {
@@ -273,6 +266,7 @@ fn alloc_slot(rt: NetRuntime&) -> i64 {
 fn release_slot(rt: NetRuntime&, idx: i64) {
     if idx < 0 || idx >= MAX_NET_SOCKETS || !rt.slots[idx].active { return; }
     if rt.slots[idx].host_fd >= 0 { h_close(rt.slots[idx].host_fd); }
+    h_close(rt.slots[idx].port_lock);
     if rt.slots[idx].ssh_host_fd >= 0 { h_close(rt.slots[idx].ssh_host_fd); }
     if rt.slots[idx].ssh_proxy && rt.ssh_active_conns > 0 { rt.ssh_active_conns -= 1; }
     if rt.ssh_owner_slot == idx {
@@ -748,6 +742,47 @@ fn handle_io(pid: i32, memory: const knix_execution::GuestMemory&, table: const 
     return total;
 }
 
+fn pod_bind(e: NetSlot&, addr: const u8[:], n: i64) -> i64 {
+    if e.port_lock >= 0 { return knix_abi::ERR_INVAL; }
+    let public_path = knix_pod_net::binding_path(addr[2..n-1],false);
+    let local_path = knix_pod_net::binding_path(addr[2..n-1],true);
+    let lock = h_openat_cstr(str(public_path[..public_path.len-1],".lock"),0xa0042,0x180);
+    if lock < 0 { return -13; }
+    if knix_linux_kernel::invoke(knix_linux_kernel::number(73,32),lock as u64,6) < 0 {
+        h_close(lock);
+        return -98;
+    }
+    let _ = knix_linux_kernel::invoke(knix_linux_kernel::number(263,35),(-100) as! u64,
+        knix_linux_kernel::buffer_address(public_path[..]),0);
+    let _ = knix_linux_kernel::invoke(knix_linux_kernel::number(263,35),(-100) as! u64,
+        knix_linux_kernel::buffer_address(local_path[..]),0);
+    let rc = h_bind(e.host_fd,addr[..n]);
+    if rc < 0 { h_close(lock); } else { e.port_lock = lock; }
+    return rc;
+}
+
+fn pod_autobind(rt: NetRuntime&, slot: i64, local: bool = false) -> i64 {
+    var addr: u8[128] = [0;128];
+    for i in 16384 {
+        let n = knix_pod_net::encode(rt.cfg.pod,rt.slots[slot].stype == SOCK_DGRAM,32768+i,false,addr[..],local);
+        if n < 0 { return n; }
+        let rc = pod_bind(rt.slots[slot],addr[..],n);
+        if rc != -98 { return rc; }
+    }
+    return -98;
+}
+
+fn pod_address(rt: const NetRuntime&, slot: i64, bytes: u8[:], len: u32&) {
+    if rt.cfg.pod.id.len == 0 { return; }
+    var inet: u8[16] = [0;16];
+    inet[0] = 2; inet[4] = 127; inet[7] = 1;
+    if len <= 128 {
+        let _ = knix_pod_net::peer(rt.cfg.pod,rt.slots[slot].stype == SOCK_DGRAM,bytes[..len],inet[..]);
+    }
+    for i in 16 { bytes[i] = inet[i]; }
+    len = 16;
+}
+
 fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
                 fs: const knix_io::ProcessFs&, rt: NetRuntime&, frame: const u64[:]) -> bool, i64 {
     let call = frame[0];
@@ -761,7 +796,9 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         let cloexec = (raw_type & SOCK_CLOEXEC) != 0;
         let nonblock = (raw_type & SOCK_NONBLOCK) != 0;
         let htype = base_t | SOCK_CLOEXEC | (if nonblock { SOCK_NONBLOCK } else { 0 });
-        let hfd = h_socket(dom, htype, frame[3] & 0xffffffff);
+        let pod = rt.cfg.pod.id.len > 0;
+        if pod && dom != AF_INET { return true, ERR_ENETUNREACH; }
+        let hfd = h_socket(if pod { 1 } else { dom }, htype, if pod { 0 } else { frame[3] & 0xffffffff });
         if hfd < 0 { return true, hfd; }
         let slot = alloc_slot(rt);
         if slot < 0 { h_close(hfd as i32); return true, knix_abi::ERR_MFILE; }
@@ -817,6 +854,20 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         if alen < 2 || alen > 128 || frame[2] == 0 { return true, knix_abi::ERR_INVAL; }
         var raw: u8[128] = [0; 128];
         if knix_memory::read(pid, frame[2], raw[..alen]) != alen { return true, knix_abi::ERR_FAULT; }
+        if rt.cfg.pod.id.len > 0 {
+            var addr: u8[128] = [0;128];
+            let n = knix_pod_net::endpoint(rt.cfg.pod,rt.slots[slot].stype == SOCK_DGRAM,raw[..alen],false,addr[..],call == knix_abi::SYS_BIND);
+            if n < 0 { return true,n; }
+            if call == knix_abi::SYS_BIND {
+                if n == 0 { return true,pod_autobind(rt,slot,addr[0] == 1); }
+                return true,pod_bind(rt.slots[slot],addr[..],n);
+            }
+            if rt.slots[slot].port_lock < 0 {
+                let rc = pod_autobind(rt,slot);
+                if rc < 0 { return true,rc; }
+            }
+            return true,h_connect(rt.slots[slot].host_fd,addr[..n]);
+        }
         var is_dns = false;
         let p_rc = check_sockaddr_policy(rt, rt.slots[slot].stype, raw[..alen], call == knix_abi::SYS_BIND, is_dns);
         if p_rc < 0 { return true, p_rc; }
@@ -828,7 +879,9 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
     }
     if call == knix_abi::SYS_LISTEN {
         if is_ssh { return true, knix_abi::ERR_OPNOTSUPP; }
-        return true, h_listen(rt.slots[slot].host_fd, frame[2]);
+        let result = h_listen(rt.slots[slot].host_fd, frame[2]);
+        if result == 0 { rt.slots[slot].listening = true; }
+        return true, result;
     }
     if call == knix_abi::SYS_ACCEPT || call == knix_abi::SYS_ACCEPT4 {
         if is_ssh { return true, knix_abi::ERR_OPNOTSUPP; }
@@ -839,6 +892,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         var plen: u32 = 128;
         let cfd = h_accept4(rt.slots[slot].host_fd, peer[..], plen, SOCK_CLOEXEC | (if nonblock { SOCK_NONBLOCK } else { 0 }));
         if cfd < 0 { return true, cfd; }
+        pod_address(rt,slot,peer[..],plen);
         let nslot = alloc_slot(rt);
         if nslot < 0 { h_close(cfd as i32); return true, knix_abi::ERR_MFILE; }
         let gfd = knix_resources::open_resource(table, .NetSocket, nslot, cloexec, 2 | (if nonblock { knix_io::O_NONBLOCK } else { 0 }));
@@ -867,6 +921,17 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
             if alen < 2 || alen > 128 { return true, knix_abi::ERR_INVAL; }
             var raw: u8[128] = [0; 128];
             if knix_memory::read(pid, frame[5], raw[..alen]) != alen { return true, knix_abi::ERR_FAULT; }
+            if rt.cfg.pod.id.len > 0 {
+                if rt.slots[slot].stype != SOCK_DGRAM { return true,knix_abi::ERR_INVAL; }
+                var addr: u8[128] = [0;128];
+                let size = knix_pod_net::endpoint(rt.cfg.pod,true,raw[..alen],false,addr[..]);
+                if size < 0 { return true,size; }
+                if rt.slots[slot].port_lock < 0 {
+                    let rc = pod_autobind(rt,slot);
+                    if rc < 0 { return true,rc; }
+                }
+                return true,h_sendto(rt.slots[slot].host_fd,buf[..],frame[4] & 0xffffffff,addr[..size]);
+            }
             var is_dns = false;
             let p_rc = check_sockaddr_policy(rt, rt.slots[slot].stype, raw[..alen], false, is_dns);
             if p_rc < 0 { return true, p_rc; }
@@ -939,6 +1004,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         }
         if got > 0 {
             if want_addr {
+                pod_address(rt,slot,peer[..],plen);
                 var ulen_b: u8[4] = [0; 4];
                 if knix_memory::read(pid, frame[6], ulen_b[..]) == 4 {
                     let cap = knix_elf::le32(ulen_b[..], 0);
@@ -999,6 +1065,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         }
         if got > 0 {
             if want_addr {
+                pod_address(rt,slot,peer[..],plen);
                 let cp = min(msg_namelen, plen) as i64;
                 if cp > 0 { let _ = knix_memory::write(pid, msg_name, peer[..cp]); }
                 knix_stat::put_field(hdr[..], 8, plen, 4);
@@ -1032,6 +1099,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         let rc = if call == knix_abi::SYS_GETSOCKNAME { h_getsockname(rt.slots[slot].host_fd, addr[..], alen) }
                  else { h_getpeername(rt.slots[slot].host_fd, addr[..], alen) };
         if rc < 0 { return true, rc; }
+        pod_address(rt,slot,addr[..],alen);
         var ulen_b: u8[4] = [0; 4];
         if knix_memory::read(pid, frame[3], ulen_b[..]) != 4 { return true, knix_abi::ERR_FAULT; }
         let cap = knix_elf::le32(ulen_b[..], 0);

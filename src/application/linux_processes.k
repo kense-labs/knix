@@ -97,6 +97,7 @@ struct LinuxProcess {
     pipe_wait: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
     ready_wait: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
     sock_wait: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
+    accept_wait: i64[knix_execution::THREAD_LIMIT] = [-1; knix_execution::THREAD_LIMIT],
     child_wait: ChildWait[knix_execution::THREAD_LIMIT] = [ChildWait {}; knix_execution::THREAD_LIMIT],
     lock_wait: knix_file_locks::LockWait[knix_execution::THREAD_LIMIT] = [knix_file_locks::LockWait {}; knix_execution::THREAD_LIMIT],
     reply_restart: u64[knix_execution::THREAD_LIMIT] = [0; knix_execution::THREAD_LIMIT],
@@ -131,7 +132,7 @@ fn active_count(pool: const ProcessPool&) -> i64 {
 
 fn is_thread_waiting(proc: const LinuxProcess&, slot: i64) -> bool {
     return proc.pipe_wait[slot] >= 0 || proc.ready_wait[slot] >= 0 ||
-           proc.sock_wait[slot] >= 0 || proc.child_wait[slot].active ||
+           proc.sock_wait[slot] >= 0 || proc.accept_wait[slot] >= 0 || proc.child_wait[slot].active ||
            proc.lock_wait[slot].active || proc.vfork_wait_slot == slot;
 }
 

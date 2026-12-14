@@ -31,6 +31,9 @@ def check():
             if name in {"std", "os", "slice_pool"}:
                 assert layer != "domain", f"{path}: domain imports {name}"
                 continue
+            if name == "kcli":
+                assert layer == "adapters", f"{path}: non-adapter imports {name}"
+                continue
             parts = name.split(".")
             assert parts[0] in allowed, f"{path}: forbidden import {name}"
             assert SOURCE.joinpath(*parts).with_suffix(".k").is_file(), (
