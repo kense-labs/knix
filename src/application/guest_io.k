@@ -653,7 +653,9 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
        call != knix_abi::SYS_FALLOCATE && call != knix_abi::SYS_FADVISE64 &&
        call != knix_abi::SYS_FSYNC && call != knix_abi::SYS_FDATASYNC &&
        call != knix_abi::SYS_FCHMOD && call != knix_abi::SYS_FLOCK {
-        if call == 0xfffffffffffffffe || call == 101 || call == 165 || call == 272 || call == 321 || call == 425 || (call & 0x40000000) != 0 {
+        // ARM64 decoding maps unknown calls to all ones. Only x86 has an x32 ABI bit.
+        if call == 0xfffffffffffffffe || call == 101 || call == 165 || call == 272 || call == 321 || call == 425 ||
+           (machine == knix_elf::X86_64 && (call & 0x40000000) != 0) {
             return knix_abi::ERR_PERM;
         }
         return knix_abi::ERR_NOSYS;

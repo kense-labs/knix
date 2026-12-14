@@ -9,6 +9,7 @@ import knix_core.application.windows_admission;
 import knix_core.application.windows_exec;
 import knix_core.application.windows_net;
 import knix_core.application.windows_run;
+import knix_core.application.worker_proto;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.policy.identity;
 import knix_core.domain.resources.ro_mounts;
@@ -229,10 +230,312 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
     return reply[1] as i64;
 }
 
+fn win_pipe_read_exact(handle: u64, out: u8[:]) -> bool {
+    var off: i64 = 0;
+    while off < out.len {
+        let chunk = min(65536, out.len - off) as u32;
+        var got: u32 = 0;
+        if knix_win::read_bytes(handle, out[off], chunk, got, 0) == 0 || got == 0 { return false; }
+        off += got;
+    }
+    return true;
+}
+
+fn win_pipe_write_all(handle: u64, data: const u8[:]) -> bool {
+    var off: i64 = 0;
+    while off < data.len {
+        let chunk = min(65536, data.len - off) as u32;
+        var put: u32 = 0;
+        if knix_win::write_bytes(handle, data[off], chunk, put, 0) == 0 || put == 0 { return false; }
+        off += put;
+    }
+    return true;
+}
+
+fn split_output_records(output: const u8[:], out_buf: u8[>..]&, err_buf: u8[>..]&) -> const u8[:] {
+    let header = knix_windows_admission::OUTPUT_HEADER_SIZE as i64;
+    var offset: i64 = 0;
+    while offset < output.len {
+        if output.len - offset < header { return "invalid guest output records"; }
+        let fd = knix_elf::le64(output, offset);
+        let size = knix_elf::le64(output, offset + 8);
+        if (fd != 1 && fd != 2) || size == 0 || size > ((output.len - offset - header) as u64) {
+            return "invalid guest output records";
+        }
+        let begin = offset + header;
+        offset = begin + (size as i64);
+        if fd == 1 { out_buf.append(output[begin..offset]); }
+        else { err_buf.append(output[begin..offset]); }
+    }
+    return "";
+}
+
+fn worker_loop() -> i64 {
+    if !knix_windows_admission::appcontainer_token(knix_win::current_process(), 0) { return 125; }
+    let stdin_h = knix_win::standard_handle(-10);
+    var cached_image: u8[>..] = [];
+    var packed: u8[>..] = [];
+    var snapshots: u8[>..] = [];
+    var packed_env: u8[>..] = [];
+    var initial_cwd: u8[>..] = [];
+    var raw_hdr: u8[112] = [0; 112];
+    var header: u64[14] = [0; 14];
+    while true {
+        if !win_pipe_read_exact(stdin_h, raw_hdr[..]) {
+            return 0;
+        }
+        for i in 14 { header[i] = knix_elf::le64(raw_hdr[..], i * 8); }
+        let size = header[1];
+        let args_size = header[2];
+        let files_size = header[3];
+        let rep_done_ev = header[4];
+        let ws_req = header[6];
+        let ws_rep = header[7];
+        let identity = header[8];
+        let scheduling = header[9];
+        let env_size = header[10];
+        let cwd_size = header[11];
+        let worker_timeout_ms = header[12];
+        let output_limit = header[13];
+        if header[0] != knix_windows_admission::PROTOCOL_VERSION || rep_done_ev == 0 ||
+           (ws_req == 0) != (ws_rep == 0) ||
+           size > (knix_execution::MAX_IMAGE_BYTES as u64) ||
+           args_size == 0 || args_size > (knix_stack::MAX_ARG_BYTES as u64) ||
+           files_size > (knix_file_snapshots::MAX_PACKET_BYTES as u64) ||
+           env_size > (knix_stack::MAX_ARG_BYTES as u64) || cwd_size > 4096 ||
+           worker_timeout_ms < 100 || worker_timeout_ms > 259_290_000 ||
+           output_limit < 1024 * 1024 || output_limit > knix_windows_admission::MAX_OUTPUT_LIMIT {
+            return 125;
+        }
+        if size > 0 {
+            cached_image.resize(size as i64, 0);
+            if !win_pipe_read_exact(stdin_h, cached_image[..]) { return 125; }
+        } else if cached_image.len == 0 {
+            return 125;
+        }
+        packed.resize(args_size as i64, 0);
+        if !win_pipe_read_exact(stdin_h, packed[..]) { return 125; }
+        snapshots.resize(files_size as i64, 0);
+        if files_size > 0 && !win_pipe_read_exact(stdin_h, snapshots[..]) { return 125; }
+        packed_env.resize(env_size as i64, 0);
+        if env_size > 0 && !win_pipe_read_exact(stdin_h, packed_env[..]) { return 125; }
+        initial_cwd.resize(cwd_size as i64, 0);
+        if cwd_size > 0 && !win_pipe_read_exact(stdin_h, initial_cwd[..]) { return 125; }
+
+        var executable = knix_windows_exec::Executable {};
+        executable.image.append(cached_image[..]);
+        var files = knix_resources::VirtualFiles {};
+        var input_size: i64 = -1;
+        var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
+        let guest = knix_policy::Identity { knix_workspace_transport::owner(identity), knix_workspace_transport::group(identity) };
+        let grant, valid = knix_limit_calls::unpack_grant(scheduling);
+        if !knix_file_snapshots::unpack(snapshots[..], files, input_size) || !valid {
+            return 125;
+        }
+        let start = if input_size >= 0 { knix_file_snapshots::RECORD_BYTES } else { 0 };
+        let end = if input_size >= 0 { start + input_size } else { 0 };
+        let workspace = knix_workspace_transport::Events { ws_req, ws_rep };
+        let terminal = knix_terminal_transport::Handles {};
+        knix_windows_run::execute(executable, packed[..], files, snapshots[start..end], input_size >= 0,
+                                  terminal, workspace, guest, grant, reply[..],
+                                  packed_env[..], initial_cwd[..], worker_timeout_ms, output_limit);
+        if !knix_windows_admission::worker_reply(reply[..]) { return 125; }
+        if knix_win::signal_event(rep_done_ev) == 0 { return 125; }
+    }
+    return 0;
+}
+
+fn run_windows_worker() -> i64 {
+    let stdin_h = knix_win::standard_handle(-10);
+    let stdout_h = knix_win::standard_handle(-11);
+    var ac = knix_windows_admission::AppContainerEnv {};
+    let ac_err, ac_step = knix_windows_admission::create_appcontainer_env(ac);
+    if ac_err != 0 {
+        write_stderr(str("knix: ", ac_step, " failed (error ", ac_err, ")\n"));
+        return 125;
+    }
+    defer knix_windows_admission::destroy_appcontainer_env(ac);
+    var pac = knix_windows_admission::PersistentAppContainer {};
+    defer knix_windows_admission::destroy_persistent_ac(pac);
+    if !win_pipe_write_all(stdout_h, "KNIXW1\n") { return 1; }
+
+    var hdr: u8[4] = [0; 4];
+    var payload: u8[>..] = [];
+    var req = knix_worker_proto::WorkerRequest {};
+    var cached_path: u8[>..] = [];
+    var cached_meta: u32[6] = [0; 6];
+    var cached_image: u8[>..] = [];
+    var image_gen: u64 = 1;
+    var out_buf: u8[>..] = [];
+    var err_buf: u8[>..] = [];
+    var resp: u8[>..] = [];
+    var packed: u8[>..] = [];
+    var packed_env: u8[>..] = [];
+    var snapshots: u8[>..] = [];
+    var raw_output: u8[>..] = [];
+
+    while win_pipe_read_exact(stdin_h, hdr[..]) {
+        var hp: i64 = 0;
+        let flen_u, hok = knix_worker_proto::read_be32(hdr[..], hp);
+        let flen: i64 = flen_u;
+        if !hok || flen <= 0 || flen > knix_worker_proto::MAX_FRAME_BYTES { break; }
+        payload.resize(flen, 0);
+        if !win_pipe_read_exact(stdin_h, payload[..]) { break; }
+        out_buf.clear();
+        err_buf.clear();
+        if !knix_worker_proto::decode_request(payload[..], req) {
+            knix_worker_proto::encode_response(126, "", "knix: malformed worker request\n", resp);
+            if !win_pipe_write_all(stdout_h, resp[..]) { break; }
+            continue;
+        }
+        let elf_view = if req.elf_path.len > 0 { knix_worker_proto::view(payload[..], req.elf_path) }
+                       else { knix_worker_proto::view(payload[..], req.argv[0]) };
+        var img_changed = false;
+        if !knix_windows_admission::read_image_cached(elf_view, knix_execution::MAX_IMAGE_BYTES,
+                                                      cached_path, cached_meta, cached_image, img_changed) {
+            knix_worker_proto::encode_response(126, "", "knix: cannot read ELF image\n", resp);
+            if !win_pipe_write_all(stdout_h, resp[..]) { break; }
+            continue;
+        }
+        if img_changed { image_gen += 1; }
+        var argv_s: u8[:][>..] = [];
+        packed.clear();
+        for sp in req.argv {
+            let v = payload[sp.off..(sp.off + sp.len)];
+            argv_s.push(v);
+            packed.append(v);
+            packed.push(0);
+        }
+        var net_cfg = knix_net_config::NetConfig {};
+        if req.net_mode == 1 { net_cfg.mode = .Loopback; }
+        else if req.net_mode == 2 { net_cfg.mode = .Online; }
+        net_cfg.block_private = (req.flags & knix_worker_proto::FLAG_BLOCK_PRIVATE) != 0;
+        if req.allow_csv.len > 0 {
+            let pair: const u8[:][2] = ["--egress-allow-domains", knix_worker_proto::view(payload[..], req.allow_csv)];
+            var pi: i64 = 0;
+            let _ = knix_net_config::parse_net_option(net_cfg, pair[..], pi, true);
+        }
+        if req.deny_csv.len > 0 {
+            let pair: const u8[:][2] = ["--egress-deny-domains", knix_worker_proto::view(payload[..], req.deny_csv)];
+            var pi: i64 = 0;
+            let _ = knix_net_config::parse_net_option(net_cfg, pair[..], pi, true);
+        }
+        if (req.flags & knix_worker_proto::FLAG_SSH_ENABLED) != 0 && req.ssh_endpoint.len > 0 {
+            let pair: const u8[:][2] = ["--ssh-agent", knix_worker_proto::view(payload[..], req.ssh_endpoint)];
+            var pi: i64 = 0;
+            let _ = knix_net_config::parse_net_option(net_cfg, pair[..], pi, true);
+        }
+        packed_env.clear();
+        for sp in req.env {
+            packed_env.append(knix_worker_proto::view(payload[..], sp));
+            packed_env.push(0);
+        }
+        if net_cfg.ssh_agent_enabled && net_cfg.mode == .Online {
+            packed_env.append("SSH_AUTH_SOCK=/run/krun-agent/ssh-agent.sock");
+            packed_env.push(0);
+        }
+        if packed.len > knix_stack::MAX_ARG_BYTES || packed_env.len > knix_stack::MAX_ARG_BYTES ||
+           knix_stack::stack_size(argv_s[..]) == 0 {
+            knix_worker_proto::encode_response(126, "", "knix: guest arguments exceed the initial stack limits\n", resp);
+            if !win_pipe_write_all(stdout_h, resp[..]) { break; }
+            continue;
+        }
+        let workspace: const u8[:] = if req.rw_dirs.len >= 2 { knix_worker_proto::view(payload[..], req.rw_dirs[1]) } else { "" };
+        var ro_mounts = knix_ro_mounts::RoMounts {};
+        var normalized_ro: u8[:][>..] = [];
+        var ro_path_buf: u8[>..] = [];
+        var ro_starts: i64[>..] = [];
+        var ro_limits: i64[>..] = [];
+        var ro_ok = true;
+        for i in req.ro_dirs.len / 2 {
+            let guest_dir = knix_worker_proto::view(payload[..], req.ro_dirs[i * 2]);
+            let host_dir = knix_worker_proto::view(payload[..], req.ro_dirs[i * 2 + 1]);
+            if host_dir.len == 0 || knix_ro_mounts::add_mount(ro_mounts, guest_dir, true) < 0 { ro_ok = false; break; }
+            let norm = knix_ro_mounts::mount_path(ro_mounts, i);
+            if norm == "/dev" || knix_resources::descendant(norm, "/dev") ||
+               norm == "/proc" || knix_resources::descendant(norm, "/proc") ||
+               (workspace.len != 0 && knix_workspace::mount_member(norm) >= 0) { ro_ok = false; break; }
+            ro_starts.push(ro_path_buf.len);
+            ro_path_buf.append(norm);
+            ro_limits.push(ro_path_buf.len);
+        }
+        if !ro_ok {
+            knix_worker_proto::encode_response(126, "", "knix: invalid read-only directory mount\n", resp);
+            if !win_pipe_write_all(stdout_h, resp[..]) { break; }
+            continue;
+        }
+        for i in req.ro_dirs.len / 2 {
+            normalized_ro.push(ro_path_buf[ro_starts[i]..ro_limits[i]]);
+            let hsp = req.ro_dirs[i * 2 + 1];
+            normalized_ro.push(payload[hsp.off..(hsp.off + hsp.len)]);
+        }
+        var files = knix_resources::VirtualFiles {};
+        let stdin_granted = (req.flags & knix_worker_proto::FLAG_HAS_STDIN) != 0;
+        let stdin_view = knix_worker_proto::view(payload[..], req.stdin_bytes);
+        snapshots.clear();
+        knix_file_snapshots::pack(files, stdin_view, stdin_granted, snapshots);
+
+        var sched = knix_limit_calls::SchedulingGrant {};
+        if req.timeout_ms > 0 { let _ = knix_limit_calls::grant_option(sched, "--timeout", str(req.timeout_ms)[..]); }
+        if req.mem_limit_mb > 0 { let _ = knix_limit_calls::grant_option(sched, "--mem-limit", str(req.mem_limit_mb)[..]); }
+        if req.max_procs > 0 { let _ = knix_limit_calls::grant_option(sched, "--max-procs", str(req.max_procs)[..]); }
+        if req.output_limit_mb > 0 { let _ = knix_limit_calls::grant_option(sched, "--output-limit", str(req.output_limit_mb)[..]); }
+
+        var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
+        raw_output.clear();
+        let owners = knix_workspace_transport::owners(req.uid, req.gid);
+        let worker_timeout_ms = knix_limit_calls::timeout_ms(sched, 4000) as u64;
+        let host_timeout_ms = (worker_timeout_ms + 1000) as u32;
+        let output_limit = knix_limit_calls::output_bytes(sched);
+        let cwd_view = knix_worker_proto::view(payload[..], req.cwd);
+        let excl = (req.flags & knix_worker_proto::FLAG_EXCLUSIVE) != 0;
+
+        var net_broker = knix_windows_net::HostNetBroker { cfg: net_cfg };
+        defer knix_windows_net::close_all_host(net_broker);
+        let net_active = net_cfg.mode != .Offline || net_cfg.ssh_agent_enabled;
+        let serve_net = fn[net_broker: knix_windows_net::HostNetBroker&](link: knix_workspace_transport::Link) -> bool {
+            return knix_windows_net::serve_host(net_broker, link);
+        };
+        let status, step = knix_windows_admission::run_with_persistent_ac(ac, pac, cached_image[..], image_gen, packed[..], snapshots[..], reply[..], raw_output,
+                                                                          host_timeout_ms, workspace, owners, knix_limit_calls::pack_grant(sched),
+                                                                          net_active, serve_net, normalized_ro[..], packed_env[..], cwd_view,
+                                                                          worker_timeout_ms, output_limit, excl);
+        var exit_code: i32 = 0;
+        if status == knix_windows_admission::WORKSPACE_BUSY {
+            err_buf.append(str("knix: ", step, "\n")[..]);
+            exit_code = 126;
+        } else if status != 0 {
+            err_buf.append(str("knix: ", step, " failed (error ", status, ")\n")[..]);
+            exit_code = 125;
+        } else if reply[0] != 0 {
+            let message = if reply[0] == knix_windows_exec::UNSUPPORTED_CODE { "ELF code is outside the Windows execution subset" }
+                          else if reply[0] == knix_windows_exec::INVALID_ARGUMENTS { "invalid guest arguments" }
+                          else { knix_program::reason(reply[0] as i64) };
+            err_buf.append(str("knix: ", message, "\n")[..]);
+            exit_code = 126;
+        } else if reply[3] != 0 {
+            err_buf.append(str("knix: ", knix_windows_run::failure_reason(reply[3]), " failed\n")[..]);
+            exit_code = 125;
+        } else {
+            let oe = split_output_records(raw_output[..], out_buf, err_buf);
+            if oe.len != 0 {
+                err_buf.append(str("knix: ", oe, "\n")[..]);
+                exit_code = 125;
+            } else {
+                exit_code = reply[1] as i32;
+            }
+        }
+        knix_worker_proto::encode_response(exit_code, out_buf[..], err_buf[..], resp);
+        if !win_pipe_write_all(stdout_h, resp[..]) { break; }
+    }
+    return 0;
+}
+
 fn main() {
     var app = kcli::AppSpec { .. };
     kcli::app_init(app, "knix", "", "Zero-HV Linux ELF execution runtime (Windows)");
     let f_worker = kcli::app_add_flag(app, kcli::FlagSpec { command: 0, name: "admission-worker", kind: kcli::KIND_SWITCH, summary: "Internal admission worker mode", .. });
+    let f_worker_loop = kcli::app_add_flag(app, kcli::FlagSpec { command: 0, name: "admission-worker-loop", kind: kcli::KIND_SWITCH, summary: "Internal persistent admission worker mode", .. });
 
     let c_doc = kcli::ensure_command_path(app, "doctor", "Emit runtime diagnostics JSON");
     let f_doc_json = kcli::app_add_flag(app, kcli::FlagSpec { command: c_doc, name: "json", kind: kcli::KIND_SWITCH, required: true, summary: "Emit JSON output", .. });
@@ -248,6 +551,8 @@ fn main() {
     let c_admit = kcli::ensure_command_path(app, "admit", "Admit a static x86-64 ELF image");
     app.commands[c_admit].min_args = 1;
     app.commands[c_admit].max_args = 1;
+
+    let c_wkr = kcli::ensure_command_path(app, "worker", "Persistent warm AppContainer broker worker");
 
     let c_run = kcli::ensure_command_path(app, "run", "Run a Linux ELF binary in Windows user-mode sandbox");
     app.commands[c_run].min_args = 1;
@@ -301,6 +606,12 @@ fn main() {
         knix_win::exit_process(125);
         return;
     }
+    if inv.command == 0 && kcli::resolved_active(inv, f_worker_loop) {
+        let status = worker_loop() as u32;
+        knix_win::terminate_process(knix_win::current_process(), status);
+        knix_win::exit_process(125);
+        return;
+    }
     if inv.command == c_doc && kcli::resolved_active(inv, f_doc_json) {
         exit(knix_diagnostics::describe("doctor", "windows", 62));
     }
@@ -312,6 +623,9 @@ fn main() {
     }
     if inv.command == c_admit {
         exit(inspect_or_admit(kcli::positional_text(inv, 0), false));
+    }
+    if inv.command == c_wkr {
+        exit(run_windows_worker());
     }
     if inv.command == c_run {
         if !inv.literal || inv.positionals.len == 0 || inv.positionals.len >= argv.len ||

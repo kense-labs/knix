@@ -27,6 +27,7 @@ import application.robust_futex;
 import application.scheduling_calls;
 import application.signal_calls;
 import application.thread_calls;
+import application.worker_proto;
 import domain.execution.address_space;
 import domain.execution.cpu_time;
 import domain.execution.deadline_scheduling;
@@ -49,8 +50,10 @@ import domain.resources.terminals;
 import domain.resources.unix_sockets;
 import domain.resources.virtual_files;
 import platform.linux_fast;
+import platform.linux_file;
 import platform.linux_kernel;
 import platform.linux_ptrace;
+import platform.linux_ro_mounts;
 import platform.linux_startup;
 import platform.linux_signal;
 import platform.linux_syscall;
@@ -109,7 +112,9 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
                                          env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "",
                                          exclusive_workspace: bool = false,
                                          rw_dirs: u8[:][:] = [],
-                                         net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "") -> i64 {
+                                         net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "",
+                                         has_inline_stdin: bool = false, inline_stdin: const u8[:] = "",
+                                         preloaded_image: const u8[:] = "") -> i64 {
     if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -162,7 +167,10 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
     }
     var stdin_bytes: u8[>..] = [];
     var has_stdin = false;
-    if stdin_file.len != 0 {
+    if has_inline_stdin {
+        stdin_bytes.append(inline_stdin);
+        has_stdin = true;
+    } else if stdin_file.len != 0 {
         if !read(stdin_file, knix_resources::MAX_FILE_BYTES, stdin_bytes) {
             report("invalid stdin file grant");
             return 126;
@@ -176,7 +184,7 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
         timeout_ms: knix_limit_calls::timeout_ms(scheduling, 5000),
     };
     return launch(argv, grants, files, ro_mounts, has_stdin, stdin_bytes[..], use_tty, machine as u16, scheduling, identity,
-                  read, fork, env_vars, norm_cwd[..], net_cfg, elf_path);
+                  read, fork, env_vars, norm_cwd[..], net_cfg, elf_path, preloaded_image);
 }
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
@@ -184,9 +192,12 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
                       scheduling: knix_limit_calls::SchedulingGrant,
                       identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork,
                       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "/",
-                      net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "") -> i64 {
+                      net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "",
+                      preloaded_image: const u8[:] = "") -> i64 {
     var image: u8[>..] = [];
-    if !read(if elf_path.len > 0 { elf_path } else { argv[0] }, knix_execution::MAX_IMAGE_BYTES, image) {
+    if preloaded_image.len > 0 {
+        image.append(preloaded_image);
+    } else if !read(if elf_path.len > 0 { elf_path } else { argv[0] }, knix_execution::MAX_IMAGE_BYTES, image) {
         report("cannot read ELF image");
         return 126;
     }
@@ -1890,4 +1901,257 @@ fn handle_prctl(pid: i32, memory: const knix_execution::GuestMemory&, registry: 
     if opt == 38 { return if arg2 == 1 { 0 } else { knix_abi::ERR_INVAL }; }
     if opt == 39 { return 1; }
     return knix_abi::ERR_INVAL;
+}
+
+struct LinuxPollFd {
+    fd: i32 = 0,
+    events: i16 = 0,
+    revents: i16 = 0,
+}
+
+fn linux_read_exact(fd: i32, buf: u8[:]) -> bool {
+    var off: i64 = 0;
+    while off < buf.len {
+        let addr = knix_linux_kernel::buffer_address(buf[off..]);
+        let n = knix_linux_kernel::invoke(knix_linux_kernel::number(0, 63), fd as! u64, addr, (buf.len - off) as u64);
+        if n <= 0 {
+            if n == -4 { continue; }
+            return false;
+        }
+        off += n;
+    }
+    return true;
+}
+
+fn linux_write_all(fd: i32, buf: const u8[:]) -> bool {
+    var off: i64 = 0;
+    while off < buf.len {
+        let addr = knix_linux_kernel::buffer_address(buf[off..]);
+        let n = knix_linux_kernel::invoke(knix_linux_kernel::number(1, 64), fd as! u64, addr, (buf.len - off) as u64);
+        if n <= 0 {
+            if n == -4 { continue; }
+            return false;
+        }
+        off += n;
+    }
+    return true;
+}
+
+fn linux_close(fd: i32) {
+    if fd >= 0 { let _ = knix_linux_kernel::invoke(knix_linux_kernel::number(3, 57), fd as! u64); }
+}
+
+fn linux_pipe2(fds: i32[2]&) -> bool {
+    let addr = knix_linux_kernel::buffer_address(bytes_of(fds));
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(293, 59), addr, 0) == 0;
+}
+
+fn linux_stat_host_file(path: const u8[:], out: knix_linux_ro_mounts::HostStat&) -> bool {
+    if path.len == 0 || path.len >= 4096 { return false; }
+    var cpath: u8[>..] = [];
+    cpath.append(path);
+    cpath.push(0);
+    let fd = knix_linux_file::open_image(cpath[..]);
+    if fd < 0 { return false; }
+    defer linux_close(fd);
+    return knix_linux_ro_mounts::fstat_fd(fd, out) == 0 && out.is_reg;
+}
+
+fn run_linux_worker<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
+    if machine == 0 { return unavailable(); }
+    if !linux_write_all(1, "KNIXW1\n") { return 1; }
+
+    var cached_valid = false;
+    var cached_path: u8[>..] = [];
+    var cached_ino: u64 = 0;
+    var cached_size: i64 = 0;
+    var cached_mtime_s: i64 = 0;
+    var cached_mtime_ns: u32 = 0;
+    var cached_bytes: u8[>..] = [];
+
+    var hdr: u8[4] = [0; 4];
+    var payload: u8[>..] = [];
+    var req = knix_worker_proto::WorkerRequest {};
+    var resp: u8[>..] = [];
+    var out_buf: u8[>..] = [];
+    var err_buf: u8[>..] = [];
+    var chunk: u8[16384] = [0; 16384];
+
+    loop {
+        if !linux_read_exact(0, hdr[..]) { return 0; }
+        var hp: i64 = 0;
+        let plen, hok = knix_worker_proto::read_be32(hdr[..], hp);
+        if !hok || (plen as i64) <= 0 || (plen as i64) > knix_worker_proto::MAX_FRAME_BYTES { return 1; }
+        payload.resize(plen as i64, 0);
+        if !linux_read_exact(0, payload[..]) { return 0; }
+        if !knix_worker_proto::decode_request(payload[..], req) {
+            knix_worker_proto::encode_response(126, "", "knix: malformed worker request\n", resp);
+            if !linux_write_all(1, resp[..]) { return 1; }
+            continue;
+        }
+
+        var argv_s: u8[:][>..] = [];
+        for sp in req.argv { argv_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var env_s: u8[:][>..] = [];
+        for sp in req.env { env_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var ro_s: u8[:][>..] = [];
+        for sp in req.ro_dirs { ro_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var rw_s: u8[:][>..] = [];
+        for sp in req.rw_dirs { rw_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var empty_in: u8[:][0] = [];
+
+        let elf_sp = if req.elf_path.len > 0 { req.elf_path } else { req.argv[0] };
+        let elf_view = payload[elf_sp.off..(elf_sp.off + elf_sp.len)];
+
+        // In-memory ELF image cache keyed by (path, inode, size, mtime) eliminates repeated disk reads.
+        var use_cached = false;
+        var st_buf = knix_linux_ro_mounts::HostStat {};
+        if linux_stat_host_file(elf_view, st_buf) {
+            if cached_valid && cached_path[..] == elf_view &&
+               cached_ino == st_buf.inode && cached_size == st_buf.size &&
+               cached_mtime_s == st_buf.mtime_sec && cached_mtime_ns == st_buf.mtime_nsec {
+                use_cached = true;
+            } else {
+                var fresh: u8[>..] = [];
+                if read(elf_view, knix_execution::MAX_IMAGE_BYTES, fresh) {
+                    cached_bytes.clear();
+                    cached_bytes.append(fresh[..]);
+                    cached_path.clear();
+                    cached_path.append(elf_view);
+                    cached_ino = st_buf.inode;
+                    cached_size = st_buf.size;
+                    cached_mtime_s = st_buf.mtime_sec;
+                    cached_mtime_ns = st_buf.mtime_nsec;
+                    cached_valid = true;
+                    use_cached = true;
+                }
+            }
+        }
+
+        var out_p: i32[2] = [-1, -1];
+        var err_p: i32[2] = [-1, -1];
+        if !linux_pipe2(out_p) || !linux_pipe2(err_p) {
+            linux_close(out_p[0]); linux_close(out_p[1]);
+            linux_close(err_p[0]); linux_close(err_p[1]);
+            knix_worker_proto::encode_response(125, "", "knix: worker pipe failed\n", resp);
+            if !linux_write_all(1, resp[..]) { return 1; }
+            continue;
+        }
+
+        let pid = fork();
+        if pid < 0 {
+            linux_close(out_p[0]); linux_close(out_p[1]);
+            linux_close(err_p[0]); linux_close(err_p[1]);
+            knix_worker_proto::encode_response(125, "", "knix: worker fork failed\n", resp);
+            if !linux_write_all(1, resp[..]) { return 1; }
+            continue;
+        }
+        if pid == 0 {
+            linux_close(out_p[0]);
+            linux_close(err_p[0]);
+            let _ = knix_linux_kernel::duplicate(out_p[1], 1, 0);
+            let _ = knix_linux_kernel::duplicate(err_p[1], 2, 0);
+            linux_close(out_p[1]);
+            linux_close(err_p[1]);
+            linux_close(0);
+
+            var sched = knix_limit_calls::SchedulingGrant {
+                mem_limit_mb: req.mem_limit_mb,
+                max_procs: req.max_procs,
+                timeout_ms: req.timeout_ms,
+                output_limit_mb: req.output_limit_mb,
+            };
+            var ident = knix_identity_calls::IdentityGrant {};
+            ident.identity.uid = req.uid;
+            ident.identity.gid = req.gid;
+            var ncfg = knix_net_config::NetConfig {
+                block_private: (req.flags & knix_worker_proto::FLAG_BLOCK_PRIVATE) != 0,
+            };
+            if req.net_mode == 1 { ncfg.mode = .Loopback; }
+            else if req.net_mode == 2 { ncfg.mode = .Online; }
+            else { ncfg.mode = .Offline; }
+            if req.hostname.len > 0 { ncfg.pod.hostname = knix_worker_proto::view(payload[..], req.hostname); }
+            if req.allow_csv.len > 0 {
+                let pair: const u8[:][2] = ["--egress-allow-domains", knix_worker_proto::view(payload[..], req.allow_csv)];
+                var pi: i64 = 0;
+                let _ = knix_net_config::parse_net_option(ncfg, pair[..], pi, false);
+            }
+            if req.deny_csv.len > 0 {
+                let pair: const u8[:][2] = ["--egress-deny-domains", knix_worker_proto::view(payload[..], req.deny_csv)];
+                var pi: i64 = 0;
+                let _ = knix_net_config::parse_net_option(ncfg, pair[..], pi, false);
+            }
+            if (req.flags & knix_worker_proto::FLAG_SSH_ENABLED) != 0 && req.ssh_endpoint.len > 0 {
+                let pair: const u8[:][2] = ["--ssh-agent", knix_worker_proto::view(payload[..], req.ssh_endpoint)];
+                var pi: i64 = 0;
+                let _ = knix_net_config::parse_net_option(ncfg, pair[..], pi, false);
+            }
+            let has_in = (req.flags & knix_worker_proto::FLAG_HAS_STDIN) != 0;
+            let in_view = knix_worker_proto::view(payload[..], req.stdin_bytes);
+            let cwd_view = knix_worker_proto::view(payload[..], req.cwd);
+            let excl = (req.flags & knix_worker_proto::FLAG_EXCLUSIVE) != 0;
+            let pre_img: const u8[:] = if use_cached { cached_bytes[..] } else { "" };
+            let rc = run_with_standard_streams(argv_s[..], empty_in[..], ro_s[..], "", "", machine,
+                                               sched, ident, read, fork, false, env_s[..], cwd_view,
+                                               excl, rw_s[..], ncfg, elf_view, has_in, in_view, pre_img);
+            let _ = knix_linux_kernel::invoke(knix_linux_kernel::number(231, 94), (rc & 255) as u64);
+        }
+
+        linux_close(out_p[1]);
+        linux_close(err_p[1]);
+        out_buf.clear();
+        err_buf.clear();
+        let out_cap: i64 = if req.output_limit_mb > 0 { (req.output_limit_mb as i64) * 1024 * 1024 } else { 4 * 1024 * 1024 };
+        var ofd = out_p[0];
+        var efd = err_p[0];
+        while ofd >= 0 || efd >= 0 {
+            var pfds: LinuxPollFd[2] = [LinuxPollFd {}, LinuxPollFd {}];
+            var nfds: u64 = 0;
+            var oi: i32 = -1;
+            var ei: i32 = -1;
+            if ofd >= 0 { oi = nfds as i32; pfds[nfds as i64] = LinuxPollFd { fd: ofd, events: 1, revents: 0 }; nfds += 1; }
+            if efd >= 0 { ei = nfds as i32; pfds[nfds as i64] = LinuxPollFd { fd: efd, events: 1, revents: 0 }; nfds += 1; }
+            let paddr = knix_linux_kernel::buffer_address(bytes_of(pfds));
+            let pr = knix_linux_kernel::invoke(knix_linux_kernel::number(271, 73), paddr, nfds, 0, 0, 8);
+            if pr < 0 {
+                if pr == -4 { continue; }
+                break;
+            }
+            if oi >= 0 && pfds[oi as i64].revents != 0 {
+                let caddr = knix_linux_kernel::buffer_address(chunk[..]);
+                let n = knix_linux_kernel::invoke(knix_linux_kernel::number(0, 63), ofd as! u64, caddr, chunk.len as u64);
+                if n > 0 {
+                    let take = if out_buf.len + n <= out_cap { n } else { out_cap - out_buf.len };
+                    if take > 0 { out_buf.append(chunk[..take]); }
+                } else if n == 0 || n != -4 {
+                    linux_close(ofd);
+                    ofd = -1;
+                }
+            }
+            if ei >= 0 && pfds[ei as i64].revents != 0 {
+                let caddr = knix_linux_kernel::buffer_address(chunk[..]);
+                let n = knix_linux_kernel::invoke(knix_linux_kernel::number(0, 63), efd as! u64, caddr, chunk.len as u64);
+                if n > 0 {
+                    let take = if err_buf.len + n <= out_cap { n } else { out_cap - err_buf.len };
+                    if take > 0 { err_buf.append(chunk[..take]); }
+                } else if n == 0 || n != -4 {
+                    linux_close(efd);
+                    efd = -1;
+                }
+            }
+        }
+        linux_close(ofd);
+        linux_close(efd);
+        var wst: i32[1] = [0];
+        let waddr = knix_linux_kernel::buffer_address(bytes_of(wst));
+        while true {
+            let wr = knix_linux_kernel::invoke(knix_linux_kernel::number(61, 260), pid as! u64, waddr, 0, 0);
+            if wr >= 0 || wr != -4 { break; }
+        }
+        let ws = wst[0];
+        let code: i32 = if (ws & 127) == 0 { (ws >> 8) & 255 } else { 128 + (ws & 127) };
+        knix_worker_proto::encode_response(code, out_buf[..], err_buf[..], resp);
+        if !linux_write_all(1, resp[..]) { return 1; }
+    }
+    return 0;
 }

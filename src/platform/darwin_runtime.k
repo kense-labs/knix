@@ -191,6 +191,7 @@ extern fn sys_readdir(dirp: u64) -> u64 = "knix_darwin_readdir";
 extern fn sys_closedir(dirp: u64) -> i32 = "knix_darwin_closedir";
 
 extern fn sys_fork() -> i32 = "knix_darwin_fork";
+extern fn sys_fast_exit(code: i32) = "knix_darwin_fast_exit";
 extern fn sys_waitpid(pid: i32, status: i32&, options: i32) -> i32 = "knix_darwin_waitpid";
 extern fn sys_kill(pid: i32, sig: i32) -> i32 = "knix_darwin_kill";
 extern fn sys_getpid() -> i32 = "knix_darwin_getpid";

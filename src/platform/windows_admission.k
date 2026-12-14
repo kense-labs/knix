@@ -96,6 +96,46 @@ fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
     return true;
 }
 
+fn read_image_cached(path: const u8[:], limit: i64, cached_path: u8[>..]&, cached_meta: u32[6]&,
+                     image: u8[>..]&, changed_out: bool&) -> bool {
+    changed_out = false;
+    if path.len <= 0 || path.len >= PATH_CAPACITY || limit < 0 { return false; }
+    for byte in path { if byte == 0 { return false; } }
+    var wide: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], wide.len - 1) <= 0 { return false; }
+    let file = knix_win::open_file(wide[0], READ_ACCESS, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if file == INVALID_HANDLE { return false; }
+    defer knix_win::close_handle(file);
+    var size: i64 = 0;
+    if knix_win::file_type(file) != FILE_TYPE_DISK || knix_win::file_size(file, size) == 0 ||
+       size < 0 || size > limit { return false; }
+    var info: u32[13] = [0; 13];
+    let has_info = knix_win::file_information(file, info[0]) != 0;
+    if has_info && image.len == size && cached_path[..] == path &&
+       cached_meta[0] == info[5] && cached_meta[1] == info[6] && cached_meta[2] == info[7] &&
+       cached_meta[3] == info[9] && cached_meta[4] == info[11] && cached_meta[5] == info[12] {
+        return true;
+    }
+    image.resize(size, 0);
+    var offset: i64 = 0;
+    while offset < size {
+        let length = min(65536, size - offset) as u32;
+        var count: u32 = 0;
+        if knix_win::read_bytes(file, image[offset], length, count, 0) == 0 || count == 0 { return false; }
+        offset += count;
+    }
+    cached_path.clear();
+    cached_path.append(path);
+    if has_info {
+        cached_meta[0] = info[5]; cached_meta[1] = info[6]; cached_meta[2] = info[7];
+        cached_meta[3] = info[9]; cached_meta[4] = info[11]; cached_meta[5] = info[12];
+    } else {
+        for i in 6 { cached_meta[i] = 0; }
+    }
+    changed_out = true;
+    return true;
+}
+
 fn appcontainer_token(process: u64, expected: u64) -> bool {
     var token: u64 = 0;
     if knix_win::open_process_token(process, TOKEN_QUERY, token) == 0 { return false; }
@@ -443,6 +483,106 @@ fn launch_worker<ServeNet>(sandbox: u64, directory: const u16[:], executable: co
     return 0, "";
 }
 
+root struct AppContainerEnv {
+    active: bool = false,
+    name: u16[44] = [0; 44],
+    sandbox: u64 = 0,
+    directory: u16[>..] = [],
+    staged: u16[>..] = [],
+}
+
+fn create_appcontainer_env(ac: AppContainerEnv&) -> i64, const u8[:] {
+    ac.active = false;
+    ac.sandbox = 0;
+    ac.directory.clear();
+    ac.staged.clear();
+    let name_length = profile_name(ac.name[..]);
+    if name_length == 0 { return 31, "generating AppContainer identity"; }
+    var sandbox: u64 = 0;
+    let profile = knix_win::create_profile(ac.name[0], ac.name[0], ac.name[0], 0, 0, sandbox);
+    if profile < 0 { return profile, "creating AppContainer profile"; }
+    if sandbox == 0 {
+        knix_win::delete_profile(ac.name[0]);
+        return 31, "retrieving AppContainer identity";
+    }
+    var directory: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    var executable: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    var staged: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    var offset = knix_win::temp_path(PATH_CAPACITY as u32, directory[0]) as i64;
+    let filename = knix_win::module_path(0, executable[0], PATH_CAPACITY as u32) as i64;
+    if offset <= 0 || offset + name_length + 12 >= PATH_CAPACITY || filename <= 0 || filename >= PATH_CAPACITY {
+        knix_win::free_sid(sandbox);
+        knix_win::delete_profile(ac.name[0]);
+        return 206, "locating worker staging directory";
+    }
+    append_wide(directory[..], offset, ac.name[..name_length]);
+    let descriptor = staging_descriptor(sandbox);
+    if descriptor == 0 {
+        knix_win::free_sid(sandbox);
+        knix_win::delete_profile(ac.name[0]);
+        return 5, "building staging ACL";
+    }
+    defer knix_win::local_free(descriptor);
+    let security = knix_win::SecurityAttributes { descriptor: descriptor };
+    if knix_win::create_directory(directory[0], security) == 0 {
+        let e = win_error();
+        knix_win::free_sid(sandbox);
+        knix_win::delete_profile(ac.name[0]);
+        return e, "creating worker staging directory";
+    }
+    var length: i64 = 0;
+    append_wide(staged[..], length, directory[..offset]);
+    append_ascii(staged[..], length, "\\knix.exe");
+    if knix_win::copy_file(executable[0], staged[0], 1) == 0 {
+        let e = win_error();
+        knix_win::remove_directory(directory[0]);
+        knix_win::free_sid(sandbox);
+        knix_win::delete_profile(ac.name[0]);
+        return e, "staging worker executable";
+    }
+    if knix_win::set_file_security(staged[0], 0x80000004, descriptor) == 0 {
+        let e = win_error();
+        knix_win::delete_file(staged[0]);
+        knix_win::remove_directory(directory[0]);
+        knix_win::free_sid(sandbox);
+        knix_win::delete_profile(ac.name[0]);
+        return e, "setting worker executable ACL";
+    }
+    ac.sandbox = sandbox;
+    ac.directory.append(directory[..(offset + 1)]);
+    ac.staged.append(staged[..(length + 1)]);
+    ac.active = true;
+    return 0, "";
+}
+
+fn destroy_appcontainer_env(ac: AppContainerEnv&) {
+    if !ac.active { return; }
+    if ac.staged.len > 0 { knix_win::delete_file(ac.staged[0]); }
+    if ac.directory.len > 0 { knix_win::remove_directory(ac.directory[0]); }
+    if ac.sandbox != 0 { knix_win::free_sid(ac.sandbox); ac.sandbox = 0; }
+    knix_win::delete_profile(ac.name[0]);
+    ac.directory.clear();
+    ac.staged.clear();
+    ac.active = false;
+}
+
+fn launch_with_env<ServeNet>(ac: const AppContainerEnv&, image: const u8[:], arguments: const u8[:], files: const u8[:], diagnostics: u64,
+                             reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
+                             host: knix_windows_console::HostTerminal&, workspace_link: knix_workspace_transport::Link,
+                             workspace: knix_windows_workspace::Workspace&, scheduling: u64, serve_net: ServeNet,
+                             env: const u8[:] = "", cwd: const u8[:] = "", worker_timeout_ms: u64 = 4000,
+                             output_limit: u64 = OUTPUT_LIMIT) -> i64, const u8[:] {
+    if !ac.active || image.len <= 0 ||
+       (image.len as u64) + (arguments.len as u64) + (files.len as u64) + (env.len as u64) + (cwd.len as u64) >
+           0xffffffff - SNAPSHOT_HEADER_SIZE ||
+       reply.len != REPLY_WORDS || timeout_ms == 0 || timeout_ms == 0xffffffff { return 87, "checking launch arguments"; }
+    let input = snapshot(image, arguments, files, terminal.handles, workspace_link.events, workspace.identity, scheduling,
+                         env, cwd, worker_timeout_ms, output_limit);
+    if input == 0 { return win_error(), "creating read-only image snapshot"; }
+    defer knix_win::close_handle(input);
+    return launch_worker(ac.sandbox, ac.directory[..], ac.staged[..], input, diagnostics, reply, timeout_ms, terminal, host, workspace_link, workspace, serve_net);
+}
+
 fn launch<ServeNet>(image: const u8[:], arguments: const u8[:], files: const u8[:], diagnostics: u64,
                     reply: u64[:], timeout_ms: u32, terminal: knix_terminal_transport::Link,
                     host: knix_windows_console::HostTerminal&, workspace_link: knix_workspace_transport::Link,
@@ -453,44 +593,12 @@ fn launch<ServeNet>(image: const u8[:], arguments: const u8[:], files: const u8[
        (image.len as u64) + (arguments.len as u64) + (files.len as u64) + (env.len as u64) + (cwd.len as u64) >
            0xffffffff - SNAPSHOT_HEADER_SIZE ||
        reply.len != REPLY_WORDS || timeout_ms == 0 || timeout_ms == 0xffffffff { return 87, "checking launch arguments"; }
-    var name: u16[44] = [0; 44];
-    let name_length = profile_name(name[..]);
-    if name_length == 0 { return 31, "generating AppContainer identity"; }
-    var sandbox: u64 = 0;
-    let profile = knix_win::create_profile(name[0], name[0], name[0], 0, 0, sandbox);
-    if profile < 0 { return profile, "creating AppContainer profile"; }
-    if sandbox == 0 { return 31, "retrieving AppContainer identity"; }
-    defer {
-        knix_win::free_sid(sandbox);
-        knix_win::delete_profile(name[0]);
-    }
-
-    var directory: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
-    var executable: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
-    var staged: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
-    var offset = knix_win::temp_path(PATH_CAPACITY as u32, directory[0]) as i64;
-    let filename = knix_win::module_path(0, executable[0], PATH_CAPACITY as u32) as i64;
-    if offset <= 0 || offset + name_length + 12 >= PATH_CAPACITY || filename <= 0 || filename >= PATH_CAPACITY {
-        return 206, "locating worker staging directory";
-    }
-    append_wide(directory[..], offset, name[..name_length]);
-    let descriptor = staging_descriptor(sandbox);
-    if descriptor == 0 { return 5, "building staging ACL"; }
-    defer knix_win::local_free(descriptor);
-    let security = knix_win::SecurityAttributes { descriptor: descriptor };
-    if knix_win::create_directory(directory[0], security) == 0 { return win_error(), "creating worker staging directory"; }
-    defer knix_win::remove_directory(directory[0]);
-    var length: i64 = 0;
-    append_wide(staged[..], length, directory[..offset]);
-    append_ascii(staged[..], length, "\\knix.exe");
-    defer knix_win::delete_file(staged[0]);
-    if knix_win::copy_file(executable[0], staged[0], 1) == 0 { return win_error(), "staging worker executable"; }
-    if knix_win::set_file_security(staged[0], 0x80000004, descriptor) == 0 { return win_error(), "setting worker executable ACL"; }
-    let input = snapshot(image, arguments, files, terminal.handles, workspace_link.events, workspace.identity, scheduling,
-                         env, cwd, worker_timeout_ms, output_limit);
-    if input == 0 { return win_error(), "creating read-only image snapshot"; }
-    defer knix_win::close_handle(input);
-    return launch_worker(sandbox, directory[..], staged[..], input, diagnostics, reply, timeout_ms, terminal, host, workspace_link, workspace, serve_net);
+    var ac = AppContainerEnv {};
+    let err, step = create_appcontainer_env(ac);
+    if err != 0 { return err, step; }
+    defer destroy_appcontainer_env(ac);
+    return launch_with_env(ac, image, arguments, files, diagnostics, reply, timeout_ms, terminal, host, workspace_link, workspace, scheduling,
+                           serve_net, env, cwd, worker_timeout_ms, output_limit);
 }
 
 fn no_net_broker(link: knix_workspace_transport::Link) -> bool {
@@ -525,6 +633,19 @@ fn run_with_net<ServeNet>(image: const u8[:], arguments: const u8[:], files: con
                           net_broker_active: bool, serve_net: ServeNet,
                           ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
                           worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
+    var ac = AppContainerEnv {};
+    let err, step = create_appcontainer_env(ac);
+    if err != 0 { return err, step; }
+    defer destroy_appcontainer_env(ac);
+    return run_with_net_env(ac, image, arguments, files, reply, output, timeout_ms, live, workspace_path, identity, scheduling,
+                            net_broker_active, serve_net, ro_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+}
+
+fn run_with_net_env<ServeNet>(ac: const AppContainerEnv&, image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
+                              timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
+                              net_broker_active: bool, serve_net: ServeNet,
+                              ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
+                              worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
     let writable = workspace_path.len != 0;
     var workspace = knix_windows_workspace::Workspace { identity: identity };
     defer knix_windows_workspace::release(workspace);
@@ -580,8 +701,8 @@ fn run_with_net<ServeNet>(image: const u8[:], arguments: const u8[:], files: con
             return win_error(), "preparing host terminal";
         }
     }
-    let status, step = launch(image, arguments, files, inherited, reply, timeout_ms, terminal, host, workspace_link, workspace, scheduling,
-                              serve_net, env, cwd, worker_timeout_ms, output_limit);
+    let status, step = launch_with_env(ac, image, arguments, files, inherited, reply, timeout_ms, terminal, host, workspace_link, workspace, scheduling,
+                                       serve_net, env, cwd, worker_timeout_ms, output_limit);
     let persisted = knix_windows_workspace::flush_mappings(workspace);
     if status == 0 && persisted < 0 { return 31, "persisting workspace mappings"; }
     if status != 0 || reply[0] != 0 { return status, step; }
@@ -635,5 +756,289 @@ fn prepare_workspace(workspace: knix_windows_workspace::Workspace&, workspace_pa
     if !knix_windows_workspace::lock_root(workspace, exclusive_workspace) {
         return WORKSPACE_BUSY, "workspace busy or locking unavailable";
     }
+    return 0, "";
+}
+
+struct PersistentAppContainer {
+    alive: bool = false,
+    process: u64 = 0,
+    job: u64 = 0,
+    req_w: u64 = 0,
+    rep_r: u64 = 0,
+    out_section: u64 = 0,
+    out_view: u64 = 0,
+    ws_req_ev: u64 = 0,
+    ws_rep_ev: u64 = 0,
+    rep_done_ev: u64 = 0,
+    sent_gen: u64 = 0,
+}
+
+fn pac_write_all(handle: u64, data: const u8[:]) -> bool {
+    var off: i64 = 0;
+    while off < data.len {
+        let chunk = min(65536, data.len - off) as u32;
+        var put: u32 = 0;
+        if knix_win::write_bytes(handle, data[off], chunk, put, 0) == 0 || put == 0 { return false; }
+        off += put;
+    }
+    return true;
+}
+
+fn destroy_persistent_ac(pac: PersistentAppContainer&) {
+    if pac.req_w != 0 { knix_win::close_handle(pac.req_w); pac.req_w = 0; }
+    if pac.process != 0 {
+        if knix_win::wait(pac.process, 500) != 0 {
+            if pac.job != 0 { knix_win::close_handle(pac.job); pac.job = 0; }
+            knix_win::terminate_process(pac.process, 137);
+            knix_win::wait(pac.process, 500);
+        }
+        knix_win::close_handle(pac.process);
+        pac.process = 0;
+    }
+    if pac.job != 0 { knix_win::close_handle(pac.job); pac.job = 0; }
+    if pac.rep_r != 0 { knix_win::close_handle(pac.rep_r); pac.rep_r = 0; }
+    if pac.out_view != 0 { knix_win::unmap_view(pac.out_view); pac.out_view = 0; }
+    if pac.out_section != 0 { knix_win::close_handle(pac.out_section); pac.out_section = 0; }
+    if pac.ws_req_ev != 0 { knix_win::close_handle(pac.ws_req_ev); pac.ws_req_ev = 0; }
+    if pac.ws_rep_ev != 0 { knix_win::close_handle(pac.ws_rep_ev); pac.ws_rep_ev = 0; }
+    if pac.rep_done_ev != 0 { knix_win::close_handle(pac.rep_done_ev); pac.rep_done_ev = 0; }
+    pac.alive = false;
+    pac.sent_gen = 0;
+}
+
+fn start_persistent_ac(ac: const AppContainerEnv&, pac: PersistentAppContainer&) -> i64, const u8[:] {
+    if pac.alive { return 0, ""; }
+    destroy_persistent_ac(pac);
+    if !ac.active { return 87, "checking AppContainer env"; }
+    let inherit = knix_win::SecurityAttributes { inherit: 1 };
+    var req_r: u64 = 0; var req_w: u64 = 0;
+    var rep_r: u64 = 0; var rep_w: u64 = 0;
+    if knix_win::create_pipe(req_r, req_w, inherit, 65536) == 0 ||
+       knix_win::create_pipe(rep_r, rep_w, inherit, 4096) == 0 {
+        if req_r != 0 { knix_win::close_handle(req_r); }
+        if req_w != 0 { knix_win::close_handle(req_w); }
+        if rep_r != 0 { knix_win::close_handle(rep_r); }
+        if rep_w != 0 { knix_win::close_handle(rep_w); }
+        return win_error(), "creating persistent AC pipes";
+    }
+    defer {
+        if req_r != 0 { knix_win::close_handle(req_r); }
+        if rep_w != 0 { knix_win::close_handle(rep_w); }
+    }
+    if knix_win::set_handle_information(req_w, 1, 0) == 0 ||
+       knix_win::set_handle_information(rep_r, 1, 0) == 0 {
+        knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return win_error(), "setting persistent AC pipe access";
+    }
+    let size = output_mapping_size(false, true, OUTPUT_LIMIT);
+    let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
+    if section == 0 {
+        knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return win_error(), "creating persistent AC output section";
+    }
+    let proc = knix_win::current_process();
+    var inh_sec: u64 = 0;
+    if knix_win::duplicate_handle(proc, section, proc, inh_sec, FILE_MAP_WRITE, 1, 0) == 0 {
+        knix_win::close_handle(section); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return win_error(), "duplicating persistent AC output section";
+    }
+    defer knix_win::close_handle(inh_sec);
+    let view = knix_win::map_view(section, FILE_MAP_WRITE, 0, 0, size);
+    let ws_req = knix_win::create_inherited_event(inherit, 0, 0, 0);
+    let ws_rep = knix_win::create_inherited_event(inherit, 0, 0, 0);
+    let rep_done = knix_win::create_inherited_event(inherit, 0, 0, 0);
+    let job = knix_win::create_job(0, 0);
+    let limits = knix_win::JobLimits {};
+    if view == 0 || ws_req == 0 || ws_rep == 0 || rep_done == 0 || job == 0 ||
+       knix_win::set_job_limits(job, EXTENDED_JOB_LIMITS, limits, 144) == 0 {
+        if view != 0 { knix_win::unmap_view(view); }
+        knix_win::close_handle(section);
+        if ws_req != 0 { knix_win::close_handle(ws_req); }
+        if ws_rep != 0 { knix_win::close_handle(ws_rep); }
+        if rep_done != 0 { knix_win::close_handle(rep_done); }
+        if job != 0 { knix_win::close_handle(job); }
+        knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return win_error(), "preparing persistent AC resources";
+    }
+    var bytes: u64 = 0;
+    knix_win::initialize_attributes(0, 3, 0, bytes);
+    let heap = knix_win::heap();
+    let attributes = if bytes > 0 { knix_win::heap_alloc(heap, 0, bytes) } else { 0 };
+    if attributes == 0 || knix_win::initialize_attributes(attributes, 3, 0, bytes) == 0 {
+        if attributes != 0 { knix_win::heap_free(heap, 0, attributes); }
+        knix_win::unmap_view(view); knix_win::close_handle(section);
+        knix_win::close_handle(ws_req); knix_win::close_handle(ws_rep); knix_win::close_handle(rep_done);
+        knix_win::close_handle(job); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return win_error(), "initializing persistent AC attributes";
+    }
+    defer {
+        knix_win::delete_attributes(attributes);
+        knix_win::heap_free(heap, 0, attributes);
+    }
+    let capabilities = knix_win::SecurityCapabilities { sid: ac.sandbox };
+    var inherited: u64[6] = [req_r, rep_w, inh_sec, ws_req, ws_rep, rep_done];
+    if knix_win::set_capabilities(attributes, 0, ATTRIBUTE_SECURITY_CAPABILITIES, capabilities, 24, 0, 0) == 0 ||
+       knix_win::set_handle_list(attributes, 0, ATTRIBUTE_HANDLE_LIST, inherited[0], 48, 0, 0) == 0 ||
+       knix_win::set_handle_list(attributes, 0, ATTRIBUTE_JOB_LIST, job, 8, 0, 0) == 0 {
+        knix_win::unmap_view(view); knix_win::close_handle(section);
+        knix_win::close_handle(ws_req); knix_win::close_handle(ws_rep); knix_win::close_handle(rep_done);
+        knix_win::close_handle(job); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return win_error(), "setting persistent AC launch constraints";
+    }
+    let startup = knix_win::StartupInfo { input: req_r, output: rep_w, diagnostics: inh_sec, attributes: attributes };
+    var pi = knix_win::ProcessInformation {};
+    var command: u16[64] = [0; 64];
+    var cursor: i64 = 0;
+    append_ascii(command[..], cursor, "knix.exe --admission-worker-loop");
+    var environment: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
+    if !worker_environment(environment[..]) {
+        knix_win::unmap_view(view); knix_win::close_handle(section);
+        knix_win::close_handle(ws_req); knix_win::close_handle(ws_rep); knix_win::close_handle(rep_done);
+        knix_win::close_handle(job); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return 10, "preparing persistent AC environment";
+    }
+    let pflags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
+    if knix_win::create_process(ac.staged[0], command[0], 0, 0, 1, pflags, environment[0], ac.directory[0],
+                                startup, pi) == 0 {
+        let e = win_error();
+        knix_win::unmap_view(view); knix_win::close_handle(section);
+        knix_win::close_handle(ws_req); knix_win::close_handle(ws_rep); knix_win::close_handle(rep_done);
+        knix_win::close_handle(job); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return e, "creating persistent AppContainer worker";
+    }
+    var in_job: i32 = 0;
+    if !appcontainer_token(pi.process, ac.sandbox) || knix_win::process_in_job(pi.process, job, in_job) == 0 || in_job == 0 {
+        knix_win::terminate_process(pi.process, 125);
+        knix_win::close_handle(pi.thread); knix_win::close_handle(pi.process);
+        knix_win::unmap_view(view); knix_win::close_handle(section);
+        knix_win::close_handle(ws_req); knix_win::close_handle(ws_rep); knix_win::close_handle(rep_done);
+        knix_win::close_handle(job); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return 5, "verifying persistent AC token and job";
+    }
+    if knix_win::resume_thread(pi.thread) == 0xffffffff {
+        let e = win_error();
+        knix_win::terminate_process(pi.process, 125);
+        knix_win::close_handle(pi.thread); knix_win::close_handle(pi.process);
+        knix_win::unmap_view(view); knix_win::close_handle(section);
+        knix_win::close_handle(ws_req); knix_win::close_handle(ws_rep); knix_win::close_handle(rep_done);
+        knix_win::close_handle(job); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
+        return e, "resuming persistent AC worker";
+    }
+    knix_win::close_handle(pi.thread);
+    pac.alive = true;
+    pac.process = pi.process;
+    pac.job = job;
+    pac.req_w = req_w;
+    pac.rep_r = rep_r;
+    pac.out_section = section;
+    pac.out_view = view;
+    pac.ws_req_ev = ws_req;
+    pac.ws_rep_ev = ws_rep;
+    pac.rep_done_ev = rep_done;
+    pac.sent_gen = 0;
+    return 0, "";
+}
+
+fn run_with_persistent_ac<ServeNet>(ac: const AppContainerEnv&, pac: PersistentAppContainer&, image: const u8[:], image_gen: u64,
+                                    arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
+                                    timeout_ms: u32, workspace_path: const u8[:], identity: u64, scheduling: u64,
+                                    net_broker_active: bool, serve_net: ServeNet,
+                                    ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
+                                    worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT,
+                                    exclusive_workspace: bool = false) -> i64, const u8[:] {
+    if output_limit != OUTPUT_LIMIT {
+        return run_with_net_env(ac, image, arguments, files, reply, output, timeout_ms, false, workspace_path, identity, scheduling,
+                                net_broker_active, serve_net, ro_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+    }
+    let writable = workspace_path.len != 0;
+    var workspace = knix_windows_workspace::Workspace { identity: identity };
+    defer knix_windows_workspace::release(workspace);
+    if writable { let ws_err, ws_step = prepare_workspace(workspace, workspace_path, exclusive_workspace); if ws_err != 0 { return ws_err, ws_step; } }
+    for i in ro_dirs.len / 2 {
+        if !knix_windows_workspace::open_ro_root(workspace, ro_dirs[i * 2], ro_dirs[i * 2 + 1]) {
+            return 5, "opening read-only directory mount";
+        }
+    }
+    let st_err, st_step = start_persistent_ac(ac, pac);
+    if st_err != 0 { return st_err, st_step; }
+    let broker = writable || workspace.ro_count > 0 || net_broker_active;
+    var workspace_link = knix_workspace_transport::Link {};
+    if broker {
+        workspace_link.base = pac.out_view + output_mapping_size(false, false, OUTPUT_LIMIT);
+        workspace_link.events.request = pac.ws_req_ev;
+        workspace_link.events.reply = pac.ws_rep_ev;
+    }
+    let send_img = pac.sent_gen != image_gen;
+    let img_len: u64 = if send_img { image.len as u64 } else { 0 };
+    let header: u64[14] = [PROTOCOL_VERSION, img_len, arguments.len as u64, files.len as u64,
+                           pac.rep_done_ev, 0,
+                           if broker { pac.ws_req_ev } else { 0 },
+                           if broker { pac.ws_rep_ev } else { 0 },
+                           workspace.identity, scheduling,
+                           env.len as u64, cwd.len as u64, worker_timeout_ms, output_limit];
+    var hdr_wr: u32 = 0;
+    if knix_win::write_words(pac.req_w, header[0], SNAPSHOT_HEADER_SIZE as u32, hdr_wr, 0) == 0 ||
+       hdr_wr != (SNAPSHOT_HEADER_SIZE as u32) ||
+       (send_img && !pac_write_all(pac.req_w, image)) ||
+       (arguments.len != 0 && !pac_write_all(pac.req_w, arguments)) ||
+       (files.len != 0 && !pac_write_all(pac.req_w, files)) ||
+       (env.len != 0 && !pac_write_all(pac.req_w, env)) ||
+       (cwd.len != 0 && !pac_write_all(pac.req_w, cwd)) {
+        destroy_persistent_ac(pac);
+        return win_error(), "sending persistent AC request";
+    }
+    pac.sent_gen = image_gen;
+
+    let handles: u64[3] = [pac.process, pac.rep_done_ev, pac.ws_req_ev];
+    let nh: u32 = if broker { 3 } else { 2 };
+    let deadline = knix_win::tick_count() + timeout_ms;
+    var ok_done = false;
+    while true {
+        let now = knix_win::tick_count();
+        if now >= deadline {
+            destroy_persistent_ac(pac);
+            return 1460, "waiting for persistent AC worker";
+        }
+        let interval = (deadline - now) as u32;
+        let waited = knix_win::wait_for_handles(nh, handles[0], 0, interval);
+        if waited == 1 { ok_done = true; break; }
+        if waited == 2 && broker {
+            let req = knix_workspace_transport::read_request(workspace_link);
+            let served = if req.operation >= knix_workspace_transport::NET_OP_BASE {
+                serve_net(workspace_link)
+            } else {
+                knix_windows_workspace::serve(workspace, pac.process, workspace_link)
+            };
+            if !served {
+                destroy_persistent_ac(pac);
+                return 31, "servicing persistent AC workspace";
+            }
+            continue;
+        }
+        destroy_persistent_ac(pac);
+        if waited == 258 { return 1460, "waiting for persistent AC worker"; }
+        return 31, "waiting for persistent AC worker";
+    }
+    if !ok_done { destroy_persistent_ac(pac); return 31, "waiting for persistent AC worker"; }
+    var message: u64[1 + REPLY_WORDS] = [0; 1 + REPLY_WORDS];
+    let expected = (message.len * 8) as u32;
+    var received: u32 = 0;
+    if knix_win::read_words(pac.rep_r, message[0], expected, received, 0) == 0 ||
+       received != expected || message[0] != PROTOCOL_VERSION {
+        destroy_persistent_ac(pac);
+        return 13, "validating persistent AC reply";
+    }
+    for i in REPLY_WORDS { reply[i] = message[i + 1]; }
+    let persisted = knix_windows_workspace::flush_mappings(workspace);
+    if persisted < 0 { return 31, "persisting workspace mappings"; }
+    if reply[3] != 0 { destroy_persistent_ac(pac); return 0, ""; }
+    if reply[0] != 0 { return 0, ""; }
+    if reply[2] > output_limit || reply[1] > 255 {
+        destroy_persistent_ac(pac);
+        return 13, "checking guest output range";
+    }
+    if reply[2] == 0 { return 0, ""; }
+    output.resize(reply[2] as i64, 0);
+    knix_win::read_native_bytes(output[0], pac.out_view, reply[2]);
     return 0, "";
 }

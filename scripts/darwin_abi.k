@@ -23,6 +23,7 @@ fn emit_arm64_runtime() {
         emit(str("knix_darwin_", sym), str("b _", sym));
     }
     // Variadic libSystem wrappers (Apple ARM64 ABI passes variadic args on the stack).
+    emit("knix_darwin_fast_exit", "b __exit");
     emit("knix_darwin_fstat_full", "b _fstat");
     emit("knix_darwin_openat", """
     sub sp, sp, #32

@@ -188,7 +188,7 @@ void segments(void) {
 static int grant_valid(SchedulingGrant g) {
     return g.nice_g <= 40 && g.realtime_g <= 99 && g.deadline_g <= 1 &&
            g.mem_limit_mb_g <= 256 && (g.max_fds_g == 0 || (g.max_fds_g >= 8 && g.max_fds_g <= 256)) &&
-           g.max_procs_g <= 16;
+           g.max_procs_g <= 64;
 }
 
 void grants(void) {
@@ -204,6 +204,7 @@ void grants(void) {
             "only canonical in-range grants accepted");
     COVER(!valid && (word & (1ULL << 48)));
     COVER(!valid && decoded.max_fds_g == 7);
+    COVER(!valid && word == (65ULL << 40));
     SchedulingGrant g;
     ASSUME(grant_valid(g));
     decoded = knix_limit_calls_unpack_grant(knix_limit_calls_pack_grant(g), &valid);
@@ -212,5 +213,6 @@ void grants(void) {
             g.max_fds_g == decoded.max_fds_g && g.max_procs_g == decoded.max_procs_g,
             "grant round trip preserves all six fields");
     COVER(valid && g.deadline_g && g.max_fds_g == 256 && g.mem_limit_mb_g == 256 && g.max_procs_g == 16);
+    COVER(valid && g.deadline_g && g.max_fds_g == 256 && g.mem_limit_mb_g == 256 && g.max_procs_g == 64);
 }
 #endif

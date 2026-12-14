@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 root = Path("build/formal")
-expected = dict(grants=3, streams=2, credentials=2, limits=3, bounds=2, rounding=2, segments=3)
+expected = dict(grants=5, streams=2, credentials=2, limits=3, bounds=2, rounding=2, segments=3)
 
 
 def digest(path):

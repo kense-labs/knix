@@ -5,7 +5,7 @@ import domain.execution.thread_group;
 namespace knix_execution;
 
 let DEFAULT_PROCESS_LIMIT: i64 = 8;
-let PROCESS_LIMIT: i64 = 16;
+let PROCESS_LIMIT: i64 = 64;
 let INIT_PID: i32 = 1;
 
 struct ProcessExit {

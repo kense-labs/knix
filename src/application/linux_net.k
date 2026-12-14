@@ -240,7 +240,7 @@ fn sample_events(rt: const NetRuntime&, events: u32[:]) {
         knix_stat::put_field(fds[..],count*8,rt.slots[i].host_fd as u64,4);
         let mask = knix_ready_abi::READABLE | knix_ready_abi::WRITABLE | knix_ready_abi::POLLPRI |
                    knix_ready_abi::POLLRDHUP | knix_ready_abi::POLLRDBAND | knix_ready_abi::POLLWRBAND;
-        knix_stat::put_field(fds[..],count*8+4,mask as u64,2);
+        knix_stat::put_field(fds[..],count*8+4,mask,2);
         count += 1;
     }
     if count == 0 { return; }
@@ -249,7 +249,7 @@ fn sample_events(rt: const NetRuntime&, events: u32[:]) {
         knix_linux_kernel::buffer_address(fds[..]),count as u64,
         knix_linux_kernel::buffer_address(ts[..]),0,8);
     if rc > 0 {
-        for i in count { events[slots[i]] |= knix_elf::le16(fds[..],i*8+6) as u32; }
+        for i in count { events[slots[i]] |= knix_elf::le16(fds[..],i*8+6); }
     }
 }
 
@@ -789,7 +789,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
     if call == knix_abi::SYS_SOCKET {
         let dom = frame[1] & 0xffffffff;
         if dom != AF_INET && dom != AF_INET6 { return false, 0; }
-        if rt.cfg.mode == .Offline { return true, ERR_ENETUNREACH; }
+        if rt.cfg.mode == .Offline { return true, knix_abi::ERR_AFNOSUPPORT; }
         let raw_type = frame[2] & 0xffffffff;
         let base_t = raw_type & 0xf;
         if base_t != SOCK_STREAM && base_t != SOCK_DGRAM { return true, knix_abi::ERR_SOCKTNOSUPPORT; }

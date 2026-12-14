@@ -1,4 +1,5 @@
 import application.pod_net;
+import application.worker_proto;
 import std;
 import os;
 import application.darwin_fs;
@@ -85,6 +86,19 @@ root struct LoadedImage {
     brk_start: u64 = 0,
     interp_path: u8[>..] = [],
     stub_va: u64 = 0,
+    reserve_base: u64 = 0,
+    reserve_len: u64 = 0,
+}
+
+fn unmap_loaded_image(img: LoadedImage&) {
+    if img.reserve_base != 0 && img.reserve_len != 0 {
+        let _ = knix_darwin_rt::sys_munmap(img.reserve_base, img.reserve_len);
+    }
+    img.reserve_base = 0;
+    img.reserve_len = 0;
+    img.entry = 0;
+    img.stub_va = 0;
+    img.interp_path.clear();
 }
 
 // Reserve a 64 KiB-aligned high-VA region via XNU mmap, map all PT_LOAD segments,
@@ -234,6 +248,8 @@ fn load_elf_into_process(image: const u8[:], out: LoadedImage&) -> bool {
     out.phnum = e_phnum as u64;
     out.brk_start = align_up(max_vaddr + load_bias, PAGE_SIZE);
     out.stub_va = stub_va;
+    out.reserve_base = raw;
+    out.reserve_len = total_reserve;
     return true;
 }
 
@@ -1673,12 +1689,15 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     return ENOSYS;
 }
 
-fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs: u8[:][:],
-                    rw_dir: const u8[:], stdin_file: const u8[:],
-                    scheduling: knix_limit_calls::SchedulingGrant,
-                    identity: knix_identity_calls::IdentityGrant,
-                    read: Read, env_vars: u8[:][:], initial_cwd: const u8[:],
-                    exclusive: bool, net_cfg: knix_darwin_fs::NetConfig, elf_path: const u8[:] = "") -> i64 {
+fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: bool,
+                                already_sandboxed: bool,
+                                argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs: u8[:][:],
+                                rw_dir: const u8[:], stdin_file: const u8[:],
+                                has_inline_stdin: bool, inline_stdin: const u8[:],
+                                scheduling: knix_limit_calls::SchedulingGrant,
+                                identity: knix_identity_calls::IdentityGrant,
+                                read: Read, env_vars: u8[:][:], initial_cwd: const u8[:],
+                                exclusive: bool, net_cfg: knix_darwin_fs::NetConfig, elf_path: const u8[:] = "") -> i64 {
     if argv.len == 0 { return 126; }
     var st = GuestState {};
     var fs = knix_darwin_fs::DarwinFs {};
@@ -1749,7 +1768,10 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
 
     var stdin_data: u8[>..] = [];
     var has_stdin = false;
-    if stdin_file.len != 0 {
+    if has_inline_stdin {
+        stdin_data.append(inline_stdin);
+        has_stdin = true;
+    } else if stdin_file.len != 0 {
         if !read(stdin_file, knix_resources::MAX_FILE_BYTES, stdin_data) {
             report("invalid stdin file grant");
             return 126;
@@ -1759,28 +1781,31 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
     knix_darwin_fs::init_stdio(fs, has_stdin, stdin_data[..], st.grants.output_limit);
     knix_darwin_fs::fstr_set(fs.exe_path, argv[0]);
 
-    var image: u8[>..] = [];
-    if !read(if elf_path.len > 0 { elf_path } else { argv[0] }, knix_execution::MAX_IMAGE_BYTES, image) {
-        if elf_path.len > 0 || !knix_darwin_fs::read_mount_whole_file(fs, argv[0], knix_execution::MAX_IMAGE_BYTES as i64, image) {
-            report("cannot read ELF image");
+    var local_img = LoadedImage {};
+    if !has_preloaded {
+        var image: u8[>..] = [];
+        if !read(if elf_path.len > 0 { elf_path } else { argv[0] }, knix_execution::MAX_IMAGE_BYTES, image) {
+            if elf_path.len > 0 || !knix_darwin_fs::read_mount_whole_file(fs, argv[0], knix_execution::MAX_IMAGE_BYTES as i64, image) {
+                report("cannot read ELF image");
+                return 126;
+            }
+        }
+        if !load_elf_into_process(image[..], local_img) {
+            report("invalid or forbidden AArch64 ELF image");
             return 126;
         }
     }
-    var exec_img = LoadedImage {};
-    if !load_elf_into_process(image[..], exec_img) {
-        report("invalid or forbidden AArch64 ELF image");
-        return 126;
-    }
+    let active_img: const LoadedImage& = if has_preloaded { exec_img } else { local_img };
 
-    var entry_pc = exec_img.entry;
+    var entry_pc = active_img.entry;
     var interp_base: u64 = 0;
-    if exec_img.interp_path.len > 0 {
+    if active_img.interp_path.len > 0 {
         var interp_bytes: u8[>..] = [];
-        let ventry, vstat = knix_resources::resolve_path(files, knix_resources::DirectoryId {}, exec_img.interp_path[..]);
+        let ventry, vstat = knix_resources::resolve_path(files, knix_resources::DirectoryId {}, active_img.interp_path[..]);
         if vstat == .Found && ventry.kind == .File {
             let isz = knix_resources::file_size(files, knix_resources::FileId { ventry.resource });
             interp_bytes.append(knix_resources::file_bytes(files, knix_resources::FileId { ventry.resource }, 0, isz));
-        } else if !knix_darwin_fs::read_mount_whole_file(fs, exec_img.interp_path[..],
+        } else if !knix_darwin_fs::read_mount_whole_file(fs, active_img.interp_path[..],
                                                          knix_execution::MAX_IMAGE_BYTES as i64, interp_bytes) {
             report("missing ELF interpreter");
             return 126;
@@ -1794,7 +1819,7 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
         interp_base = interp_img.load_bias;
         st.stub_va = interp_img.stub_va;
     } else {
-        st.stub_va = exec_img.stub_va;
+        st.stub_va = active_img.stub_va;
     }
 
     let heap_limit_bytes = knix_limit_calls::arena_bytes(scheduling);
@@ -1822,17 +1847,19 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
         final_env.push("SSH_AUTH_SOCK=/run/krun-agent/ssh-agent.sock");
     }
     let guest_sp = build_initial_stack(stack_raw + GUEST_STACK_SIZE, argv, final_env[..],
-                                       exec_img, interp_base, st.creds);
+                                       active_img, interp_base, st.creds);
 
-    let net_mode_i: i32 = if fs.net.mode == .Online { 2 } else if fs.net.mode == .Loopback { 1 } else { 0 };
-    let ssh_sock_sb: const u8[:] = if fs.net.ssh_agent_enabled && fs.net.mode == .Online {
-        knix_darwin_fs::fstr_view(fs.net.ssh_agent_endpoint)
-    } else { "" };
-    var pod_dir: u8[>..] = [];
-    if fs.net.pod.id.len > 0 { pod_dir.append(knix_pod_net::directory(fs.net.pod)); }
-    if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], net_mode_i, ssh_sock_sb, pod_dir[..]) {
-        report("failed to apply macOS Seatbelt sandbox");
-        return 125;
+    if !already_sandboxed {
+        let net_mode_i: i32 = if fs.net.mode == .Online { 2 } else if fs.net.mode == .Loopback { 1 } else { 0 };
+        let ssh_sock_sb: const u8[:] = if fs.net.ssh_agent_enabled && fs.net.mode == .Online {
+            knix_darwin_fs::fstr_view(fs.net.ssh_agent_endpoint)
+        } else { "" };
+        var pod_dir: u8[>..] = [];
+        if fs.net.pod.id.len > 0 { pod_dir.append(knix_pod_net::directory(fs.net.pod)); }
+        if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], net_mode_i, ssh_sock_sb, pod_dir[..]) {
+            report("failed to apply macOS Seatbelt sandbox");
+            return 125;
+        }
     }
 
     if !knix_darwin_rt::install_signal_gates(alt_raw, ALT_STACK_SIZE) {
@@ -1860,4 +1887,311 @@ fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs
         }
     }
     return st.exit_code;
+}
+
+fn run_darwin<Read>(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs: u8[:][:],
+                    rw_dir: const u8[:], stdin_file: const u8[:],
+                    scheduling: knix_limit_calls::SchedulingGrant,
+                    identity: knix_identity_calls::IdentityGrant,
+                    read: Read, env_vars: u8[:][:], initial_cwd: const u8[:],
+                    exclusive: bool, net_cfg: knix_darwin_fs::NetConfig, elf_path: const u8[:] = "") -> i64 {
+    var empty_img = LoadedImage {};
+    return run_darwin_with_loaded(empty_img, false, false, argv, inputs, ro_dirs, rw_dirs, rw_dir,
+                                  stdin_file, false, "", scheduling, identity, read, env_vars,
+                                  initial_cwd, exclusive, net_cfg, elf_path);
+}
+
+fn darwin_read_exact(fd: i32, buf: u8[:]) -> bool {
+    var off: i64 = 0;
+    while off < buf.len {
+        let n = knix_darwin_rt::sys_read(fd, buf[off], (buf.len - off) as u64);
+        if n <= 0 {
+            if n < 0 && knix_darwin_rt::knix_darwin_errno() == 4 { continue; }
+            return false;
+        }
+        off += n;
+    }
+    return true;
+}
+
+fn darwin_write_all(fd: i32, buf: const u8[:]) -> bool {
+    var off: i64 = 0;
+    while off < buf.len {
+        let n = knix_darwin_rt::sys_write(fd, buf[off], (buf.len - off) as u64);
+        if n <= 0 {
+            if n < 0 && knix_darwin_rt::knix_darwin_errno() == 4 { continue; }
+            return false;
+        }
+        off += n;
+    }
+    return true;
+}
+
+fn darwin_stat_path(path: const u8[:], st: knix_darwin_rt::DarwinStat&) -> bool {
+    if path.len == 0 || path.len >= 4096 { return false; }
+    var cpath: u8[>..] = [];
+    cpath.append(path);
+    cpath.push(0);
+    return knix_darwin_rt::sys_fstatat(knix_darwin_rt::AT_FDCWD, cpath[0], st, 0) == 0;
+}
+
+fn build_worker_sandbox_key(payload: const u8[:], req: const knix_worker_proto::WorkerRequest&, out: u8[>..]&) {
+    out.clear();
+    out.push(req.net_mode);
+    out.push(0);
+    if (req.flags & knix_worker_proto::FLAG_SSH_ENABLED) != 0 {
+        out.append(knix_worker_proto::view(payload, req.ssh_endpoint));
+    }
+    out.push(0);
+    for i in req.ro_dirs.len / 2 {
+        out.append(knix_worker_proto::view(payload, req.ro_dirs[i * 2 + 1]));
+        out.push(0);
+    }
+    out.push(1);
+    for i in req.rw_dirs.len / 2 {
+        out.append(knix_worker_proto::view(payload, req.rw_dirs[i * 2 + 1]));
+        out.push(0);
+    }
+}
+
+// Persistent pre-fork warm worker with verified W^X RX image cache keyed by (path, dev, ino, size, mtime).
+// When FLAG_SEAL_WORKER is set, the worker applies Seatbelt ONCE to itself and every forked child inherits
+// the exact kernel MAC sandbox in 0 ms; any ELF or sandbox-profile change returns EXIT_RESPAWN_NEEDED (-2) fail-closed.
+fn run_darwin_worker<Read>(read: Read) -> i64 {
+    var cached_img = LoadedImage {};
+    var cached_valid = false;
+    var cached_path: u8[>..] = [];
+    var cached_dev: i32 = 0;
+    var cached_ino: u64 = 0;
+    var cached_size: i64 = 0;
+    var cached_mtime_s: i64 = 0;
+    var cached_mtime_ns: i64 = 0;
+    var worker_sealed = false;
+    var sealed_key: u8[>..] = [];
+    var req_sb_key: u8[>..] = [];
+    defer unmap_loaded_image(cached_img);
+
+    if !darwin_write_all(1, "KNIXW1\n") { return 1; }
+
+    var hdr: u8[4] = [0; 4];
+    var payload: u8[>..] = [];
+    var req = knix_worker_proto::WorkerRequest {};
+    var resp: u8[>..] = [];
+    var out_buf: u8[>..] = [];
+    var err_buf: u8[>..] = [];
+    var chunk: u8[16384] = [0; 16384];
+
+    loop {
+        if !darwin_read_exact(0, hdr[..]) { return 0; }
+        var hp: i64 = 0;
+        let plen, hok = knix_worker_proto::read_be32(hdr[..], hp);
+        if !hok || (plen as i64) <= 0 || (plen as i64) > knix_worker_proto::MAX_FRAME_BYTES { return 1; }
+        payload.resize(plen as i64, 0);
+        if !darwin_read_exact(0, payload[..]) { return 0; }
+        if !knix_worker_proto::decode_request(payload[..], req) {
+            knix_worker_proto::encode_response(126, "", "knix: malformed worker request\n", resp);
+            if !darwin_write_all(1, resp[..]) { return 1; }
+            continue;
+        }
+
+        var argv_s: u8[:][>..] = [];
+        for sp in req.argv { argv_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var env_s: u8[:][>..] = [];
+        for sp in req.env { env_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var ro_s: u8[:][>..] = [];
+        for sp in req.ro_dirs { ro_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var rw_s: u8[:][>..] = [];
+        for sp in req.rw_dirs { rw_s.push(payload[sp.off..(sp.off + sp.len)]); }
+        var empty_in: u8[:][0] = [];
+
+        let elf_sp = if req.elf_path.len > 0 { req.elf_path } else { req.argv[0] };
+        let elf_view = payload[elf_sp.off..(elf_sp.off + elf_sp.len)];
+
+        // Check / populate verified RX image cache for static host ELFs.
+        var use_cached = false;
+        var st_buf = knix_darwin_rt::DarwinStat {};
+        if darwin_stat_path(elf_view, st_buf) {
+            if cached_valid && cached_path[..] == elf_view &&
+               cached_dev == st_buf.dev && cached_ino == st_buf.ino &&
+               cached_size == st_buf.size && cached_mtime_s == st_buf.mtime_sec &&
+               cached_mtime_ns == st_buf.mtime_nsec {
+                use_cached = true;
+            } else if worker_sealed {
+                // Sealed worker cannot reload a new/modified ELF outside its Seatbelt profile; fail closed to respawn.
+                knix_worker_proto::encode_response(knix_worker_proto::EXIT_RESPAWN_NEEDED, "", "", resp);
+                if !darwin_write_all(1, resp[..]) { return 1; }
+                continue;
+            } else {
+                var img_bytes: u8[>..] = [];
+                if read(elf_view, knix_execution::MAX_IMAGE_BYTES, img_bytes) {
+                    var fresh = LoadedImage {};
+                    if load_elf_into_process(img_bytes[..], fresh) {
+                        if fresh.interp_path.len == 0 {
+                            unmap_loaded_image(cached_img);
+                            cached_img.entry = fresh.entry;
+                            cached_img.load_bias = fresh.load_bias;
+                            cached_img.phdr_va = fresh.phdr_va;
+                            cached_img.phent = fresh.phent;
+                            cached_img.phnum = fresh.phnum;
+                            cached_img.brk_start = fresh.brk_start;
+                            cached_img.stub_va = fresh.stub_va;
+                            cached_img.reserve_base = fresh.reserve_base;
+                            cached_img.reserve_len = fresh.reserve_len;
+                            cached_img.interp_path.clear();
+                            cached_valid = true;
+                            cached_path.clear();
+                            cached_path.append(elf_view);
+                            cached_dev = st_buf.dev;
+                            cached_ino = st_buf.ino;
+                            cached_size = st_buf.size;
+                            cached_mtime_s = st_buf.mtime_sec;
+                            cached_mtime_ns = st_buf.mtime_nsec;
+                            use_cached = true;
+                        } else {
+                            unmap_loaded_image(fresh);
+                        }
+                    }
+                }
+            }
+        } else if worker_sealed {
+            knix_worker_proto::encode_response(knix_worker_proto::EXIT_RESPAWN_NEEDED, "", "", resp);
+            if !darwin_write_all(1, resp[..]) { return 1; }
+            continue;
+        }
+
+        // Fail-closed Seatbelt inheritance: if worker is sealed, require exact sandbox profile match!
+        build_worker_sandbox_key(payload[..], req, req_sb_key);
+        if worker_sealed {
+            if req_sb_key[..] != sealed_key[..] {
+                knix_worker_proto::encode_response(knix_worker_proto::EXIT_RESPAWN_NEEDED, "", "", resp);
+                if !darwin_write_all(1, resp[..]) { return 1; }
+                continue;
+            }
+        } else if use_cached && (req.flags & knix_worker_proto::FLAG_SEAL_WORKER) != 0 {
+            var sb_ro: const u8[:][>..] = [];
+            var sb_rw: const u8[:][>..] = [];
+            for i in ro_s.len / 2 { sb_ro.push(ro_s[i * 2 + 1]); }
+            for i in rw_s.len / 2 { sb_rw.push(rw_s[i * 2 + 1]); }
+            let nm: i32 = req.net_mode as i32;
+            let ssh_ep: const u8[:] = if (req.flags & knix_worker_proto::FLAG_SSH_ENABLED) != 0 && nm == 2 {
+                knix_worker_proto::view(payload[..], req.ssh_endpoint)
+            } else { "" };
+            if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], nm, ssh_ep, "") {
+                knix_worker_proto::encode_response(125, "", "knix: worker seatbelt failed\n", resp);
+                if !darwin_write_all(1, resp[..]) { return 1; }
+                continue;
+            }
+            worker_sealed = true;
+            sealed_key.clear();
+            sealed_key.append(req_sb_key[..]);
+        }
+
+        var out_p: i32[2] = [-1, -1];
+        var err_p: i32[2] = [-1, -1];
+        if knix_darwin_rt::sys_pipe(out_p[0]) != 0 || knix_darwin_rt::sys_pipe(err_p[0]) != 0 {
+            if out_p[0] >= 0 { let _ = knix_darwin_rt::sys_close(out_p[0]); let _ = knix_darwin_rt::sys_close(out_p[1]); }
+            if err_p[0] >= 0 { let _ = knix_darwin_rt::sys_close(err_p[0]); let _ = knix_darwin_rt::sys_close(err_p[1]); }
+            knix_worker_proto::encode_response(125, "", "knix: worker pipe failed\n", resp);
+            if !darwin_write_all(1, resp[..]) { return 1; }
+            continue;
+        }
+
+        let pid = knix_darwin_rt::sys_fork();
+        if pid < 0 {
+            let _ = knix_darwin_rt::sys_close(out_p[0]); let _ = knix_darwin_rt::sys_close(out_p[1]);
+            let _ = knix_darwin_rt::sys_close(err_p[0]); let _ = knix_darwin_rt::sys_close(err_p[1]);
+            knix_worker_proto::encode_response(125, "", "knix: worker fork failed\n", resp);
+            if !darwin_write_all(1, resp[..]) { return 1; }
+            continue;
+        }
+        if pid == 0 {
+            let _ = knix_darwin_rt::sys_close(out_p[0]);
+            let _ = knix_darwin_rt::sys_close(err_p[0]);
+            let _ = knix_darwin_rt::sys_dup2(out_p[1], 1);
+            let _ = knix_darwin_rt::sys_dup2(err_p[1], 2);
+            let _ = knix_darwin_rt::sys_close(out_p[1]);
+            let _ = knix_darwin_rt::sys_close(err_p[1]);
+            let _ = knix_darwin_rt::sys_close(0);
+
+            var sched = knix_limit_calls::SchedulingGrant {
+                mem_limit_mb: req.mem_limit_mb,
+                max_procs: req.max_procs,
+                timeout_ms: req.timeout_ms,
+                output_limit_mb: req.output_limit_mb,
+            };
+            var ident = knix_identity_calls::IdentityGrant {};
+            ident.identity.uid = req.uid;
+            ident.identity.gid = req.gid;
+            var ncfg = knix_darwin_fs::NetConfig {
+                block_private: (req.flags & knix_worker_proto::FLAG_BLOCK_PRIVATE) != 0,
+            };
+            if req.net_mode == 1 { ncfg.mode = .Loopback; }
+            else if req.net_mode == 2 { ncfg.mode = .Online; }
+            else { ncfg.mode = .Offline; }
+            if req.hostname.len > 0 { ncfg.pod.hostname = knix_worker_proto::view(payload[..], req.hostname); }
+            if (req.flags & knix_worker_proto::FLAG_SSH_ENABLED) != 0 && req.ssh_endpoint.len > 0 {
+                knix_darwin_fs::fstr_set(ncfg.ssh_agent_endpoint, knix_worker_proto::view(payload[..], req.ssh_endpoint));
+                ncfg.ssh_agent_enabled = true;
+            }
+            let has_in = (req.flags & knix_worker_proto::FLAG_HAS_STDIN) != 0;
+            let in_view = knix_worker_proto::view(payload[..], req.stdin_bytes);
+            let cwd_view = knix_worker_proto::view(payload[..], req.cwd);
+            let excl = (req.flags & knix_worker_proto::FLAG_EXCLUSIVE) != 0;
+            let rc = run_darwin_with_loaded(cached_img, use_cached, worker_sealed, argv_s[..], empty_in[..],
+                                            ro_s[..], rw_s[..], "", "", has_in, in_view,
+                                            sched, ident, read, env_s[..], cwd_view, excl, ncfg, elf_view);
+            knix_darwin_rt::sys_fast_exit((rc & 255) as i32);
+        }
+
+        let _ = knix_darwin_rt::sys_close(out_p[1]);
+        let _ = knix_darwin_rt::sys_close(err_p[1]);
+        out_buf.clear();
+        err_buf.clear();
+        let out_cap: i64 = if req.output_limit_mb > 0 { (req.output_limit_mb as i64) * 1024 * 1024 } else { 4 * 1024 * 1024 };
+        var ofd = out_p[0];
+        var efd = err_p[0];
+        while ofd >= 0 || efd >= 0 {
+            var pfds: knix_darwin_rt::DarwinPollFd[2] = [knix_darwin_rt::DarwinPollFd {}, knix_darwin_rt::DarwinPollFd {}];
+            var nfds: u32 = 0;
+            var oi: i32 = -1;
+            var ei: i32 = -1;
+            if ofd >= 0 { oi = nfds as i32; pfds[nfds as i64] = knix_darwin_rt::DarwinPollFd { fd: ofd, events: 1, revents: 0 }; nfds += 1; }
+            if efd >= 0 { ei = nfds as i32; pfds[nfds as i64] = knix_darwin_rt::DarwinPollFd { fd: efd, events: 1, revents: 0 }; nfds += 1; }
+            let pr = knix_darwin_rt::sys_poll(pfds[0], nfds, -1);
+            if pr < 0 {
+                if knix_darwin_rt::knix_darwin_errno() == 4 { continue; }
+                break;
+            }
+            if oi >= 0 && pfds[oi as i64].revents != 0 {
+                let n = knix_darwin_rt::sys_read(ofd, chunk[0], chunk.len as u64);
+                if n > 0 {
+                    let take = if out_buf.len + n <= out_cap { n } else { out_cap - out_buf.len };
+                    if take > 0 { out_buf.append(chunk[..take]); }
+                } else if n == 0 || knix_darwin_rt::knix_darwin_errno() != 4 {
+                    let _ = knix_darwin_rt::sys_close(ofd);
+                    ofd = -1;
+                }
+            }
+            if ei >= 0 && pfds[ei as i64].revents != 0 {
+                let n = knix_darwin_rt::sys_read(efd, chunk[0], chunk.len as u64);
+                if n > 0 {
+                    let take = if err_buf.len + n <= out_cap { n } else { out_cap - err_buf.len };
+                    if take > 0 { err_buf.append(chunk[..take]); }
+                } else if n == 0 || knix_darwin_rt::knix_darwin_errno() != 4 {
+                    let _ = knix_darwin_rt::sys_close(efd);
+                    efd = -1;
+                }
+            }
+        }
+        if ofd >= 0 { let _ = knix_darwin_rt::sys_close(ofd); }
+        if efd >= 0 { let _ = knix_darwin_rt::sys_close(efd); }
+        var wstatus: i32 = 0;
+        while knix_darwin_rt::sys_waitpid(pid, wstatus, 0) < 0 {
+            if knix_darwin_rt::knix_darwin_errno() != 4 { break; }
+        }
+        let code: i32 = if (wstatus & 127) == 0 { (wstatus >> 8) & 255 } else { 128 + (wstatus & 127) };
+        knix_worker_proto::encode_response(code, out_buf[..], err_buf[..], resp);
+        if !darwin_write_all(1, resp[..]) { return 1; }
+    }
+    return 0;
 }

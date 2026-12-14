@@ -18,7 +18,7 @@ struct Limits {
     data: Limit = Limit {},
     stack: Limit = Limit { knix_execution::STACK_SIZE, knix_execution::STACK_SIZE },
     core: Limit = Limit { 0, 0 },
-    processes: Limit = Limit { 16, 16 },
+    processes: Limit = Limit { 64, 64 },
     open_files: Limit = Limit {},
     memory_lock: Limit = Limit { 65536, 65536 },
     address_space: Limit = Limit {},

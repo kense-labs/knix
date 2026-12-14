@@ -38,6 +38,8 @@ fn darwin_cli<Read>(read: Read) -> i64 {
     app.commands[c_insp].max_args = 1;
     let f_insp_json = kcli::app_add_flag(app, kcli::FlagSpec { command: c_insp, name: "json", kind: kcli::KIND_SWITCH, summary: "Emit JSON output", .. });
 
+    let c_worker = kcli::ensure_command_path(app, "worker", "Run persistent warm pre-fork worker over stdio");
+
     let c_run = kcli::ensure_command_path(app, "run", "Run a Linux ELF binary in zero-HV sandbox");
     app.commands[c_run].min_args = 1;
     app.commands[c_run].max_args = -1;
@@ -92,6 +94,9 @@ fn darwin_cli<Read>(read: Read) -> i64 {
     }
     if inv.command == c_insp {
         return knix_inspect::inspect_image(kcli::positional_text(inv, 0), read, kcli::resolved_active(inv, f_insp_json));
+    }
+    if inv.command == c_worker {
+        return knix_darwin_run::run_darwin_worker(read);
     }
     if inv.command == c_run {
         if !inv.literal || inv.positionals.len == 0 || inv.positionals.len >= argv.len ||

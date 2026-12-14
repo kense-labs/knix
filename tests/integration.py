@@ -203,14 +203,19 @@ def check_termination(binary):
                     runner.wait()
 
 
-def build_termination(binary, compiler):
-    subprocess.run([*compiler, "-static", "-no-pie", "-x", "c", "-", "-o", binary],
+def build_termination(binary, compiler, *, static=True):
+    flags = ["-static"] if static else []
+    subprocess.run([*compiler, *flags, "-no-pie", "-x", "c", "-", "-o", binary],
                    check=True, text=True, input=r"""
 #include <signal.h>
 #include <unistd.h>
 static void done(int sig) { _exit(sig == SIGTERM ? 42 : 1); }
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
+    if (*argv[1] == '/') {
+        execl(argv[1], argv[1], "handler", (char *)0);
+        return 4;
+    }
     if (*argv[1] == 'h') signal(SIGTERM, done);
     if (*argv[1] == 'i') signal(SIGTERM, SIG_IGN);
     if (write(1, "ready\n", 6) != 6) return 3;
@@ -219,6 +224,44 @@ int main(int argc, char **argv) {
     return 9;
 }
 """)
+
+
+def check_image_residency():
+    # An unmapped ELF trailer increases loader scratch, never guest memory.
+    # Measure just the supervisor, once the guest is running and can take SIGTERM.
+    with TemporaryDirectory(prefix="knix-image-") as folder:
+        small = Path(folder) / "small"
+        large = Path(folder) / "large"
+        build_termination(small, CC, static=False)
+        grants = collect_ro_dir_grants(small)
+        if not grants:
+            print("image residency check skipped without dynamic glibc")
+            return
+        shutil.copy(small, large)
+        os.truncate(large, small.stat().st_size + (8 << 20))
+
+        def sample(binary, replace):
+            args = [small, "/images/" + binary.name] if replace else [binary, "handler"]
+            cmd = [BUILD / "knix", "run", *grants, "--ro-dir", "/images", folder, "--", *args]
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, start_new_session=True) as runner:
+                try:
+                    assert select.select([runner.stdout], [], [], 5)[0]
+                    assert runner.stdout.readline() == b"ready\n", args
+                    fields = Path(f"/proc/{runner.pid}/smaps_rollup").read_text().splitlines()
+                    kib = next(int(line.split()[1]) for line in fields if line.startswith("Anonymous:"))
+                    os.killpg(runner.pid, signal.SIGTERM)
+                    assert runner.wait(timeout=3) == 42
+                    return kib
+                finally:
+                    if runner.poll() is None:
+                        runner.kill()
+                        runner.wait()
+
+        for replace in (False, True):
+            base = sample(small, replace)
+            padded = sample(large, replace)
+            assert padded - base < 2048, (replace, base, padded)
+            print("supervisor anonymous KiB", "execve" if replace else "launch", base, padded)
 
 
 def check_static_musl():
@@ -526,8 +569,9 @@ def check_rw_workspace():
         "    close(dfd);\n"
         "    CHECK(stat(\"created_via_link\", &st) == 0 && st.st_size == 2, 44);\n"
         "    CHECK(symlink(\"../../../../../../etc/passwd\", \"escape\") == 0, 45);\n"
-        "    CHECK(open(\"escape\", O_RDONLY) == -1 && errno == ENOENT, 46);\n"
-        "    CHECK(open(\"escape\", O_RDWR | O_CREAT, 0644) == -1 && errno == EROFS, 47);\n"
+        "    // Writable mounts reject an escaping target before looking up the destination.\n"
+        "    CHECK(open(\"escape\", O_RDONLY) == -1 && errno == EACCES, 46);\n"
+        "    CHECK(open(\"escape\", O_RDWR | O_CREAT, 0644) == -1 && errno == EACCES, 47);\n"
         "\n"
         "    // rename / renameat2 (NOREPLACE & EXCHANGE) + rmdir.\n"
         "    int f2 = open(\"f2\", O_CREAT | O_WRONLY, 0644);\n"
@@ -2880,8 +2924,17 @@ def check_ro_dir():
                 assert guest_dirs.returncode == 42 and guest_dirs.stdout == b"guest directory snapshots passed\n", guest_dirs
 
 
+def check_process_grant(*guest):
+    for limit in ("16", "17", "64"):
+        result = invoke("run", "--max-procs", limit, *guest)
+        assert result.returncode == 42 and not result.stderr, (limit, result)
+    rejected = invoke("run", "--max-procs", "65", *guest)
+    assert rejected.returncode == 2 and not rejected.stdout, rejected
+
+
 def check_x86_64():
     hello = build_fixture("hello")
+    check_process_grant("--", hello, "x")
     check_fork_failure(hello)
     check_nonregular_grant(hello)
     check_bootstrap_location(b"hello from knix\n", "--", hello, "x")
@@ -2981,6 +3034,7 @@ def check_aarch64():
     contents = FIXTURES / "data"
     contents.write_bytes(b"abcdef")
     check_bootstrap_location(b"hello from knix on aarch64\n", "--ro", "/input", contents, "--", hello, "/input")
+    check_process_grant("--ro", "/input", contents, "--", hello, "/input")
     native = subprocess.run([hello, contents], capture_output=True, timeout=5)
     guest = invoke("run", "--ro", "/input", contents, "--", hello, "/input")
     assert native.returncode == guest.returncode == 42, (native, guest)
@@ -3013,6 +3067,7 @@ if __name__ == "__main__":
     check_static_musl()
     check_ro_dir()
     check_dynamic_glibc()
+    check_image_residency()
     apps = app_report.start(BUILD)
     check_real_workloads()
     check_rw_workspace()

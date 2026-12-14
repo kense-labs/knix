@@ -196,7 +196,14 @@ export fn knix_fixture_main(argc: i32, argv: const u64[3]&) -> i32 {
     if !check_cursor(dir, guest) { return 97; }
     if !check_listing(path, root_inode, top_inode, sub_inode) { return 98; }
     if !check_filesystem(path, file, guest) { return 102; }
-    if guest && (open_path(child, "../../proc/self/status\0") != -2 || open_path(dir, "top\0", 1) != -30) { return 99; }
+    if guest {
+        // The guest has a synthetic status file, but no access to the host's proc tree.
+        let status = open_path(child, "../../proc/self/status\0");
+        var prefix: u8[14] = [0; 14];
+        if status < 0 || read(status, prefix[..]) != prefix.len ||
+           !matches(prefix[..], "Name:\tkrun-job") || knix_host_file::close(status) != 0 { return 103; }
+        if open_path(child, "../../proc/self/auxv\0") != -2 || open_path(dir, "top\0", 1) != -30 { return 99; }
+    }
     if knix_host_file::close(child) != 0 || knix_host_file::close(file) != 0 || knix_host_file::close(dir) != 0 { return 100; }
     let message = "guest directory snapshots passed\n";
     return if knix_linux_file::write(1, message) == message.len { 42 } else { 101 };

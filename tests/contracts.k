@@ -1282,7 +1282,7 @@ fn check_dynamic_quotas() {
     assert(!knix_limit_calls::grant_option(grant, "--max-fds", "4"));
     assert(!knix_limit_calls::grant_option(grant, "--max-fds", "512"));
     assert(!knix_limit_calls::grant_option(grant, "--max-procs", "0"));
-    assert(!knix_limit_calls::grant_option(grant, "--max-procs", "32"));
+    assert(!knix_limit_calls::grant_option(grant, "--max-procs", "65"));
     grant.nice = 25;
     grant.realtime = 50;
     grant.deadline = true;
@@ -1510,7 +1510,7 @@ fn check_domain_modules() {
     assert(knix_limits::change(limits, .FileSize, knix_limits::Limit { 4096, 16384 }) == .Permission);
     assert(knix_limits::current(limits, .Cpu).soft == knix_limits::INFINITY);
     assert(knix_limits::current(limits, .Data).soft == knix_limits::INFINITY);
-    assert(knix_limits::current(limits, .Processes).soft == 16);
+    assert(knix_limits::current(limits, .Processes).soft == 64);
     assert(knix_limits::current(limits, .MemoryLock).soft == 65536);
     assert(knix_limits::current(limits, .AddressSpace).soft == knix_limits::INFINITY);
     assert(knix_limits::change(limits, .AddressSpace, knix_limits::Limit { 1048576, 2097152 }) == .None);

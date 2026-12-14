@@ -12,7 +12,7 @@ namespace knix_cli;
 
 let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--net offline|loopback|online] [--block-private] [--egress-allow-domains CSV] [--egress-deny-domains CSV] [--ssh-agent [auto|PATH]] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG...]\n";
 
-fn dispatch<Read, Run>(read: Read, run: Run, machine: i32, host: const u8[:]) -> i64 {
+fn dispatch<Read, Run, Worker>(read: Read, run: Run, worker: Worker, machine: i32, host: const u8[:]) -> i64 {
     var app = kcli::AppSpec { .. };
     kcli::app_init(app, "knix", "", "Zero-HV Linux ELF execution runtime");
     app.commands[0].require_subcommand = true;
@@ -27,6 +27,8 @@ fn dispatch<Read, Run>(read: Read, run: Run, machine: i32, host: const u8[:]) ->
     app.commands[c_insp].min_args = 1;
     app.commands[c_insp].max_args = 1;
     let f_insp_json = kcli::app_add_flag(app, kcli::FlagSpec { command: c_insp, name: "json", kind: kcli::KIND_SWITCH, summary: "Emit JSON output", .. });
+
+    let c_worker = kcli::ensure_command_path(app, "worker", "Run persistent warm worker over stdio");
 
     let c_run = kcli::ensure_command_path(app, "run", "Run a Linux ELF binary in zero-HV sandbox");
     app.commands[c_run].min_args = 1;
@@ -83,6 +85,9 @@ fn dispatch<Read, Run>(read: Read, run: Run, machine: i32, host: const u8[:]) ->
     }
     if inv.command == c_insp {
         return knix_inspect::inspect_image(kcli::positional_text(inv, 0), read, kcli::resolved_active(inv, f_insp_json));
+    }
+    if inv.command == c_worker {
+        return worker();
     }
     if inv.command == c_run {
         if !inv.literal || inv.positionals.len == 0 || inv.positionals.len >= argv.len ||
@@ -159,7 +164,10 @@ fn main_cli<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
         return knix_run::run_with_standard_streams(argv, inputs, ro_dirs, rw_dir, stdin_file, machine, scheduling, identity,
                                                    read, fork, use_tty, env_vars, initial_cwd, exclusive, rw_dirs, net_cfg, elf_path);
     };
-    return dispatch(read, run, machine, "linux");
+    let worker = fn[machine: i32, read: Read, fork: Fork]() -> i64 {
+        return knix_run::run_linux_worker(machine, read, fork);
+    };
+    return dispatch(read, run, worker, machine, "linux");
 }
 
 fn inspect_cli<Read>(read: Read) -> i64 {
@@ -170,5 +178,6 @@ fn inspect_cli<Read>(read: Read) -> i64 {
                  _net_cfg: knix_net_config::NetConfig, _elf_path: const u8[:]) -> i64 {
         return knix_run::unavailable();
     };
-    return dispatch(read, run, 0, "macos");
+    let worker = fn() -> i64 { return knix_run::unavailable(); };
+    return dispatch(read, run, worker, 0, "macos");
 }
