@@ -60,7 +60,18 @@ struct MountEntry {
     root_fd: i32 = -1,
 }
 
+struct Watch {
+    owner: i64 = 0,
+    target: i64 = 0,
+    fd: i64 = -1,
+    live_fd: i64 = -1,
+    mask: u32 = 0,
+    data: u64 = 0,
+    disabled: bool = false,
+}
+
 struct FdEntry {
+    description: i64 = 0,
     kind: FdKind = .Free,
     host_fd: i32 = -1,
     port_lock: i32 = -1,
@@ -94,6 +105,8 @@ root struct DarwinFs {
     root_reserved: u8[>..] = [],
     mounts: MountEntry[MAX_MOUNTS] = [MountEntry {}; MAX_MOUNTS],
     mount_count: i64 = 0,
+    serial: i64 = 0,
+    watches: Watch[256] = [Watch {};256],
     fds: FdEntry[MAX_FDS] = [FdEntry {}; MAX_FDS],
     cwd: FixedStr = FixedStr {},
     umask: u32 = 0x12,

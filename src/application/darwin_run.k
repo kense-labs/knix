@@ -339,7 +339,121 @@ struct GuestState {
     stub_va: u64 = 0,
     exited: bool = false,
     exit_code: i64 = 0,
-    tid_clear_addr: u64 = 0,
+    current: i64 = 0,
+    active: i64 = 1,
+    next_tid: i64 = 0,
+    threads: Thread[32] = [Thread {};32],
+}
+
+struct Thread {
+    tid: i64 = 0,
+    clear_addr: u64 = 0,
+    waiting: u64 = 0,
+    deadline: i64 = 0,
+    mask: u64 = 0xffffffff,
+    context: knix_darwin_rt::DarwinRegs = knix_darwin_rt::DarwinRegs {},
+}
+
+fn wake_threads(st: GuestState&, addr: u64, count: i64, mask: u64) -> i64 {
+    var n: i64 = 0;
+    for i in st.threads.len {
+        if n >= count { break; }
+        if st.threads[i].waiting == addr && (st.threads[i].mask & mask) != 0 {
+            st.threads[i].waiting = 0;
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn thread_clone(st: GuestState&, regs: const knix_darwin_rt::DarwinRegs&) -> i64 {
+    let flags = regs.x[0];
+    // Only threads sharing the address space, files, fs and signal handlers.
+    if (flags & 0x10f00) != 0x10f00 || (flags & 0xfffffffffe80f0ff) != 0 { return EINVAL; }
+    if regs.x[1] == 0 || (regs.x[1] & 15) != 0 { return EINVAL; }
+    if (flags & 0x100000) != 0 && !guest_ptr_ok(regs.x[2],4) { return EFAULT; }
+    if (flags & 0x1200000) != 0 && !guest_ptr_ok(regs.x[4],4) { return EFAULT; }
+    for i in st.threads.len {
+        if st.threads[i].tid != 0 { continue; }
+        st.next_tid += 1;
+        let t: Thread& = st.threads[i];
+        t = Thread { tid: st.next_tid, context: regs };
+        t.context.x[0] = 0;
+        t.context.sp = regs.x[1];
+        if (flags & 0x80000) != 0 { t.context.tpidr = regs.x[3]; }
+        if (flags & 0x200000) != 0 { t.clear_addr = regs.x[4]; }
+        var raw: u8[4] = [0;4];
+        knix_darwin_fs::put_le32(raw[..],0,t.tid as u64);
+        if (flags & 0x100000) != 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(regs.x[2],raw[0],4); }
+        if (flags & 0x1000000) != 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(regs.x[4],raw[0],4); }
+        st.active += 1;
+        return t.tid;
+    }
+    return EAGAIN;
+}
+
+// Cooperative Linux threads share one guest address space. Only a syscall
+// boundary can hand the CPU to another guest stack and TLS context.
+fn schedule(st: GuestState&, regs: knix_darwin_rt::DarwinRegs&) {
+    st.threads[st.current].context = regs;
+    loop {
+        let now = knix_darwin_rt::monotonic_ms();
+        if st.deadline_ms > 0 && now >= st.deadline_ms {
+            st.exited = true;
+            st.exit_code = 124;
+            return;
+        }
+        for n in st.threads.len {
+            let i = (st.current+1+n) % st.threads.len;
+            let t: Thread& = st.threads[i];
+            if t.tid == 0 { continue; }
+            if t.waiting != 0 {
+                if t.deadline == 0 || now < t.deadline { continue; }
+                t.waiting = 0;
+                t.context.x[0] = (-110) as! u64;
+            }
+            st.current = i;
+            regs = t.context;
+            return;
+        }
+        var delay = knix_darwin_rt::DarwinTimespec { sec: 0, nsec: 1000000 };
+        let _ = knix_darwin_rt::sys_nanosleep(delay,0);
+    }
+}
+
+fn futex(st: GuestState&, addr: u64, op: u64, value: u64, timeout: u64, bits: u64) -> i64 {
+    if !guest_ptr_ok(addr,4) { return EFAULT; }
+    if (addr & 3) != 0 { return EINVAL; }
+    let cmd = op & 127;
+    let mask = if cmd == 9 || cmd == 10 { bits & 0xffffffff } else { 0xffffffff };
+    if mask == 0 { return EINVAL; }
+    if cmd == 1 || cmd == 10 { return wake_threads(st,addr,fd_arg(value),mask); }
+    if cmd != 0 && cmd != 9 { return ENOSYS; }
+    var word: u8[4] = [0;4];
+    let _ = knix_darwin_rt::knix_darwin_read_mem(word[0],addr,4);
+    if read_le32(word[..],0) != (value & 0xffffffff) { return EAGAIN; }
+    var end: i64 = 0;
+    if timeout != 0 {
+        if !guest_ptr_ok(timeout,16) { return EFAULT; }
+        var raw: u8[16] = [0;16];
+        let _ = knix_darwin_rt::knix_darwin_read_mem(raw[0],timeout,16);
+        let sec = read_le64(raw[..],0) as! i64;
+        let ns = read_le64(raw[..],8) as! i64;
+        if sec < 0 || ns < 0 || ns >= 1000000000 { return EINVAL; }
+        let now = knix_darwin_rt::monotonic_ms();
+        end = min(sec,9000000000000000)*1000 + (ns+999999)/1000000;
+        if cmd == 0 { end += now; }
+        else if (op & 256) != 0 {
+            var clock = knix_darwin_rt::DarwinTimespec {};
+            if knix_darwin_rt::sys_clock_gettime(knix_darwin_rt::D_CLOCK_REALTIME,clock) != 0 { return EINVAL; }
+            end += now - clock.sec*1000 - clock.nsec/1000000;
+        }
+        if end <= now { return -110; }
+    }
+    st.threads[st.current].waiting = addr;
+    st.threads[st.current].deadline = end;
+    st.threads[st.current].mask = mask;
+    return 0;
 }
 
 fn resolve_at_base(fs: const knix_darwin_fs::DarwinFs&, dirfd: i64, base_out: u8[>..]&) -> bool {
@@ -530,6 +644,7 @@ fn pipe_status(hfd:i32, update:bool, flags:u64) -> i64 {
 }
 
 fn duplicate_fd(fs: knix_darwin_fs::DarwinFs&, src: i64, dst: i64, cloexec: bool) -> i64 {
+    let _ = description(fs,src);
     var copy = fs.fds[src];
     copy.cloexec = cloexec;
     if copy.host_fd >= 0 && copy.kind != .StdOut && copy.kind != .StdErr && copy.kind != .StdInHost {
@@ -562,6 +677,7 @@ fn do_close(fs: knix_darwin_fs::DarwinFs&, fd: i64) -> i64 {
     if e.kind == .SshAgentProxy && fs.ssh_active_conns > 0 {
         fs.ssh_active_conns -= 1;
     }
+    forget_watches(fs,fd);
     fs.fds[fd] = knix_darwin_fs::FdEntry {};
     return 0;
 }
@@ -889,6 +1005,120 @@ fn guest_ptr_ok(addr: u64, len: u64) -> bool {
     return addr <= 0xffffffffffffffff - len;
 }
 
+// Linux arm64 epoll_event is 16 bytes, including padding before data.u64.
+// Keep registrations by open file description so dup and descriptor reuse
+// cannot forward an old event to a new pipe or socket.
+fn description(fs: knix_darwin_fs::DarwinFs&, fd: i64) -> i64 {
+    if fs.fds[fd].description == 0 {
+        fs.serial += 1;
+        fs.fds[fd].description = fs.serial;
+    }
+    return fs.fds[fd].description;
+}
+
+fn forget_watches(fs: knix_darwin_fs::DarwinFs&, fd: i64) {
+    let id = fs.fds[fd].description;
+    if id == 0 { return; }
+    var replacement: i64 = -1;
+    for i in knix_darwin_fs::MAX_FDS {
+        if i != fd && fs.fds[i].description == id { replacement = i; break; }
+    }
+    for i in fs.watches.len {
+        let w: knix_darwin_fs::Watch& = fs.watches[i];
+        if replacement < 0 && (w.owner == id || w.target == id) { w.owner = 0; }
+        else if w.target == id && w.live_fd == fd { w.live_fd = replacement; }
+    }
+}
+
+fn event_control(fs: knix_darwin_fs::DarwinFs&, ep: i64, op: u64, fd: i64, addr: u64) -> i64 {
+    if fd < 0 || fd >= fs.fds.len || fs.fds[fd].kind == .Free { return EBADF; }
+    if ep == fd { return EINVAL; }
+    if fs.fds[fd].kind != .Pipe && fs.fds[fd].kind != .Socket { return EPERM; }
+    if op < 1 || op > 3 { return EINVAL; }
+    let owner = fs.fds[ep].description;
+    let target = description(fs,fd);
+    var index: i64 = -1;
+    var empty: i64 = -1;
+    for i in fs.watches.len {
+        let w: const knix_darwin_fs::Watch& = fs.watches[i];
+        if w.owner == 0 { empty = i; }
+        if w.owner == owner && w.target == target && w.fd == fd { index = i; break; }
+    }
+    if index >= 0 && op == 1 { return EEXIST; }
+    if index < 0 && op != 1 { return ENOENT; }
+    if op == 2 { fs.watches[index].owner = 0; return 0; }
+    if !guest_ptr_ok(addr,16) { return EFAULT; }
+    var raw: u8[16] = [0;16];
+    let _ = knix_darwin_rt::knix_darwin_read_mem(raw[0],addr,16);
+    let mask = read_le32(raw[..],0);
+    // Only level-triggered IN/PRI/OUT, ERR/HUP and ONESHOT are supported.
+    if (mask & 0xbfffffe0) != 0 { return EOPNOTSUPP; }
+    if index < 0 { index = empty; }
+    if index < 0 { return ENOSPC; }
+    fs.watches[index] = knix_darwin_fs::Watch { owner: owner, target: target, fd: fd,
+        live_fd: fd, mask: mask, data: read_le64(raw[..],8) };
+    return 0;
+}
+
+fn event_wait(fs: knix_darwin_fs::DarwinFs&, ep: i64, addr: u64, limit: i64, timeout: i32) -> i64 {
+    if limit <= 0 || limit > 134217727 { return EINVAL; }
+    if !guest_ptr_ok(addr,16) { return EFAULT; }
+    var fds: knix_darwin_rt::DarwinPollFd[256] = [knix_darwin_rt::DarwinPollFd {};256];
+    var indices: i64[256] = [0;256];
+    var count: i64 = 0;
+    let start = fs.fds[ep].offset as i64;
+    for j in fs.watches.len {
+        let i = (start+j) % fs.watches.len;
+        let w: const knix_darwin_fs::Watch& = fs.watches[i];
+        if w.owner != fs.fds[ep].description || w.disabled { continue; }
+        indices[count] = i;
+        fds[count] = knix_darwin_rt::DarwinPollFd { fd: fs.fds[w.live_fd].host_fd, events: (w.mask & 7) as i16 };
+        count += 1;
+    }
+    let rc = knix_darwin_rt::sys_poll(fds[0],count as u32,timeout);
+    if rc < 0 { return knix_darwin_rt::last_linux_errno(); }
+    var sent: i64 = 0;
+    for j in count {
+        let events = fds[j].revents & 31;
+        if events == 0 { continue; }
+        let i = indices[j];
+        let w: knix_darwin_fs::Watch& = fs.watches[i];
+        var out: u8[16] = [0;16];
+        knix_darwin_fs::put_le32(out[..],0,events as u64);
+        knix_darwin_fs::put_le64(out[..],8,w.data);
+        let _ = knix_darwin_rt::knix_darwin_write_mem(addr+(sent as u64)*16,out[0],16);
+        w.disabled = (w.mask & 0x40000000) != 0;
+        fs.fds[ep].offset = (i+1) as u64;
+        sent += 1;
+        if sent == limit { break; }
+    }
+    return sent;
+}
+
+fn copy_socket_address(fs: knix_darwin_fs::DarwinFs&, fd: i64, daddr: u8[:], length: u32,
+                       a1: u64, a2: u64) -> i64 {
+    if length > 128 { return EINVAL; }
+    if !guest_ptr_ok(a1,128) || !guest_ptr_ok(a2,4) { return EFAULT; }
+    var dlen = length;
+    if fs.net.pod.id.len > 0 && fs.fds[fd].sock_domain == 2 {
+        var inet: u8[16] = [0;16];
+        let _ = knix_pod_net::peer(fs.net.pod,fs.fds[fd].sock_type == 2,daddr[..dlen],inet[..]);
+        for i in 16 { daddr[i] = inet[i]; }
+        daddr[1] = 2; dlen = 16;
+    }
+    let dfam = daddr[1];
+    let lfam: u16 = if dfam == 30 { 10 } else { dfam };
+    knix_darwin_fs::put_le16(daddr[..], 0, lfam);
+    var ulen: u8[4] = [0; 4];
+    let _ = knix_darwin_rt::knix_darwin_read_mem(ulen[0], a2, 4);
+    let cap = read_le32(ulen[..], 0);
+    let cp = min(cap, dlen) as u64;
+    if cp > 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(a1, daddr[0], cp); }
+    knix_darwin_fs::put_le32(ulen[..], 0, dlen);
+    let _ = knix_darwin_rt::knix_darwin_write_mem(a2, ulen[0], 4);
+    return 0;
+}
+
 fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const knix_resources::VirtualFiles&, regs: knix_darwin_rt::DarwinRegs&) -> i64 {
     if st.deadline_ms > 0 {
         let now = knix_darwin_rt::monotonic_ms();
@@ -906,6 +1136,22 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     let a4 = regs.x[4];
     let a5 = regs.x[5];
 
+    if nr == 20 {
+        if a0 != 0 && a0 != 0x80000 { return EINVAL; }
+        let slot = knix_darwin_fs::alloc_fd(fs);
+        if slot < 0 { return EMFILE; }
+        fs.fds[slot] = knix_darwin_fs::FdEntry { kind: .Epoll, cloexec: a0 != 0 };
+        let _ = description(fs,slot);
+        return slot;
+    }
+    if nr == 21 || nr == 22 {
+        let ep = fd_arg(a0);
+        if ep < 0 || ep >= fs.fds.len || fs.fds[ep].kind == .Free { return EBADF; }
+        if fs.fds[ep].kind != .Epoll { return EINVAL; }
+        if nr == 21 { return event_control(fs,ep,a1,fd_arg(a2),a3); }
+        if a4 != 0 { return EOPNOTSUPP; }
+        return event_wait(fs,ep,a1,fd_arg(a2),fd_arg(a3) as! i32);
+    }
     if nr == 63 {
         let n = min(a2, 1048576) as i64;
         if n == 0 { return 0; }
@@ -1253,7 +1499,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let cmd = a1;
         if cmd == 1 { return if fs.fds[fd].cloexec { 1 } else { 0 }; }
         if cmd == 2 { fs.fds[fd].cloexec = (a2 & 1) != 0; return 0; }
-        if fs.fds[fd].kind == .Pipe && (cmd == 3 || cmd == 4) {
+        if (fs.fds[fd].kind == .Pipe || fs.fds[fd].kind == .Socket) && (cmd == 3 || cmd == 4) {
             return pipe_status(fs.fds[fd].host_fd,cmd==4,a2);
         }
         if cmd == 3 { return fs.fds[fd].flags as i64; }
@@ -1375,18 +1621,38 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if rc == 0 && (prot & knix_darwin_rt::PROT_EXEC) != 0 { knix_darwin_rt::sys_icache_invalidate(start, len); }
         return if rc == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
     }
-    if nr == 233 { return 0; }
+    if nr == 233 {
+        // Darwin guest pages have no lazy-free state. Never claim that a
+        // MADV_FREE request was applied when the mapping stays resident.
+        if a2 == 8 { return EINVAL; }
+        return 0;
+    }
 
+    if nr == 93 && st.active > 1 {
+        let clear = st.threads[st.current].clear_addr;
+        if clear != 0 && guest_ptr_ok(clear,4) {
+            let _ = knix_darwin_rt::knix_darwin_zero_mem(clear,4);
+            let _ = wake_threads(st,clear,1,0xffffffff);
+        }
+        st.threads[st.current] = Thread {};
+        st.active -= 1;
+        return 0;
+    }
     if nr == 93 || nr == 94 {
         st.exited = true;
         st.exit_code = (a0 & 0xff) as i64;
         return 0;
     }
     if nr == 220 {
-        if (a0 & 0x100) != 0 { return ENOSYS; }
+        if (a0 & 0x100) != 0 { return thread_clone(st,regs); }
+        if st.active > 1 { return EAGAIN; }
         let pid = knix_darwin_rt::sys_fork();
         if pid < 0 { return knix_darwin_rt::last_linux_errno(); }
-        if pid == 0 && a1 != 0 { regs.sp = a1; }
+        if pid == 0 {
+            if a1 != 0 { regs.sp = a1; }
+            st.next_tid = knix_darwin_rt::sys_getpid();
+            st.threads[st.current].tid = st.next_tid;
+        }
         return pid as i64;
     }
     if nr == 435 { return ENOSYS; }
@@ -1401,13 +1667,14 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         }
         return got as i64;
     }
-    if nr == 172 || nr == 178 { return knix_darwin_rt::sys_getpid() as i64; }
+    if nr == 178 { return st.threads[st.current].tid; }
+    if nr == 172 { return knix_darwin_rt::sys_getpid() as i64; }
     if nr == 173 { return 1; }
     if nr == 174 { return st.creds.user.real as i64; }
     if nr == 175 { return st.creds.user.effective as i64; }
     if nr == 176 { return st.creds.group.real as i64; }
     if nr == 177 { return st.creds.group.effective as i64; }
-    if nr == 96 { st.tid_clear_addr = a0; return knix_darwin_rt::sys_getpid() as i64; }
+    if nr == 96 { st.threads[st.current].clear_addr = a0; return st.threads[st.current].tid; }
     if nr == 99 { return 0; }
     if nr == 160 {
         var u: u8[390] = [0; 390];
@@ -1475,7 +1742,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let _ = knix_darwin_rt::knix_darwin_write_mem(a2, mask[0], 8);
         return 8;
     }
-    if nr == 98 { return 0; }
+    if nr == 98 { return futex(st,a0,a1,a2,a3,a5); }
 
     if nr == 221 {
         // execve(pathname, argv, envp)
@@ -1612,6 +1879,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         return if knix_darwin_rt::sys_listen(fs.fds[fd].host_fd, a1 as i32) == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
     }
     if nr == 202 || nr == 242 {
+        if nr == 242 && (a3 & ~0x80800) != 0 { return EINVAL; }
         let fd = (a0 & 0xffffffff) as! i32 as i64;
         if fd < 0 || fd >= knix_darwin_fs::MAX_FDS || fs.fds[fd].kind != .Socket { return ENOTSOCK; }
         let slot = knix_darwin_fs::alloc_fd(fs);
@@ -1624,6 +1892,13 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             kind: .Socket, host_fd: cfd, cloexec: nr == 242 && (a3 & 0x80000) != 0,
             sock_domain: fs.fds[fd].sock_domain, sock_type: fs.fds[fd].sock_type,
         };
+        let flags: u64 = if nr == 242 { a3 } else { 0 };
+        let status = pipe_status(cfd,true,flags);
+        if status < 0 { let _ = do_close(fs,slot); return status; }
+        if a1 != 0 {
+            let rc = copy_socket_address(fs,slot,daddr[..],dlen,a1,a2);
+            if rc < 0 { let _ = do_close(fs,slot); return rc; }
+        }
         return slot;
     }
     if nr == 203 { return do_connect(fs, fd_arg(a0), a1, a2); }
@@ -1724,24 +1999,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             knix_darwin_rt::sys_getpeername(fs.fds[fd].host_fd, daddr[0], dlen)
         };
         if rc != 0 { return knix_darwin_rt::last_linux_errno(); }
-        if fs.net.pod.id.len > 0 && fs.fds[fd].sock_domain == 2 {
-            var inet: u8[16] = [0;16];
-            if dlen > 128 { return EINVAL; }
-            let _ = knix_pod_net::peer(fs.net.pod,fs.fds[fd].sock_type == 2,daddr[..dlen],inet[..]);
-            for i in 16 { daddr[i] = inet[i]; }
-            daddr[1] = 2; dlen = 16;
-        }
-        let dfam = daddr[1];
-        let lfam: u16 = if dfam == 30 { 10 } else { dfam };
-        knix_darwin_fs::put_le16(daddr[..], 0, lfam);
-        var ulen: u8[4] = [0; 4];
-        let _ = knix_darwin_rt::knix_darwin_read_mem(ulen[0], a2, 4);
-        let cap = read_le32(ulen[..], 0);
-        let cp = min(cap, dlen) as u64;
-        if cp > 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(a1, daddr[0], cp); }
-        knix_darwin_fs::put_le32(ulen[..], 0, dlen);
-        let _ = knix_darwin_rt::knix_darwin_write_mem(a2, ulen[0], 4);
-        return 0;
+        return copy_socket_address(fs,fd,daddr[..],dlen,a1,a2);
     }
 
     return ENOSYS;
@@ -1927,6 +2185,8 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
 
     let now_ms = knix_darwin_rt::monotonic_ms();
     st.deadline_ms = if now_ms > 0 { now_ms + st.grants.timeout_ms } else { 0 };
+    st.next_tid = knix_darwin_rt::sys_getpid();
+    st.threads[0].tid = st.next_tid;
     let alarm_secs = ((st.grants.timeout_ms + 999) / 1000) as u32;
     if alarm_secs > 0 { let _ = knix_darwin_rt::sys_alarm(alarm_secs + 1); }
 
@@ -1936,6 +2196,9 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
         if trap == 1 {
             let ret = dispatch_syscall(st, fs, files, regs);
             regs.x[0] = ret as! u64;
+            if !st.exited && (st.active > 1 || st.threads[st.current].tid == 0 || st.threads[st.current].waiting != 0) {
+                schedule(st,regs);
+            }
         } else if trap == 5 {
             return 128 + 5;
         } else if trap >= 100 {
