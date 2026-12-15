@@ -81,3 +81,33 @@ int main(void) {
     return 0;
 }
 """)
+    check("fork_shared",r"""
+#include <sys/mman.h>
+#include <errno.h>
+#include <sys/wait.h>
+#include <unistd.h>
+int main(void) {
+ volatile int *shared=mmap(0,16384,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+ volatile int *private=mmap(0,16384,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+ if (shared==MAP_FAILED||private==MAP_FAILED) return 1;
+ *shared=5; *private=8;
+ pid_t pid=fork();
+ if (pid<0) return 2;
+ if (pid==0) {
+   if (*shared!=5 || *private!=8) _exit(6);
+   *shared=9; *private=3;
+   _exit(0);
+ }
+ int status=0;
+ if (waitpid(pid,&status,0)!=pid || status) return 3;
+ if (*private!=8) return 4;
+ if (*shared!=9) return 5;
+ if (mprotect((void*)shared,16384,PROT_READ|PROT_EXEC)!=-1 || errno!=EACCES) return 7;
+ if (munmap((void*)shared,16384)) return 8;
+ for (int i=0;i<150;i++) {
+   void *page=mmap(0,16384,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+   if (page==MAP_FAILED || munmap(page,16384)) return 9;
+ }
+ return 0;
+}
+""")

@@ -329,7 +329,13 @@ fn build_initial_stack(stack_top: u64, argv: u8[:][:], envp: const u8[:][:],
     return sp;
 }
 
+struct SharedMapping {
+    start: u64 = 0,
+    end: u64 = 0,
+}
+
 struct GuestState {
+    shared: SharedMapping[128] = [SharedMapping {};128],
     creds: knix_policy::Credentials = knix_policy::Credentials {},
     grants: knix_policy::GrantSet = knix_policy::GrantSet {},
     deadline_ms: i64 = 0,
@@ -1539,12 +1545,23 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let is_fixed = (a3 & 0x10) != 0;
         let is_anon = (a3 & 0x20) != 0;
         var dflags = knix_darwin_rt::MAP_PRIVATE | knix_darwin_rt::MAP_ANON;
+        var shared_slot: i64 = -1;
+        if is_anon && (a3 & 3) == 1 {
+            if (prot & knix_darwin_rt::PROT_EXEC) != 0 { return EACCES; }
+            if is_fixed { return EOPNOTSUPP; }
+            for i in st.shared.len {
+                if st.shared[i].end == 0 { shared_slot = i; break; }
+            }
+            if shared_slot < 0 { return ENOMEM; }
+            dflags = knix_darwin_rt::MAP_SHARED | knix_darwin_rt::MAP_ANON;
+        }
         if is_fixed { dflags |= knix_darwin_rt::MAP_FIXED; }
         let init_prot = if (prot & knix_darwin_rt::PROT_EXEC) != 0 || !is_anon {
             knix_darwin_rt::PROT_READ | knix_darwin_rt::PROT_WRITE
         } else { prot };
         let mp = knix_darwin_rt::sys_mmap(if is_fixed { a0 } else { 0 }, len, init_prot, dflags, -1, 0);
         if mp == knix_darwin_rt::MAP_FAILED { return ENOMEM; }
+        if shared_slot >= 0 { st.shared[shared_slot] = SharedMapping { start: mp, end: mp+len }; }
         if !is_anon {
             let fd = (a4 & 0xffffffff) as! i32 as i64;
             if fd < 0 || fd >= knix_darwin_fs::MAX_FDS { let _ = knix_darwin_rt::sys_munmap(mp, len); return EBADF; }
@@ -1597,6 +1614,14 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let prot = (a2 & 7) as i32;
         if (prot & knix_darwin_rt::PROT_WRITE) != 0 && (prot & knix_darwin_rt::PROT_EXEC) != 0 { return EACCES; }
         if a1 == 0 { return 0; }
+        // A forked writer can modify a shared page after validation.
+        // Shared data mappings must stay non-executable.
+        if (prot & knix_darwin_rt::PROT_EXEC) != 0 {
+            if a1 > 0xffffffffffffffff - a0 { return EINVAL; }
+            for i in st.shared.len {
+                if st.shared[i].end > a0 && st.shared[i].start < a0+a1 { return EACCES; }
+            }
+        }
         // Sub-16 KiB PROT_NONE guard-page mprotect must not strip permissions from live sibling 4 KiB pages.
         if prot == knix_darwin_rt::PROT_NONE {
             let start = align_up(a0, PAGE_SIZE);
@@ -2195,6 +2220,17 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
         let trap = knix_darwin_rt::knix_darwin_resume(regs);
         if trap == 1 {
             let ret = dispatch_syscall(st, fs, files, regs);
+            if regs.x[8] == 215 && ret == 0 {
+                // Reuse the slot only once every host page has been unmapped.
+                // A partial unmap conservatively retains the original range.
+                let start = align_up(regs.x[0],PAGE_SIZE);
+                let end = align_down(regs.x[0]+regs.x[1],PAGE_SIZE);
+                for i in st.shared.len {
+                    if st.shared[i].end != 0 && start <= st.shared[i].start && end >= st.shared[i].end {
+                        st.shared[i] = SharedMapping {};
+                    }
+                }
+            }
             regs.x[0] = ret as! u64;
             if !st.exited && (st.active > 1 || st.threads[st.current].tid == 0 || st.threads[st.current].waiting != 0) {
                 schedule(st,regs);
