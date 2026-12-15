@@ -175,3 +175,24 @@ int main(void) {
     return 0;
 }
 """)
+
+    check("shared_semaphore",r"""
+#include <semaphore.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+int main(void) {
+    sem_t *sem=mmap(0,4096,PROT_READ|PROT_WRITE,MAP_ANONYMOUS|MAP_SHARED,-1,0);
+    if(sem==MAP_FAILED || sem_init(sem,1,0)) return 1;
+    int child=fork(), status=0;
+    if(child<0) return 2;
+    if(!child) { usleep(40000); _exit(sem_post(sem)!=0); }
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME,&deadline);
+    ++deadline.tv_sec;
+    if(sem_timedwait(sem,&deadline)) return 3;
+    if(waitpid(child,&status,0)!=child || status) return 4;
+    return sem_destroy(sem);
+}
+""")

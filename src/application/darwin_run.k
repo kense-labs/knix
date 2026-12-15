@@ -442,6 +442,8 @@ struct Thread {
     tid: i64 = 0,
     clear_addr: u64 = 0,
     waiting: u64 = 0,
+    shared_wait: bool = false,
+    expected: u64 = 0,
     deadline: i64 = 0,
     mask: u64 = 0xffffffff,
     context: knix_darwin_rt::DarwinRegs = knix_darwin_rt::DarwinRegs {},
@@ -501,9 +503,20 @@ fn schedule(st: GuestState&, regs: knix_darwin_rt::DarwinRegs&) {
             let t: Thread& = st.threads[i];
             if t.tid == 0 { continue; }
             if t.waiting != 0 {
-                if t.deadline == 0 || now < t.deadline { continue; }
+                // A process-shared musl semaphore is posted in another fork
+                // worker. Recheck its word on each scheduler tick, even
+                // when that worker has no local thread to wake here.
+                var changed = false;
+                if t.shared_wait {
+                    var word: u8[4] = [0;4];
+                    let _ = knix_darwin_rt::knix_darwin_read_mem(word[0],t.waiting,4);
+                    changed = read_le32(word[..],0) != t.expected;
+                }
+                if !changed {
+                    if t.deadline == 0 || now < t.deadline { continue; }
+                    t.context.x[0] = (-110) as! u64;
+                }
                 t.waiting = 0;
-                t.context.x[0] = (-110) as! u64;
             }
             st.current = i;
             regs = t.context;
@@ -543,6 +556,8 @@ fn futex(st: GuestState&, addr: u64, op: u64, value: u64, timeout: u64, bits: u6
         }
         if end <= now { return -110; }
     }
+    st.threads[st.current].shared_wait = (op & 128) == 0;
+    st.threads[st.current].expected = value & 0xffffffff;
     st.threads[st.current].waiting = addr;
     st.threads[st.current].deadline = end;
     st.threads[st.current].mask = mask;
