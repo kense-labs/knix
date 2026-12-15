@@ -144,3 +144,34 @@ int main(void) {
     return close(fd);
 }
 """)
+
+    check("fork_signals",r"""
+#include <errno.h>
+#include <signal.h>
+#include <sys/epoll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static volatile sig_atomic_t count;
+static void notify(int sig) { if(sig==SIGUSR1) ++count; }
+int main(void) {
+    int ep=epoll_create1(0), status=0;
+    int parent=getpid();
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask,SIGUSR1);
+    if(ep<0 || signal(SIGUSR1,notify)==SIG_ERR || sigprocmask(SIG_BLOCK,&mask,0)) return 1;
+    int child=fork();
+    if(child<0) return 2;
+    if(!child) _exit(kill(parent,SIGUSR1) || kill(parent,SIGUSR1));
+    if(waitpid(child,&status,0)!=child || status || count) return 3;
+    if(sigprocmask(SIG_UNBLOCK,&mask,0) || count!=1) return 4;
+    if(kill(child,SIGUSR1)!=-1 || errno!=ESRCH) return 5;
+    child=fork();
+    if(child<0) return 6;
+    if(!child) { usleep(40000); _exit(kill(parent,SIGUSR1)!=0); }
+    struct epoll_event event;
+    if(epoll_wait(ep,&event,1,2000)!=-1 || errno!=EINTR || count!=2) return 7;
+    if(waitpid(child,&status,0)!=child || status) return 8;
+    return 0;
+}
+""")

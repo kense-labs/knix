@@ -405,7 +405,14 @@ struct SharedMapping {
     end: u64 = 0,
 }
 
+struct Disposition {
+    action: u8[32] = [0;32],
+}
+
 struct GuestState {
+    family: u64 = 0,
+    inbox: u64 = 0,
+    dispositions: Disposition[16] = [Disposition {};16],
     alarm: Alarm = Alarm {},
     child_action: u8[32] = [0;32],
     child_pid: i32 = 0,
@@ -1146,12 +1153,47 @@ fn event_control(fs: knix_darwin_fs::DarwinFs&, ep: i64, op: u64, fd: i64, addr:
     return 0;
 }
 
+// Darwin and Linux assign different numbers to user signals. Each fork
+// family has private shared mailboxes, indexed by Darwin PID (1..99999).
+// Byte zero denotes membership. Standard signals coalesce while blocked.
+fn member(st: GuestState&, pid: i64) -> u64 {
+    if pid <= 0 || pid >= 100000 { return 0; }
+    return st.family + (pid as u64)*16;
+}
+
+fn register_member(st: GuestState&, pid: i64) -> u64 {
+    let slot = member(st,pid);
+    var flag: u8 = 1;
+    if slot != 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(slot,flag,1); }
+    return slot;
+}
+
+fn forget_member(st: GuestState&, pid: i64) {
+    let slot = member(st,pid);
+    var empty: u8[16] = [0;16];
+    if slot != 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(slot,empty[0],16); }
+}
+
+fn routed_signal(sig: i64) -> bool {
+    return sig == 1 || sig == 2 || sig == 3 || sig == 10 || sig == 12 || sig == 15;
+}
+
+fn incoming(st: GuestState&) -> i64 {
+    var pending: u8[16] = [0;16];
+    let _ = knix_darwin_rt::knix_darwin_read_mem(pending[0],st.inbox,16);
+    for sig in pending.len {
+        if sig > 0 && pending[sig] != 0 && (st.threads[st.current].blocked & ((1 as u64) << (sig-1))) == 0 { return sig; }
+    }
+    return 0;
+}
+
 // Reap once and retain the status until the Linux caller consumes it.
 fn child_ready(st: GuestState&) -> bool {
     if st.child_pid == 0 && read_le64(st.child_action[..],0)>1 {
         var status: i32 = 0;
         let pid = knix_darwin_rt::sys_waitpid(-1,status,1);
         if pid > 0 {
+            forget_member(st,pid);
             st.child_pid = pid;
             st.child_status = status;
             st.child_pending = true;
@@ -1182,9 +1224,10 @@ fn event_wait(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, ep: i64, addr: u64
         let remaining = if timeout < 0 { -1 } else { max(0,timeout-(now-started)) };
         var wait = remaining;
         if st.alarm.delivery_tid == 0 {
+            if incoming(st) != 0 { return EINTR; }
+            if wait < 0 || wait > 50 { wait = 50; }
             if read_le64(st.child_action[..],0)>1 {
                 if child_ready(st) { return EINTR; }
-                if wait < 0 || wait > 50 { wait = 50; }
             }
             if st.alarm.expires != 0 && (st.threads[st.current].blocked & 8192) == 0 {
                 let left = st.alarm.expires-now;
@@ -1286,6 +1329,7 @@ struct Alarm {
     expires: i64 = 0,
     interval: i64 = 0,
     delivery_tid: i64 = 0,
+    saved_mask: u64 = 0,
     resume: knix_darwin_rt::DarwinRegs = knix_darwin_rt::DarwinRegs {},
 }
 
@@ -1325,17 +1369,41 @@ fn alarm_syscall(timer: Alarm&, setting: bool, value: u64, previous: u64) -> i64
 }
 
 // ITIMER_REAL belongs to the guest, independent of the host worker alarm.
-// Deliver a simple musl SIGALRM handler at the next syscall boundary.
+// Install a musl handler at a syscall boundary. The single saved frame
+// serializes deliveries until rt_sigreturn restores the interrupted mask.
+fn enter_handler(st: GuestState&, regs: knix_darwin_rt::DarwinRegs&, sig: i64, action: const u8[:]) {
+    let t: Thread& = st.threads[st.current];
+    st.alarm.delivery_tid = t.tid;
+    st.alarm.resume = regs;
+    st.alarm.saved_mask = t.blocked;
+    t.blocked |= read_le64(action,24) & ~0x40100;
+    if (read_le64(action,8) & 0x40000000) == 0 { t.blocked |= (1 as u64) << (sig-1); }
+    regs.x[0] = sig as u64;
+    regs.x[30] = read_le64(action,16);
+    regs.pc = read_le64(action,0);
+}
+
 fn alarm_delivery(st: GuestState&, regs: knix_darwin_rt::DarwinRegs&) {
     let timer: Alarm& = st.alarm;
     if timer.delivery_tid != 0 { return; }
+    let sig = incoming(st);
+    if sig != 0 {
+        var clear: u8 = 0;
+        let _ = knix_darwin_rt::knix_darwin_write_mem(st.inbox+(sig as u64),clear,1);
+        let action: const Disposition& = st.dispositions[sig];
+        let handler = read_le64(action.action[..],0);
+        if handler == 1 { return; }
+        if handler == 0 {
+            st.exited = true;
+            st.exit_code = 128+sig;
+            return;
+        }
+        enter_handler(st,regs,sig,action.action[..]);
+        return;
+    }
     if child_ready(st) && read_le64(st.child_action[..],0)>1 {
         st.child_pending = false;
-        timer.delivery_tid = st.threads[st.current].tid;
-        timer.resume = regs;
-        regs.x[0] = 17;
-        regs.x[30] = read_le64(st.child_action[..],16);
-        regs.pc = read_le64(st.child_action[..],0);
+        enter_handler(st,regs,17,st.child_action[..]);
         return;
     }
     if timer.expires == 0 || (st.threads[st.current].blocked & 8192) != 0 { return; }
@@ -1351,11 +1419,7 @@ fn alarm_delivery(st: GuestState&, regs: knix_darwin_rt::DarwinRegs&) {
         st.exit_code = 142;
         return;
     }
-    timer.delivery_tid = st.threads[st.current].tid;
-    timer.resume = regs;
-    regs.x[0] = 14;
-    regs.x[30] = restorer;
-    regs.pc = handler;
+    enter_handler(st,regs,14,timer.action[..]);
 }
 
 fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const knix_resources::VirtualFiles&, regs: knix_darwin_rt::DarwinRegs&) -> i64 {
@@ -1696,10 +1760,14 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if fd < 0 || fd >= knix_darwin_fs::MAX_FDS || fs.fds[fd].kind != .HostFile || fs.fds[fd].read_only { return EBADF; }
         return if knix_darwin_rt::sys_ftruncate(fs.fds[fd].host_fd, a1 as! i64) == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
     }
-    if nr == 82 || nr == 83 {
+    // A synchronous flush is stronger than a sync_file_range write hint.
+    if nr == 82 || nr == 83 || nr == 84 {
+        if nr == 84 && (a3 & ~7) != 0 { return EINVAL; }
         let fd = (a0 & 0xffffffff) as! i32 as i64;
         if fd < 0 || fd >= knix_darwin_fs::MAX_FDS { return EBADF; }
-        if fs.fds[fd].kind == .HostFile { let _ = knix_darwin_rt::sys_fsync(fs.fds[fd].host_fd); }
+        if fs.fds[fd].kind == .HostFile && knix_darwin_rt::sys_fsync(fs.fds[fd].host_fd) != 0 {
+            return knix_darwin_rt::last_linux_errno();
+        }
         return 0;
     }
     if nr == 81 { return 0; }
@@ -1950,6 +2018,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             }
             return err;
         }
+        if pid > 0 { let _ = register_member(st,pid); }
         if spawn && pid > 0 {
             let _ = knix_darwin_rt::sys_close(barrier[1]);
             var discard: u8 = 0;
@@ -1968,6 +2037,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             st.alarm.expires = 0;
             st.alarm.delivery_tid = 0;
             st.next_tid = knix_darwin_rt::sys_getpid();
+            st.inbox = register_member(st,st.next_tid);
             st.threads[st.current].tid = st.next_tid;
         }
         return pid as i64;
@@ -1984,6 +2054,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             st.child_pending = false;
         } else {
             got = knix_darwin_rt::sys_waitpid(requested,wstat,(a2 & 0xffffffff) as! i32);
+            if got > 0 && (wstat & 127) != 127 { forget_member(st,got); }
         }
         if got < 0 { return knix_darwin_rt::last_linux_errno(); }
         if a1 != 0 {
@@ -2056,7 +2127,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if nr == 102 && a1 == 0 { return EFAULT; }
         return alarm_syscall(st.alarm,nr == 103,a1,if nr == 103 { a2 } else { a1 });
     }
-    if nr == 134 && (a0 == 14 || a0 == 17) {
+    if nr == 134 && (a0 == 14 || a0 == 17 || routed_signal(a0 as! i64)) {
         if a3 != 8 { return EINVAL; }
         var action: u8[32] = [0;32];
         if a1 != 0 {
@@ -2067,10 +2138,12 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if a2 != 0 {
             if !guest_ptr_ok(a2,32) { return EFAULT; }
             if a0 == 17 { let _ = knix_darwin_rt::knix_darwin_write_mem(a2,st.child_action[0],32); }
+            else if a0 != 14 { let _ = knix_darwin_rt::knix_darwin_write_mem(a2,st.dispositions[a0].action[0],32); }
             else { let _ = knix_darwin_rt::knix_darwin_write_mem(a2,st.alarm.action[0],32); }
         }
         if a1 != 0 {
             if a0 == 17 { st.child_action = action; }
+            else if a0 != 14 { st.dispositions[a0].action = action; }
             else { st.alarm.action = action; }
         }
         return 0;
@@ -2098,6 +2171,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     }
     if nr == 139 {
         if st.alarm.delivery_tid != st.threads[st.current].tid { return EINVAL; }
+        st.threads[st.current].blocked = st.alarm.saved_mask;
         regs = st.alarm.resume;
         st.alarm.delivery_tid = 0;
         return regs.x[0] as! i64;
@@ -2210,6 +2284,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             if st.segments[i].id != 0 { let _ = release_segment(st.segments[i]); }
         }
         st.child_action = [0;32];
+        st.dispositions = [Disposition {};16];
         st.alarm = Alarm {};
         if st.spawn_notify >= 0 {
             let _ = knix_darwin_rt::sys_close(st.spawn_notify);
@@ -2221,8 +2296,15 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let sig = (if nr == 131 { a2 } else { a1 }) as i32;
         if sig == 0 && (nr != 129 || fd_arg(a0) <= 0) { return 0; }
         if nr == 129 {
-            let r = knix_darwin_rt::sys_kill((a0 & 0xffffffff) as! i32, sig);
-            return if r == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
+            let slot = member(st,fd_arg(a0));
+            if slot == 0 { return ESRCH; }
+            var live: u8 = 0;
+            let _ = knix_darwin_rt::knix_darwin_read_mem(live,slot,1);
+            if live == 0 { return ESRCH; }
+            if sig == 0 { return 0; }
+            if !routed_signal(sig) { return EOPNOTSUPP; }
+            let _ = knix_darwin_rt::knix_darwin_write_mem(slot+(sig as u64),live,1);
+            return 0;
         }
         return 0;
     }
@@ -2572,6 +2654,11 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
     let now_ms = knix_darwin_rt::monotonic_ms();
     st.deadline_ms = if now_ms > 0 { now_ms + st.grants.timeout_ms } else { 0 };
     st.next_tid = knix_darwin_rt::sys_getpid();
+    st.family = knix_darwin_rt::sys_mmap(0,1600000,knix_darwin_rt::PROT_READ | knix_darwin_rt::PROT_WRITE,
+        knix_darwin_rt::MAP_SHARED | knix_darwin_rt::MAP_ANON,-1,0);
+    if st.family == knix_darwin_rt::MAP_FAILED { return 125; }
+    st.inbox = register_member(st,st.next_tid);
+    if st.inbox == 0 { return 125; }
     st.threads[0].tid = st.next_tid;
     let alarm_secs = ((st.grants.timeout_ms + 999) / 1000) as u32;
     if alarm_secs > 0 { let _ = knix_darwin_rt::sys_alarm(alarm_secs + 1); }
