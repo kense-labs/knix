@@ -515,6 +515,20 @@ fn do_openat(fs: knix_darwin_fs::DarwinFs&, files: const knix_resources::Virtual
     return slot;
 }
 
+// Linux and Darwin use different O_NONBLOCK bits. The host open file
+// description is shared by dup, so read the current flags on each call.
+fn pipe_status(hfd:i32, update:bool, flags:u64) -> i64 {
+    let current=knix_darwin_rt::knix_darwin_fcntl_arg(hfd,knix_darwin_rt::D_F_GETFL,0);
+    if current<0 {return knix_darwin_rt::last_linux_errno();}
+    let bit=knix_darwin_rt::D_O_NONBLOCK;
+    if !update {return (current & 3) as i64 | (if (current & bit)!=0 {0x800} else {0});}
+    let next=if (flags & 0x800)!=0 {current | bit} else {current & ~bit};
+    if knix_darwin_rt::knix_darwin_fcntl_arg(hfd,knix_darwin_rt::D_F_SETFL,next)<0 {
+        return knix_darwin_rt::last_linux_errno();
+    }
+    return 0;
+}
+
 fn duplicate_fd(fs: knix_darwin_fs::DarwinFs&, src: i64, dst: i64, cloexec: bool) -> i64 {
     var copy = fs.fds[src];
     copy.cloexec = cloexec;
@@ -1183,6 +1197,16 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     if nr == 59 {
         var pfds: i32[2] = [-1, -1];
         if knix_darwin_rt::sys_pipe(pfds[0]) != 0 { return knix_darwin_rt::last_linux_errno(); }
+        if (a1 & 0x800) != 0 {
+            for i in 2 {
+                let status=pipe_status(pfds[i],true,a1);
+                if status<0 {
+                    let _=knix_darwin_rt::sys_close(pfds[0]);
+                    let _=knix_darwin_rt::sys_close(pfds[1]);
+                    return status;
+                }
+            }
+        }
         let rfd = knix_darwin_fs::alloc_fd(fs);
         if rfd < 0 { let _ = knix_darwin_rt::sys_close(pfds[0]); let _ = knix_darwin_rt::sys_close(pfds[1]); return EMFILE; }
         let cloexec = (a1 & 0x80000) != 0;
@@ -1202,6 +1226,9 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let cmd = a1;
         if cmd == 1 { return if fs.fds[fd].cloexec { 1 } else { 0 }; }
         if cmd == 2 { fs.fds[fd].cloexec = (a2 & 1) != 0; return 0; }
+        if fs.fds[fd].kind == .Pipe && (cmd == 3 || cmd == 4) {
+            return pipe_status(fs.fds[fd].host_fd,cmd==4,a2);
+        }
         if cmd == 3 { return fs.fds[fd].flags as i64; }
         if cmd == 4 { fs.fds[fd].flags = a2; return 0; }
         if cmd == 0 || cmd == 1030 {
