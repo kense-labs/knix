@@ -400,12 +400,17 @@ fn segment_call(st: GuestState&, nr: u64, arg: u64, size: u64, flags: u64) -> i6
 }
 
 struct SharedMapping {
+    requested: u64 = 0,
     start: u64 = 0,
     end: u64 = 0,
 }
 
 struct GuestState {
     alarm: Alarm = Alarm {},
+    child_action: u8[32] = [0;32],
+    child_pid: i32 = 0,
+    child_status: i32 = 0,
+    child_pending: bool = false,
     last_segment: i64 = 0,
     segments: Segment[32] = [Segment {};32],
     shared: SharedMapping[128] = [SharedMapping {};128],
@@ -1141,7 +1146,21 @@ fn event_control(fs: knix_darwin_fs::DarwinFs&, ep: i64, op: u64, fd: i64, addr:
     return 0;
 }
 
-fn event_wait(fs: knix_darwin_fs::DarwinFs&, ep: i64, addr: u64, limit: i64, timeout: i32) -> i64 {
+// Reap once and retain the status until the Linux caller consumes it.
+fn child_ready(st: GuestState&) -> bool {
+    if st.child_pid == 0 && read_le64(st.child_action[..],0)>1 {
+        var status: i32 = 0;
+        let pid = knix_darwin_rt::sys_waitpid(-1,status,1);
+        if pid > 0 {
+            st.child_pid = pid;
+            st.child_status = status;
+            st.child_pending = true;
+        }
+    }
+    return st.child_pending && (st.threads[st.current].blocked & 65536) == 0;
+}
+
+fn event_wait(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, ep: i64, addr: u64, limit: i64, timeout: i32) -> i64 {
     if limit <= 0 || limit > 134217727 { return EINVAL; }
     if !guest_ptr_ok(addr,16) { return EFAULT; }
     var fds: knix_darwin_rt::DarwinPollFd[256] = [knix_darwin_rt::DarwinPollFd {};256];
@@ -1156,7 +1175,26 @@ fn event_wait(fs: knix_darwin_fs::DarwinFs&, ep: i64, addr: u64, limit: i64, tim
         fds[count] = knix_darwin_rt::DarwinPollFd { fd: fs.fds[w.live_fd].host_fd, events: (w.mask & 7) as i16 };
         count += 1;
     }
-    let rc = knix_darwin_rt::sys_poll(fds[0],count as u32,timeout);
+    var rc: i32 = 0;
+    let started = knix_darwin_rt::monotonic_ms();
+    loop {
+        let now = knix_darwin_rt::monotonic_ms();
+        let remaining = if timeout < 0 { -1 } else { max(0,timeout-(now-started)) };
+        var wait = remaining;
+        if st.alarm.delivery_tid == 0 {
+            if read_le64(st.child_action[..],0)>1 {
+                if child_ready(st) { return EINTR; }
+                if wait < 0 || wait > 50 { wait = 50; }
+            }
+            if st.alarm.expires != 0 && (st.threads[st.current].blocked & 8192) == 0 {
+                let left = st.alarm.expires-now;
+                if left <= 0 { return EINTR; }
+                if wait < 0 || wait > left { wait = left; }
+            }
+        }
+        rc = knix_darwin_rt::sys_poll(fds[0],count as u32,wait as! i32);
+        if rc != 0 || wait == remaining { break; }
+    }
     if rc < 0 { return knix_darwin_rt::last_linux_errno(); }
     var sent: i64 = 0;
     for j in count {
@@ -1290,7 +1328,17 @@ fn alarm_syscall(timer: Alarm&, setting: bool, value: u64, previous: u64) -> i64
 // Deliver a simple musl SIGALRM handler at the next syscall boundary.
 fn alarm_delivery(st: GuestState&, regs: knix_darwin_rt::DarwinRegs&) {
     let timer: Alarm& = st.alarm;
-    if timer.expires == 0 || timer.delivery_tid != 0 || (st.threads[st.current].blocked & 8192) != 0 { return; }
+    if timer.delivery_tid != 0 { return; }
+    if child_ready(st) && read_le64(st.child_action[..],0)>1 {
+        st.child_pending = false;
+        timer.delivery_tid = st.threads[st.current].tid;
+        timer.resume = regs;
+        regs.x[0] = 17;
+        regs.x[30] = read_le64(st.child_action[..],16);
+        regs.pc = read_le64(st.child_action[..],0);
+        return;
+    }
+    if timer.expires == 0 || (st.threads[st.current].blocked & 8192) != 0 { return; }
     let now = knix_darwin_rt::monotonic_ms();
     if timer.expires > now { return; }
     if timer.interval > 0 { timer.expires = now + timer.interval - (now-timer.expires)%timer.interval; }
@@ -1349,7 +1397,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if fs.fds[ep].kind != .Epoll { return EINVAL; }
         if nr == 21 { return event_control(fs,ep,a1,fd_arg(a2),a3); }
         if a4 != 0 { return EOPNOTSUPP; }
-        return event_wait(fs,ep,a1,fd_arg(a2),fd_arg(a3) as! i32);
+        return event_wait(st,fs,ep,a1,fd_arg(a2),fd_arg(a3) as! i32);
     }
     if nr == 63 {
         let n = min(a2, 1048576) as i64;
@@ -1742,13 +1790,24 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let is_anon = (a3 & 0x20) != 0;
         var dflags = knix_darwin_rt::MAP_PRIVATE | knix_darwin_rt::MAP_ANON;
         var shared_slot: i64 = -1;
-        if is_anon && (a3 & 3) == 1 {
+        if (a3 & 3) == 1 {
             if (prot & knix_darwin_rt::PROT_EXEC) != 0 { return EACCES; }
             if is_fixed { return EOPNOTSUPP; }
             for i in st.shared.len {
                 if st.shared[i].end == 0 { shared_slot = i; break; }
             }
             if shared_slot < 0 { return ENOMEM; }
+            if !is_anon {
+                let fd = fd_arg(a4);
+                if fd < 0 || fd >= fs.fds.len || fs.fds[fd].kind != .HostFile { return EBADF; }
+                if (prot & knix_darwin_rt::PROT_WRITE) != 0 && fs.fds[fd].read_only { return EACCES; }
+                if a5 % PAGE_SIZE != 0 || a5 > 0x7fffffffffffffff { return EINVAL; }
+                let shared = knix_darwin_rt::sys_mmap(0,len,prot,knix_darwin_rt::MAP_SHARED,
+                    fs.fds[fd].host_fd,a5 as i64);
+                if shared == knix_darwin_rt::MAP_FAILED { return knix_darwin_rt::last_linux_errno(); }
+                st.shared[shared_slot] = SharedMapping { requested: a1, start: shared, end: shared+len };
+                return shared as! i64;
+            }
             dflags = knix_darwin_rt::MAP_SHARED | knix_darwin_rt::MAP_ANON;
         }
         if is_fixed { dflags |= knix_darwin_rt::MAP_FIXED; }
@@ -1757,7 +1816,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         } else { prot };
         let mp = knix_darwin_rt::sys_mmap(if is_fixed { a0 } else { 0 }, len, init_prot, dflags, -1, 0);
         if mp == knix_darwin_rt::MAP_FAILED { return ENOMEM; }
-        if shared_slot >= 0 { st.shared[shared_slot] = SharedMapping { start: mp, end: mp+len }; }
+        if shared_slot >= 0 { st.shared[shared_slot] = SharedMapping { requested: a1, start: mp, end: mp+len }; }
         if !is_anon {
             let fd = (a4 & 0xffffffff) as! i32 as i64;
             if fd < 0 || fd >= knix_darwin_fs::MAX_FDS { let _ = knix_darwin_rt::sys_munmap(mp, len); return EBADF; }
@@ -1798,6 +1857,16 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         return mp as! i64;
     }
     if nr == 215 {
+        // A shared allocation owns the entire final host page even if the
+        // originally requested byte length was smaller than a Darwin page.
+        for i in st.shared.len {
+            let m = st.shared[i];
+            if m.end != 0 && m.start == a0 && a1 >= m.requested && a1 <= m.end-m.start {
+                if knix_darwin_rt::sys_munmap(m.start,m.end-m.start) != 0 { return EINVAL; }
+                st.shared[i] = SharedMapping {};
+                return 0;
+            }
+        }
         // Only unmap complete 16 KiB host pages strictly inside [a0, a0 + a1) so 4 KiB sub-page
         // munmaps from musl/glibc never unmap an adjacent live 4 KiB region on the same 16 KiB page.
         if a1 == 0 { return EINVAL; }
@@ -1895,6 +1964,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
                 st.spawn_notify = barrier[1];
             }
             if a1 != 0 { regs.sp = a1; }
+            st.child_pid = 0; st.child_pending = false;
             st.alarm.expires = 0;
             st.alarm.delivery_tid = 0;
             st.next_tid = knix_darwin_rt::sys_getpid();
@@ -1905,7 +1975,16 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     if nr == 435 { return ENOSYS; }
     if nr == 260 {
         var wstat: i32 = 0;
-        let got = knix_darwin_rt::sys_waitpid((a0 & 0xffffffff) as! i32, wstat, (a2 & 0xffffffff) as! i32);
+        let requested = (a0 & 0xffffffff) as! i32;
+        var got: i32 = 0;
+        if st.child_pid > 0 && (requested == -1 || requested == st.child_pid) {
+            got = st.child_pid;
+            wstat = st.child_status;
+            st.child_pid = 0;
+            st.child_pending = false;
+        } else {
+            got = knix_darwin_rt::sys_waitpid(requested,wstat,(a2 & 0xffffffff) as! i32);
+        }
         if got < 0 { return knix_darwin_rt::last_linux_errno(); }
         if a1 != 0 {
             var raw: u8[4] = [0; 4];
@@ -1977,7 +2056,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if nr == 102 && a1 == 0 { return EFAULT; }
         return alarm_syscall(st.alarm,nr == 103,a1,if nr == 103 { a2 } else { a1 });
     }
-    if nr == 134 && a0 == 14 {
+    if nr == 134 && (a0 == 14 || a0 == 17) {
         if a3 != 8 { return EINVAL; }
         var action: u8[32] = [0;32];
         if a1 != 0 {
@@ -1987,9 +2066,13 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         }
         if a2 != 0 {
             if !guest_ptr_ok(a2,32) { return EFAULT; }
-            let _ = knix_darwin_rt::knix_darwin_write_mem(a2,st.alarm.action[0],32);
+            if a0 == 17 { let _ = knix_darwin_rt::knix_darwin_write_mem(a2,st.child_action[0],32); }
+            else { let _ = knix_darwin_rt::knix_darwin_write_mem(a2,st.alarm.action[0],32); }
         }
-        if a1 != 0 { st.alarm.action = action; }
+        if a1 != 0 {
+            if a0 == 17 { st.child_action = action; }
+            else { st.alarm.action = action; }
+        }
         return 0;
     }
     if nr == 135 {
@@ -2126,6 +2209,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         for i in st.segments.len {
             if st.segments[i].id != 0 { let _ = release_segment(st.segments[i]); }
         }
+        st.child_action = [0;32];
         st.alarm = Alarm {};
         if st.spawn_notify >= 0 {
             let _ = knix_darwin_rt::sys_close(st.spawn_notify);

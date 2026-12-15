@@ -91,3 +91,55 @@ int main(void) {
     return fired!=1;
 }
 """)
+
+    check("child_signal",r"""
+#include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <sys/epoll.h>
+#include <errno.h>
+static volatile sig_atomic_t notified;
+static void on_child(int sig) { notified=(sig==SIGCHLD); }
+int main(void) {
+    if(signal(SIGCHLD,on_child)==SIG_ERR) return 1;
+    int ep=epoll_create1(0),status=0;
+    int child=fork();
+    if(child<0 || ep<0) return 2;
+    if(child==0) {usleep(30000); _exit(17);}
+    struct epoll_event event;
+    if(epoll_wait(ep,&event,1,2000)!=-1 || errno!=EINTR || !notified) return 3;
+    if(waitpid(child,&status,WNOHANG)!=child || WEXITSTATUS(status)!=17) return 4;
+    if(waitpid(child,&status,WNOHANG)!=-1 || errno!=ECHILD) return 5;
+    return 0;
+}
+""")
+
+    check("shared_file",r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <sys/wait.h>
+int main(void) {
+    const char *path="/work/dsm";
+    int fd=open(path,O_CREAT|O_RDWR,0600);
+    if(fd<0 || ftruncate(fd,10976)) return 1;
+    volatile int *data=mmap(0,10976,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    if(data==MAP_FAILED || close(fd)) return 2;
+    data[0]=12;
+    int child=fork(), status=0;
+    if(!child) {
+        if(munmap((void*)data,10976)) _exit(3);
+        fd=open(path,O_RDWR);
+        data=mmap(0,10976,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+        if(data==MAP_FAILED || *data!=12) _exit(4);
+        *data=23;
+        _exit(0);
+    }
+    if(child<0 || waitpid(child,&status,0)!=child || status || *data!=23) return 5;
+    if(munmap((void*)data,10976)) return 6;
+    fd=open(path,O_RDONLY);
+    if(fd<0 || mmap(0,10976,PROT_WRITE,MAP_SHARED,fd,0)!=MAP_FAILED) return 7;
+    return close(fd);
+}
+""")
