@@ -856,6 +856,33 @@ fn do_bind(fs: knix_darwin_fs::DarwinFs&, fd: i64, addr_va: u64, addr_len: u64) 
     return if knix_darwin_rt::sys_bind(e.host_fd, daddr[0], dlen as u32) == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
 }
 
+// Linux arm64 flock is 32 bytes (type, whence, padding, start, length, pid).
+// Darwin uses a 24-byte flock (start, length, pid, type, whence).
+fn file_record_lock(fd: i32, cmd: u64, addr: u64) -> i64 {
+    if !guest_ptr_ok(addr,32) { return EFAULT; }
+    var guest: u8[32] = [0;32];
+    var host: u8[24] = [0;24];
+    let _ = knix_darwin_rt::knix_darwin_read_mem(guest[0],addr,32);
+    let kind = read_le16(guest[..],0);
+    if kind > 2 || (cmd == 5 && kind == 2) || read_le16(guest[..],2) > 2 { return EINVAL; }
+    for i in 16 { host[i] = guest[8+i]; }
+    host[20] = if kind == 0 { 1 } else if kind == 1 { 3 } else { 2 };
+    host[22] = guest[2];
+    // F_GETLK, F_SETLK, F_SETLKW are 5..7 on Linux and 7..9 on Darwin.
+    if knix_darwin_rt::knix_darwin_fcntl_lock(fd,(cmd+2) as i32,host[0]) < 0 {
+        return knix_darwin_rt::last_linux_errno();
+    }
+    if cmd == 5 {
+        guest[0] = if host[20] == 1 { 0 } else if host[20] == 3 { 1 } else { 2 };
+        if guest[0] != 2 {
+            guest[2] = host[22];
+            for i in 20 { guest[8+i] = host[i]; }
+        }
+        let _ = knix_darwin_rt::knix_darwin_write_mem(addr,guest[0],32);
+    }
+    return 0;
+}
+
 fn guest_ptr_ok(addr: u64, len: u64) -> bool {
     if len == 0 { return true; }
     if addr < 0x100000000 { return false; }
@@ -1231,6 +1258,10 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         }
         if cmd == 3 { return fs.fds[fd].flags as i64; }
         if cmd == 4 { fs.fds[fd].flags = a2; return 0; }
+        if cmd >= 5 && cmd <= 7 {
+            if fs.fds[fd].kind != .HostFile { return EBADF; }
+            return file_record_lock(fs.fds[fd].host_fd,cmd,a2);
+        }
         if cmd == 0 || cmd == 1030 {
             let nfd = knix_darwin_fs::alloc_fd(fs, a2 as i64);
             if nfd < 0 { return EMFILE; }

@@ -35,6 +35,7 @@ fn emit_arm64_runtime() {
     ret
     """);
 
+    emit("knix_darwin_fcntl_lock", "b _knix_darwin_fcntl_arg");
     emit("knix_darwin_fcntl_arg", """
     sub sp, sp, #32
     stp x29, x30, [sp, #16]
