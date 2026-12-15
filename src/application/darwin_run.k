@@ -2219,7 +2219,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     }
     if nr == 129 || nr == 130 || nr == 131 {
         let sig = (if nr == 131 { a2 } else { a1 }) as i32;
-        if sig == 0 { return 0; }
+        if sig == 0 && (nr != 129 || fd_arg(a0) <= 0) { return 0; }
         if nr == 129 {
             let r = knix_darwin_rt::sys_kill((a0 & 0xffffffff) as! i32, sig);
             return if r == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };

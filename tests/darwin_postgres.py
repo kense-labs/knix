@@ -110,6 +110,7 @@ int main(void) {
     if(epoll_wait(ep,&event,1,2000)!=-1 || errno!=EINTR || !notified) return 3;
     if(waitpid(child,&status,WNOHANG)!=child || WEXITSTATUS(status)!=17) return 4;
     if(waitpid(child,&status,WNOHANG)!=-1 || errno!=ECHILD) return 5;
+    if(kill(child,0)!=-1 || errno!=ESRCH) return 6;
     return 0;
 }
 """)
