@@ -1,0 +1,93 @@
+"""Exercise Linux interfaces used by initdb on the Darwin arm64 backend."""
+import tempfile
+from pathlib import Path
+from darwin_e2e import compile_c, run_knix
+
+with tempfile.TemporaryDirectory() as tmp:
+    work=Path(tmp)
+    def check(name,src):
+        program=compile_c(src,work/(name+".elf"),["-mcpu=generic+reserve_x18"])
+        _,result=run_knix(["run","--timeout","5000","--rw",str(work),"--",str(program)])
+        assert result.returncode==0,(name,result)
+        print("PASS Darwin "+name)
+
+    check("vector_io",r"""
+#define _GNU_SOURCE
+#include <sys/uio.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <string.h>
+int main(void) {
+    int fd=open("/work/vectors",O_CREAT|O_RDWR,0600);
+    if(fd<0) return 1;
+    char a[3]="ab",b[4]="cde";
+    struct iovec v[]={{a,2},{0,0},{b,3}};
+    if (pwritev(fd,v,3,17)!=5 || lseek(fd,0,SEEK_CUR)!=0) return 2;
+    if (preadv(fd,v,3,18)!=4 || memcmp(a,"bc",2) || memcmp(b,"de",2)) return 3;
+    if (lseek(fd,0,SEEK_CUR)!=0 || preadv(fd,v,3,22)!=0) return 4;
+    return close(fd);
+}
+""")
+
+    check("segments",r"""
+#include <errno.h>
+#include <sys/shm.h>
+#include <sys/wait.h>
+#include <unistd.h>
+int main(void) {
+    int id=shmget(123,56,IPC_CREAT|IPC_EXCL|0600);
+    if(id<0 || shmget(123,0,0)!=id) return 1;
+    if(shmget(123,56,IPC_CREAT|IPC_EXCL|0600)!=-1 || errno!=EEXIST) return 2;
+    volatile int *data=shmat(id,0,0);
+    if(data==(void*)-1 || *data) return 3;
+    *data=3;
+    int child=fork(),status=0;
+    if(child==0) { *data+=2; _exit(0); }
+    if(child<0 || waitpid(child,&status,0)!=child || status || *data!=5) return 4;
+    if(shmdt((void*)data)) return 5;
+    data=shmat(id,0,0);
+    if(data==(void*)-1 || *data!=5) return 6;
+    if(shmctl(id,IPC_RMID,0) || *data!=5) return 7;
+    if(shmget(123,0,0)!=-1 || errno!=ENOENT || shmdt((void*)data)) return 8;
+    return 0;
+}
+""")
+
+    check("spawn",r"""
+#include <spawn.h>
+#include <errno.h>
+#include <sys/wait.h>
+int main(int argc,char **argv) {
+    if(argc==2) return 7;
+    char *args[]={"/work/spawn.elf","child",0}, *env[]={0};
+    pid_t child;
+    if(posix_spawn(&child,"/work/absent",0,0,args,env)!=ENOENT) return 1;
+    if(posix_spawn(&child,args[0],0,0,args,env)) return 2;
+    int status=0;
+    if(waitpid(child,&status,0)!=child || !WIFEXITED(status) || WEXITSTATUS(status)!=7) return 3;
+    return 0;
+}
+""")
+
+    check("alarm",r"""
+#include <signal.h>
+#include <sys/time.h>
+#include <unistd.h>
+static volatile sig_atomic_t fired;
+static void callback(int sig) { if(sig==SIGALRM) fired++; }
+int main(void) {
+    struct itimerval armed={{0,0},{0,10000}}, zero={{0,0},{0,0}}, previous;
+    sigset_t set;
+    sigemptyset(&set); sigaddset(&set,SIGALRM);
+    if(signal(SIGALRM,callback)==SIG_ERR || sigprocmask(SIG_BLOCK,&set,0)) return 1;
+    if(setitimer(ITIMER_REAL,&armed,0)) return 2;
+    usleep(30000);
+    if(fired || sigprocmask(SIG_UNBLOCK,&set,0)) return 3;
+    if(fired!=1 || getitimer(ITIMER_REAL,&previous) || previous.it_value.tv_usec) return 4;
+    armed.it_value.tv_sec=1;
+    if(setitimer(ITIMER_REAL,&armed,0) || setitimer(ITIMER_REAL,&zero,&previous)) return 5;
+    if(!previous.it_value.tv_sec && !previous.it_value.tv_usec) return 6;
+    if(getitimer(ITIMER_REAL,&previous) || previous.it_value.tv_sec || previous.it_value.tv_usec) return 7;
+    return fired!=1;
+}
+""")
