@@ -5,6 +5,7 @@ import application.darwin_run;
 import application.diagnostics;
 import application.identity_calls;
 import application.inspect;
+import application.darwin_program;
 import application.resource_limit_calls;
 import kcli;
 
@@ -93,7 +94,7 @@ fn darwin_cli<Read>(read: Read) -> i64 {
         return knix_diagnostics::describe("version", "macos", 183);
     }
     if inv.command == c_insp {
-        return knix_inspect::inspect_image(kcli::positional_text(inv, 0), read, kcli::resolved_active(inv, f_insp_json));
+        return knix_darwin_program::inspect(kcli::positional_text(inv, 0), kcli::resolved_active(inv, f_insp_json));
     }
     if inv.command == c_worker {
         return knix_darwin_run::run_darwin_worker(read);

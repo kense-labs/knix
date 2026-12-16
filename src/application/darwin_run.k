@@ -1,5 +1,6 @@
 import application.pod_net;
 import application.worker_proto;
+import application.darwin_program;
 import std;
 import os;
 import application.darwin_fs;
@@ -2583,7 +2584,10 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
     var local_img = LoadedImage {};
     if !has_preloaded {
         var image: u8[>..] = [];
-        if !read(if elf_path.len > 0 { elf_path } else { argv[0] }, knix_execution::MAX_IMAGE_BYTES, image) {
+        defer knix_darwin_program::release(image);
+        let loaded = knix_darwin_program::read_program(if elf_path.len > 0 { elf_path } else { argv[0] },image);
+        if loaded < 0 { return 126; }
+        if loaded == 0 {
             if elf_path.len > 0 || !knix_darwin_fs::read_mount_whole_file(fs, argv[0], knix_execution::MAX_IMAGE_BYTES as i64, image) {
                 report("cannot read ELF image");
                 return 126;
@@ -2844,7 +2848,8 @@ fn run_darwin_worker<Read>(read: Read) -> i64 {
                 continue;
             } else {
                 var img_bytes: u8[>..] = [];
-                if read(elf_view, knix_execution::MAX_IMAGE_BYTES, img_bytes) {
+                defer knix_darwin_program::release(img_bytes);
+                if knix_darwin_program::read_program(elf_view,img_bytes) == 1 {
                     var fresh = LoadedImage {};
                     if load_elf_into_process(img_bytes[..], fresh) {
                         if fresh.interp_path.len == 0 {
