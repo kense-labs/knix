@@ -11,7 +11,9 @@ namespace knix_darwin_program;
 
 fn limit() -> i64 {
     var value: u8[>..] = [];
-    if !env("KNIX_PROGRAM_MIB", value) { return knix_execution::MAX_IMAGE_BYTES; }
+    // File length alone does not determine resident memory. Large inputs
+    // use positioned reads and bounded snapshots, even without a host cap.
+    if !env("KNIX_PROGRAM_MIB", value) { return 0x7fffffffffffffff; }
     return knix_program_budget::parse(value[..]);
 }
 

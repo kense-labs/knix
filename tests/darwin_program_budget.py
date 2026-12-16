@@ -35,7 +35,10 @@ def main():
         for invalid in ("0","63","513","96x","-1","9999999999999999999"):
             report=invoke(invalid,"inspect","--json",app,expected=2)
             assert json.loads(report.stdout)["error"]=="invalid_program_budget"
-        for budget in (None,64):
+        report=json.loads(invoke(None,"inspect","--json",app).stdout)
+        assert report["mapped_bytes"]>64*MIB
+        invoke(None,"run","--mem-limit","16","--",app,expected=100)
+        for budget in (64,65):
             report=invoke(budget,"inspect","--json",app,expected=2)
             assert json.loads(report.stdout)["error"]=="program_too_large"
             assert b"program_too_large" in invoke(budget,"run","--",app,expected=126).stderr
@@ -57,7 +60,9 @@ def main():
         with tiny.open("ab") as f:
             f.truncate(512*MIB+1)
         assert b"program_too_large" in invoke(512,"run","--",tiny,expected=126).stderr
-        print("PASS exact 512 MiB sparse file and over-budget rejection")
+        assert json.loads(invoke(None,"inspect","--json",tiny).stdout)==original
+        assert invoke(None,"run","--ro","/input",inp,"--",tiny,"/input",expected=42).stdout==b"hello from knix on aarch64\n"
+        print("PASS sparse file above 512 MiB by default and explicit budget rejection")
 
 
 if __name__ == "__main__":
