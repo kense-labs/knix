@@ -41,17 +41,17 @@ fn plan_load(image: const u8[:], plan: knix_execution::LoadPlan&) -> i64 {
 }
 
 fn plan_elf(image: const u8[:], plan: knix_execution::LoadPlan&, link: LinkInfo&, dynamic_bias: u64,
-            allow_entryless_object: bool = false) -> i64 {
+            allow_entryless_object: bool = false, image_limit: i64 = knix_execution::MAX_IMAGE_BYTES) -> i64 {
     let read = fn[image: const u8[:]](offset: i64, out: u8[:]) -> bool {
         if offset < 0 || offset > image.len || out.len > image.len - offset { return false; }
         for i in out.len { out[i] = image[offset + i]; }
         return true;
     };
-    return plan_reader(image.len, read, plan, link, dynamic_bias, allow_entryless_object);
+    return plan_reader(image.len, read, plan, link, dynamic_bias, allow_entryless_object, image_limit);
 }
 
 fn plan_reader<Read>(image_size: i64, read: Read, plan: knix_execution::LoadPlan&,
-                     link: LinkInfo&, dynamic_bias: u64, allow_entryless_object: bool = false) -> i64 {
+                     link: LinkInfo&, dynamic_bias: u64, allow_entryless_object: bool = false, image_limit: i64 = knix_execution::MAX_IMAGE_BYTES) -> i64 {
     plan = knix_execution::LoadPlan {};
     link = LinkInfo {};
     var header: u8[ELF_HEADER_SIZE] = [0; ELF_HEADER_SIZE];
@@ -74,7 +74,7 @@ fn plan_reader<Read>(image_size: i64, read: Read, plan: knix_execution::LoadPlan
     if phnum == 0 || phoff < (ELF_HEADER_SIZE as u64) || phoff > length || table_size > length - phoff {
         return INVALID_ELF;
     }
-    if phnum > 128 || image_size > knix_execution::MAX_IMAGE_BYTES { return UNSUPPORTED_LAYOUT; }
+    if phnum > 128 || image_size > image_limit { return UNSUPPORTED_LAYOUT; }
 
     var candidate = knix_execution::LoadPlan {};
     var links = LinkInfo { machine: machine };
