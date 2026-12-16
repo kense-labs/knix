@@ -29,6 +29,25 @@ int main(void) {
 }
 """)
 
+    check("truncate_path",r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+int main(void) {
+    int fd=open("/work/rel",O_CREAT|O_RDWR,0600);
+    if(fd<0 || write(fd,"abc",3)!=3 || chdir("/work")) return 1;
+    if(truncate("rel",1) || lseek(fd,0,SEEK_CUR)!=3) return 2;
+    char buf[4];
+    if(truncate("/work/rel",4) || pread(fd,buf,4,0)!=4 ||
+       buf[0]!='a' || buf[1] || buf[2] || buf[3]) return 3;
+    if(truncate("rel",-1)!=-1 || errno!=EINVAL) return 4;
+    if(truncate("absent",0)!=-1 || errno!=ENOENT) return 5;
+    if(truncate("/work/rel",0) || lseek(fd,0,SEEK_END)!=0) return 6;
+    return close(fd);
+}
+""")
+
     check("segments",r"""
 #include <errno.h>
 #include <sys/shm.h>

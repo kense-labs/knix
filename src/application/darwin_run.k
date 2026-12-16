@@ -1771,6 +1771,25 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         }
         return rc as i64;
     }
+    // Linux arm64 truncate(path, length). PostgreSQL truncates dropped
+    // relations by name before unlinking them at the next checkpoint.
+    if nr == 45 {
+        let length = a1 as! i64;
+        if length < 0 { return EINVAL; }
+        // Resolve through the guest mount like openat. Never create a
+        // missing relation or truncate before checking the file type.
+        let fd = do_openat(fs, files, -100, a0, 0x801, 0); // O_WRONLY | O_NONBLOCK
+        if fd < 0 { return fd; }
+        defer { let _ = do_close(fs, fd); }
+        let entry = fs.fds[fd];
+        if entry.kind == .HostDir { return EISDIR; }
+        if entry.kind != .HostFile { return EINVAL; }
+        var st = knix_darwin_rt::DarwinStat {};
+        if knix_darwin_rt::sys_fstat(entry.host_fd, st) != 0 { return knix_darwin_rt::last_linux_errno(); }
+        if (st.mode & 0xf000) != 0x8000 { return EINVAL; }
+        if knix_darwin_rt::sys_ftruncate(entry.host_fd, length) != 0 { return knix_darwin_rt::last_linux_errno(); }
+        return 0;
+    }
     if nr == 46 {
         let fd = (a0 & 0xffffffff) as! i32 as i64;
         if fd < 0 || fd >= knix_darwin_fs::MAX_FDS || fs.fds[fd].kind != .HostFile || fs.fds[fd].read_only { return EBADF; }
