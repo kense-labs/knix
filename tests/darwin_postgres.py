@@ -195,6 +195,34 @@ int main(void) {
 }
 """)
 
+    check("checkpoint_latch",r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <signal.h>
+#include <sys/epoll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static volatile sig_atomic_t wakes;
+static void latch(int sig) { if(sig==SIGURG) ++wakes; }
+int main(void) {
+    int parent=getpid(), status=0, ep=epoll_create1(0);
+    if(ep<0 || kill(parent,SIGURG)) return 1; // default disposition ignores SIGURG
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set,SIGURG);
+    if(signal(SIGURG,latch)==SIG_ERR || sigprocmask(SIG_BLOCK,&set,0)) return 2;
+    if(kill(parent,SIGURG) || kill(parent,SIGURG) || wakes) return 3;
+    if(sigprocmask(SIG_UNBLOCK,&set,0) || wakes!=1) return 4;
+    int child=fork();
+    if(child<0) return 5;
+    if(!child) { usleep(40000); _exit(kill(parent,SIGURG)!=0); }
+    struct epoll_event event;
+    if(epoll_wait(ep,&event,1,2000)!=-1 || errno!=EINTR || wakes!=2) return 6;
+    if(waitpid(child,&status,0)!=child || status) return 7;
+    return close(ep);
+}
+""")
+
     check("shared_semaphore",r"""
 #include <semaphore.h>
 #include <sys/mman.h>

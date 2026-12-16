@@ -406,6 +406,11 @@ struct SharedMapping {
     end: u64 = 0,
 }
 
+// Linux standard signals use their guest numbers as indices. Slot zero
+// records membership, and the mailbox is shared only by this fork family.
+let SIGNAL_SLOTS: i64 = 32;
+let PID_LIMIT: i64 = 100000;
+
 struct Disposition {
     action: u8[32] = [0;32],
 }
@@ -413,7 +418,7 @@ struct Disposition {
 struct GuestState {
     family: u64 = 0,
     inbox: u64 = 0,
-    dispositions: Disposition[16] = [Disposition {};16],
+    dispositions: Disposition[SIGNAL_SLOTS] = [Disposition {};SIGNAL_SLOTS],
     alarm: Alarm = Alarm {},
     child_action: u8[32] = [0;32],
     child_pid: i32 = 0,
@@ -1173,8 +1178,8 @@ fn event_control(fs: knix_darwin_fs::DarwinFs&, ep: i64, op: u64, fd: i64, addr:
 // family has private shared mailboxes, indexed by Darwin PID (1..99999).
 // Byte zero denotes membership. Standard signals coalesce while blocked.
 fn member(st: GuestState&, pid: i64) -> u64 {
-    if pid <= 0 || pid >= 100000 { return 0; }
-    return st.family + (pid as u64)*16;
+    if pid <= 0 || pid >= PID_LIMIT { return 0; }
+    return st.family + (pid as u64)*(SIGNAL_SLOTS as u64);
 }
 
 fn register_member(st: GuestState&, pid: i64) -> u64 {
@@ -1186,17 +1191,17 @@ fn register_member(st: GuestState&, pid: i64) -> u64 {
 
 fn forget_member(st: GuestState&, pid: i64) {
     let slot = member(st,pid);
-    var empty: u8[16] = [0;16];
-    if slot != 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(slot,empty[0],16); }
+    var empty: u8[SIGNAL_SLOTS] = [0;SIGNAL_SLOTS];
+    if slot != 0 { let _ = knix_darwin_rt::knix_darwin_write_mem(slot,empty[0],SIGNAL_SLOTS as u64); }
 }
 
 fn routed_signal(sig: i64) -> bool {
-    return sig == 1 || sig == 2 || sig == 3 || sig == 10 || sig == 12 || sig == 15;
+    return sig == 1 || sig == 2 || sig == 3 || sig == 10 || sig == 12 || sig == 15 || sig == 23;
 }
 
 fn incoming(st: GuestState&) -> i64 {
-    var pending: u8[16] = [0;16];
-    let _ = knix_darwin_rt::knix_darwin_read_mem(pending[0],st.inbox,16);
+    var pending: u8[SIGNAL_SLOTS] = [0;SIGNAL_SLOTS];
+    let _ = knix_darwin_rt::knix_darwin_read_mem(pending[0],st.inbox,SIGNAL_SLOTS as u64);
     for sig in pending.len {
         if sig > 0 && pending[sig] != 0 && (st.threads[st.current].blocked & ((1 as u64) << (sig-1))) == 0 { return sig; }
     }
@@ -1408,7 +1413,9 @@ fn alarm_delivery(st: GuestState&, regs: knix_darwin_rt::DarwinRegs&) {
         let _ = knix_darwin_rt::knix_darwin_write_mem(st.inbox+(sig as u64),clear,1);
         let action: const Disposition& = st.dispositions[sig];
         let handler = read_le64(action.action[..],0);
-        if handler == 1 { return; }
+        // PostgreSQL installs a SIGURG handler to wake its self-pipe.
+        // Without a handler, Linux ignores SIGURG.
+        if handler == 1 || (handler == 0 && sig == 23) { return; }
         if handler == 0 {
             st.exited = true;
             st.exit_code = 128+sig;
@@ -2319,7 +2326,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             if st.segments[i].id != 0 { let _ = release_segment(st.segments[i]); }
         }
         st.child_action = [0;32];
-        st.dispositions = [Disposition {};16];
+        st.dispositions = [Disposition {};SIGNAL_SLOTS];
         st.alarm = Alarm {};
         if st.spawn_notify >= 0 {
             let _ = knix_darwin_rt::sys_close(st.spawn_notify);
@@ -2692,7 +2699,7 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
     let now_ms = knix_darwin_rt::monotonic_ms();
     st.deadline_ms = if now_ms > 0 { now_ms + st.grants.timeout_ms } else { 0 };
     st.next_tid = knix_darwin_rt::sys_getpid();
-    st.family = knix_darwin_rt::sys_mmap(0,1600000,knix_darwin_rt::PROT_READ | knix_darwin_rt::PROT_WRITE,
+    st.family = knix_darwin_rt::sys_mmap(0,(PID_LIMIT*SIGNAL_SLOTS) as u64,knix_darwin_rt::PROT_READ | knix_darwin_rt::PROT_WRITE,
         knix_darwin_rt::MAP_SHARED | knix_darwin_rt::MAP_ANON,-1,0);
     if st.family == knix_darwin_rt::MAP_FAILED { return 125; }
     st.inbox = register_member(st,st.next_tid);
