@@ -31,7 +31,7 @@ fn enabled(fs: const dfs::DarwinFs&) -> bool {
 }
 
 fn address(views: const knix_execution::SharedViews&, slot: u64) -> u64 {
-    for i in views.used {
+    for i in views.entries.len {
         let v = views.entries[i];
         if v.video_slot == slot && v.writable && v.end-v.start == STRIDE { return v.start; }
     }

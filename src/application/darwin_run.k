@@ -457,7 +457,7 @@ fn replace_image(st: GuestState&, program: const LoadedImage&, loader: const Loa
     }
     st.mappings.ranges.clear();
     st.anonymous.spans.clear();
-    st.shared.used = 0;
+    st.shared.entries.clear();
     knix_execution::own_mapping(st.mappings,program.reserve_base,program.reserve_base+program.reserve_len);
     knix_execution::own_mapping(st.mappings,loader.reserve_base,loader.reserve_base+loader.reserve_len);
     knix_execution::own_mapping(st.mappings,stack,stack+GUEST_STACK_SIZE);
@@ -2442,13 +2442,11 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             if a0 > 0xffffffffffffffff-len { return EINVAL; }
             // V8 releases a shared view by replacing it with an inaccessible
             // private reservation. No bytes of the old backing survive mmap.
-            if is_anon && (a3&3)==2 && prot==0 {
-                if !knix_execution::can_remove_shared(st.shared,a0,a0+len) { return ENOMEM; }
-            } else if !knix_execution::allows_shared_protection(st.shared,a0,a0+len,false,true) { return EINVAL; }
+            if !(is_anon && (a3&3)==2 && prot==0) &&
+               !knix_execution::allows_shared_protection(st.shared,a0,a0+len,false,true) { return EINVAL; }
         }
         if (a3&3) == 1 {
             if (prot & knix_darwin_rt::PROT_EXEC) != 0 { return EACCES; }
-            if st.shared.used >= st.shared.entries.len { return ENOMEM; }
             var flags = knix_darwin_rt::MAP_SHARED;
             var host: i32 = -1;
             var writable = true;
@@ -2481,8 +2479,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
                 knix_anon::change(st.anonymous,base,base+len);
             }
             knix_execution::own_mapping(st.mappings,base,base+len);
-            st.shared.entries[st.shared.used] = knix_execution::SharedView {base,base+len,writable,video_slot};
-            st.shared.used += 1;
+            st.shared.entries.push(knix_execution::SharedView {base,base+len,writable,video_slot,base+a1});
             return base as! i64;
         }
         if (a3&3) != 2 { return EINVAL; }
@@ -2580,13 +2577,11 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         return mp as! i64;
     }
     if nr == 215 {
-        // Only unmap complete 16 KiB host pages strictly inside [a0, a0 + a1) so 4 KiB sub-page
-        // munmaps from musl/glibc never unmap an adjacent live 4 KiB region on the same 16 KiB page.
-        if a1 == 0 { return EINVAL; }
+        // Preserve partially occupied host pages except for known mmap tail padding.
+        if a1 == 0 || a0 > 0xffffffffffffffff-(PAGE_SIZE-1) || a1 > 0xffffffffffffffff-a0 { return EINVAL; }
         let start = align_up(a0, PAGE_SIZE);
-        let end = align_down(a0 + a1, PAGE_SIZE);
+        let end = knix_execution::shared_unmap_end(st.shared,start,a0+a1,align_down(a0+a1,PAGE_SIZE));
         if end <= start { return 0; }
-        if !knix_execution::can_remove_shared(st.shared,start,end) { return ENOMEM; }
         if knix_darwin_rt::sys_munmap(start, end-start) != 0 { return EINVAL; }
         knix_execution::forget_mapping(st.mappings,start,end);
         knix_execution::remove_shared(st.shared,start,end);

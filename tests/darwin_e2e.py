@@ -442,6 +442,26 @@ int main(void) {
     int status;
     if (waitpid(child,&status,0) != child || status) return 10;
     if (b[0] != 73 || anon[0] != 17) return 11;
+    // Live frame pools can exceed 512 mappings. All remain non-executable.
+    void *pool[768];
+    for (int i=0;i<768;i++) {
+        pool[i] = mmap(NULL,page,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+        if (pool[i] == MAP_FAILED) return 15;
+    }
+    for (int i=0;i<768;i++) {
+        if (mprotect(pool[i],page,PROT_EXEC|PROT_READ) != -1 || errno!=EACCES) return 16;
+        if (munmap(pool[i],page)) return 17;
+    }
+    // A sub-page unmap must preserve live siblings on Darwin. Conversely,
+    // unmapping a whole non-aligned frame must release its padded tail.
+    for (int i=0;i<1024;i++) {
+        size_t length = i%2 ? 426416 : 8192;
+        char *v = mmap(NULL,length,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+        if (v == MAP_FAILED) return 12;
+        v[length-1] = 77;
+        if (munmap(v,4096) || v[length-1]!=77) return 13;
+        if (munmap(v,length)) return 14;
+    }
     return 0;
 }
 """, tmp / "shared.elf")
