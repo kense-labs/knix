@@ -198,6 +198,15 @@ fn online_cpus() -> i64 {
 extern fn sys_close(fd: i32) -> i32 = "knix_darwin_close";
 // Kernel copyout reports EFAULT for read-only user buffers instead of
 // turning a failing guest query into a synchronous host memcpy fault.
+extern fn copyin_write(fd: i32, src: u64, count: u64) -> i64 = "knix_darwin_copyin_write";
+fn checked_copyin(src: u64, bytes: u8[:]) -> bool {
+    if bytes.len <= 0 || bytes.len > 512 { return false; }
+    var fds: i32[2] = [-1,-1];
+    if sys_pipe(fds) != 0 { return false; }
+    defer { for fd in fds { let _ = sys_close(fd); } }
+    let size = bytes.len as u64;
+    return copyin_write(fds[1],src,size) == bytes.len && sys_read(fds[0],bytes[0],size) == bytes.len;
+}
 extern fn copyout_read(fd: i32, dst: u64, count: u64) -> i64 = "knix_darwin_copyout_read";
 fn checked_copyout(dst: u64, bytes: const u8[:]) -> bool {
     if bytes.len <= 0 || bytes.len > 512 { return false; }

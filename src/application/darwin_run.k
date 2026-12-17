@@ -10,6 +10,7 @@ import application.darwin_text;
 import application.darwin_threads;
 import application.darwin_events;
 import application.darwin_notify;
+import application.darwin_video;
 import application.darwin_netlink;
 import domain.resources.event_counters;
 import application.darwin_rights;
@@ -800,6 +801,12 @@ fn do_openat(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const 
     if slot < 0 { return EMFILE; }
     let cloexec = (lflags & 0x80000) != 0;
 
+    if p == "/dev/video0" && knix_video::enabled(fs) {
+        if (lflags&0x10240)!=0 { return EINVAL; }
+        fs.fds[slot] = knix_darwin_fs::FdEntry {kind:.Video,flags:lflags,cloexec:cloexec};
+        knix_darwin_fs::fstr_set(fs.fds[slot].guest_path,p);
+        return slot;
+    }
     if p == "/dev/null" { fs.fds[slot] = knix_darwin_fs::FdEntry { kind: .DevNull, cloexec: cloexec }; return slot; }
     if p == "/dev/zero" { fs.fds[slot] = knix_darwin_fs::FdEntry { kind: .DevZero, cloexec: cloexec }; return slot; }
     if p == "/dev/full" { fs.fds[slot] = knix_darwin_fs::FdEntry { kind: .DevFull, cloexec: cloexec }; return slot; }
@@ -860,7 +867,7 @@ fn do_openat(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const 
 
     var rel: u8[>..] = [];
     let midx = knix_darwin_fs::resolve_mount(fs, p, rel);
-    if midx < 0 && (knix_darwin_fs::is_virtual_ancestor(fs,p) || proc_dir(p) || task != 0) {
+    if midx < 0 && ((p=="/dev" && knix_video::enabled(fs)) || knix_darwin_fs::is_virtual_ancestor(fs,p) || proc_dir(p) || task != 0) {
         if (lflags & 0x243) != 0 { return EROFS; }
         fs.fds[slot] = knix_darwin_fs::FdEntry { kind: .HostDir, flags: lflags, cloexec: cloexec, read_only: true };
         knix_darwin_fs::fstr_set(fs.fds[slot].guest_path, p);
@@ -894,6 +901,7 @@ fn do_openat(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const 
 }
 
 fn duplicate_fd(fs: knix_darwin_fs::DarwinFs&, src: i64, dst: i64, cloexec: bool) -> i64 {
+    if fs.fds[src].kind == .Video { return EOPNOTSUPP; }
     var copy = fs.fds[src];
     copy.cloexec = cloexec;
     if copy.host_fd >= 0 && copy.kind != .StdOut && copy.kind != .StdErr && copy.kind != .StdInHost {
@@ -1004,6 +1012,10 @@ fn do_stat_common(st: const GuestState&, fs: const knix_darwin_fs::DarwinFs&, fi
     resource_text(st,p,info);
     if p == "/run/krun-agent/ssh-agent.sock" && fs.net.ssh_agent_enabled && fs.net.mode == .Online {
         dst = knix_darwin_fs::synthetic_stat(0xc180, 0, 4058);
+    } else if p == "/dev" && knix_video::enabled(fs) {
+        dst = knix_darwin_fs::synthetic_stat(0x416d,0,506);
+    } else if p == "/dev/video0" && knix_video::enabled(fs) {
+        dst = knix_darwin_fs::synthetic_stat(0x2180,0,507);
     } else if p == "/dev/null" || p == "/dev/zero" || p == "/dev/full" || p == "/dev/urandom" || p == "/dev/random" {
         dst = knix_darwin_fs::synthetic_stat(0x21b6, 0, 500);
     } else if info.len>0 {
@@ -1079,6 +1091,13 @@ fn do_getdents64(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, files: co
     if count < 24 { return EINVAL; }
     var written: u64 = 0;
     let path = knix_darwin_fs::fstr_view(e.guest_path);
+    if e.host_fd < 0 && path == "/dev" && knix_video::enabled(fs) {
+        if e.offset > 0 { return 0; }
+        let n = emit_dirent(buf_addr,count,507,1,2,"video0");
+        if n == 0 { return EINVAL; }
+        e.offset = 1;
+        return n as i64;
+    }
     if e.host_fd < 0 && path == "/proc/self/ns" {
         if e.offset > 0 { return 0; }
         let n = emit_dirent(buf_addr,count,knix_user_ns::inode(fs.scope),1,10,"user");
@@ -2077,6 +2096,9 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if !resolve_at_base(fs, fd_arg(a0), base) { return EBADF; }
         var norm: u8[>..] = [];
         if !knix_darwin_fs::normalize_guest_path(base[..], raw[..], norm) { return ENOENT; }
+        if (nr == 48 || nr == 439) && (norm[..]=="/dev" || norm[..]=="/dev/video0") && knix_video::enabled(fs) {
+            return if norm[..]=="/dev/video0" && (a2&1)!=0 { EACCES } else { 0 };
+        }
         if (nr == 48 || nr == 439) && fs.net.mode == .Online &&
            norm[..] == (if fs.net.domains.count > 0 { "/etc/hosts" } else { "/etc/resolv.conf" }) {
             if (a2&~7) != 0 { return EINVAL; }
@@ -2360,6 +2382,9 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         let fd = fd_arg(a0);
         if fd < 0 || fd >= fs.fds.len || fs.fds[fd].kind == .Free { return EBADF; }
         let e: const knix_darwin_fs::FdEntry& = fs.fds[fd];
+        if e.kind == .Video {
+            return knix_video::control(fs,st.shared,fd,a1 as! u32,a2);
+        }
         // if_indextoname and if_nametoindex must resolve the same
         // guest interfaces advertised by the route socket.
         if e.kind == .Socket && (a1 == 0x8910 || a1 == 0x8933) {
@@ -2427,6 +2452,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             var flags = knix_darwin_rt::MAP_SHARED;
             var host: i32 = -1;
             var writable = true;
+            var video_slot: u64 = 0;
             if is_fixed { flags |= knix_darwin_rt::MAP_FIXED; }
             if is_anon {
                 flags |= knix_darwin_rt::MAP_ANON;
@@ -2434,21 +2460,28 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
                 let fd = fd_arg(a4);
                 if fd < 0 || fd >= knix_darwin_fs::MAX_FDS || fs.fds[fd].kind == .Free { return EBADF; }
                 let file: const knix_darwin_fs::FdEntry& = fs.fds[fd];
-                if file.kind != .HostFile || file.host_fd < 0 { return -19; }
-                if (a5 & (PAGE_SIZE-1)) != 0 || a5 > 0x7fffffffffffffff-len { return EINVAL; }
-                writable = !file.read_only && (file.flags&3) == 2;
-                if (file.flags&3) == 1 || (!writable && (prot & knix_darwin_rt::PROT_WRITE) != 0) { return EACCES; }
-                host = file.host_fd;
+                if file.kind == .Video {
+                    if is_fixed || prot != knix_darwin_text::WRITE_PAGE { return EINVAL; }
+                    video_slot = knix_video::slot_for_map(st.shared,file.capture,a5,len);
+                    if video_slot == 0 { return EINVAL; }
+                    flags |= knix_darwin_rt::MAP_ANON;
+                } else {
+                    if file.kind != .HostFile || file.host_fd < 0 { return -19; }
+                    if (a5 & (PAGE_SIZE-1)) != 0 || a5 > 0x7fffffffffffffff-len { return EINVAL; }
+                    writable = !file.read_only && (file.flags&3) == 2;
+                    if (file.flags&3) == 1 || (!writable && (prot & knix_darwin_rt::PROT_WRITE) != 0) { return EACCES; }
+                    host = file.host_fd;
+                }
             }
             let base = knix_darwin_rt::sys_mmap(if is_fixed { a0 } else { 0 },len,prot,flags,host,
-                if is_anon { 0 } else { a5 as i64 });
+                if is_anon || video_slot!=0 { 0 } else { a5 as i64 });
             if base == knix_darwin_rt::MAP_FAILED { return knix_darwin_rt::last_linux_errno(); }
             if is_fixed {
                 knix_darwin_text::drop_segments(regs,st.segments,base,base+len);
                 knix_anon::change(st.anonymous,base,base+len);
             }
             knix_execution::own_mapping(st.mappings,base,base+len);
-            st.shared.entries[st.shared.used] = knix_execution::SharedView {base,base+len,writable};
+            st.shared.entries[st.shared.used] = knix_execution::SharedView {base,base+len,writable,video_slot};
             st.shared.used += 1;
             return base as! i64;
         }

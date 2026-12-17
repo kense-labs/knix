@@ -33,6 +33,7 @@ enum FdKind {
     DevNull,
     DevZero,
     DevFull,
+    Video,
     DevRandom,
     VirtualText,
     Pipe,
@@ -59,6 +60,9 @@ fn fstr_view(s: const FixedStr&) -> const u8[:] {
 }
 
 struct MountEntry {
+    video_input: bool = false,
+    video_dev: i32 = 0,
+    video_ino: u64 = 0,
     active: bool = false,
     read_only: bool = true,
     guest_prefix: FixedStr = FixedStr {},
@@ -66,7 +70,17 @@ struct MountEntry {
     root_fd: i32 = -1,
 }
 
+struct Capture {
+    generation: u64 = 0,
+    buffers: u32 = 0,
+    queued: u32 = 0,
+    sequence: u64 = 0,
+    next: u32 = 0,
+    partial: u64 = 0,
+}
+
 struct FdEntry {
+    capture: Capture = Capture {},
     kind: FdKind = .Free,
     host_fd: i32 = -1,
     // Owned with host_fd: a pod port lease or the private netlink writer.
@@ -124,6 +138,7 @@ struct FileWatch {
 }
 
 root struct DarwinFs {
+    video_generation: u64 = 0,
     watches: FileWatch[>..] = [],
     next_watch: u32 = 1,
     move_cookie: u32 = 0,
@@ -257,6 +272,18 @@ fn add_mount(fs: DarwinFs&, guest_dir: const u8[:], host_dir: const u8[:], read_
     if fd < 0 { return false; }
     let idx = fs.mount_count;
     fs.mounts[idx] = MountEntry { active: true, read_only: read_only, root_fd: fd };
+    // Recognize only a host-provided FIFO. Keep its backing directory
+    // out of the guest filesystem and pin its identity across opens.
+    if read_only && norm[..] == "/mnt/video-input" {
+        let name = "frames.i420\x00";
+        var stat = knix_darwin_rt::DarwinStat {};
+        if knix_darwin_rt::sys_fstatat(fd,name[0],stat,knix_darwin_rt::AT_SYMLINK_NOFOLLOW)==0 &&
+           (stat.mode&0xf000)==0x1000 {
+            fs.mounts[idx].video_input = true;
+            fs.mounts[idx].video_dev = stat.dev;
+            fs.mounts[idx].video_ino = stat.ino;
+        }
+    }
     fstr_set(fs.mounts[idx].guest_prefix, norm[..]);
     fstr_set(fs.mounts[idx].host_root, host_dir);
     knix_ro_mounts::reserve_root_child(fs.root_reserved,norm[..]);
@@ -364,7 +391,7 @@ fn resolve_mount(fs: const DarwinFs&, norm: const u8[:], rel_out: u8[>..]&) -> i
         }
     }
     rel_out.clear();
-    if best < 0 { return -1; }
+    if best < 0 || fs.mounts[best].video_input { return -1; }
     let pref = fstr_view(fs.mounts[best].guest_prefix);
     if pref == "/" {
         if norm.len <= 1 { rel_out.push(46); } else { rel_out.append(norm[1..]); }

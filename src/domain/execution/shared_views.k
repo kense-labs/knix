@@ -8,6 +8,7 @@ struct SharedView {
     start: u64 = 0,
     end: u64 = 0,
     writable: bool = false,
+    video_slot: u64 = 0,
 }
 struct SharedViews {
     entries: SharedView[512] = [SharedView {};512],
@@ -42,12 +43,13 @@ fn remove_shared(views: SharedViews&, start: u64, end: u64) {
                 continue;
             }
             if start > v.start {
+                views.entries[i].video_slot = 0;
                 views.entries[i].end = start;
                 if end < v.end {
-                    views.entries[views.used] = SharedView { end,v.end,v.writable };
+                    views.entries[views.used] = SharedView { end,v.end,v.writable,0 };
                     views.used += 1;
                 }
-            } else { views.entries[i].start = end; }
+            } else { views.entries[i].video_slot = 0; views.entries[i].start = end; }
         }
         i += 1;
     }

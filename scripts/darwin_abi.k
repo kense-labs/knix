@@ -95,6 +95,7 @@ fn emit_arm64_runtime() {
     """);
 
     // Raw guest-address memory helpers (dst_buf, guest_addr, len).
+    emit("knix_darwin_copyin_write", "b _write");
     emit("knix_darwin_copyout_read", "b _read");
     emit("knix_darwin_segment_address", "ret");
     emit("knix_darwin_read_mem", "b _memcpy");

@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import select
 import shutil
 import socket
 import struct
@@ -287,6 +289,44 @@ int main(void) {
         _, limited = run_knix(["run", "--mem-limit", "64", "--net", "offline", "--", str(topology), "limited"])
         assert limited.returncode == 0, limited
         print(f"[T-MAC-CPU] PASS ({dt:.2f}ms) {cpus} CPUs, {ram} bytes, affinity, sysfs, procfs and sysinfo")
+
+        video = compile_c((ROOT / "tests/fixtures/video_arm64.c").read_text(), tmp / "video.elf")
+        camera = tmp / "camera"
+        camera.mkdir()
+        pipe = camera / "frames.i420"
+        args = ["run", "--ro-dir", "/mnt/video-input", str(camera), "--", str(video)]
+        pipe.write_bytes(b"not a camera")
+        _, r = run_knix(args)
+        assert r.returncode == 0, r
+        pipe.unlink()
+        os.mkfifo(pipe, 0o600)
+        for cmd in (["run", "--", str(video)], args + ["probe"], args + ["unmap"], args + ["replace"]):
+            _, r = run_knix(cmd)
+            assert r.returncode == 0, r
+        for _ in range(2):
+            with subprocess.Popen([str(KNIX), *args, "stream"]) as proc:
+                deadline = time.monotonic() + 3
+                while True:
+                    try:
+                        writer = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)
+                        break
+                    except OSError as error:
+                        if error.errno != errno.ENXIO or proc.poll() is not None or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(.005)
+                with os.fdopen(writer, 'wb', buffering=0) as stream:
+                    data = memoryview(bytes(range(256)) * 1800)
+                    while data:
+                        assert time.monotonic() < deadline and select.select([], [writer], [], 2)[1]
+                        data = data[stream.write(data[:8192]) or 0:]
+                    assert proc.wait(timeout=3) == 0, proc.returncode
+                    try:
+                        stream.write(b'x')
+                    except BrokenPipeError:
+                        pass
+                    else:
+                        raise AssertionError("camera reader survived guest shutdown")
+        print("[T-MAC-VIDEO] PASS V4L2 opt-in, I420, mapping invalidation, stop and restart")
 
         udp = compile_c((ROOT / "tests/fixtures/udp_message_arm64.c").read_text(), tmp / "udp.elf")
         dt, r = run_knix(["run", "--net", "loopback", "--", str(udp)])
