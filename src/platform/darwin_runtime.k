@@ -202,7 +202,7 @@ extern fn copyout_read(fd: i32, dst: u64, count: u64) -> i64 = "knix_darwin_copy
 fn checked_copyout(dst: u64, bytes: const u8[:]) -> bool {
     if bytes.len <= 0 || bytes.len > 512 { return false; }
     var fds: i32[2] = [-1,-1];
-    if sys_pipe(fds[0]) != 0 { return false; }
+    if sys_pipe(fds) != 0 { return false; }
     defer { for fd in fds { let _ = sys_close(fd); } }
     let size = bytes.len as u64;
     return sys_write(fds[1],bytes[0],size) == bytes.len && copyout_read(fds[0],dst,size) == bytes.len;
@@ -228,7 +228,7 @@ extern fn sys_fsync(fd: i32) -> i32 = "knix_darwin_fsync";
 extern fn sys_flock(fd: i32, op: i32) -> i32 = "knix_darwin_flock";
 extern fn sys_dup(fd: i32) -> i32 = "knix_darwin_dup";
 extern fn sys_dup2(oldfd: i32, newfd: i32) -> i32 = "knix_darwin_dup2";
-extern fn sys_pipe(fds: i32&) -> i32 = "knix_darwin_pipe";
+extern fn sys_pipe(fds: i32[2]&) -> i32 = "knix_darwin_pipe";
 extern fn sys_fdopendir(fd: i32) -> u64 = "knix_darwin_fdopendir";
 extern fn sys_readdir(dirp: u64) -> u64 = "knix_darwin_readdir";
 extern fn sys_closedir(dirp: u64) -> i32 = "knix_darwin_closedir";
@@ -247,7 +247,7 @@ extern fn sys_getentropy(buf: u8&, len: u64) -> i32 = "knix_darwin_getentropy";
 
 extern fn sys_inet_pton(family: i32, text: u8&, address: u8&) -> i32 = "knix_darwin_inet_pton";
 extern fn sys_socket(domain: i32, stype: i32, proto: i32) -> i32 = "knix_darwin_socket";
-extern fn sys_socketpair(domain: i32, stype: i32, proto: i32, sv: i32&) -> i32 = "knix_darwin_socketpair";
+extern fn sys_socketpair(domain: i32, stype: i32, proto: i32, sv: i32[2]&) -> i32 = "knix_darwin_socketpair";
 extern fn sys_bind(fd: i32, addr: const u8&, len: u32) -> i32 = "knix_darwin_bind";
 extern fn sys_listen(fd: i32, backlog: i32) -> i32 = "knix_darwin_listen";
 extern fn sys_accept(fd: i32, addr: u8&, len: u32&) -> i32 = "knix_darwin_accept";

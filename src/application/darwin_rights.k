@@ -37,7 +37,7 @@ fn encode(fs: const knix_darwin_fs::DarwinFs&, addr: u64, len: u64, control: kni
 fn transmit(fs: knix_darwin_fs::DarwinFs&, host: i32, data: u8&, len: u64, mode: i32,
             ctl: knix_darwin_rt::DarwinControl&) -> i64 {
     var pipe: i32[2] = [-1,-1];
-    if knix_darwin_rt::sys_pipe(pipe[0]) != 0 { return knix_darwin_rt::last_linux_errno(); }
+    if knix_darwin_rt::sys_pipe(pipe) != 0 { return knix_darwin_rt::last_linux_errno(); }
     defer knix_darwin_rt::sys_close(pipe[0]);
     defer knix_darwin_rt::sys_close(pipe[1]);
     knix_darwin_fs::put_le32(ctl.bytes[..],12,pipe[1] as u64);

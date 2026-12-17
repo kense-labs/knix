@@ -1627,12 +1627,16 @@ fn netlink_destination(addr: u64, size: u64) -> i64 {
 
 // Marshal guest iovecs into one local message so packet boundaries survive.
 // Never forward a guest msghdr, addresses or descriptor numbers to Darwin.
-fn unix_message(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, fd: i64, addr: u64, flags: u64, send: bool) -> i64 {
+fn socket_message(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, fd: i64, addr: u64, flags: u64, send: bool) -> i64 {
     if fd < 0 || fd >= knix_darwin_fs::MAX_FDS || fs.fds[fd].kind == .Free { return EBADF; }
     let e: const knix_darwin_fs::FdEntry& = fs.fds[fd];
     if e.kind != .Socket { return ENOTSOCK; }
     let netlink = e.sock_domain == knix_netlink::FAMILY;
-    if e.sock_domain != 1 && !netlink { return EAFNOSUPPORT; }
+    // Chromium reads ICE datagrams with recvmsg. Only support local UDP
+    // here. Forwarding or DNS-aware sockets require a different peer policy.
+    let udp = !send && e.sock_type == 2 && (e.sock_domain == 2 || e.sock_domain == 10) &&
+        fs.net.mode == .Loopback && fs.net.pod.id.len == 0;
+    if e.sock_domain != 1 && !netlink && !udp { return EAFNOSUPPORT; }
     if !guest_ptr_ok(addr,56) { return EFAULT; }
     var header: u8[56] = [0;56];
     let _ = knix_darwin_rt::knix_darwin_read_mem(header[0],addr,56);
@@ -1688,11 +1692,24 @@ fn unix_message(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, fd: i64, a
     }
     let cap = if e.sock_type == 1 { len } else { len+1+(prefix as u64) };
     let recv_flags = mode | ((flags&2) as i32);
-    let received = if e.local_pair {
+    var peer: u8[128] = [0;128];
+    var peer_len: u32 = 128;
+    let received = if udp {
+        knix_darwin_rt::sys_recvfrom(e.host_fd,data[0],cap,recv_flags,peer[0],peer_len)
+    } else if e.local_pair {
         ctl.len = 1024;
         knix_darwin_rt::unix_msg(e.host_fd,data[0],cap,recv_flags,ctl,0)
     } else { knix_darwin_rt::sys_recv(e.host_fd,data[0],cap,recv_flags) };
     if received < 0 { return knix_darwin_rt::last_linux_errno(); }
+    if udp {
+        if e.sock_domain == 2 {
+            if peer_len != 16 || peer[1] != 2 || peer[4] != 127 { return EACCES; }
+        } else {
+            if peer_len != 28 || peer[1] != 30 || read_le64(peer[..],8) != 0 ||
+               knix_net_policy::read_be64(peer[..],16) != 1 { return EACCES; }
+        }
+        knix_darwin_fs::put_le16(peer[..],0,e.sock_domain as u16);
+    }
     if received < prefix { return EIO; }
     let n = received-prefix;
     for i in count as i64 {
@@ -1701,7 +1718,11 @@ fn unix_message(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, fd: i64, a
         let _ = knix_darwin_rt::knix_darwin_write_mem(read_le64(entries[..],16*i),data[prefix+offset],bytes);
         offset += bytes as i64;
     }
-    if netlink && read_le64(header[..],0)!=0 {
+    if udp && read_le64(header[..],0)!=0 {
+        let amount = min(read_le32(header[..],8),peer_len);
+        if amount != 0 && !knix_darwin_rt::checked_copyout(read_le64(header[..],0),peer[..amount]) { return EFAULT; }
+        knix_darwin_fs::put_le32(header[..],8,peer_len);
+    } else if netlink && read_le64(header[..],0)!=0 {
         let err = netlink_name(read_le64(header[..],0),addr+8,0,0);
         if err != 0 { return err; }
         knix_darwin_fs::put_le32(header[..],8,12);
@@ -2282,7 +2303,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if (a1&~0x80800)!=0 { return EINVAL; }
         if !guest_ptr_ok(a0,8) { return EFAULT; }
         var pfds: i32[2] = [-1, -1];
-        if knix_darwin_rt::sys_pipe(pfds[0]) != 0 { return knix_darwin_rt::last_linux_errno(); }
+        if knix_darwin_rt::sys_pipe(pfds) != 0 { return knix_darwin_rt::last_linux_errno(); }
         if (a1&0x800)!=0 {
             for host in pfds {
                 if knix_darwin_rt::knix_darwin_fcntl_arg(host,knix_darwin_rt::D_F_SETFL,knix_darwin_rt::D_O_NONBLOCK)<0 {
@@ -2648,7 +2669,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
            ((a0 & 0x1000000) != 0 && !guest_ptr_ok(a4,4)) { return EFAULT; }
         // Match knix's COW vfork model. The private pipe is not a guest FD.
         var sync: i32[2] = [-1,-1];
-        if vfork && knix_darwin_rt::sys_pipe(sync[0]) != 0 { return knix_darwin_rt::last_linux_errno(); }
+        if vfork && knix_darwin_rt::sys_pipe(sync) != 0 { return knix_darwin_rt::last_linux_errno(); }
         let parent = knix_darwin_rt::sys_getpid();
         let pid = knix_darwin_rt::sys_fork();
         if pid < 0 {
@@ -3086,7 +3107,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if !guest_ptr_ok(a0,112) || !knix_darwin_rt::checked_copyout(a0,si[..]) { return EFAULT; }
         return 0;
     }
-    if nr == 211 || nr == 212 { return unix_message(st,fs,fd_arg(a0),a1,a2,nr == 211); }
+    if nr == 211 || nr == 212 { return socket_message(st,fs,fd_arg(a0),a1,a2,nr == 211); }
     if nr == 199 {
         if (a0 & 0xffffffff) != 1 { return EAFNOSUPPORT; }
         var sv: i32[2] = [-1, -1];
@@ -3098,7 +3119,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         // pair preserves message boundaries for reads and writes. Peer EOF
         // still requires distinct Linux handling.
         let transport = if base_t == 5 { knix_darwin_rt::D_SOCK_DGRAM } else { base_t };
-        if knix_darwin_rt::sys_socketpair(knix_darwin_rt::D_AF_UNIX, transport, 0, sv[0]) != 0 {
+        if knix_darwin_rt::sys_socketpair(knix_darwin_rt::D_AF_UNIX, transport, 0, sv) != 0 {
             return knix_darwin_rt::last_linux_errno();
         }
         for hfd in sv {
@@ -3819,7 +3840,7 @@ fn run_darwin_worker<Read, Resolve>(read: Read, resolve: Resolve) -> i64 {
 
         var out_p: i32[2] = [-1, -1];
         var err_p: i32[2] = [-1, -1];
-        if knix_darwin_rt::sys_pipe(out_p[0]) != 0 || knix_darwin_rt::sys_pipe(err_p[0]) != 0 {
+        if knix_darwin_rt::sys_pipe(out_p) != 0 || knix_darwin_rt::sys_pipe(err_p) != 0 {
             if out_p[0] >= 0 { let _ = knix_darwin_rt::sys_close(out_p[0]); let _ = knix_darwin_rt::sys_close(out_p[1]); }
             if err_p[0] >= 0 { let _ = knix_darwin_rt::sys_close(err_p[0]); let _ = knix_darwin_rt::sys_close(err_p[1]); }
             knix_worker_proto::encode_response(125, "", "knix: worker pipe failed\n", resp);

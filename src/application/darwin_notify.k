@@ -13,7 +13,7 @@ fn create(fs: dfs::DarwinFs&, flags: u64) -> i64 {
     let fd = dfs::alloc_fd(fs);
     if fd < 0 { return -24; }
     var pair: i32[2] = [-1,-1];
-    if rt::sys_socketpair(rt::D_AF_UNIX,rt::D_SOCK_DGRAM,0,pair[0]) != 0 { return rt::last_linux_errno(); }
+    if rt::sys_socketpair(rt::D_AF_UNIX,rt::D_SOCK_DGRAM,0,pair) != 0 { return rt::last_linux_errno(); }
     fs.fds[fd] = dfs::FdEntry {kind:.Notify,host_fd:pair[0],flags:flags&0x800,
         cloexec:(flags&0x80000)!=0,event_root:fd,notify_writer:pair[1]};
     return fd;

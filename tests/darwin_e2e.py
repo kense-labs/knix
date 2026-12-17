@@ -288,6 +288,11 @@ int main(void) {
         assert limited.returncode == 0, limited
         print(f"[T-MAC-CPU] PASS ({dt:.2f}ms) {cpus} CPUs, {ram} bytes, affinity, sysfs, procfs and sysinfo")
 
+        udp = compile_c((ROOT / "tests/fixtures/udp_message_arm64.c").read_text(), tmp / "udp.elf")
+        dt, r = run_knix(["run", "--net", "loopback", "--", str(udp)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-UDP] PASS ({dt:.2f}ms) v4/v6 peer, scatter, peek, truncation and nonblocking read")
+
         netlink = compile_c((ROOT / "tests/fixtures/netlink_arm64.c").read_text(), tmp / "netlink.elf")
         for mode in ("offline", "loopback", "online", "restricted"):
             net = ["online", "--block-private"] if mode == "restricted" else [mode]

@@ -20,7 +20,7 @@ fn create(fs: dfs::DarwinFs&, flags: u64, protocol: i32) -> i64 {
     let fd = dfs::alloc_fd(fs);
     if fd < 0 { return -24; }
     var pair: i32[2] = [-1,-1];
-    if rt::sys_socketpair(rt::D_AF_UNIX,rt::D_SOCK_DGRAM,0,pair[0]) != 0 { return rt::last_linux_errno(); }
+    if rt::sys_socketpair(rt::D_AF_UNIX,rt::D_SOCK_DGRAM,0,pair) != 0 { return rt::last_linux_errno(); }
     for h in pair {
         let _ = rt::knix_darwin_fcntl_arg(h,rt::D_F_SETFD,1);
     }
