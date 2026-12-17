@@ -64,6 +64,11 @@ def main() -> None:
         assert r.returncode == 42 and r.stdout == b"hello from knix on aarch64\n", r
         print(f"[T-MAC-01] PASS ({dt:.2f}ms) static AArch64 ELF + --ro + EFAULT + ENOSYS")
 
+        pages = compile_c((ROOT / "tests/fixtures/code_pages_arm64.c").read_text(), tmp / "pages.elf")
+        dt, r = run_knix(["run", "--rw-dir", "/ws", str(ws), "--", str(pages)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-PAGES] PASS ({dt:.2f}ms) split text, 160 live pages, partial remap and cleanup")
+
         # Exercise file size and virtual span independently of the instruction count.
         wide = compile_asm(ROOT / "tests/fixtures/wide_arm64.S", tmp / "wide.elf")
         with wide.open("r+b") as stream:
@@ -309,6 +314,9 @@ int main(void) {
     if(mmap(p+2*n,n,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=p+2*n) return 5;
     p[2*n]=44;
     if(madvise(p,4*n,MADV_DONTNEED) || p[2*n]!=44 || p[n] || p[3*n]) return 6;
+    if(mmap(p+2*n,n,PROT_NONE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=p+2*n) return 7;
+    if(mprotect(p+2*n,n,PROT_READ) || p[2*n]) return 8;
+    if(mmap(p+2*n,n,PROT_READ,MAP_SHARED|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=p+2*n) return 9;
     return munmap(p,4*n)!=0;
 }
 """, tmp / "discard.elf")

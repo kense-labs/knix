@@ -703,6 +703,14 @@ fn map_library(regs: knix_darwin_rt::DarwinRegs&, image: const u8[:], va: u64, l
         hits += 1;
     }
     if hits != 1 { return false; }
+    return map_code(regs,image,va,len,stub,adjacent,bias,true);
+}
+
+// A split ELF maps the executable segment at a nonzero file offset.
+// In this case no ELF header is present and every mapped word must
+// pass ordinary validation, including padding at both ends.
+fn map_code(regs: knix_darwin_rt::DarwinRegs&, image: const u8[:], va: u64, len: u64, stub: u64,
+            adjacent: bool, bias: u64, elf: bool) -> bool {
     let pending = !adjacent && regs.pending_start != 0 && va >= regs.pending_start && va+len <= regs.pending_end;
     let extra = if adjacent { va+len } else if pending { regs.pending_end } else { knix_darwin_rt::sys_mmap(va+len,LIB_EXTRA,knix_darwin_rt::PROT_NONE,
         knix_darwin_rt::MAP_PRIVATE | knix_darwin_rt::MAP_ANON,-1,0) };
@@ -719,7 +727,17 @@ fn map_library(regs: knix_darwin_rt::DarwinRegs&, image: const u8[:], va: u64, l
     var head = CodeTail {};
     var map = knix_wide::Map {};
     var mixed: CodeTail[>..] = [];
-    if !protect_text(image,bias,va,len,stub,extra,extra,tail,head,helpers,compact,mixed) { return false; }
+    if elf {
+        if !protect_text(image,bias,va,len,stub,extra,extra,tail,head,helpers,compact,mixed) { return false; }
+    } else {
+        var buf: u8[>..] = [];
+        buf.append(image);
+        lower_optional_cpu_ops(buf[..]);
+        if !install_text(buf[..],va,stub,extra,helpers,compact) { return false; }
+    }
+    // Split images without helper sites have no persistent metadata.
+    // Leave an existing pending reservation to its normal owner.
+    if !elf && compact.before.len == 0 && compact.order.len == 0 { return true; }
     var fragments = (4+2*(mixed.len as u64))*PAGE_SIZE;
     if compact.before.len > 0 {
         if !install_pool(compact.low,compact.before[..]) { return false; }
@@ -784,4 +802,76 @@ fn drop_libraries(regs: knix_darwin_rt::DarwinRegs&, start: u64, end: u64) {
             regs.tails[idx+2] = 0;
         }
     }
+}
+
+// Headerless RX segments (including generated shaders) have no ELF tails.
+// Keep their exact-PC maps separate from the fixed DSO metadata. The first
+// three words match the signal handler's table/count/pool layout.
+struct Segment {
+    table: u64, count: u64, pool: u64,
+    start: u64, end: u64, size: u64,
+}
+struct Segments {
+    entries: Segment[>..] = [],
+}
+extern fn knix_darwin_segment_address(first: const Segment&) -> u64;
+
+fn publish(regs: knix_darwin_rt::DarwinRegs&, segments: const Segments&) {
+    regs.segment_count = segments.entries.len as u64;
+    regs.segment_maps = if segments.entries.len == 0 { 0 } else {
+        knix_darwin_segment_address(segments.entries[0])
+    };
+}
+
+fn drop_segments(regs: knix_darwin_rt::DarwinRegs&, segments: Segments&, start: u64, end: u64) {
+    var i: i64 = 0;
+    while i < segments.entries.len {
+        let entry = segments.entries[i];
+        if start <= entry.start && end >= entry.end {
+            let _ = knix_darwin_rt::sys_munmap(entry.table,entry.size);
+            segments.entries[i] = segments.entries[segments.entries.len-1];
+            segments.entries.pop();
+        } else { i += 1; }
+    }
+    publish(regs,segments);
+}
+
+// One map per host page permits partial replacement and unmapping without
+// invalidating sites in a neighbouring page. Only publish after all words
+// have passed validation. No writable executable pages or external branches.
+fn prepare_pages(regs: knix_darwin_rt::DarwinRegs&, segments: Segments&,
+                 buf: u8[:], base: u64, stub: u64) -> bool {
+    let _, valid = knix_arm64_user::validate_and_patch_segment(buf,base,stub);
+    if !valid { return false; }
+    let end = base+(buf.len as u64);
+    var prepared = Segments {};
+    defer {
+        for entry in prepared.entries {
+            let _ = knix_darwin_rt::sys_munmap(entry.table,entry.size);
+        }
+    }
+    for page in buf.len/(PAGE_SIZE as i64) {
+        let off = page*(PAGE_SIZE as i64);
+        let va = base+(off as u64);
+        var wide = knix_wide::Builder {base:va,cell:regs.wide[0]};
+        var helpers: u8[>..] = [];
+        if !patch_virtual_register(buf[off..off+(PAGE_SIZE as i64)],va,stub,helpers,wide) { return false; }
+        if wide.order.len == 0 { continue; }
+        let count = wide.order.len as u64;
+        let size = align_down(count*16+PAGE_SIZE-1,PAGE_SIZE)+align_down(count*32+PAGE_SIZE-1,PAGE_SIZE);
+        let table = knix_darwin_rt::sys_mmap(0,size,knix_darwin_rt::PROT_NONE,
+            knix_darwin_rt::MAP_PRIVATE | knix_darwin_rt::MAP_ANON,-1,0);
+        if table == knix_darwin_rt::MAP_FAILED { return false; }
+        var map = knix_wide::Map {};
+        if !knix_wide::install(wide,table,map) {
+            let _ = knix_darwin_rt::sys_munmap(table,size);
+            return false;
+        }
+        prepared.entries.push(Segment {table,count,map.pool,va,va+PAGE_SIZE,size});
+    }
+    drop_segments(regs,segments,base,end);
+    for entry in prepared.entries { segments.entries.push(entry); }
+    prepared.entries.clear();
+    publish(regs,segments);
+    return true;
 }

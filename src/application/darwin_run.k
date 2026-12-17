@@ -443,6 +443,7 @@ root struct GuestState {
     share_fs: bool = false,
     vfork_notify: i32 = -1,
     threads: knix_darwin_threads::State = knix_darwin_threads::State {},
+    segments: knix_darwin_text::Segments = knix_darwin_text::Segments {},
     anonymous: knix_anon::Regions = knix_anon::Regions {},
 }
 
@@ -2391,8 +2392,14 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if (prot & knix_darwin_rt::PROT_WRITE) != 0 && (prot & knix_darwin_rt::PROT_EXEC) != 0 { return EACCES; }
         let is_fixed = (a3 & 0x10) != 0;
         let is_anon = (a3 & 0x20) != 0;
-        if is_fixed && (a0 > 0xffffffffffffffff-len ||
-           !knix_execution::allows_shared_protection(st.shared,a0,a0+len,false,true)) { return EINVAL; }
+        if is_fixed {
+            if a0 > 0xffffffffffffffff-len { return EINVAL; }
+            // V8 releases a shared view by replacing it with an inaccessible
+            // private reservation. No bytes of the old backing survive mmap.
+            if is_anon && (a3&3)==2 && prot==0 {
+                if !knix_execution::can_remove_shared(st.shared,a0,a0+len) { return ENOMEM; }
+            } else if !knix_execution::allows_shared_protection(st.shared,a0,a0+len,false,true) { return EINVAL; }
+        }
         if (a3&3) == 1 {
             if (prot & knix_darwin_rt::PROT_EXEC) != 0 { return EACCES; }
             if st.shared.used >= st.shared.entries.len { return ENOMEM; }
@@ -2415,7 +2422,10 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             let base = knix_darwin_rt::sys_mmap(if is_fixed { a0 } else { 0 },len,prot,flags,host,
                 if is_anon { 0 } else { a5 as i64 });
             if base == knix_darwin_rt::MAP_FAILED { return knix_darwin_rt::last_linux_errno(); }
-            if is_fixed { knix_anon::change(st.anonymous,base,base+len); }
+            if is_fixed {
+                knix_darwin_text::drop_segments(regs,st.segments,base,base+len);
+                knix_anon::change(st.anonymous,base,base+len);
+            }
             knix_execution::own_mapping(st.mappings,base,base+len);
             st.shared.entries[st.shared.used] = knix_execution::SharedView {base,base+len,writable};
             st.shared.used += 1;
@@ -2436,6 +2446,8 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if is_fixed {
             // The old mapping has already been replaced even if populating
             // the new one fails and leaves a hole.
+            knix_darwin_text::drop_segments(regs,st.segments,mp,mp+len);
+            knix_execution::remove_shared(st.shared,mp,mp+len);
             knix_execution::forget_mapping(st.mappings,mp,mp+len);
             knix_anon::change(st.anonymous,mp,mp+len);
         }
@@ -2478,6 +2490,14 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             var cbuf: u8[>..] = [];
             cbuf.resize(len as i64, 0);
             let _ = knix_darwin_rt::knix_darwin_read_mem(cbuf[0], mp, len);
+            if !is_anon && a5 != 0 && prot == knix_darwin_text::EXEC_PAGE && regs.wide[0] != 0 {
+                if !knix_darwin_text::map_code(regs,cbuf[..],mp,len,st.stub_va,false,0,false) {
+                    let _ = knix_darwin_rt::sys_munmap(mp,len);
+                    return EACCES;
+                }
+                knix_execution::own_mapping(st.mappings,mp,mp+len);
+                return mp as! i64;
+            }
             if !is_anon && a5 == 0 && len >= 64 && cbuf[..6] == "\x7fELF\x02\x01" &&
                read_le16(cbuf[..],16) == 3 && read_le16(cbuf[..],18) == knix_elf::AARCH64 {
                 if knix_darwin_text::map_library(regs,cbuf[..],mp,len,st.stub_va,adjacent) {
@@ -2517,6 +2537,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         knix_execution::forget_mapping(st.mappings,start,end);
         knix_execution::remove_shared(st.shared,start,end);
         knix_anon::change(st.anonymous,start,end);
+        knix_darwin_text::drop_segments(regs,st.segments,start,end);
         knix_darwin_text::drop_libraries(regs,start,end);
         return 0;
     }
@@ -2544,8 +2565,12 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             var cbuf: u8[>..] = [];
             cbuf.resize(len as i64, 0);
             let _ = knix_darwin_rt::knix_darwin_read_mem(cbuf[0], start, len);
-            let _, ok = knix_arm64_user::validate_and_patch_segment(cbuf[..], start, st.stub_va);
-            if !ok { return EACCES; }
+            if regs.wide[0] != 0 {
+                if !knix_darwin_text::prepare_pages(regs,st.segments,cbuf[..],start,st.stub_va) { return EACCES; }
+            } else {
+                let _, ok = knix_arm64_user::validate_and_patch_segment(cbuf[..], start, st.stub_va);
+                if !ok { return EACCES; }
+            }
             let _ = knix_darwin_rt::knix_darwin_write_mem(start, cbuf[0], len);
         }
         let rc = knix_darwin_rt::sys_mprotect(start, len, prot);
@@ -3005,6 +3030,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         knix_execution::reset_for_exec(st.actions);
         knix_darwin_threads::exec_name(st.threads,norm_p[..]);
         for r in 31 { regs.x[r] = 0; }
+        knix_darwin_text::drop_segments(regs,st.segments,0,0xffffffffffffffff);
         knix_darwin_text::drop_libraries(regs,0,0xffffffffffffffff);
         replace_image(st,exec_img,iimg,nstack,heap,capacity);
         committed = true;
@@ -3541,7 +3567,10 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
     if alarm_secs > 0 { let _ = knix_darwin_rt::sys_alarm(alarm_secs + 1); }
 
     var regs = knix_darwin_rt::DarwinRegs { sp: guest_sp, pc: entry_pc, tpidr: 0, nzcv: 0 };
-    defer { knix_darwin_text::drop_libraries(regs,0,0xffffffffffffffff); }
+    defer {
+        knix_darwin_text::drop_segments(regs,st.segments,0,0xffffffffffffffff);
+        knix_darwin_text::drop_libraries(regs,0,0xffffffffffffffff);
+    }
     replace_image(st,active_img,interp_img,stack_raw,heap_raw,heap_limit_bytes);
     knix_wide::bind(regs,active_img.wide);
     st.text_start = active_img.text_start;

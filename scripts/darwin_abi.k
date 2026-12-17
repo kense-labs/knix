@@ -96,6 +96,7 @@ fn emit_arm64_runtime() {
 
     // Raw guest-address memory helpers (dst_buf, guest_addr, len).
     emit("knix_darwin_copyout_read", "b _read");
+    emit("knix_darwin_segment_address", "ret");
     emit("knix_darwin_read_mem", "b _memcpy");
     emit("knix_darwin_write_mem", "b _memcpy");
     emit("knix_darwin_zero_mem", """
@@ -146,6 +147,7 @@ fn emit_arm64_runtime() {
     //   816..887: virtual x18 context
     //   888..3983: program and 128 DSO site maps (table, count, RX slots)
     //   3984..22463: program, interpreter and 128 DSO tails, heads and mixed pages
+    //   22464..22479: segment vector pointer and count (48-byte records)
     emit("knix_darwin_resume", """
     adrp x9, _knix_darwin_host_ctx@PAGE
     add x9, x9, _knix_darwin_host_ctx@PAGEOFF
@@ -323,6 +325,7 @@ fn emit_arm64_runtime() {
     ldr x13, [x16, #40]
     cbnz x13, L_check_brk_svc
     add x7, x16, #72
+    mov x5, #24
     mov x6, #129
     L_wide_map:
     ldp x12, x14, [x7]
@@ -376,9 +379,18 @@ fn emit_arm64_runtime() {
     str x11, [x9, #272]
     ret
     L_wide_next:
-    add x7, x7, #24
+    add x7, x7, x5
     subs x6, x6, #1
     b.ne L_wide_map
+    // Process-owned page maps follow the fixed ELF maps. The vector
+    // only changes while the guest is stopped in the syscall dispatcher.
+    cmp x5, #24
+    b.ne L_wide_fail
+    ldr x6, [x10, #22472]
+    cbz x6, L_wide_fail
+    ldr x7, [x10, #22464]
+    mov x5, #48
+    b L_wide_map
     L_wide_fail:
     ldr w12, [x11]
     b L_check_brk_svc

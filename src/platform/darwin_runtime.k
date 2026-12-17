@@ -91,6 +91,8 @@ struct DarwinRegs {
     wide: u64[9] = [0; 9],
     maps: u64[387] = [0; 387],
     tails: u64[2310] = [0; 2310],
+    segment_maps: u64 = 0,
+    segment_count: u64 = 0,
     libraries: u64[128] = [0; 128],
     library_bases: u64[128] = [0; 128],
     library_lengths: u64[128] = [0; 128],
