@@ -14,7 +14,8 @@ struct Pin {
 struct Snapshot {
     pins: Pin[32] = [Pin {}; 32],
     count: i64 = 0,
-    hosts: u8[512] = [0; 512],
+    // 32 pins, each with a 253-byte name, 47-byte address and two separators.
+    hosts: u8[9664] = [0; 9664],
     len: i64 = 0,
 }
 fn permits(s: const Snapshot&, family: i32, hi: u64, lo: u64) -> bool {

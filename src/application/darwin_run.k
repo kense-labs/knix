@@ -681,7 +681,9 @@ fn do_read_bytes(fs: knix_darwin_fs::DarwinFs&, files: const knix_resources::Vir
         // Large machines can have more CPU records than a FixedStr holds.
         var records: u8[>..] = [];
         if knix_darwin_fs::fstr_view(e.guest_path) == "/proc/cpuinfo" { cpu_info(knix_darwin_rt::online_cpus(),records); }
-        let vt: const u8[:] = if records.len > 0 { records[..] } else { knix_darwin_fs::fstr_view(e.vtext) };
+        let vt: const u8[:] = if knix_darwin_fs::fstr_view(e.guest_path) == "/etc/hosts" {
+            fs.net.domains.hosts[..fs.net.domains.len]
+        } else if records.len > 0 { records[..] } else { knix_darwin_fs::fstr_view(e.vtext) };
         let total = vt.len as u64;
         if e.offset >= total { return 0; }
         let n = min(out.len as u64, total - e.offset) as i64;
@@ -835,7 +837,7 @@ fn do_openat(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const 
     if p == "/etc/hosts" && fs.net.domains.count > 0 {
         if (lflags&3) != 0 { return EPERM; }
         fs.fds[slot] = knix_darwin_fs::FdEntry { kind: .VirtualText, cloexec: cloexec, read_only: true };
-        knix_darwin_fs::fstr_set(fs.fds[slot].vtext, fs.net.domains.hosts[..fs.net.domains.len]);
+        // Read the execution snapshot directly. FixedStr only holds 512 bytes.
         knix_darwin_fs::fstr_set(fs.fds[slot].guest_path, p);
         return slot;
     }
@@ -983,7 +985,11 @@ fn descriptor_stat(st: const GuestState&, fs: const knix_darwin_fs::DarwinFs&, f
     } else if e.kind == .VirtualText {
         var records: u8[>..] = [];
         if knix_darwin_fs::fstr_view(e.guest_path) == "/proc/cpuinfo" { cpu_info(knix_darwin_rt::online_cpus(),records); }
-        dst = knix_darwin_fs::synthetic_stat(0x8124, max(e.vtext.len,records.len), 900);
+        if knix_darwin_fs::fstr_view(e.guest_path) == "/etc/hosts" {
+            dst = knix_darwin_fs::synthetic_stat(0x8124,fs.net.domains.len,902);
+        } else {
+            dst = knix_darwin_fs::synthetic_stat(0x8124, max(e.vtext.len,records.len), 900);
+        }
     } else {
         dst = knix_darwin_fs::synthetic_stat(0x21b6, 0, 500);
     }
@@ -2087,6 +2093,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         }
         if e.kind == .SnapshotFile || e.kind == .VirtualText || e.kind == .StdInSnapshot {
             let sz: i64 = if e.kind == .SnapshotFile { knix_resources::file_size(files, knix_resources::FileId { e.snap_id }) }
+                          else if e.kind == .VirtualText && knix_darwin_fs::fstr_view(e.guest_path) == "/etc/hosts" { fs.net.domains.len }
                           else if e.kind == .VirtualText { e.vtext.len }
                           else { fs.stdin_bytes.len };
             var npos: i64 = 0;
