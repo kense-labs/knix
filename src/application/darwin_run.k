@@ -1829,7 +1829,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     }
     if nr == 59 {
         var pfds: i32[2] = [-1, -1];
-        if knix_darwin_rt::sys_pipe(pfds[0]) != 0 { return knix_darwin_rt::last_linux_errno(); }
+        if knix_darwin_rt::sys_pipe(pfds) != 0 { return knix_darwin_rt::last_linux_errno(); }
         if (a1 & 0x800) != 0 {
             for i in 2 {
                 let status=pipe_status(pfds[i],true,a1);
@@ -2050,7 +2050,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if (a0 & 0x100) != 0 && !spawn { return thread_clone(st,regs); }
         if st.active > 1 || st.spawn_notify >= 0 { return EAGAIN; }
         var barrier: i32[2] = [-1;2];
-        if spawn && knix_darwin_rt::sys_pipe(barrier[0]) != 0 { return knix_darwin_rt::last_linux_errno(); }
+        if spawn && knix_darwin_rt::sys_pipe(barrier) != 0 { return knix_darwin_rt::last_linux_errno(); }
         let pid = knix_darwin_rt::sys_fork();
         if pid < 0 {
             let err = knix_darwin_rt::last_linux_errno();
@@ -2366,7 +2366,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         var sv: i32[2] = [-1, -1];
         let base_t = (a1 & 0xf) as i32;
         let cloexec = (a1 & 0x80000) != 0;
-        if knix_darwin_rt::sys_socketpair(knix_darwin_rt::D_AF_UNIX, base_t, 0, sv[0]) != 0 {
+        if knix_darwin_rt::sys_socketpair(knix_darwin_rt::D_AF_UNIX, base_t, 0, sv) != 0 {
             return knix_darwin_rt::last_linux_errno();
         }
         let s0 = knix_darwin_fs::alloc_fd(fs);
@@ -2940,7 +2940,7 @@ fn run_darwin_worker<Read>(read: Read) -> i64 {
 
         var out_p: i32[2] = [-1, -1];
         var err_p: i32[2] = [-1, -1];
-        if knix_darwin_rt::sys_pipe(out_p[0]) != 0 || knix_darwin_rt::sys_pipe(err_p[0]) != 0 {
+        if knix_darwin_rt::sys_pipe(out_p) != 0 || knix_darwin_rt::sys_pipe(err_p) != 0 {
             if out_p[0] >= 0 { let _ = knix_darwin_rt::sys_close(out_p[0]); let _ = knix_darwin_rt::sys_close(out_p[1]); }
             if err_p[0] >= 0 { let _ = knix_darwin_rt::sys_close(err_p[0]); let _ = knix_darwin_rt::sys_close(err_p[1]); }
             knix_worker_proto::encode_response(125, "", "knix: worker pipe failed\n", resp);

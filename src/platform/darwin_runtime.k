@@ -186,7 +186,7 @@ extern fn sys_fsync(fd: i32) -> i32 = "knix_darwin_fsync";
 extern fn sys_flock(fd: i32, op: i32) -> i32 = "knix_darwin_flock";
 extern fn sys_dup(fd: i32) -> i32 = "knix_darwin_dup";
 extern fn sys_dup2(oldfd: i32, newfd: i32) -> i32 = "knix_darwin_dup2";
-extern fn sys_pipe(fds: i32&) -> i32 = "knix_darwin_pipe";
+extern fn sys_pipe(fds: i32[2]&) -> i32 = "knix_darwin_pipe";
 extern fn sys_fdopendir(fd: i32) -> u64 = "knix_darwin_fdopendir";
 extern fn sys_readdir(dirp: u64) -> u64 = "knix_darwin_readdir";
 extern fn sys_closedir(dirp: u64) -> i32 = "knix_darwin_closedir";
@@ -202,7 +202,7 @@ extern fn sys_nanosleep(req: const DarwinTimespec&, rem: u64) -> i32 = "knix_dar
 extern fn sys_getentropy(buf: u8&, len: u64) -> i32 = "knix_darwin_getentropy";
 
 extern fn sys_socket(domain: i32, stype: i32, proto: i32) -> i32 = "knix_darwin_socket";
-extern fn sys_socketpair(domain: i32, stype: i32, proto: i32, sv: i32&) -> i32 = "knix_darwin_socketpair";
+extern fn sys_socketpair(domain: i32, stype: i32, proto: i32, sv: i32[2]&) -> i32 = "knix_darwin_socketpair";
 extern fn sys_bind(fd: i32, addr: const u8&, len: u32) -> i32 = "knix_darwin_bind";
 extern fn sys_listen(fd: i32, backlog: i32) -> i32 = "knix_darwin_listen";
 extern fn sys_accept(fd: i32, addr: u8&, len: u32&) -> i32 = "knix_darwin_accept";
