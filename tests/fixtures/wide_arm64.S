@@ -159,5 +159,7 @@ good:
 exit:
  mov x8,#93
  svc #0
+#ifndef SMALL_IMAGE
 .bss
 .skip 140000000
+#endif

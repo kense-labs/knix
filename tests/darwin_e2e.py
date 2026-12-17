@@ -71,6 +71,11 @@ def main() -> None:
         assert r.returncode == 0, r
         print(f"[T-MAC-PAGES] PASS ({dt:.2f}ms) split text, 160 live pages, partial remap and cleanup")
 
+        small = compile_asm(ROOT / "tests/fixtures/wide_arm64.S", tmp / "small.elf", ["-DSMALL_IMAGE"])
+        dt, r = run_knix(["run", "--", str(small)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-X18] PASS ({dt:.2f}ms) small ELF BR, BLR and RET through virtual x18")
+
         # Exercise file size and virtual span independently of the instruction count.
         wide = compile_asm(ROOT / "tests/fixtures/wide_arm64.S", tmp / "wide.elf")
         with wide.open("r+b") as stream:

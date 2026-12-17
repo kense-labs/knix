@@ -196,7 +196,25 @@ fn load_elf_into_process(image: const u8[:], out: LoadedImage&) -> bool {
     if span > (PROGRAM_LIMIT as u64) { return false; }
     var wide = knix_wide::Builder {};
     var head = knix_darwin_text::CodeTail {};
-    let large = span > 64*1024*1024;
+    var large = span > 64*1024*1024;
+    // An indirect x18 branch needs a signal descriptor even in a small
+    // executable: no other Linux register can be borrowed across the jump.
+    if !large {
+        for i in e_phnum {
+            let ph = (e_phoff as i64) + i * 56;
+            if read_le32(image,ph) != 1 || (read_le32(image,ph+4) & 1) == 0 { continue; }
+            let off = read_le64(image,ph+8) as i64;
+            let words = (read_le64(image,ph+32) / 4) as i64;
+            for j in words {
+                let pc = off+j*4;
+                if image[pc+3] == 0xd6 && knix_darwin_text::indirect_x18(read_le32(image,pc)) {
+                    large = true;
+                    break;
+                }
+            }
+            if large { break; }
+        }
+    }
     let bank: u64 = if large { knix_wide::BANK as u64 } else { 0 };
     let total_reserve = 2*bank + span + ALIGN64K * 2 + 2*PAGE_SIZE + (if large { knix_wide::RESERVE } else { 0 });
     let raw = knix_darwin_rt::sys_mmap(0, total_reserve, knix_darwin_rt::PROT_NONE,

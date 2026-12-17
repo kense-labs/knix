@@ -297,6 +297,10 @@ fn relay_room(relay: const knix_wide::Relay&) -> bool {
     return bytes <= relay.limit-relay.start;
 }
 
+fn indirect_x18(w: u32) -> bool {
+    return w == 0xd61f0240 || w == 0xd63f0240 || w == 0xd65f0240;
+}
+
 fn patch_virtual_register(code: u8[:], base: u64, stub: u64, helpers: u8[>..]&, wide: knix_wide::Builder&) -> bool {
     let cell = stub + PAGE_SIZE;
     let pool = cell + PAGE_SIZE;
@@ -344,7 +348,7 @@ fn patch_virtual_register(code: u8[:], base: u64, stub: u64, helpers: u8[>..]&, 
         }
         if rd != 18 && rn != 18 && rm != 18 && ra != 18 { continue; }
         // BR, BLR and RET x18 use the thread's virtual Linux register.
-        if wide.base != 0 && (w == 0xd61f0240 || w == 0xd63f0240 || w == 0xd65f0240) {
+        if wide.base != 0 && indirect_x18(w) {
             if !knix_wide::append_indirect(wide,base+(i as u64)*4,w == 0xd63f0240) { return false; }
             knix_arm64_user::write_le32(code,i*4,knix_wide::ENTER);
             continue;
