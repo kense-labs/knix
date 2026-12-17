@@ -169,6 +169,7 @@ extern fn knix_darwin_resume(regs: DarwinRegs&) -> i64;
 // Direct libSystem C ABI bindings (via zero-overhead 1-insn jump stubs in darwin_abi.S)
 extern fn sys_mmap(addr: u64, len: u64, prot: i32, flags: i32, fd: i32, off: i64) -> u64 = "knix_darwin_mmap";
 extern fn sys_mprotect(addr: u64, len: u64, prot: i32) -> i32 = "knix_darwin_mprotect";
+extern fn sys_mincore(addr: u64, len: u64, vector: u8&) -> i32 = "knix_darwin_mincore";
 extern fn sys_munmap(addr: u64, len: u64) -> i32 = "knix_darwin_munmap";
 extern fn sys_icache_invalidate(addr: u64, len: u64) = "knix_darwin_sys_icache_invalidate";
 extern fn sys_sigaction(sig: i32, act: const DarwinSigAction&, old: u64) -> i32 = "knix_darwin_sigaction";

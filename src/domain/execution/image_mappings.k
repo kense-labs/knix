@@ -20,6 +20,12 @@ fn first_mapping(m: const ImageMappings&, start: u64) -> i64 {
     return lo;
 }
 
+fn owns_span(m: const ImageMappings&, start: u64, size: u64) -> bool {
+    if size == 0 { return true; }
+    let i = first_mapping(m,start);
+    return i < m.ranges.len && m.ranges[i].start <= start && size <= m.ranges[i].limit-start;
+}
+
 fn insert_mapping(m: ImageMappings&, at: i64, range: PageRange) {
     var i = m.ranges.len;
     m.ranges.push(range);

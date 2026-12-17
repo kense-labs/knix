@@ -1622,6 +1622,28 @@ fn guest_ptr_ok(addr: u64, len: u64) -> bool {
     return addr <= 0xffffffffffffffff - len;
 }
 
+// The Linux guest uses Darwin's 16 KiB page size. Return only bit 0,
+// never the additional host page flags, and never inspect host mappings.
+fn resident_pages(m: const knix_execution::ImageMappings&, addr: u64, size: u64, out: u64) -> i64 {
+    if (addr&(PAGE_SIZE-1)) != 0 { return EINVAL; }
+    if size == 0 { return 0; }
+    if !knix_execution::owns_span(m,addr,size) { return ENOMEM; }
+    let pages = (size-1)/PAGE_SIZE+1;
+    if !knix_execution::owns_span(m,out,pages) { return EFAULT; }
+    var vec: u8[512] = [0;512];
+    var offset: u64 = 0;
+    while offset < pages {
+        let n = min(pages-offset,512);
+        if knix_darwin_rt::sys_mincore(addr+offset*PAGE_SIZE,n*PAGE_SIZE,vec[0]) != 0 {
+            return knix_darwin_rt::last_linux_errno();
+        }
+        for i in n as i64 { vec[i] &= 1; }
+        if !knix_darwin_rt::checked_copyout(out+offset,vec[..n as i64]) { return EFAULT; }
+        offset += n;
+    }
+    return 0;
+}
+
 fn netlink_name(addr: u64, size: u64, port: u32, groups: u32) -> i64 {
     if !guest_ptr_ok(size,4) { return EFAULT; }
     var len: u8[4] = [0;4];
@@ -2627,6 +2649,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         if rc == 0 && (prot & knix_darwin_rt::PROT_EXEC) != 0 { knix_darwin_rt::sys_icache_invalidate(start, len); }
         return if rc == 0 { 0 } else { knix_darwin_rt::last_linux_errno() };
     }
+    if nr == 232 { return resident_pages(st.mappings,a0,a1,a2); }
     if nr == 233 { return if a2 == 4 { knix_anon::discard(st.anonymous,a0,a1) } else { 0 }; }
 
     if nr == 93 && st.threads.group.active > 1 {

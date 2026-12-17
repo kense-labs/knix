@@ -8,7 +8,7 @@ fn emit(name: const u8[:], instructions: const u8[:]) {
 fn emit_arm64_runtime() {
     write_stdout(".zerofill __DATA,__bss,_knix_darwin_host_ctx,192,4\n.text\n");
     let direct_syms = [
-        "mmap", "mprotect", "munmap", "sys_icache_invalidate",
+        "mmap", "mprotect", "munmap", "mincore", "sys_icache_invalidate",
         "sigaction", "sigaltstack", "sandbox_init", "sandbox_free_error", "realpath",
         "close", "read", "write", "pwrite", "lseek", "fstatat", "ftruncate",
         "unlinkat", "mkdirat", "renameat", "symlinkat", "linkat", "readlinkat",

@@ -442,6 +442,18 @@ int main(void) {
     int status;
     if (waitpid(child,&status,0) != child || status) return 10;
     if (b[0] != 73 || anon[0] != 17) return 11;
+    unsigned char vec[516] = {0};
+    volatile char *pages = mmap(NULL,515*page,PROT_READ|PROT_WRITE,MAP_ANONYMOUS|MAP_PRIVATE,-1,0);
+    if (pages == MAP_FAILED) return 18;
+    pages[514*page] = pages[0] = 77;
+    vec[515] = 55;
+    if (mincore((void *)pages,514*page+1,vec) || vec[0]!=1 || vec[514]!=1 || vec[515]!=55) return 19;
+    for (int i=0;i<515;i++) if (vec[i]>1) return 20;
+    if (mincore((void *)(pages+1),page,vec)!=-1 || errno!=EINVAL) return 21;
+    if (mincore((void *)pages,page,NULL)!=-1 || errno!=EFAULT) return 22;
+    if (munmap((void *)(pages+page),page)) return 23;
+    if (mincore((void *)pages,3*page,vec)!=-1 || errno!=ENOMEM) return 24;
+    if (munmap((void *)pages,515*page)) return 25;
     // Live frame pools can exceed 512 mappings. All remain non-executable.
     void *pool[768];
     for (int i=0;i<768;i++) {
