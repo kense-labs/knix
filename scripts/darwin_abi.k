@@ -14,14 +14,52 @@ fn emit_arm64_runtime() {
         "unlinkat", "mkdirat", "renameat", "symlinkat", "linkat", "readlinkat",
         "fchmod", "fchmodat", "fsync", "flock", "dup", "dup2", "pipe",
         "fdopendir", "readdir", "closedir",
-        "fork", "waitpid", "kill", "getpid", "alarm", "clock_gettime", "nanosleep", "getentropy",
-        "socket", "socketpair", "bind", "listen", "accept", "connect",
-        "getsockname", "getpeername", "sendto", "recvfrom", "shutdown",
+        "fork", "waitpid", "kill", "getpid", "geteuid", "alarm", "clock_gettime", "nanosleep", "getentropy", "sysctlbyname",
+        "inet_pton", "socket", "socketpair", "bind", "listen", "accept", "connect",
+        "getsockname", "getpeername", "send", "recv", "sendto", "recvfrom", "shutdown",
         "setsockopt", "getsockopt", "poll"
     ];
     for sym in direct_syms {
         emit(str("knix_darwin_", sym), str("b _", sym));
     }
+    emit("knix_darwin_task_audit", """
+    mov x2, x0
+    mov x3, x1
+    adrp x8, _mach_task_self_@GOTPAGE
+    ldr x8, [x8, _mach_task_self_@GOTPAGEOFF]
+    ldr w0, [x8]
+    mov w1, #15
+    b _task_info
+    """);
+    // Darwin msghdr at sp, iovec at sp+48. No guest address or raw guest
+    // descriptor is ever handed to sendmsg/recvmsg.
+    emit("knix_darwin_unix_msg", """
+    sub sp, sp, #96
+    stp x29, x30, [sp, #80]
+    str x4, [sp, #64]
+    stp x1, x2, [sp, #48]
+    stp xzr, xzr, [sp]
+    add x8, sp, #48
+    mov x9, #1
+    stp x8, x9, [sp, #16]
+    add x8, x4, #8
+    ldr w9, [x4]
+    stp x8, x9, [sp, #32]
+    mov x1, sp
+    mov w2, w3
+    cbz w5, 1f
+    bl _sendmsg
+    b 2f
+    1:
+    bl _recvmsg
+    ldr x4, [sp, #64]
+    ldr x8, [sp, #40]
+    str x8, [x4]
+    2:
+    ldp x29, x30, [sp, #80]
+    add sp, sp, #96
+    ret
+    """);
     // Variadic libSystem wrappers (Apple ARM64 ABI passes variadic args on the stack).
     emit("knix_darwin_fast_exit", "b __exit");
     emit("knix_darwin_fstat_full", "b _fstat");
@@ -35,6 +73,7 @@ fn emit_arm64_runtime() {
     ret
     """);
 
+    emit("knix_darwin_fcntl_buffer", "    b _knix_darwin_fcntl_arg");
     emit("knix_darwin_fcntl_arg", """
     sub sp, sp, #32
     stp x29, x30, [sp, #16]
@@ -56,6 +95,7 @@ fn emit_arm64_runtime() {
     """);
 
     // Raw guest-address memory helpers (dst_buf, guest_addr, len).
+    emit("knix_darwin_copyout_read", "b _read");
     emit("knix_darwin_read_mem", "b _memcpy");
     emit("knix_darwin_write_mem", "b _memcpy");
     emit("knix_darwin_zero_mem", """
@@ -103,6 +143,9 @@ fn emit_arm64_runtime() {
     //   288:      fault_addr
     //   296:      pad
     //   304..815: q0..q31 (32 x 16B)
+    //   816..887: virtual x18 context
+    //   888..3983: program and 128 DSO site maps (table, count, RX slots)
+    //   3984..22463: program, interpreter and 128 DSO tails, heads and mixed pages
     emit("knix_darwin_resume", """
     adrp x9, _knix_darwin_host_ctx@PAGE
     add x9, x9, _knix_darwin_host_ctx@PAGEOFF
@@ -121,6 +164,15 @@ fn emit_arm64_runtime() {
     str x0, [x9, #176]
 
     mov x16, x0
+    // Branch helpers and trap slots share one virtual x18. Only retain
+    // its value in the guest cell while this thread is executing.
+    ldr x10, [x16, #816]
+    cbz x10, 1f
+    ldr x11, [x16, #840]
+    str x11, [x10]
+    ldr x11, [x16, #264]
+    str x11, [x10, #8]
+    1:
     add x10, x16, #304
     ldp q0, q1, [x10, #0]
     ldp q2, q3, [x10, #32]
@@ -216,6 +268,11 @@ fn emit_arm64_runtime() {
     stp q28, q29, [x10, #448]
     stp q30, q31, [x10, #480]
 
+    ldr x10, [x16, #816]
+    cbz x10, 1f
+    ldr x11, [x10]
+    str x11, [x16, #840]
+    1:
     ldr x0, [x16, #280]
     adrp x9, _knix_darwin_host_ctx@PAGE
     add x9, x9, _knix_darwin_host_ctx@PAGEOFF
@@ -248,6 +305,111 @@ fn emit_arm64_runtime() {
     ldr x10, [x14, #176]
     cbz x10, L_sigtrap_done
 
+    // For large images only: match an exact registered source PC. The helper
+    // uses a scratch GPR in the saved signal context, never the guest stack.
+    movz w13, #0x6c00
+    movk w13, #0xd429, lsl #16
+    cmp w12, w13
+    b.eq L_wide_start
+    add w13, w13, #32
+    cmp w12, w13
+    b.eq L_wide_leave
+    add w13, w13, #32
+    cmp w12, w13
+    b.eq L_wide_taken
+    b L_normal_brk
+    L_wide_start:
+    add x16, x10, #816
+    ldr x13, [x16, #40]
+    cbnz x13, L_check_brk_svc
+    add x7, x16, #72
+    mov x6, #129
+    L_wide_map:
+    ldp x12, x14, [x7]
+    cbz x14, L_wide_next
+    ldr x8, [x12]
+    cmp x11, x8
+    b.lo L_wide_next
+    add x8, x12, x14, lsl #4
+    ldur x8, [x8, #-16]
+    cmp x11, x8
+    b.hi L_wide_next
+    mov x13, #0
+    L_wide_search:
+    cmp x13, x14
+    b.hs L_wide_next
+    add x15, x13, x14
+    lsr x15, x15, #1
+    add x17, x12, x15, lsl #4
+    ldr x8, [x17]
+    cmp x8, x11
+    b.eq L_wide_match
+    b.hi L_wide_high
+    add x13, x15, #1
+    b L_wide_search
+    L_wide_high:
+    mov x14, x15
+    b L_wide_search
+    L_wide_match:
+    ldr w13, [x17, #8]
+    cmp x13, #9
+    b.lo L_wide_fail
+    cmp x13, #13
+    b.hi L_wide_fail
+    str x13, [x16, #64]
+    ldrsw x14, [x17, #12]
+    add x14, x11, x14
+    add x11, x11, #4
+    stp x11, x14, [x16, #48]
+    add x17, x9, #16
+    ldr x8, [x17, x13, lsl #3]
+    str x8, [x16, #32]
+    ldr x8, [x16]
+    add x6, x16, #24
+    cmp x8, #0
+    csel x8, x6, x8, eq
+    ldr x8, [x8]
+    str x8, [x17, x13, lsl #3]
+    ldr x11, [x7, #16]
+    add x11, x11, x15, lsl #5
+    str x11, [x16, #40]
+    str x11, [x9, #272]
+    ret
+    L_wide_next:
+    add x7, x7, #24
+    subs x6, x6, #1
+    b.ne L_wide_map
+    L_wide_fail:
+    ldr w12, [x11]
+    b L_check_brk_svc
+    L_wide_leave:
+    mov x14, #16
+    ldr x15, [x10, #864]
+    b L_wide_return
+    L_wide_taken:
+    mov x14, #20
+    ldr x15, [x10, #872]
+    L_wide_return:
+    add x16, x10, #816
+    ldr x13, [x16, #40]
+    cbz x13, L_check_brk_svc
+    add x13, x13, x14
+    cmp x11, x13
+    b.ne L_check_brk_svc
+    ldr x13, [x16, #64]
+    add x17, x9, #16
+    ldr x8, [x17, x13, lsl #3]
+    ldr x6, [x16]
+    add x7, x16, #24
+    cmp x6, #0
+    csel x6, x7, x6, eq
+    str x8, [x6]
+    ldr x8, [x16, #32]
+    str x8, [x17, x13, lsl #3]
+    str xzr, [x16, #40]
+    str x15, [x9, #272]
+    ret
+    L_normal_brk:
     // Check MRS Xt, TPIDR_EL0: (w12 & 0xfffffc1f) == 0xd4296400
     and w13, w12, #0xfffffc1f
     movz w14, #0x6400
@@ -275,6 +437,9 @@ fn emit_arm64_runtime() {
     ldr x14, [x13, x15, lsl #3]
     L_store_tpidr:
     str x14, [x10, #264]
+    ldr x13, [x10, #816]
+    cbz x13, L_tpidr_advance
+    str x14, [x13, #8]
     L_tpidr_advance:
     add x11, x11, #4
     str x11, [x9, #272]
@@ -316,6 +481,36 @@ fn emit_arm64_runtime() {
     ldr x10, [x14, #176]
     cbz x10, L_fault_done
     ldr x11, [x9, #272]
+    // A fetch on the read-only final page of a mixed ELF segment
+    // resumes in the validated copy. Preserve all guest registers,
+    // including x17, by updating only the interrupted PC.
+    cmp w0, #10
+    b.lo L_fault_normal
+    cmp w0, #11
+    b.hi L_fault_normal
+    ldr x12, [x1, #24]
+    cmp x12, x11
+    b.ne L_fault_normal
+    add x12, x10, #3984
+    mov x15, #770
+    L_check_tail:
+    ldp x13, x14, [x12]
+    cmp x11, x13
+    b.lo L_next_tail
+    cmp x11, x14
+    b.lo L_tail_redirect
+    L_next_tail:
+    add x12, x12, #24
+    subs x15, x15, #1
+    b.ne L_check_tail
+    b L_fault_normal
+    L_tail_redirect:
+    ldr x14, [x12, #16]
+    sub x11, x11, x13
+    add x11, x11, x14
+    str x11, [x9, #272]
+    ret
+    L_fault_normal:
     str x11, [x10, #256]
     ldr x15, [x9, #144]
     str x15, [x10, #128]

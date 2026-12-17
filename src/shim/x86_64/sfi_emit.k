@@ -730,7 +730,7 @@ fn translate_block(code_map: const knix_x64_code::CodeMap&, start_ip: u64, time_
 
     for _ in MAX_BLOCK_INSNS {
         if cursor_off >= region_end { break; }
-        let mark = code_map.marks[cursor_off];
+        let mark = knix_x64_code::mark_offset(code_map, cursor_off);
         if mark != knix_x64_user::INSTRUCTION && mark != knix_x64_user::TRAP { break; }
         let insn = knix_x64_user::decode(code_map.original[cursor_off..region_end]);
         if insn.length == 0 || cursor_off + insn.length > region_end { break; }

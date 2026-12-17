@@ -23,9 +23,9 @@ struct CodeBytes {
 struct AddressSpace {
     memory: knix_execution::GuestMemory = knix_execution::GuestMemory {},
     pages: knix_windows_space::Snapshot = knix_windows_space::Snapshot {},
-    regions: knix_x64_code::Region[..32] = [],
+    regions: knix_x64_code::Region[..knix_x64_code::MAX_CODE_REGIONS] = [],
     original: CodeBytes = CodeBytes {},
-    prepared: CodeBytes = CodeBytes {},
+    text_prefix: u64 = 0,
     marks: CodeBytes = CodeBytes {},
     time_slicing: bool = false,
 }
@@ -33,41 +33,76 @@ struct AddressSpace {
 struct Spaces {
     entries: AddressSpace[knix_execution::PROCESS_LIMIT] = [AddressSpace {}; knix_execution::PROCESS_LIMIT],
     active: i64 = 0,
+    // Private bytes only. Shared read-only images are charged once by plan_snapshot.
     parked_bytes: u64 = 0,
+    images: knix_windows_space::ImagePool = knix_windows_space::ImagePool {},
 }
 
 fn discard(spaces: Spaces&) {
-    for i in spaces.entries.len { knix_windows_space::discard(spaces.entries[i].pages); }
+    for i in spaces.entries.len { knix_windows_space::discard(spaces.entries[i].pages, spaces.images); }
 }
 
 fn save_bytes(pool: slice_pool<u8>&, bytes: u8[:]) -> CodeBytes {
+    if bytes.len == 0 { return CodeBytes {}; }
     let stored = pool.alloc_copy(bytes);
     return CodeBytes { pool.items.range_index(stored), stored.len };
 }
 
 fn restore_bytes(pool: slice_pool<u8>&, stored: CodeBytes&, bytes: u8[>..]&) {
+    if stored.size == 0 { return; }
     let content = pool.items[stored.start..stored.start + stored.size];
-    bytes.clear();
     bytes.append(content);
     pool.free_slice(content);
     stored = CodeBytes {};
 }
 
-fn save_code(space: AddressSpace&, code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&) {
+// The main executable is indexed before the interpreter and shared objects.
+// Borrow its text only while this space owns the identical immutable snapshot.
+fn snapshot_prefix<Equal>(space: const AddressSpace&, original: const u8[:], equal: Equal) -> u64 {
+    if space.regions.len == 0 { return 0; }
+    let text = space.regions[0];
+    if text.offset != 0 || text.size <= 0 || text.size > original.len { return 0; }
+    for span in space.pages.spans {
+        if span.immutable == 0 || text.address < span.address || (text.size as u64) > span.size { continue; }
+        let offset = text.address - span.address;
+        if offset > span.size - (text.size as u64) { continue; }
+        let source = span.immutable + offset;
+        if equal(source, original[..text.size]) { return source; }
+    }
+    return 0;
+}
+
+fn save_code_with<Equal>(space: AddressSpace&, code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&, equal: Equal) {
     space.regions = code.regions;
-    space.original = save_bytes(pool, code.original[..]);
-    space.prepared = save_bytes(pool, code.prepared[..]);
+    space.text_prefix = snapshot_prefix(space, code.original[..], equal);
+    let skip = if space.text_prefix != 0 { space.regions[0].size } else { 0 };
+    space.original = save_bytes(pool, code.original[skip..]);
+    assert(code.prepared.len == 0);
     space.marks = save_bytes(pool, code.marks[..]);
     space.time_slicing = code.time_slicing;
 }
 
-fn restore_code(space: AddressSpace&, code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&) {
+fn save_code(space: AddressSpace&, code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&) {
+    let equal = fn(source: u64, bytes: const u8[:]) -> bool {
+        return knix_win::compare_native_bytes(source, bytes[0], bytes.len as u64) == 0;
+    };
+    save_code_with(space, code, pool, equal);
+}
+
+fn restore_code_with<Read>(space: AddressSpace&, code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&, read: Read) {
     code.regions = space.regions;
+    code.original.clear();
+    if space.text_prefix != 0 {
+        code.original.resize(space.regions[0].size, 0);
+        read(space.text_prefix, code.original[..]);
+        space.text_prefix = 0;
+    }
     restore_bytes(pool, space.original, code.original);
-    restore_bytes(pool, space.prepared, code.prepared);
+    code.prepared.clear();
+    code.marks.clear();
     restore_bytes(pool, space.marks, code.marks);
     code.time_slicing = space.time_slicing;
-    knix_x64_code::rebuild_decoded(code);
+    knix_x64_code::invalidate_decoded(code);
 }
 
 fn arm_gate(_gate: const knix_windows_gate::Gate&, _memory: const knix_execution::GuestMemory&) -> bool {
@@ -78,9 +113,12 @@ fn copy_space(spaces: Spaces&, target: i64, mappings: const knix_windows_space::
               code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&) -> bool, bool {
     let space: AddressSpace& = spaces.entries[target];
     let available = MAX_PARKED_BYTES - spaces.parked_bytes;
-    let reserve = knix_windows_space::MAX_COMMITTED_BYTES;
-    let budget = if available > reserve { available - reserve } else { 0 };
-    let captured, consistent = knix_windows_space::capture(mappings, space.pages, budget);
+    // Reserve the active image plus its maximum possible arena and stack.
+    // Charging every process for the largest supported executable would
+    // reduce fork capacity even for a small shell.
+    let reserve = max(knix_execution::MAX_MAPPED_BYTES, spaces.entries[spaces.active].memory.image.mapped_bytes) +
+                  knix_execution::MAX_ARENA_BYTES + knix_execution::STACK_SIZE;
+    let captured, consistent = knix_windows_space::capture(mappings, space.pages, spaces.images, available, reserve);
     if !captured { return false, consistent; }
     spaces.parked_bytes += space.pages.size;
     space.memory = spaces.entries[spaces.active].memory;
@@ -93,7 +131,7 @@ fn switch_space(spaces: Spaces&, target: i64, keep_current: bool, mappings: knix
     if target == spaces.active { return true; }
     let old: AddressSpace& = spaces.entries[spaces.active];
     if keep_current {
-        let captured, consistent = knix_windows_space::capture(mappings, old.pages, MAX_PARKED_BYTES - spaces.parked_bytes);
+        let captured, consistent = knix_windows_space::capture(mappings, old.pages, spaces.images, MAX_PARKED_BYTES - spaces.parked_bytes);
         if !captured || !consistent { return false; }
         spaces.parked_bytes += old.pages.size;
         save_code(old, code, pool);
@@ -102,14 +140,17 @@ fn switch_space(spaces: Spaces&, target: i64, keep_current: bool, mappings: knix
     if !knix_windows_space::release(mappings) || !knix_windows_space::restore(mappings, next.pages) ||
        !knix_windows_pages::refresh_shared(next.memory, backings, true) { return false; }
     spaces.parked_bytes -= next.pages.size;
-    knix_windows_space::discard(next.pages);
-    restore_code(next, code, pool);
+    let read = fn(source: u64, bytes: u8[:]) {
+        knix_win::read_native_bytes(bytes[0], source, bytes.len as u64);
+    };
+    restore_code_with(next, code, pool, read);
+    knix_windows_space::discard(next.pages, spaces.images);
     spaces.active = target;
     return arm_gate(gate, next.memory);
 }
 
 fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Mappings&,
-                 executable: const knix_windows_exec::Executable&, prepared: const knix_x64_code::CodeMap&,
+                 executable: knix_windows_exec::Executable&, prepared: const knix_x64_code::CodeMap&,
                  code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&, backings: const shared::Backings&) -> knix_windows_space::ReplaceResult {
     if target == spaces.active {
         let replacement = knix_windows_space::replace(mappings, executable, prepared);
@@ -121,7 +162,7 @@ fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Map
         }
     } else {
         let old: AddressSpace& = spaces.entries[spaces.active];
-        let replacement = knix_windows_space::exchange(mappings, executable, prepared, old.pages,
+        let replacement = knix_windows_space::exchange(mappings, executable, prepared, old.pages, spaces.images,
                                                        MAX_PARKED_BYTES - spaces.parked_bytes);
         if replacement != .Replaced {
             if replacement == .Unavailable && !knix_windows_pages::refresh_shared(spaces.entries[spaces.active].memory, backings, true) {
@@ -132,6 +173,7 @@ fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Map
         spaces.parked_bytes += old.pages.size;
         save_code(old, code, pool);
     }
+    knix_windows_exec::discard_image(executable);
     let preserved_arena = spaces.entries[spaces.active].memory.arena_limit;
     spaces.active = target;
     spaces.entries[target].memory = knix_execution::GuestMemory {

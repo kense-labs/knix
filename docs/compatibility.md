@@ -97,6 +97,23 @@ robust mutex recovery, and interrupted and restarted untimed futex waits.
 The common thread creation profile, scheduler limits and unsupported futex
 modes also apply.
 
+### Darwin arm64 guest metadata and file events
+
+The Darwin worker derives the affinity mask, `/proc/cpuinfo` and read-only
+CPU lists from the host logical CPU count. Separate processes can run in
+parallel. Threads within one process still switch at syscall boundaries.
+`sysinfo` and `/proc/meminfo` report physical memory and current free pages.
+MemAvailable estimates reclaimable capacity using file-backed pages.
+Without an explicit limit, brk reserves virtual address space based on
+physical memory and returns complete pages when the heap shrinks.
+`T-MAC-CPU` checks those views and explicit heap limits. `T-MAC-NOTIFY` exercises inotify through
+guest filesystem calls, including epoll readiness, descriptor duplication,
+short reads, rename cookies, writes across rename, one-shot watches and
+burst delivery. There are 256 watches per worker. Queue saturation reports
+`IN_Q_OVERFLOW`. Events are path-based within the worker. Changes from host
+tools or independent workers and hard-link alias tracking are outside this
+coverage.
+
 ## Run verification
 
 Run `make check K="$(sh scripts/toolchain.sh)"` on macOS or Linux for the
@@ -170,6 +187,38 @@ for the architecture being qualified.
 
 ## Windows user-mode target
 
+Large programs selected by the host or loaded from read-only mounts use a
+bounded image budget. Above 64 MiB the combined file budget includes up to
+16 MiB of headroom for alignment and the interpreter, capped at 512 MiB.
+The load plan permits at most the larger of this budget and 256 MiB of
+page-aligned segments. The interpreter itself still has a 64 MiB file cap.
+Dynamic pages retain the separate `--mem-limit` budget.
+
+A single ELF plan holds at most 32 segments. A running process can index
+256 executable regions across the program and its libraries and track
+512 dynamic mapping regions. The decoded instruction cache has 65,536
+tagged slots. On a cache miss the worker decodes the original bytes.
+The Windows SFI backend keeps two bits of state per text byte and emits
+instructions into its execution cache. Address-space switches invalidate
+the decode cache without rescanning the image.
+
+The worker budgets 1 GiB for parked page snapshots. Within one session,
+read-only spans of at least 64 MiB outside the dynamic arena may share
+storage after a full byte comparison. The worker accounts for each unique
+span once and releases it when its last snapshot is discarded. Writable
+pages remain private. A parked code index can borrow the main text from
+that snapshot after checking its full contents. The page budget excludes
+code metadata, the live process, and host runtime overhead.
+
+For executable mappings from read-only mounts, the worker uses the same
+bytes for indexing and mapping. It reads ELF metadata separately only when
+needed. The first executable PT_LOAD of a shared object may also reserve
+the complete page-rounded object extent during [glibc loading](https://raw.githubusercontent.com/bminor/glibc/release/2.36/master/elf/dl-map-segments.h).
+Only the validated segment receives guest execute permission.
+`tests/windows_image_plan.k` exercises preparation, aligned reservations,
+fixed segment replacement and RELRO with the worker's mapping planner on a
+build host without starting a Windows process or executing guest code.
+
 `make windows-x64 K="$(sh scripts/toolchain.sh)"` builds the K user-mode
 executable at `build/windows-x64/knix.exe`. The `windows-user-mode` target builds
 the same profile at `build/windows-user-mode/knix.exe`. On an x64 Windows host,
@@ -228,6 +277,14 @@ and has close-on-exec set. The target process can restrict access by other guest
 processes through `prctl(PR_SET_DUMPABLE)`. `prctl(PR_GET_DUMPABLE)` reports
 the current setting.
 [Linux pidfd_getfd(2)](https://man7.org/linux/man-pages/man2/pidfd_getfd.2.html)
+
+Windows `knix run` accepts repeated `--rw-dir GUEST_PATH HOST_DIRECTORY`
+and `--ro-dir GUEST_PATH HOST_DIRECTORY` grants. Up to 16 named directories
+share the same mount table. Each writable directory has its own lock,
+and guest paths, directory descriptors and socket names retain the mount
+prefix. A writable grant cannot supply an ELF interpreter or executable
+mapping. Cross-mount hard links and renames return `EXDEV`. The only
+permitted mount under the virtual device tree is `/dev/shm`.
 
 `--rw HOST_DIRECTORY` and `--rw-exclusive HOST_DIRECTORY` expose one existing
 Windows NTFS directory at `/work`. Both modes coordinate via a non-blocking

@@ -12,8 +12,8 @@ let MEM_RESERVE: u32 = 0x2000;
 let MEM_RELEASE: u32 = 0x8000;
 let MEMORY_INFO_BYTES: u64 = 48;
 let MEM_PRIVATE: u32 = 0x20000;
-let SNAPSHOT_SPANS: i64 = 512;
-let MAX_COMMITTED_BYTES: u64 = knix_execution::MAX_MAPPED_BYTES +
+let SNAPSHOT_SPANS: i64 = knix_execution::MAX_ARENA_REGIONS + knix_execution::MAX_SEGMENTS + 1;
+let MAX_COMMITTED_BYTES: u64 = (knix_windows_exec::MAX_PROGRAM_BYTES as u64) +
                                knix_execution::ARENA_END - knix_execution::ARENA_START + knix_execution::STACK_SIZE;
 
 enum LoadError { None, Image, Arena, Stack }
@@ -27,6 +27,56 @@ struct CommittedSpan {
     address: u64 = 0,
     size: u64 = 0,
     access: u32 = 0,
+    immutable: u64 = 0,
+}
+
+// One session may have many forked copies of a large read-only ELF image.
+// Only byte-identical spans share storage, never writable or runtime pages.
+let MIN_SHARED_IMAGE: u64 = 64 * 1024 * 1024;
+
+struct Image {
+    storage: u64 = 0,
+    size: u64 = 0,
+    owners: i64 = 0,
+}
+
+struct ImagePool {
+    entries: Image[16] = [Image {}; 16],
+    bytes: u64 = 0,
+}
+
+fn retain_image<Equal, Copy>(images: ImagePool&, span: CommittedSpan, available: u64,
+                            equal: Equal, copy: Copy) -> u64 {
+    if span.access != knix_execution::CAN_READ || span.size < MIN_SHARED_IMAGE ||
+       knix_execution::inside_arena(knix_execution::PageRange { span.address, span.address + span.size }) {
+        return 0;
+    }
+    var free: i64 = -1;
+    for item, i in images.entries {
+        if item.storage == 0 { free = i; continue; }
+        if item.size == span.size && equal(item.storage, span.address, span.size) {
+            images.entries[i].owners += 1;
+            return item.storage;
+        }
+    }
+    if free < 0 || available < span.size { return 0; }
+    let storage = copy(span.address, span.size);
+    if storage == 0 { return 0; }
+    images.entries[free] = Image { storage, span.size, 1 };
+    images.bytes += span.size;
+    return storage;
+}
+
+fn release_image(images: ImagePool&, storage: u64) -> bool {
+    for item, i in images.entries {
+        if item.storage != storage { continue; }
+        assert(item.owners > 0);
+        if item.owners > 1 { images.entries[i].owners -= 1; return false; }
+        images.bytes -= item.size;
+        images.entries[i] = Image {};
+        return true;
+    }
+    abort("Unknown parked image");
 }
 
 struct Snapshot {
@@ -71,7 +121,7 @@ fn commit(address: u64, size: u64) -> bool {
 }
 
 fn map_image(mappings: Mappings&, image: const u8[:], segments: const knix_execution::LoadSegment[:],
-             code: const knix_x64_code::CodeMap&) -> bool {
+             code: const knix_x64_code::CodeMap&, span_limit: u64) -> bool {
     var lower = knix_execution::USER_END;
     var upper: u64 = 0;
     for segment in segments {
@@ -79,7 +129,7 @@ fn map_image(mappings: Mappings&, image: const u8[:], segments: const knix_execu
         lower = min(lower, range.start & ~65535);
         upper = max(upper, range.limit);
     }
-    if lower >= upper || upper - lower > knix_execution::MAX_MAPPED_BYTES ||
+    if lower >= upper || upper - lower > span_limit ||
        !reserve(mappings, knix_execution::PageRange { lower, upper }) { return false; }
     for segment in segments {
         let range = knix_execution::page_range(segment.address, segment.memory_size);
@@ -102,8 +152,9 @@ fn load(mappings: Mappings&, executable: const knix_windows_exec::Executable&, c
     let plan = program.plan;
     let split = program.main_segment_count;
     let image = executable.image[..];
-    if !map_image(mappings, image, plan.segments[..split], code) ||
-       (split < plan.segments.len && !map_image(mappings, image, plan.segments[split..], code)) { return .Image; }
+    let span_limit = max(knix_execution::MAX_MAPPED_BYTES, knix_windows_exec::program_budget(image.len) as u64);
+    if !map_image(mappings, image, plan.segments[..split], code, span_limit) ||
+       (split < plan.segments.len && !map_image(mappings, image, plan.segments[split..], code, knix_execution::MAX_MAPPED_BYTES)) { return .Image; }
     if !reserve(mappings, knix_execution::PageRange { knix_execution::ARENA_START, knix_execution::ARENA_END }) { return .Arena; }
     if !reserve(mappings, knix_execution::PageRange { knix_execution::STACK_BASE, knix_execution::STACK_TOP }) ||
        !commit(executable.stack_base, knix_execution::STACK_TOP - executable.stack_base) { return .Stack; }
@@ -111,7 +162,12 @@ fn load(mappings: Mappings&, executable: const knix_windows_exec::Executable&, c
     return .None;
 }
 
-fn discard(snapshot: Snapshot&) {
+fn discard(snapshot: Snapshot&, images: ImagePool&) {
+    for span in snapshot.spans {
+        if span.immutable != 0 && release_image(images, span.immutable) {
+            knix_win::heap_free(knix_win::heap(), 0, span.immutable);
+        }
+    }
     if snapshot.storage != 0 { knix_win::heap_free(knix_win::heap(), 0, snapshot.storage); }
     snapshot = Snapshot {};
 }
@@ -119,6 +175,7 @@ fn discard(snapshot: Snapshot&) {
 fn snapshot_offset(snapshot: const Snapshot&, address: u64) -> i64 {
     var offset: u64 = 0;
     for span in snapshot.spans {
+        if span.immutable != 0 { continue; }
         if address >= span.address && address - span.address < span.size { return (offset + address - span.address) as i64; }
         offset += span.size;
     }
@@ -134,12 +191,35 @@ fn guest_access(protection: u32) -> i64 {
     return -1;
 }
 
+// budget excludes existing private snapshots, but includes all shared images.
+// Fork needs enough room to park the parent too, including future arena growth.
+fn plan_snapshot<Equal, Copy>(snapshot: Snapshot&, images: ImagePool&, budget: u64,
+                             reserve_for_parent: u64, equal: Equal, copy: Copy) -> bool {
+    if images.bytes > budget { return false; }
+    var reserve = reserve_for_parent;
+    for i in snapshot.spans.len {
+        let span = snapshot.spans[i];
+        let remaining = budget - images.bytes - snapshot.size;
+        let storage = retain_image(images, span, remaining, equal, copy);
+        if storage != 0 {
+            snapshot.spans[i].immutable = storage;
+            reserve -= min(reserve, span.size);
+        } else {
+            if span.size > remaining { return false; }
+            snapshot.size += span.size;
+        }
+    }
+    return reserve <= budget - images.bytes - snapshot.size;
+}
+
 // Capture only pages belonging to the active guest's own reservations. The carrier stays parked.
 // A failed capture leaves the current bank intact unless protection could not be restored.
-fn capture(mappings: const Mappings&, snapshot: Snapshot&, budget: u64) -> bool, bool {
+fn capture(mappings: const Mappings&, snapshot: Snapshot&, images: ImagePool&, budget: u64,
+           reserve_for_parent: u64 = 0) -> bool, bool {
     var copied = false;
-    defer { if !copied { discard(snapshot); } }
+    defer { if !copied { discard(snapshot, images); } }
     snapshot.mappings = mappings;
+    var total: u64 = 0;
     for range in mappings.reservations {
         let runtime = knix_execution::inside_arena(range);
         let first_span = snapshot.spans.len;
@@ -160,25 +240,36 @@ fn capture(mappings: const Mappings&, snapshot: Snapshot&, budget: u64) -> bool,
             if info.state == knix_windows_pages::MEM_COMMIT {
                 let access = guest_access(info.protection);
                 if access < 0 { return false, false; }
-                if info.size > budget - snapshot.size { return false, true; }
+                if info.size > MAX_COMMITTED_BYTES - total { return false, true; }
                 let last = snapshot.spans.len - 1;
                 if last >= first_span && snapshot.spans[last].access == (access as u32) &&
                    snapshot.spans[last].address + snapshot.spans[last].size == address {
                     snapshot.spans[last].size += info.size;
                 } else {
                     if snapshot.spans.len == SNAPSHOT_SPANS { return false, true; }
-                    snapshot.spans.push(CommittedSpan { address, info.size, access as u32 });
+                    snapshot.spans.push(CommittedSpan { address, info.size, access as u32, 0 });
                 }
-                snapshot.size += info.size;
+                total += info.size;
             } else if info.state != MEM_RESERVE { return false, false; }
             address += info.size;
         }
     }
-    if snapshot.size == 0 { return false, false; }
+    if total == 0 { return false, false; }
+    let equal = fn(left: u64, right: u64, size: u64) -> bool {
+        return knix_win::compare_native(left, right, size) == 0;
+    };
+    let copy = fn(source: u64, size: u64) -> u64 {
+        let storage = knix_win::heap_alloc(knix_win::heap(), 0, size);
+        if storage != 0 { knix_win::copy_native_range(storage, source, size); }
+        return storage;
+    };
+    if !plan_snapshot(snapshot, images, budget, reserve_for_parent, equal, copy) { return false, true; }
+    if snapshot.size == 0 { copied = true; return true, true; }
     snapshot.storage = knix_win::heap_alloc(knix_win::heap(), 0, snapshot.size);
     if snapshot.storage == 0 { return false, true; }
     var offset: u64 = 0;
     for span in snapshot.spans {
+        if span.immutable != 0 { continue; }
         let needs_read = (span.access & knix_execution::CAN_READ) == 0;
         let range = knix_execution::PageRange { span.address, span.address + span.size };
         if needs_read && !knix_windows_pages::protect(range, knix_execution::CAN_READ) { return false, true; }
@@ -197,10 +288,11 @@ fn restore(mappings: Mappings&, snapshot: const Snapshot&) -> bool {
     var offset: u64 = 0;
     for span in snapshot.spans {
         if !commit(span.address, span.size) { return false; }
-        knix_win::copy_native_range(span.address, snapshot.storage + offset, span.size);
+        let source = if span.immutable != 0 { span.immutable } else { snapshot.storage + offset };
+        knix_win::copy_native_range(span.address, source, span.size);
         let range = knix_execution::PageRange { span.address, span.address + span.size };
         if !knix_windows_pages::protect(range, span.access) { return false; }
-        offset += span.size;
+        if span.immutable == 0 { offset += span.size; }
     }
     return true;
 }
@@ -208,19 +300,20 @@ fn restore(mappings: Mappings&, snapshot: const Snapshot&) -> bool {
 fn replace(mappings: Mappings&, executable: const knix_windows_exec::Executable&,
            code: const knix_x64_code::CodeMap&) -> ReplaceResult {
     var previous = Snapshot {};
-    defer discard(previous);
-    return exchange(mappings, executable, code, previous, MAX_COMMITTED_BYTES);
+    var images = ImagePool {};
+    defer discard(previous, images);
+    return exchange(mappings, executable, code, previous, images, MAX_COMMITTED_BYTES);
 }
 
 // On success the caller owns the previous mappings as a snapshot.
 fn exchange(mappings: Mappings&, executable: const knix_windows_exec::Executable&,
-            code: const knix_x64_code::CodeMap&, previous: Snapshot&, budget: u64) -> ReplaceResult {
-    let captured, consistent = capture(mappings, previous, budget);
+            code: const knix_x64_code::CodeMap&, previous: Snapshot&, images: ImagePool&, budget: u64) -> ReplaceResult {
+    let captured, consistent = capture(mappings, previous, images, budget);
     if !consistent { return .Inconsistent; }
     if !captured { return .Unavailable; }
     if !release(mappings) { return .Inconsistent; }
     if load(mappings, executable, code) == .None { return .Replaced; }
     if !release(mappings) || !restore(mappings, previous) { return .Inconsistent; }
-    discard(previous);
+    discard(previous, images);
     return .Unavailable;
 }

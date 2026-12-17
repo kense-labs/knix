@@ -1016,56 +1016,7 @@ fn copy_between_fds(memory: const knix_execution::GuestMemory&, code: const knix
     return total as i64;
 }
 
-fn format_dec_u64(val: u64, out: u8[24]&) -> i64 {
-    if val == 0 { out[0] = 48; return 1; }
-    var tmp: u8[24] = [0; 24];
-    var v = val;
-    var n: i64 = 0;
-    while v > 0 {
-        tmp[n] = (48 + (v % 10)) as u8;
-        v /= 10;
-        n += 1;
-    }
-    for i in n { out[i] = tmp[n - 1 - i]; }
-    return n;
-}
-
-// Match /proc/self/{exe,fd,fd/N} and /proc/<self_pid>/{exe,fd,fd/N}.
-// Returns: 0 = not handled, 2 = /proc/self/fd dir, 3 = exe symlink, 4 = fd/N symlink.
-fn match_proc_special(path: const u8[:], self_pid: i32, out_fd: i64&) -> i64 {
-    out_fd = -1;
-    if path.len < 10 || path[0] != 47 { return 0; }
-    var pid_buf: u8[24] = [0; 24];
-    let pid_len = format_dec_u64(if self_pid > 0 { self_pid as u64 } else { 1 }, pid_buf);
-    var pid_prefix: u8[32] = [0; 32];
-    pid_prefix[0] = '/'; pid_prefix[1] = 'p'; pid_prefix[2] = 'r'; pid_prefix[3] = 'o'; pid_prefix[4] = 'c'; pid_prefix[5] = '/';
-    for i in pid_len { pid_prefix[6 + i] = pid_buf[i]; }
-    let pid_dir_len = 6 + pid_len;
-    var sub_start: i64 = 0;
-    if path.len > 11 && path[..11] == "/proc/self/" { sub_start = 11; }
-    else if path.len > pid_dir_len + 1 && path[..pid_dir_len] == pid_prefix[..pid_dir_len] && path[pid_dir_len] == '/' {
-        sub_start = pid_dir_len + 1;
-    } else { return 0; }
-    var end = path.len;
-    while end > sub_start && path[end - 1] == 47 { end -= 1; }
-    let sub = path[sub_start..end];
-    if sub == "exe" { return 3; }
-    if sub == "fd" { return 2; }
-    if sub.len > 3 && sub[..3] == "fd/" {
-        let digits = sub[3..];
-        if digits.len == 0 || digits.len > 6 { return 0; }
-        var num: i64 = 0;
-        for b in digits {
-            if b < 48 || b > 57 { return 0; }
-            num = num * 10 + (b - 48);
-        }
-        out_fd = num;
-        return 4;
-    }
-    return 0;
-}
-
-fn proc_fd_link(files: const knix_resources::VirtualFiles&, memfds: const MemFds&,
+fn proc_fd_link(files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
                 table: const knix_resources::DescriptorTable&, fd_num: i64, out: u8[>..]&) -> bool {
     out.clear();
     let desc, ok = knix_resources::describe(table, knix_resources::GuestFd { fd_num });
@@ -1085,7 +1036,13 @@ fn proc_fd_link(files: const knix_resources::VirtualFiles&, memfds: const MemFds
         out.append(str(desc.resource));
         return true;
     }
-    if desc.kind == .WorkspaceFile || desc.kind == .WorkspaceDirectory { out.append("/work"); return true; }
+    if knix_workspace_files::mounted(desc.kind) {
+        var path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+        let n = knix_workspace_files::guest_path(mount, desc.resource as u64, path[..]);
+        if n <= 0 { return false; }
+        out.append(path[..n]);
+        return true;
+    }
     if desc.kind == .PipeRead || desc.kind == .PipeWrite { out.append("pipe:["); out.append(str(desc.resource)); out.append("]"); return true; }
     if desc.kind == .UnixSocket { out.append("socket:["); out.append(str(desc.resource)); out.append("]"); return true; }
     if desc.kind == .EventPoll { out.append("anon_inode:[eventpoll]"); return true; }
@@ -1112,7 +1069,7 @@ fn proc_fd_link(files: const knix_resources::VirtualFiles&, memfds: const MemFds
 }
 
 fn handle_proc_special(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
-                       files: const knix_resources::VirtualFiles&, memfds: const MemFds&,
+                       files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
                        table: const knix_resources::DescriptorTable&, self_pid: i32, exe: const u8[:],
                        operation: u64, arg0: u64, arg1: u64, arg2: u64, arg3: u64, arg4: u64) -> i64, bool {
     let is_readlink = operation == knix_abi::SYS_READLINK || operation == knix_abi::SYS_READLINKAT;
@@ -1126,7 +1083,7 @@ fn handle_proc_special(memory: const knix_execution::GuestMemory&, code: const k
     let plen = knix_windows_paths::read_path(memory, code, path_addr, path_buf[..]);
     if plen <= 0 { return 0, false; }
     var fd_num: i64 = -1;
-    let kind = match_proc_special(path_buf[..plen], self_pid, fd_num);
+    let kind = knix_windows_paths::match_proc_special(path_buf[..plen], self_pid, fd_num);
     if kind == 0 { return 0, false; }
     if is_readlink {
         let out_addr = if operation == knix_abi::SYS_READLINKAT { arg2 } else { arg1 };
@@ -1137,7 +1094,7 @@ fn handle_proc_special(memory: const knix_execution::GuestMemory&, code: const k
         if kind == 3 {
             if exe.len == 0 { return knix_abi::ERR_NOENT, true; }
             target.append(exe);
-        } else if !proc_fd_link(files, memfds, table, fd_num, target) {
+        } else if !proc_fd_link(files, mount, table, fd_num, target) {
             return knix_abi::ERR_NOENT, true;
         }
         let want = min(cap as i64, target.len);

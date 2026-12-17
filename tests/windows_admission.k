@@ -893,6 +893,10 @@ fn main() {
        !check(knix, "run", beside(argv[2], "eventfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "timerfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "unix-sockets-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "netlink-x86-64.elf"), 0, "", "", "") ||
+       !check(knix, "run", beside(argv[2], "netlink-x86-64.elf"), 0, "", "--net\0loopback\0", "loopback") ||
+       !check(knix, "run", beside(argv[2], "netlink-x86-64.elf"), 0, "", "--net\0online\0", "online") ||
+       !check(knix, "run", beside(argv[2], "netlink-x86-64.elf"), 0, "", "--net\0online\0--block-private\0", "restricted") ||
        !check(knix, "run", beside(argv[2], "pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "clone-pidfd-x86-64.elf"), 0, "", "", "") ||
        !check(knix, "run", beside(argv[2], "pidfd-getfd-x86-64.elf"), 0, "", "", "") ||

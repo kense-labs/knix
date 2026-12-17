@@ -52,10 +52,11 @@ fn free_slot(backings: const Backings&) -> i64 {
 }
 
 fn map_file(backings: Backings&, mount: const workspace::Mount&, file: u64, offset: u64, pages: u64, writable: bool) -> i64 {
+    let length = wire::mapping_bytes(pages);
+    if length == 0 { return knix_abi::ERR_NOMEM; }
     let slot = free_slot(backings);
     if slot < 0 { return knix_abi::ERR_NOMEM; }
     var wire_bytes: u8[wire::IO_LIMIT] = [0; wire::IO_LIMIT];
-    let length = (pages * 4) as i64;
     let reply = workspace::acquire_mapping(mount, file, offset, writable, wire_bytes[..length]);
     if reply.result < 0 { return reply.result; }
     var accepted = false;

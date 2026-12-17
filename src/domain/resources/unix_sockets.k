@@ -23,7 +23,7 @@ let SHUT_RDWR: u64 = 2;
 
 enum SocketType { Stream, Datagram, SeqPacket }
 enum SocketState { Free, Unbound, Bound, Listening, Connected }
-enum AddressKind { None, Abstract, Pathname }
+enum AddressKind { None, Abstract, Pathname, Netlink }
 
 struct UnixAddress {
     kind: AddressKind = .None,
@@ -51,6 +51,9 @@ struct SocketReadiness {
 }
 
 struct UnixSocket {
+    // Guest Netlink datagrams share the local message queue and poll lifetime.
+    nl_protocol: i32 = -1,
+    nl_type: u64 = 0,
     state: SocketState = .Free,
     kind: SocketType = .Stream,
     peer: i64 = -1,
@@ -72,6 +75,7 @@ struct UnixSocket {
     msg_head: i64 = 0,
     msg_count: i64 = 0,
     passcred: bool = false,
+    pending_accept: bool = false,
     reuseaddr: bool = false,
     keepalive: bool = false,
     sndbuf: u32 = 65536,
@@ -252,13 +256,17 @@ fn bind_socket(sockets: UnixSockets&, id: i64, addr: UnixAddress) -> i64 {
     return 0;
 }
 
-fn listen_socket(sockets: UnixSockets&, id: i64, backlog: i32) -> i64 {
+fn listen_socket(sockets: UnixSockets&, id: i64, backlog: i32, pid: i32, uid: u32, gid: u32) -> i64 {
     if !valid_id(sockets, id) { return -22; }
     let s: UnixSocket& = sockets.entries[id];
     if s.kind == .Datagram { return -95; }
     if s.state != .Bound && s.state != .Listening { return -22; }
     var lim = if backlog < 0 { 1 } else { (backlog as i64) + 1 };
     if lim > BACKLOG_LIMIT { lim = BACKLOG_LIMIT; }
+    // The listener may have been inherited before listen().
+    s.owner_pid = pid;
+    s.owner_uid = uid;
+    s.owner_gid = gid;
     s.state = .Listening;
     s.backlog_limit = lim;
     return 0;
@@ -286,7 +294,8 @@ fn can_accept_connect(sockets: const UnixSockets&, listener_id: i64) -> bool {
     return l.state == .Listening && l.accept_count < l.backlog_limit;
 }
 
-fn enqueue_accept(sockets: UnixSockets&, listener_id: i64, client_id: i64, server_id: i64) {
+fn enqueue_accept(sockets: UnixSockets&, listener_id: i64, client_id: i64, server_id: i64,
+                  c_pid: i32, c_uid: u32, c_gid: u32) {
     let base = listener_id * BACKLOG_LIMIT;
     if sockets.accepts.len < base + BACKLOG_LIMIT {
         sockets.accepts.resize(base + BACKLOG_LIMIT, -1);
@@ -295,10 +304,9 @@ fn enqueue_accept(sockets: UnixSockets&, listener_id: i64, client_id: i64, serve
     let l_pid = sockets.entries[listener_id].owner_pid;
     let l_uid = sockets.entries[listener_id].owner_uid;
     let l_gid = sockets.entries[listener_id].owner_gid;
-    let c_pid = sockets.entries[client_id].owner_pid;
-    let c_uid = sockets.entries[client_id].owner_uid;
-    let c_gid = sockets.entries[client_id].owner_gid;
-
+    let passcred = sockets.entries[listener_id].passcred;
+    sockets.entries[server_id].passcred = passcred;
+    sockets.entries[server_id].pending_accept = true;
     sockets.entries[server_id].state = .Connected;
     sockets.entries[server_id].peer = client_id;
     sockets.entries[server_id].peer_closed = false;
@@ -339,7 +347,14 @@ fn pop_accept(sockets: UnixSockets&, listener_id: i64) -> i64 {
     sockets.accepts[listener_id * BACKLOG_LIMIT + l.accept_head] = -1;
     l.accept_head = (l.accept_head + 1) % BACKLOG_LIMIT;
     l.accept_count -= 1;
+    sockets.entries[server_id].pending_accept = false;
     return server_id;
+}
+
+// A receiver can enable SO_PASSCRED after accept() and read queued credentials.
+fn capture_credentials(sockets: const UnixSockets&, sender: i64, receiver: i64) -> bool {
+    return sockets.entries[receiver].pending_accept || sockets.entries[receiver].passcred ||
+           sockets.entries[sender].passcred;
 }
 
 fn rx_available(sockets: const UnixSockets&, id: i64) -> i64 {

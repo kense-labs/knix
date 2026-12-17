@@ -1,7 +1,11 @@
 import application.pod_net;
+import application.darwin_domains;
 import std;
 import os;
 import domain.policy.credentials;
+import domain.resources.event_counters;
+import domain.resources.event_polls;
+import domain.policy.user_namespace;
 import domain.policy.net_policy;
 import domain.policy.ssh_agent;
 import domain.resources.virtual_files;
@@ -35,6 +39,8 @@ enum FdKind {
     Socket,
     SshAgentProxy,
     Epoll,
+    Counter,
+    Notify,
 }
 
 struct FixedStr {
@@ -63,15 +69,29 @@ struct MountEntry {
 struct FdEntry {
     kind: FdKind = .Free,
     host_fd: i32 = -1,
-    port_lock: i32 = -1,
+    // Owned with host_fd: a pod port lease or the private netlink writer.
+    socket_aux: i32 = -1,
+    nl_port: u32 = 0,
+    nl_groups: u32 = 0,
     dir_ptr: u64 = 0,
+    pending_dirent: u64 = 0,
     snap_id: i64 = -1,
     offset: u64 = 0,
     flags: u64 = 0,
     cloexec: bool = false,
     read_only: bool = false,
+    namespace_owner: i32 = 0,
+    namespace_depth: u32 = 0,
     guest_path: FixedStr = FixedStr {},
+    deleted_len: i64 = 0,
     vtext: FixedStr = FixedStr {},
+    event_root: i64 = -1,
+    notify_writer: i32 = -1,
+    notify_overflow: bool = false,
+    counter: knix_event_counters::Counter = knix_event_counters::Counter {},
+    local_pair: bool = false,
+    peer: u8[20] = [0;20],
+    passcred: bool = false,
     sock_domain: i32 = 0,
     sock_type: i32 = 0,
     sock_proto: i32 = 0,
@@ -84,13 +104,34 @@ struct NetConfig {
     pod: knix_pod_net::Scope = knix_pod_net::Scope {},
     mode: knix_net_policy::NetworkMode = .Offline,
     block_private: bool = false,
-    allow_count: i64 = 0,
-    deny_count: i64 = 0,
+    domains: knix_darwin_domains::Snapshot = knix_darwin_domains::Snapshot {},
     ssh_agent_enabled: bool = false,
     ssh_agent_endpoint: FixedStr = FixedStr {},
 }
 
+struct InFlight {
+    ack: i32 = -1,
+    socket: i32 = -1,
+}
+
+let WATCHES: i64 = 256;
+struct FileWatch {
+    owner: i64 = -1,
+    wd: u32 = 0,
+    mask: u32 = 0,
+    dir: bool = false,
+    path: FixedStr = FixedStr {},
+}
+
 root struct DarwinFs {
+    watches: FileWatch[>..] = [],
+    next_watch: u32 = 1,
+    move_cookie: u32 = 0,
+    pending_rights: InFlight[>..] = [],
+    runtime_mount: i64 = -1,
+    polls: knix_event_polls::EventPolls = knix_event_polls::EventPolls {},
+    empty_root: bool = false,
+    scope: knix_user_ns::Scope = knix_user_ns::Scope {},
     root_reserved: u8[>..] = [],
     mounts: MountEntry[MAX_MOUNTS] = [MountEntry {}; MAX_MOUNTS],
     mount_count: i64 = 0,
@@ -146,7 +187,8 @@ fn read_guest_cstr(addr: u64, out: u8[>..]&, max_len: i64 = 4096) -> bool {
     var chunk: u8[64] = [0; 64];
     var off: u64 = 0;
     while (off as i64) < max_len {
-        let take = min(64, max_len - (off as i64)) as u64;
+        let remaining = knix_darwin_rt::PAGE_SIZE - ((addr + off) & (knix_darwin_rt::PAGE_SIZE - 1));
+        let take = min(remaining, min(64, max_len - (off as i64)) as u64);
         let _ = knix_darwin_rt::knix_darwin_read_mem(chunk[0], addr + off, take);
         for i in take as i64 {
             if chunk[i] == 0 { return true; }
@@ -233,7 +275,45 @@ fn lock_first_rw(fs: const DarwinFs&, exclusive: bool) -> bool {
     return true;
 }
 
+// Report the mounted Linux name to programs that locate sibling resources
+// via /proc/self/exe. Nested mounts take precedence over their parents.
+fn set_executable(fs: DarwinFs&, path: const u8[:]) {
+    fstr_set(fs.exe_path,path);
+    var longest: i64 = 0;
+    for i in fs.mount_count {
+        let root = fstr_view(fs.mounts[i].host_root);
+        if root.len <= longest || path.len <= root.len || path[root.len] != 47 || path[..root.len] != root { continue; }
+        let guest = fstr_view(fs.mounts[i].guest_prefix);
+        var name: u8[>..] = [];
+        if guest != "/" { name.append(guest); }
+        name.append(path[root.len..]);
+        var norm: u8[>..] = [];
+        if name.len <= MAX_PATH_LEN && normalize_guest_path("/",name[..],norm) && norm[..] == name[..] {
+            fstr_set(fs.exe_path,name[..]);
+            longest = root.len;
+        }
+    }
+}
+
+fn reap_rights(fs: DarwinFs&, all: bool) {
+    if fs.pending_rights.len == 0 { return; }
+    var keep: i64 = 0;
+    for i in fs.pending_rights.len {
+        let item = fs.pending_rights[i];
+        var p = knix_darwin_rt::DarwinPollFd {fd:item.ack,events:1};
+        if !all && knix_darwin_rt::sys_poll(p,1,0) <= 0 {
+            fs.pending_rights[keep] = item;
+            keep += 1;
+        } else {
+            let _ = knix_darwin_rt::sys_close(item.socket);
+            let _ = knix_darwin_rt::sys_close(item.ack);
+        }
+    }
+    fs.pending_rights.resize(keep,InFlight {});
+}
+
 fn close_all_mounts(fs: DarwinFs&) {
+    reap_rights(fs,true);
     for i in fs.mount_count {
         if fs.mounts[i].active && fs.mounts[i].root_fd >= 0 {
             let _ = knix_darwin_rt::sys_close(fs.mounts[i].root_fd);
@@ -245,14 +325,18 @@ fn close_all_mounts(fs: DarwinFs&) {
         if fs.fds[i].kind == .HostDir && fs.fds[i].dir_ptr != 0 {
             let _ = knix_darwin_rt::sys_closedir(fs.fds[i].dir_ptr);
             fs.fds[i].dir_ptr = 0;
-        } else if fs.fds[i].host_fd >= 0 &&
-                  (fs.fds[i].kind == .HostFile || fs.fds[i].kind == .Pipe ||
-                   fs.fds[i].kind == .Socket || fs.fds[i].kind == .SshAgentProxy) {
+        }
+        if fs.fds[i].kind == .Notify && fs.fds[i].event_root == i {
+            let _ = knix_darwin_rt::sys_close(fs.fds[i].notify_writer);
+        }
+        if fs.fds[i].host_fd >= 0 &&
+                  (fs.fds[i].kind == .HostDir || fs.fds[i].kind == .HostFile || fs.fds[i].kind == .Pipe ||
+                   fs.fds[i].kind == .Notify || fs.fds[i].kind == .Socket || fs.fds[i].kind == .SshAgentProxy) {
             let _ = knix_darwin_rt::sys_close(fs.fds[i].host_fd);
             fs.fds[i].host_fd = -1;
-            if fs.fds[i].port_lock >= 0 {
-                let _ = knix_darwin_rt::sys_close(fs.fds[i].port_lock);
-                fs.fds[i].port_lock = -1;
+            if fs.fds[i].socket_aux >= 0 {
+                let _ = knix_darwin_rt::sys_close(fs.fds[i].socket_aux);
+                fs.fds[i].socket_aux = -1;
             }
         }
     }
@@ -292,6 +376,68 @@ fn resolve_mount(fs: const DarwinFs&, norm: const u8[:], rel_out: u8[>..]&) -> i
     return best;
 }
 
+// Keep an unlinked name for procfs only. A detached directory must no
+// longer serve as a base for resolving paths into a replacement directory.
+fn detach_name(entry: FdEntry&) {
+    entry.deleted_len = entry.guest_path.len;
+    entry.guest_path.len = 0;
+}
+
+fn host_name(fd: i32, buf: u8[:]) -> i64 {
+    if buf.len < 1024 || knix_darwin_rt::knix_darwin_fcntl_buffer(fd,knix_darwin_rt::D_F_GETPATH,buf[0]) != 0 { return -1; }
+    for i in buf.len { if buf[i] == 0 { return i; } }
+    return -1;
+}
+
+fn same_file(root: i32, relative: const u8[:], held: const knix_darwin_rt::DarwinStat&) -> bool {
+    var path: u8[>..] = [];
+    cstr(relative,path);
+    var named = knix_darwin_rt::DarwinStat {};
+    return knix_darwin_rt::sys_fstatat(root,path[0],named,knix_darwin_rt::AT_SYMLINK_NOFOLLOW) == 0 &&
+           named.dev == held.dev && named.ino == held.ino;
+}
+
+// Another process may have published a new file at the original name.
+// Recover only the suffix inside the original mount, and verify it still
+// resolves to this descriptor before publishing a guest path.
+fn descriptor_link(fs: DarwinFs&, fd: i64, out: u8[>..]&) -> bool {
+    let entry: FdEntry& = fs.fds[fd];
+    if entry.kind != .HostFile && entry.kind != .HostDir { return false; }
+    var held = knix_darwin_rt::DarwinStat {};
+    if entry.deleted_len == 0 {
+        if entry.guest_path.len == 0 || knix_darwin_rt::sys_fstat(entry.host_fd,held) != 0 { return false; }
+        if held.nlink == 0 { detach_name(entry); }
+    }
+    if entry.deleted_len > 0 {
+        out.append(entry.guest_path.bytes[..entry.deleted_len]);
+        out.append(" (deleted)");
+        return true;
+    }
+    var rel: u8[>..] = [];
+    let index = resolve_mount(fs,fstr_view(entry.guest_path),rel);
+    if index < 0 { return false; }
+    let root = fs.mounts[index].root_fd;
+    if same_file(root,rel[..],held) {
+        out.append(fstr_view(entry.guest_path));
+        return true;
+    }
+    var parent: u8[1024] = [0;1024];
+    var child: u8[1024] = [0;1024];
+    let prefix = host_name(root,parent[..]);
+    let length = host_name(entry.host_fd,child[..]);
+    if prefix <= 0 || length <= prefix+1 || child[prefix] != 47 || child[..prefix] != parent[..prefix] { return false; }
+    let mount = fstr_view(fs.mounts[index].guest_prefix);
+    var name: u8[>..] = [];
+    if mount != "/" { name.append(mount); }
+    name.append(child[prefix..length]);
+    var norm: u8[>..] = [];
+    if name.len > MAX_PATH_LEN || !normalize_guest_path("/",name[..],norm) || norm[..] != name[..] ||
+       resolve_mount(fs,name[..],rel) != index || !same_file(root,rel[..],held) { return false; }
+    fstr_set(entry.guest_path,name[..]);
+    out.append(name[..]);
+    return true;
+}
+
 fn is_virtual_ancestor(fs: const DarwinFs&, norm: const u8[:]) -> bool {
     if norm == "/" || norm == "/dev" || norm == "/proc" || norm == "/proc/self" ||
        norm == "/proc/self/fd" || norm == "/etc" || norm == "/run" {
@@ -310,16 +456,41 @@ fn is_virtual_ancestor(fs: const DarwinFs&, norm: const u8[:]) -> bool {
     return false;
 }
 
+// Resolve links in the guest namespace. An absolute target such as
+// /bin/busybox refers to a guest mount even when the host has a /bin.
+fn follow_mount(fs: const DarwinFs&, path: const u8[:], rel: u8[>..]&) -> i64 {
+    var norm: u8[>..] = [];
+    norm.append(path);
+    var c: u8[>..] = [];
+    var target: u8[4096] = [0;4096];
+    for hop in 41 {
+        let m = resolve_mount(fs,norm[..],rel);
+        if m < 0 { return -1; }
+        c.clear();
+        cstr(rel[..],c);
+        let n = knix_darwin_rt::sys_readlinkat(fs.mounts[m].root_fd,c[0],target[0],4096);
+        if n < 0 { return m; }
+        if n == 0 || n >= 4096 || hop == 40 { return -1; }
+        var split = norm.len;
+        while split > 0 && norm[split-1] != 47 { split -= 1; }
+        var next: u8[>..] = [];
+        if !normalize_guest_path(norm[..split],target[..n],next) { return -1; }
+        norm.clear();
+        norm.append(next[..]);
+    }
+    return -1;
+}
+
 fn read_mount_whole_file(fs: const DarwinFs&, guest_path: const u8[:], limit: i64, out: u8[>..]&) -> bool {
     var norm: u8[>..] = [];
     if !normalize_guest_path("/", guest_path, norm) { return false; }
     var rel: u8[>..] = [];
-    let midx = resolve_mount(fs, norm[..], rel);
+    let midx = follow_mount(fs, norm[..], rel);
     if midx < 0 { return false; }
     var rel_c: u8[>..] = [];
     cstr(rel[..], rel_c);
     let fd = knix_darwin_rt::knix_darwin_openat(fs.mounts[midx].root_fd, rel_c[0],
-        knix_darwin_rt::D_O_RDONLY | knix_darwin_rt::D_O_CLOEXEC, 0);
+        knix_darwin_rt::D_O_RDONLY | knix_darwin_rt::D_O_CLOEXEC | knix_darwin_rt::D_O_NOFOLLOW_ANY, 0);
     if fd < 0 { return false; }
     defer knix_darwin_rt::sys_close(fd);
     var st = knix_darwin_rt::DarwinStat {};

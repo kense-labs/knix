@@ -132,7 +132,7 @@ fn open_at2(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     }
     if (resolve & 0x02) != 0 {
         var pfd: i64 = -1;
-        let pk = knix_windows_parity::match_proc_special(buffer[..length], caller.pid, pfd);
+        let pk = knix_windows_paths::match_proc_special(buffer[..length], caller.pid, pfd);
         if pk == 3 || pk == 4 { return knix_abi::ERR_LOOP; }
     }
     var eff_flags = flags;
@@ -221,20 +221,8 @@ fn getcwd(memory: const knix_execution::GuestMemory&, files: const knix_resource
     var buffer: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
     var length: i64 = 0;
     if cwd.kind == .WorkspaceDirectory {
-        var rel: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-        let size, r_idx = workspace::directory_path_info(mount, cwd.resource as u64, rel[..]);
-        if size < 0 { return size; }
-        let prefix = if r_idx >= 0 && r_idx < mount.ro_mounts.records.len {
-            knix_ro_mounts::mount_path(mount.ro_mounts, r_idx)
-        } else { "/work" };
-        if prefix.len + (if size > 0 { 1 + size } else { 0 }) >= buffer.len { return knix_abi::ERR_NAMETOOLONG; }
-        for byte, index in prefix { buffer[index] = byte; }
-        length = prefix.len;
-        if size > 0 {
-            buffer[length] = 47;
-            for i in size { buffer[length + 1 + i] = rel[i]; }
-            length += size + 1;
-        }
+        length = workspace::guest_path(mount, cwd.resource as u64, buffer[..]);
+        if length < 0 { return length; }
     } else {
         let name = if cwd.kind == .DeviceDirectory { paths::device_path(cwd) }
                    else if cwd.kind == .HostRoDir { paths::ancestor_path(mount, cwd.resource) }
@@ -437,7 +425,8 @@ fn read_directory(memory: const knix_execution::GuestMemory&, files: const knix_
     let first_snapshot = (synthetic_entries(directory) + 2) as u64;
     let first_ro_mount = first_snapshot + (knix_resources::directory_end(files) as u64);
     let mounted = workspace::has_workspace(mount);
-    let dir_vpath = if directory.kind == .HostRoDir { paths::ancestor_path(mount, directory.resource) }
+    let dir_vpath = if directory.kind == .DeviceDirectory { paths::device_path(directory) }
+                    else if directory.kind == .HostRoDir { paths::ancestor_path(mount, directory.resource) }
                     else if directory.kind == .Directory {
                         let p = knix_resources::directory_path(files, knix_resources::DirectoryId { directory.resource });
                         if p.len == 0 { "/" } else { p }

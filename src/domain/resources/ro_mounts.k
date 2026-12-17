@@ -46,6 +46,22 @@ fn mount_path(mounts: const RoMounts&, index: i64) -> const u8[:] {
     return mounts.names[record.path_start..record.path_limit];
 }
 
+// Join a verified mount-relative path to its guest name. Leave room
+// for getcwd's trailing NUL, which is not part of a readlink result.
+fn guest_name(mounts: const RoMounts&, index: i64, relative: const u8[:], out: u8[:]) -> i64 {
+    if index < -1 || index >= mounts.records.len { return -1; }
+    let prefix = if index < 0 { "/work" } else { mount_path(mounts, index) };
+    let slash = relative.len > 0 && prefix != "/";
+    let start = prefix.len + (if slash { 1 } else { 0 });
+    let length = start + relative.len;
+    if length >= out.len { return -1; }
+    for byte, pos in prefix { out[pos] = byte; }
+    if slash { out[prefix.len] = 47; }
+    for byte, pos in relative { out[start + pos] = byte; }
+    out[length] = 0;
+    return length;
+}
+
 fn normalize_mount_path(path: const u8[:], out: u8[>..]&) -> bool {
     var trimmed = path;
     while trimmed.len > 1 && trimmed[trimmed.len - 1] == 47 { trimmed = trimmed[..trimmed.len - 1]; }

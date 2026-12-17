@@ -1,5 +1,6 @@
 import knix_core from "../../src";
 import knix_core.platform.linux_kernel;
+import knix_core.shim.linux_aarch64.syscall;
 import knix_core.shim.linux_statfs;
 import knix_core.shim.linux_x86_64.readiness;
 import knix_core.shim.linux_x86_64.syscall;
@@ -32,6 +33,12 @@ let S_IFSOCK: u64 = 0xc000;
 fn address(bytes: const u8[:]) -> u64 { return knix_linux_kernel::buffer_address(bytes); }
 
 fn call(number: u64, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0, f: u64 = 0) -> i64 {
+    if knix_linux_kernel::machine() == knix_linux_kernel::AARCH64 {
+        if number == knix_abi::SYS_FORK {
+            return knix_linux_kernel::knix_linux_syscall(knix_arm64::number(knix_abi::SYS_CLONE) as u32, 17, 0, 0, 0, 0, 0);
+        }
+        return knix_linux_kernel::knix_linux_syscall(knix_arm64::number(number) as! u32, a, b, c, d, e, f);
+    }
     return knix_linux_kernel::knix_linux_syscall(number as u32, a, b, c, d, e, f);
 }
 
@@ -152,23 +159,38 @@ fn check_abstract_fork() -> i32 {
     if call(knix_abi::SYS_GETSOCKNAME, srv as u64, address(got_sa[..]), address(bytes_of(got_len))) != 0 ||
        got_len[0] != (salen as u32) || got_sa[..15] != sa[..15] { return 132; }
 
+    // Force the first message to arrive before accept().
+    var ready: i32[2] = [-1, -1];
+    if call(knix_abi::SYS_PIPE2, address(bytes_of(ready)), SOCK_CLOEXEC) != 0 { return 139; }
+    // Connect from an inherited socket. Its creator is not the peer.
+    let cli = call(knix_abi::SYS_SOCKET, AF_UNIX, SOCK_STREAM, 0);
+    if cli < 0 { return 138; }
+    let one: i32[1] = [1];
+    if call(knix_abi::SYS_SETSOCKOPT, srv as u64, SOL_SOCKET, SO_PASSCRED, address(bytes_of(one)), 4) != 0 { return 138; }
     let child = call(knix_abi::SYS_FORK);
     if child == 0 {
         call(knix_abi::SYS_CLOSE, srv as u64);
-        let cli = call(knix_abi::SYS_SOCKET, AF_UNIX, SOCK_STREAM, 0);
-        if cli < 0 || call(knix_abi::SYS_CONNECT, cli as u64, address(sa[..]), salen) != 0 { return child_exit(false); }
+        if call(knix_abi::SYS_CONNECT, cli as u64, address(sa[..]), salen) != 0 { return child_exit(false); }
         var peer_sa: u8[32] = [0; 32];
         var peer_len: u32[1] = [32];
         if call(knix_abi::SYS_GETPEERNAME, cli as u64, address(peer_sa[..]), address(bytes_of(peer_len))) != 0 ||
            peer_len[0] != (salen as u32) || peer_sa[..15] != sa[..15] { return child_exit(false); }
         let ping: const u8[:] = "ping";
         if call(knix_abi::SYS_WRITE, cli as u64, address(ping), 4) != 4 { return child_exit(false); }
+        call(knix_abi::SYS_CLOSE, ready[0] as u64);
+        if call(knix_abi::SYS_WRITE, ready[1] as u64, address(ping), 1) != 1 { return child_exit(false); }
+        call(knix_abi::SYS_CLOSE, ready[1] as u64);
         var rep: u8[4] = [0; 4];
         if call(knix_abi::SYS_READ, cli as u64, address(rep[..]), 4) != 4 || rep[..] != "pong" { return child_exit(false); }
         call(knix_abi::SYS_CLOSE, cli as u64);
         return child_exit(true);
     }
     if child < 0 { return 133; }
+    call(knix_abi::SYS_CLOSE, cli as u64);
+    call(knix_abi::SYS_CLOSE, ready[1] as u64);
+    var signal: u8[1] = [0];
+    if call(knix_abi::SYS_READ, ready[0] as u64, address(signal[..]), 1) != 1 { return 139; }
+    call(knix_abi::SYS_CLOSE, ready[0] as u64);
     let acc = call(knix_abi::SYS_ACCEPT4, srv as u64, 0, 0, SOCK_CLOEXEC);
     if acc < 0 || call(knix_abi::SYS_FCNTL, acc as u64, 1) != 1 { return 134; }
     var cred: i32[3] = [0; 3];
@@ -177,7 +199,12 @@ fn check_abstract_fork() -> i32 {
        cred[0] != (child as i32) { return 135; }
     var req: u8[4] = [0; 4];
     let pong: const u8[:] = "pong";
-    if call(knix_abi::SYS_READ, acc as u64, address(req[..]), 4) != 4 || req[..] != "ping" ||
+    let iov: u64[2] = [address(req[..]), 4];
+    var control: u32[8] = [0; 8];
+    var hdr: u64[7] = [0, 0, address(bytes_of(iov)), 1, address(bytes_of(control)), 32, 0];
+    if call(knix_abi::SYS_RECVMSG, acc as u64, address(bytes_of(hdr)), 0) != 4 || req[..] != "ping" ||
+       hdr[5] != 32 || control[0] != 28 || control[2] != 1 || control[3] != 2 || control[4] != (child as u32) ||
+       control[5] != (cred[1] as u32) || control[6] != (cred[2] as u32) ||
        call(knix_abi::SYS_WRITE, acc as u64, address(pong), 4) != 4 { return 136; }
     call(knix_abi::SYS_CLOSE, acc as u64);
     call(knix_abi::SYS_CLOSE, srv as u64);
@@ -350,6 +377,7 @@ fn check_workspace_and_policy() -> i32 {
 }
 
 export fn knix_fixture_main(argc: i32) -> i32 {
+    if argc == 3 { return check_abstract_fork(); }
     if argc >= 2 { return check_workspace_and_policy(); }
     var rc = check_stream_pair();
     if rc != 0 { return rc; }

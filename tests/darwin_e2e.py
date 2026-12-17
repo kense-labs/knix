@@ -64,6 +64,343 @@ def main() -> None:
         assert r.returncode == 42 and r.stdout == b"hello from knix on aarch64\n", r
         print(f"[T-MAC-01] PASS ({dt:.2f}ms) static AArch64 ELF + --ro + EFAULT + ENOSYS")
 
+        # Exercise file size and virtual span independently of the instruction count.
+        wide = compile_asm(ROOT / "tests/fixtures/wide_arm64.S", tmp / "wide.elf")
+        with wide.open("r+b") as stream:
+            stream.truncate(65 * 1024 * 1024)
+        _, inspected = run_knix(["inspect", "--json", str(wide)])
+        assert inspected.returncode == 0 and b'"machine":183' in inspected.stdout, inspected
+        dt, r = run_knix(["run", "--", str(wide)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-WIDE] PASS ({dt:.2f}ms) large ELF, FP-relative x18 spills with unaligned SP, carry chains, branches and ADR")
+
+        # A sparse image puts code beyond the reach of either helper bank.
+        # Keep the fixture small on disk and a relay region within range.
+        layout = tmp / "relay.ld"
+        layout.write_text("""PHDRS { data PT_LOAD FILEHDR PHDRS FLAGS(6); text PT_LOAD FLAGS(5); last PT_LOAD FLAGS(6); }
+SECTIONS { . = 0x10400; .data : { *(.data*) } :data
+ . = 0x78c0000; .text : { *(.text*) } :text
+ . = 0x11000000; .bss : { *(.bss*) } :last }
+""")
+        relay = compile_asm(ROOT / "tests/fixtures/relay_arm64.S", tmp / "relay.elf",
+                            [f"-Wl,-T,{layout}"])
+        dt, r = run_knix(["run", "--net", "offline", "--", str(relay)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-RELAY] PASS ({dt:.2f}ms) distant TLS, ADRP, unrolled x18 arithmetic and conditional branches")
+
+        # The main ELF and the ELF interpreter use the same loader path.
+        layout = tmp / "loader-tail.ld"
+        layout.write_text("""PHDRS { text PT_LOAD FILEHDR PHDRS FLAGS(5); }
+SECTIONS { . = 0x10400; .text : { *(.text*) } :text
+ .rodata : { *(.rodata*) } :text }
+""")
+        loader_tail = compile_asm(ROOT / "tests/fixtures/loader_tail_arm64.S", tmp / "loader-tail.elf",
+                                  [f"-Wl,-T,{layout}"])
+        dt, r = run_knix(["run", "--net", "offline", "--", str(loader_tail)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-LOADER-TAIL] PASS ({dt:.2f}ms) direct B/BL, original ADR and literal loads")
+
+        # A library can share its first executable page with ELF metadata.
+        # Relocating the fragment beyond ADR reach must preserve pointer identity.
+        asm = tmp / "fragment.S"
+        asm.write_text(""".text
+.global address
+address:
+ adr x18, label
+ mov x0, x18
+ ret
+label:
+ nop
+head:
+ add x0,x0,#1
+ ret
+reverse:
+ b tail
+ .org 0x3c00
+ stp x29,x30,[sp,#-16]!
+ bl head
+ ldp x29,x30,[sp],#16
+ b tail
+ .org 0x7c00
+tail:
+ stp x29,x30,[sp,#-16]!
+ bl head
+ ldp x29,x30,[sp],#16
+ b head
+.section .rodata
+ .space 2097152
+""")
+        layout = tmp / "fragment.ld"
+        layout.write_text("""PHDRS { text PT_LOAD FILEHDR PHDRS FLAGS(5); }
+SECTIONS { . = 0x400; .text : { *(.text*) } :text
+ .rodata : { *(.rodata*) } :text }
+""")
+        subprocess.run([ZIG, "cc", "-target", "aarch64-linux-musl", "-nostdlib", "-shared",
+                        f"-Wl,-T,{layout}", asm, "-o", ws / "fragment.so"], check=True)
+        load = compile_c("""
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <stdint.h>
+static unsigned *target(unsigned *pc) {
+    return (unsigned *)((uintptr_t)pc + ((int32_t)(*pc<<6)>>4));
+}
+int main(void) {
+    int fd = open("/ws/fragment.so", O_RDONLY);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st)) return 1;
+    char *base = mmap(0, st.st_size, PROT_READ|PROT_EXEC, MAP_PRIVATE, fd, 0);
+    if (base == MAP_FAILED) return 2;
+    char *(*address)(void) = (void *)(base+0x400);
+    if (address() != base+0x40c) return 3;
+    int (*both)(int) = (void *)(base+0x4000);
+    if (both(39) != 42) return 4;
+    // A function call also works via the fault handler. Verify the actual
+    // branch targets to distinguish direct linking from repeated faults.
+    unsigned *code = (void *)(base+0x4000);
+    if (code[1]>>26 != 0x25 || code[3]>>26 != 0x05) return 5;
+    if ((int)(code[1]<<6)>>4 == 0x410-0x4004) return 6;
+    if ((int)(code[3]<<6)>>4 == 0x8000-0x400c) return 7;
+    // Both the ordinary page and the relocated final page must call
+    // the same validated head copy, including a tail call without link.
+    unsigned *head = target(code+1);
+    unsigned *tail = target(code+3);
+    if (tail[1]>>26 != 0x25 || tail[3]>>26 != 0x05) return 8;
+    if (target(tail+1) != head || target(tail+3) != head) return 9;
+    if (head[2]>>26 != 0x05 || target(head+2) != tail) return 10;
+    int (*reverse)(int) = (void *)(base+0x418);
+    if (reverse(40) != 42) return 11;
+    return 0;
+}
+""", tmp / "fragment.elf")
+        dt, r = run_knix(["run", "--ro-dir", "/ws", str(ws), "--", str(load)])
+        assert r.returncode == 0, r
+        (ws / "fragment.so").unlink()
+        print(f"[T-MAC-ADR] PASS ({dt:.2f}ms) far ADR and bidirectional direct B/BL between library fragments")
+
+        native = compile_c(r"""
+#include <sys/syscall.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include <pthread.h>
+#include <poll.h>
+#include <dirent.h>
+#include <string.h>
+#include <errno.h>
+
+static int pair[2];
+static _Thread_local volatile int local = 11;
+static void *worker(void *p) {
+    if (local != 11 || syscall(SYS_gettid) == getpid()) return (void *)1;
+    if (prctl(PR_SET_NAME,"renderer",0,0,0)) return (void *)5;
+    local = 99;
+    struct pollfd f = {pair[1], POLLIN, 0};
+    if (poll(&f, 1, 2000) != 1 || !(f.revents & POLLIN)) return (void *)2;
+    char msg[8];
+    if (read(pair[1], msg, 8) != 2 || memcmp(msg, "ab", 2)) return (void *)3;
+    if (read(pair[1], msg, 8) != 1 || msg[0] != 'c') return (void *)4;
+    return NULL;
+}
+int main(void) {
+    uid_t u[3], g[3];
+    if (syscall(SYS_getresuid, u, u+1, u+2) || syscall(SYS_getresgid, g, g+1, g+2)) return 11;
+    for (int i=0; i<3; i++) if (u[i] != 1201 || g[i] != 1202) return 12;
+    struct timeval tv;
+    int zone[2] = {9,9};
+    if (syscall(SYS_gettimeofday, &tv, zone) || tv.tv_sec <= 0 ||
+        tv.tv_usec < 0 || tv.tv_usec >= 1000000 || zone[0] || zone[1]) return 1;
+    if (syscall(SYS_gettimeofday, NULL, NULL)) return 2;
+    if (syscall(SYS_gettimeofday, (void *)1, NULL) != -1 || errno != EFAULT) return 3;
+    char exe[128];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe);
+    if (n != 13 || memcmp(exe, "/opt/test/app", 13)) return 4;
+    DIR *d = opendir("/proc/self/fd");
+    if (!d) return 5;
+    int seen = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        if (!strcmp(e->d_name, "1")) seen++;
+    }
+    closedir(d);
+    if (seen != 1) return 6;
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return 7;
+    if (prctl(PR_SET_NAME,"brave-background",0,0,0)) return 17;
+    if (prctl(PR_GET_NO_NEW_PRIVS,0,0,0,0) != 1 ||
+        prctl(PR_SET_NO_NEW_PRIVS,0,0,0,0) != -1 || errno != EINVAL) return 18;
+    if (prctl(PR_SET_SECCOMP,0,0,0,0) != -1 || errno != EINVAL) return 19;
+    local = 55;
+    pthread_t t;
+    if (pthread_create(&t, NULL, worker, NULL)) return 8;
+    if (write(pair[0], "ab", 2) != 2 || write(pair[0], "c", 1) != 1) return 9;
+    void *ret;
+    if (pthread_join(t, &ret) || ret || local != 55) return 10;
+    char name[16];
+    if (prctl(PR_GET_NAME,name,0,0,0) || strcmp(name,"brave-backgroun")) return 20;
+    struct iovec v[2] = {{"a",1}, {"bc",2}};
+    struct msghdr msg = {.msg_iov = v, .msg_iovlen = 2};
+    if (sendmsg(pair[0], &msg, MSG_NOSIGNAL) != 3) return 13;
+    char data[3];
+    v[0] = (struct iovec){data,2};
+    v[1] = (struct iovec){data+2,1};
+    if (recvmsg(pair[1], &msg, 0) != 3 || memcmp(data, "abc", 3)) return 14;
+    if (syscall(SYS_clone, 0x20000011, 0, 0, 0, 0) != -1 || errno != EPERM) return 15;
+    if (syscall(SYS_setuid, 0) != -1 || errno != EPERM || getuid() != 1201) return 16;
+    return 0;
+}
+""", rodir / "app", ["-pthread"])
+        dt, r = run_knix(["run", "--uid", "1201", "--gid", "1202", "--ro-dir", "/opt/test", str(rodir), "--", str(native)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-THREAD] PASS ({dt:.2f}ms) gettimeofday, procfs, pthread TLS, join, poll and local messages")
+
+        events = compile_c((ROOT / "tests/fixtures/guest_events.c").read_text(), tmp / "events.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--", str(events)])
+        assert r.returncode == 0 and b"PASS event loop" in r.stdout, r
+        print(f"[T-MAC-EVENTS] PASS ({dt:.2f}ms) eventfd, epoll, pselect6, one-shot and thread wakeups")
+
+        rounds = compile_c((ROOT / "tests/fixtures/poll_rounds.c").read_text(), tmp / "rounds.elf")
+        dt, r = run_knix(["run", "--max-procs", "16", "--net", "offline", "--", str(rounds)])
+        assert r.returncode == 0 and b"PASS poll rounds wakeups=108" in r.stdout, r
+        print(f"[T-MAC-POLL] {r.stdout.decode().strip()}")
+
+        shutdown = compile_c((ROOT / "tests/fixtures/darwin_shutdown.c").read_text(), tmp / "shutdown.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--", str(shutdown)])
+        assert r.returncode == 0 and b"PASS Linux socketpair" in r.stdout, r
+        print(f"[T-MAC-SHUTDOWN] PASS ({dt:.2f}ms) socketpair peer exit, queued data and EOF")
+
+        proc_threads = compile_c((ROOT / "tests/fixtures/darwin_proc_threads.c").read_text(), tmp / "proc_threads.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--", str(proc_threads)])
+        assert r.returncode == 0 and b"PASS live proc task" in r.stdout, r
+        print(f"[T-MAC-TASK] PASS ({dt:.2f}ms) task directory and thread count across pthread create and join")
+
+        topology = compile_c((ROOT / "tests/fixtures/darwin_resources.c").read_text(), tmp / "topology.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--", str(topology)])
+        assert r.returncode == 0, r
+        cpus, ram, free = map(int, r.stdout.split())
+        assert cpus == int(subprocess.check_output(["sysctl", "-n", "hw.logicalcpu"])), r
+        assert ram == int(subprocess.check_output(["sysctl", "-n", "hw.memsize"])) and 0 < free <= ram, r
+        _, limited = run_knix(["run", "--mem-limit", "64", "--net", "offline", "--", str(topology), "limited"])
+        assert limited.returncode == 0, limited
+        print(f"[T-MAC-CPU] PASS ({dt:.2f}ms) {cpus} CPUs, {ram} bytes, affinity, sysfs, procfs and sysinfo")
+
+        netlink = compile_c((ROOT / "tests/fixtures/netlink_arm64.c").read_text(), tmp / "netlink.elf")
+        for mode in ("offline", "loopback", "online", "restricted"):
+            net = ["online", "--block-private"] if mode == "restricted" else [mode]
+            args = ["run", "--net", *net, "--", str(netlink)]
+            if mode != "offline":
+                args.append(mode)
+            dt, r = run_knix(args)
+            assert r.returncode == 0, r
+            print(f"[T-MAC-NETLINK] PASS ({dt:.2f}ms) {mode} device monitor and interface dump")
+
+        discard = compile_c(r"""
+#include <sys/mman.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+    size_t n=sysconf(_SC_PAGESIZE);
+    unsigned char *p=mmap(0,4*n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+    if(p==MAP_FAILED) return 1;
+    memset(p,77,4*n);
+    if(mprotect(p+n,n,PROT_READ) || madvise(p+n,n+1,MADV_DONTNEED)) return 2;
+    for(size_t i=0;i<4*n;i++) if(p[i]!=(i>=n && i<3*n?0:77)) return 3;
+    if(mprotect(p+n,n,PROT_READ|PROT_WRITE)) return 4;
+    p[n]=55;
+    if(mmap(p+2*n,n,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=p+2*n) return 5;
+    p[2*n]=44;
+    if(madvise(p,4*n,MADV_DONTNEED) || p[2*n]!=44 || p[n] || p[3*n]) return 6;
+    return munmap(p,4*n)!=0;
+}
+""", tmp / "discard.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--", str(discard)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-DISCARD] PASS ({dt:.2f}ms) anonymous discard, partial protection and shared replacement")
+
+        fd_paths = compile_c((ROOT / "tests/fixtures/guest_fd_paths.c").read_text(), tmp / "fd-paths.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--rw", str(ws), "--", str(fd_paths)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-FD-PATH] PASS ({dt:.2f}ms) cross-process rename, replacement, unlink and dup")
+
+        notify = compile_c((ROOT / "tests/fixtures/guest_notify.c").read_text(), tmp / "notify.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--rw", str(ws), "--", str(notify)])
+        assert r.returncode == 0 and b"PASS Linux file notifications" in r.stdout, r
+        print(f"[T-MAC-NOTIFY] PASS ({dt:.2f}ms) inotify, epoll, duplicate descriptors and rename cookies")
+
+        # The dynamic binary is present but its ELF interpreter is not mounted.
+        source = ROOT / "tests/fixtures/exec_memory.c"
+        memory = compile_c(source.read_text(), tmp / "exec-memory.elf")
+        subprocess.run([ZIG, "cc", "-target", "aarch64-linux-gnu", "-fPIE", "-pie", "-O2",
+                        str(source), "-o", str(tmp / "missing-loader.elf")], check=True)
+        dt, r = run_knix(["run", "--net", "offline", "--ro-dir", "/bin", str(tmp), "--", str(memory)])
+        assert r.returncode == 0 and b"PASS exec memory" in r.stdout and b"PASS parent image" in r.stdout, r
+        print(f"[T-MAC-EXEC] PASS ({dt:.2f}ms) ten replacements, shared mappings, failure rollback, parent isolation and descriptor inheritance")
+
+        # Mount the same code at PT_INTERP. Its entry exits directly after
+        # checking its own relocated instructions, before jumping to main.
+        dt, r = run_knix(["run", "--net", "offline", "--ro", "/lib/ld-linux-aarch64.so.1",
+                          str(loader_tail), "--", str(tmp / "missing-loader.elf")])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-INTERP-TAIL] PASS ({dt:.2f}ms) partial executable page in PT_INTERP")
+
+        filters = compile_c((ROOT / "tests/fixtures/guest_filter.c").read_text(), tmp / "filters.elf")
+        dt, r = run_knix(["run", "--net", "offline", "--ro-dir", "/bin", str(tmp), "--", str(filters)])
+        assert r.returncode == 0 and b"PASS guest filters" in r.stdout, r
+        print(f"[T-MAC-FILTER] PASS ({dt:.2f}ms) validation, stacking and fork inheritance")
+
+        scope = compile_c((ROOT / "tests/fixtures/guest_scope.c").read_text(), tmp / "scope.elf")
+        with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="knix-ipc-") as runtime:
+            dt, r = run_knix(["run", "--uid", "1201", "--gid", "1202", "--net", "offline",
+                              "--rw", str(ws), "--rw-dir", "/run/user/1201", runtime, "--", str(scope)])
+            assert r.returncode == 0 and b"PASS user namespace" in r.stdout, r
+            assert not (ws / "socket").exists()
+        print(f"[T-MAC-SCOPE] PASS ({dt:.2f}ms) mapping, capability drop, private Unix sockets and pselect6 descriptor sets")
+
+        shared = compile_c(r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+int main(void) {
+    const size_t page = 16384;
+    int fd = open("/dev/shm/region", O_CREAT | O_EXCL | O_RDWR, 0600);
+    if (fd < 0 || ftruncate(fd, 3*page)) return 1;
+    int ro = open("/dev/shm/region", O_RDONLY);
+    if (ro < 0 || unlink("/dev/shm/region")) return 2;
+    volatile char *a = mmap(NULL,3*page,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    volatile char *b = mmap(NULL,page,PROT_READ,MAP_SHARED,ro,2*page);
+    volatile char *anon = mmap(NULL,page,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+    if (a == MAP_FAILED || b == MAP_FAILED || anon == MAP_FAILED) return 3;
+    a[2*page] = 42;
+    if (b[0] != 42) return 4;
+    if (mmap(NULL,page,PROT_WRITE|PROT_READ,MAP_SHARED,ro,0) != MAP_FAILED || errno != EACCES) return 5;
+    if (mprotect((void *)b,page,PROT_WRITE|PROT_READ) != -1 || errno != EACCES) return 6;
+    if (munmap((void *)(a+page),page)) return 7;
+    if (mprotect((void *)(a+2*page),page,PROT_EXEC|PROT_READ) != -1 || errno != EACCES) return 8;
+    close(fd);
+    close(ro);
+    pid_t child = fork();
+    if (child < 0) return 9;
+    if (!child) {
+        a[2*page] = 73;
+        anon[0] = 17;
+        _exit(0);
+    }
+    int status;
+    if (waitpid(child,&status,0) != child || status) return 10;
+    if (b[0] != 73 || anon[0] != 17) return 11;
+    return 0;
+}
+""", tmp / "shared.elf")
+        dt, r = run_knix(["run", "--rw-dir", "/dev/shm", str(ws), "--", str(shared)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-SHM] PASS ({dt:.2f}ms) shared views, unlink, offsets, permissions and fork")
+
+        rights = compile_c((ROOT / "tests/fixtures/shared_rights.c").read_text(), tmp / "rights.elf")
+        dt, r = run_knix(["run", "--timeout", "3000", "--rw-dir", "/dev/shm", str(ws), "--", str(rights)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-RIGHTS] PASS ({dt:.2f}ms) SCM_RIGHTS, CLOEXEC, truncation and cross-process mappings")
+
         # T-MAC-02: Full musl C static-pie ELF (TLS/errno, malloc/brk, uname, clock, getrandom, env, FS, fork+pipe)
         musl_prog = compile_c(r"""
 #include <stdio.h>
@@ -210,6 +547,15 @@ int main(int argc, char **argv) {
         printf("OFFLINE_DENIED_OK\n");
         return 0;
     }
+    int pinned = !strcmp(mode,"names");
+    if (pinned) {
+        if (access("/etc/hosts", R_OK) || !access("/etc/hosts", W_OK)) return 41;
+        FILE *f = fopen("/etc/hosts", "r");
+        char table[513]={0};
+        if (!f || !fread(table,1,512,f) || !strstr(table,"127.0.0.1 localhost\n")) return 42;
+        fclose(f);
+        mode = "loopback";
+    }
     if (strcmp(mode, "loopback") == 0) {
         int s = socket(AF_INET, SOCK_STREAM, 0);
         if (s < 0) return 20;
@@ -217,7 +563,7 @@ int main(int argc, char **argv) {
         ext.sin_family = AF_INET;
         ext.sin_port = htons(80);
         inet_pton(AF_INET, "1.1.1.1", &ext.sin_addr);
-        if (connect(s, (struct sockaddr *)&ext, sizeof(ext)) == 0 || errno != ENETUNREACH) return 21;
+        if (connect(s, (struct sockaddr *)&ext, sizeof(ext)) == 0 || errno != (pinned ? EPERM : ENETUNREACH)) return 21;
         close(s);
 
         int c = socket(AF_INET, SOCK_STREAM, 0);
@@ -261,11 +607,19 @@ int main(int argc, char **argv) {
         for mode, extra, expect in [
             ("offline", ["--net", "offline"], b"OFFLINE_DENIED_OK"),
             ("loopback", ["--net", "loopback"], b"LOOPBACK_OK"),
+            ("names", ["--net", "online", "--egress-allow-domains", "localhost"], b"LOOPBACK_OK"),
             ("block_private", ["--net", "online", "--block-private"], b"BLOCK_PRIVATE_OK"),
         ]:
             dt, r = run_knix(["run", *extra, "--", str(net_prog), mode, str(srv_port)])
             assert r.returncode == 0 and expect in r.stdout, (mode, r)
         srv.close()
+        for args in [["--block-private"], ["--egress-deny-domains", "LOCALHOST"]]:
+            _, r = run_knix(["run", "--net", "online", "--egress-allow-domains", "localhost", *args,
+                             "--", str(net_prog), "names", str(srv_port)])
+            assert r.returncode == 2 and b"domain policy" in r.stderr, r
+        _, r = run_knix(["run", "--net", "online", "--block-private", "--egress-allow-domains",
+                         "dev.example=127.0.0.1", "--", str(net_prog), "names", str(srv_port)])
+        assert r.returncode == 2 and b"domain policy" in r.stderr, r
         print("[T-MAC-05] PASS network modes (offline / loopback / online --block-private IPv4+IPv6 SSRF)")
 
         # T-MAC-06: Fail-closed SSH Agent forwarding over /run/krun-agent/ssh-agent.sock
@@ -379,6 +733,12 @@ int main(int argc, char **argv) {
         dt, r = run_knix(["run", "--", str(bad_elf)])
         assert r.returncode == 126 and b"forbidden" in r.stderr, r
         print(f"[T-MAC-07] PASS ({dt:.2f}ms) AArch64 SFI rejected raw macOS SVC #0x80 before execution")
+
+        for trap in (0xd4296c00, 0xd4296c20, 0xd4296c40):
+            bad_asm.write_text(f".text\n.global _start\n_start:\n    .inst {trap:#x}\n    ret\n")
+            bad_elf = compile_asm(bad_asm, tmp / "bad_trap.elf")
+            _, r = run_knix(["run", "--", str(bad_elf)])
+            assert r.returncode == 126 and b"forbidden" in r.stderr, r
 
         # T-MAC-08: Performance benchmark (50x cold boot + 16 MiB workspace write/read throughput)
         times: list[float] = []

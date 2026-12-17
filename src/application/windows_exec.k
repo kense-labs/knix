@@ -18,6 +18,17 @@ import shim.x86_64.code_map;
 
 namespace knix_windows_exec;
 
+// Only the host-selected executable and executables on read-only mounts
+// can use this envelope. Standalone interpreter, virtual files, mmap and
+// ordinary programs keep their existing independent limits.
+let MAX_PROGRAM_BYTES: i64 = 512 * 1024 * 1024;
+
+fn program_budget(size: i64) -> i64 {
+    if size <= knix_execution::MAX_IMAGE_BYTES { return knix_execution::MAX_IMAGE_BYTES; }
+    // Include page alignment, the dynamic loader and zero-initialized data.
+    return min(MAX_PROGRAM_BYTES, min(size, MAX_PROGRAM_BYTES) + 16 * 1024 * 1024);
+}
+
 let UNSUPPORTED_CODE: u64 = 258;
 let INVALID_ARGUMENTS: u64 = 259;
 let STACK_ENTROPY_FAILED: u64 = 266;
@@ -29,8 +40,25 @@ root struct Executable {
     stack: u8[>..] = [],
     stack_pointer: u64 = 0,
     stack_base: u64 = knix_execution::STACK_BASE,
-    resolved_path: u8[256] = [0; 256],
+    resolved_path: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH],
     resolved_len: i64 = 0,
+}
+
+// The mapped pages and the active code map own their bytes. Drop the ELF
+// before copying the prepared code so both large copies need not coexist.
+// Keep the plan and entry metadata until the worker installs the registers.
+fn discard_image(executable: Executable&, released_code_bytes: i64 = 0) {
+    let large = max(executable.image.len, released_code_bytes) > knix_execution::MAX_IMAGE_BYTES;
+    executable.image.clear();
+    executable.stack.clear();
+    if large { let _ = trim_memory(); }
+}
+
+// Also runs on failed exec, where the previous image is still active.
+fn discard_staging(executable: Executable&, prepared: knix_x64_code::CodeMap&) {
+    let size = prepared.original.len;
+    knix_x64_code::reset(prepared);
+    discard_image(executable, size);
 }
 
 fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
@@ -48,14 +76,11 @@ fn prepare_with<ReadInterp>(executable: Executable&, code: knix_x64_code::CodeMa
                             packed_args: u8[:], packed_env: u8[:], read_interp: ReadInterp,
                             credentials: knix_policy::Credentials = knix_policy::Credentials {},
                             path: const u8[:] = "", stack_limit: u64 = knix_execution::STACK_SIZE) -> u64 {
-    let problem = knix_program::plan_program_with(executable.image, files, knix_elf::X86_64, executable.program, read_interp);
+    let problem = knix_program::plan_program_with(executable.image, files, knix_elf::X86_64, executable.program, read_interp,
+                                                   program_budget(executable.image.len));
     if problem != 0 { return problem as u64; }
     let plan = executable.program.plan;
-    code.regions.clear();
-    code.original.clear();
-    code.prepared.clear();
-    code.marks.clear();
-    code.time_slicing = false;
+    knix_x64_code::reset(code);
     executable.ranges.clear();
     for segment in plan.segments {
         if (segment.permissions & knix_execution::CAN_EXEC) == 0 { continue; }
@@ -69,7 +94,7 @@ fn prepare_with<ReadInterp>(executable: Executable&, code: knix_x64_code::CodeMa
         executable.ranges.push(segment.address.value + segment.file_size);
     }
     if !knix_x64_code::permits_entry(code, plan.entry.value) ||
-       !knix_x64_code::permits_entry(code, executable.program.transfer.value) || !knix_x64_code::seal(code) {
+       !knix_x64_code::permits_entry(code, executable.program.transfer.value) || !knix_x64_code::seal(code, false) {
         return UNSUPPORTED_CODE;
     }
     executable.ranges.push(knix_execution::ARENA_START);
@@ -172,7 +197,7 @@ fn load_exec_file(files: const knix_resources::VirtualFiles&, mount: const knix_
             return knix_abi::ERR_ACCES;
         }
         if !knix_workspace_files::read_at(mount, entry.resource as u64, path[location.start..location.end],
-                                          knix_execution::MAX_IMAGE_BYTES, out) {
+                                          MAX_PROGRAM_BYTES, out) {
             return knix_abi::ERR_NOEXEC;
         }
         return 0;
@@ -202,7 +227,7 @@ fn load_exec_fd(files: const knix_resources::VirtualFiles&, mount: const knix_wo
         if !knix_workspace_files::is_ro_token(mount, desc.resource as u64) { return knix_abi::ERR_ACCES; }
         let st = knix_workspace_files::stat(mount, desc.resource as u64, "", false, false);
         if st.result < 0 { return st.result; }
-        if st.size > (knix_execution::MAX_IMAGE_BYTES as u64) { return knix_abi::ERR_NOMEM; }
+        if st.size > (MAX_PROGRAM_BYTES as u64) { return knix_abi::ERR_NOMEM; }
         let lrc = knix_workspace_files::load_mapping(mount, desc.resource as u64, 0, st.size, out);
         if lrc < 0 { return lrc; }
         out_path.append("/exec");
@@ -211,11 +236,24 @@ fn load_exec_fd(files: const knix_resources::VirtualFiles&, mount: const knix_wo
     return knix_abi::ERR_ACCES;
 }
 
+// Keep the syscall pathname for AT_EXECFN. Only change the lookup path,
+// which still goes through the normal virtual file and mount checks.
+fn resolve_exec_alias(path: u8[>..]&, pid: i32, exe: const u8[:], nofollow: bool) -> i64 {
+    var fd: i64 = -1;
+    if knix_windows_paths::match_proc_special(path[..], pid, fd) != 3 { return 0; }
+    if path[path.len-1] == '/' { return knix_abi::ERR_NOTDIR; }
+    if nofollow { return knix_abi::ERR_LOOP; }
+    if exe.len == 0 || exe[0] != '/' { return knix_abi::ERR_NOENT; }
+    path.clear();
+    path.append(exe);
+    return 0;
+}
+
 fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
            files: const knix_resources::VirtualFiles&, mount: const knix_workspace_files::Mount&,
            table: const knix_resources::DescriptorTable&, cwd: knix_resources::PathEntry, pathname: u64, argv: u64, env: u64,
            executable: Executable&, prepared_code: knix_x64_code::CodeMap&, stack_limit: u64,
-           credentials: knix_policy::Credentials,
+           credentials: knix_policy::Credentials, pid: i32, exe: const u8[:],
            is_execveat: bool = false, dirfd: u64 = knix_io::AT_FDCWD, exec_flags: u64 = 0) -> i64 {
     if is_execveat && (exec_flags & ~0x1100) != 0 { return knix_abi::ERR_INVAL; }
     var original: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
@@ -237,6 +275,8 @@ fn replace(memory: const knix_execution::GuestMemory&, code: const knix_x64_code
     cur_path.append(original[..length]);
     let empty_fd = is_execveat && (exec_flags & 0x1000) != 0 && length == 0;
     for depth in 4 {
+        let alias = resolve_exec_alias(cur_path, pid, exe, depth == 0 && is_execveat && (exec_flags & 0x100) != 0);
+        if alias < 0 { return alias; }
         let rc = if depth == 0 && empty_fd {
             load_exec_fd(files, mount, table, dirfd, executable.image, cur_path)
         } else {

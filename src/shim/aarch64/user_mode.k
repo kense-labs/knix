@@ -91,8 +91,11 @@ fn classify_insn(insn: u32) -> InsnClass {
 }
 
 fn read_le32(code: const u8[:], off: i64) -> u32 {
-    return code[off] | ((code[off + 1] as u32) << 8) |
-           ((code[off + 2] as u32) << 16) | ((code[off + 3] as u32) << 24);
+    // Bound the word once. Constant indices let the native compiler fold
+    // the little-endian byte assembly into one unaligned load.
+    let word = code[off..off+4];
+    return word[0] | ((word[1] as u32) << 8) |
+           ((word[2] as u32) << 16) | ((word[3] as u32) << 24);
 }
 
 fn write_le32(code: u8[:], off: i64, w: u32) {

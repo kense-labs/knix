@@ -12,7 +12,7 @@ fn describe(command: const u8[:], host: const u8[:], machine: i32) -> i64 {
     }
     if host == "macos" {
         if machine == knix_elf::AARCH64 {
-            write_stdout("{\"schema\":1,\"host\":\"macos\",\"backend\":\"seatbelt-aarch64\",\"machine\":183,\"page_size\":16384,\"execution\":true,\"runtime_probe\":false}\n");
+            write_stdout("{\"schema\":1,\"host\":\"macos\",\"backend\":\"seatbelt-aarch64\",\"machine\":183,\"page_size\":16384,\"execution\":true,\"exact_host_pins\":true,\"runtime_probe\":false}\n");
             return 0;
         }
         write_stdout("{\"schema\":1,\"host\":\"macos\",\"backend\":\"inspect-only\",\"execution\":false}\n");

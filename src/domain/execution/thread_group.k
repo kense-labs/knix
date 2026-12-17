@@ -7,7 +7,7 @@ import domain.execution.signal_mask;
 
 namespace knix_execution;
 
-let THREAD_LIMIT: i64 = 32;
+let THREAD_LIMIT: i64 = 64;
 let THREAD_ID_LIMIT: i32 = 0x3fffffff;
 
 struct FutexKey {
@@ -137,7 +137,7 @@ fn running_deadline_parameters(thread: const GuestThread&) -> DeadlineParameters
 }
 
 struct ThreadGroup {
-    entries: GuestThread[32] = [GuestThread {}; 32],
+    entries: GuestThread[THREAD_LIMIT] = [GuestThread {}; THREAD_LIMIT],
     active: i64 = 0,
     cursor: i64 = 0,
     next_id: i32 = 1,

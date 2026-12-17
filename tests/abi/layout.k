@@ -23,8 +23,20 @@ fn darwin() {
         #include <fcntl.h>
         #include <stddef.h>
         #include <sys/stat.h>
+        #include <sys/socket.h>
+        #include <sys/uio.h>
 
         """);
+    size("struct msghdr",48);
+    offset("struct msghdr","msg_iov",16);
+    offset("struct msghdr","msg_iovlen",24);
+    offset("struct msghdr","msg_control",32);
+    offset("struct msghdr","msg_controllen",40);
+    offset("struct msghdr","msg_flags",44);
+    size("struct cmsghdr",12);
+    size("struct iovec",16);
+    expect("SCM_RIGHTS",1);
+    expect("SOL_SOCKET",65535);
     expect("O_RDONLY", 0);
     expect("(O_CLOEXEC | O_NOCTTY | O_NONBLOCK)", knix_darwin_file::OPEN_READ);
     expect("O_CLOEXEC", 0x01000000);

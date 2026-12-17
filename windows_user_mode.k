@@ -7,6 +7,7 @@ import knix_core.application.program_image;
 import knix_core.application.resource_limit_calls;
 import knix_core.application.windows_admission;
 import knix_core.application.windows_exec;
+import knix_core.application.windows_directory_grants;
 import knix_core.application.windows_net;
 import knix_core.application.windows_run;
 import knix_core.application.worker_proto;
@@ -41,7 +42,7 @@ fn worker() -> i64 {
     var scheduling: u64 = 0;
     var worker_timeout_ms: u64 = 4000;
     var output_limit: u64 = knix_windows_admission::OUTPUT_LIMIT;
-    if !knix_windows_admission::worker_read_input(knix_execution::MAX_IMAGE_BYTES, knix_stack::MAX_ARG_BYTES,
+    if !knix_windows_admission::worker_read_input(knix_windows_exec::MAX_PROGRAM_BYTES, knix_stack::MAX_ARG_BYTES,
                                                    knix_file_snapshots::MAX_PACKET_BYTES, executable.image, packed, snapshots,
                                                    packed_env, initial_cwd, terminal, workspace, identity, scheduling,
                                                    worker_timeout_ms, output_limit) { return 125; }
@@ -64,16 +65,23 @@ fn worker() -> i64 {
 }
 
 fn inspect_or_admit(path: const u8[:], inspecting: bool, structured: bool = false) -> i64 {
+    if inspecting {
+        // Only ELF metadata is read here. Admission and execution keep their own budgets.
+        let limit: i64 = knix_windows_exec::MAX_PROGRAM_BYTES;
+        var size: i64 = 0;
+        let file = knix_windows_admission::open_image(path, limit, size);
+        if file == knix_windows_admission::INVALID_HANDLE { return knix_inspect::read_failed(structured); }
+        defer knix_win::close_handle(file);
+        let read = fn[file: u64, size: i64](offset: i64, out: u8[:]) -> bool {
+            return knix_windows_admission::read_image_range(file, size, offset, out);
+        };
+        return knix_inspect::inspect_reader(size, read, structured, limit);
+    }
     var image: u8[>..] = [];
     if !knix_windows_admission::read_image(path, knix_execution::MAX_IMAGE_BYTES, image) {
-        if structured {
-            write_stdout("{\"schema\":1,\"error\":\"read_failed\"}\n");
-            return 2;
-        }
         write_stderr("knix: cannot read ELF image\n");
-        return if inspecting { 2 } else { 126 };
+        return 126;
     }
-    if inspecting { return knix_inspect::inspect_bytes(image[..], structured); }
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     let status, step = knix_windows_admission::admit(image, reply[..], ADMISSION_TIMEOUT_MS);
     if status != 0 {
@@ -111,12 +119,12 @@ fn relay_output(output: const u8[:]) -> const u8[:] {
     return "";
 }
 
-fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8[:], live: bool,
+fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs: u8[:][:], stdin_path: const u8[:], live: bool,
        workspace: const u8[:], identity: knix_policy::Identity, scheduling: knix_limit_calls::SchedulingGrant,
        env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "", exclusive_workspace: bool = false,
        net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}) -> i64 {
     var image: u8[>..] = [];
-    if !knix_windows_admission::read_image(argv[0], knix_execution::MAX_IMAGE_BYTES, image) {
+    if !knix_windows_admission::read_image(argv[0], knix_windows_exec::MAX_PROGRAM_BYTES, image) {
         write_stderr("knix: cannot read ELF image\n");
         return 126;
     }
@@ -140,31 +148,11 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
         return 126;
     }
     var ro_mounts = knix_ro_mounts::RoMounts {};
-    var normalized_ro: u8[:][>..] = [];
-    var ro_path_buf: u8[>..] = [];
-    var ro_starts: i64[>..] = [];
-    var ro_limits: i64[>..] = [];
-    for i in ro_dirs.len / 2 {
-        let guest_dir = ro_dirs[i * 2];
-        let host_dir = ro_dirs[i * 2 + 1];
-        if host_dir.len == 0 || knix_ro_mounts::add_mount(ro_mounts, guest_dir, true) < 0 {
-            write_stderr("knix: invalid read-only directory mount\n");
-            return 126;
-        }
-        let norm = knix_ro_mounts::mount_path(ro_mounts, i);
-        if norm == "/dev" || knix_resources::descendant(norm, "/dev") ||
-           norm == "/proc" || knix_resources::descendant(norm, "/proc") ||
-           (workspace.len != 0 && knix_workspace::mount_member(norm) >= 0) {
-            write_stderr("knix: invalid read-only directory mount\n");
-            return 126;
-        }
-        ro_starts.push(ro_path_buf.len);
-        ro_path_buf.append(norm);
-        ro_limits.push(ro_path_buf.len);
-    }
-    for i in ro_dirs.len / 2 {
-        normalized_ro.push(ro_path_buf[ro_starts[i]..ro_limits[i]]);
-        normalized_ro.push(ro_dirs[i * 2 + 1]);
+    var dirs: u8[:][>..] = [];
+    var writable: u64 = 0;
+    if !knix_windows_grants::prepare(ro_mounts, dirs, ro_dirs, rw_dirs, workspace.len != 0, writable) {
+        write_stderr("knix: invalid directory mount\n");
+        return 126;
     }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -201,8 +189,8 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], stdin_path: const u8
     };
     let status, step = knix_windows_admission::run_with_net(image[..], packed[..], snapshots[..], reply[..], output, host_timeout_ms,
                                                             live, workspace, owners, knix_limit_calls::pack_grant(scheduling),
-                                                            net_active, serve_net, normalized_ro[..],
-                                                            packed_env[..], initial_cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+                                                            net_active, serve_net, dirs[..],
+                                                            packed_env[..], initial_cwd, worker_timeout_ms, output_limit, exclusive_workspace, writable);
     if status == knix_windows_admission::WORKSPACE_BUSY {
         write_stderr(str("knix: ", step, "\n"));
         return 126;
@@ -299,7 +287,7 @@ fn worker_loop() -> i64 {
         let output_limit = header[13];
         if header[0] != knix_windows_admission::PROTOCOL_VERSION || rep_done_ev == 0 ||
            (ws_req == 0) != (ws_rep == 0) ||
-           size > (knix_execution::MAX_IMAGE_BYTES as u64) ||
+           size > (knix_windows_exec::MAX_PROGRAM_BYTES as u64) ||
            args_size == 0 || args_size > (knix_stack::MAX_ARG_BYTES as u64) ||
            files_size > (knix_file_snapshots::MAX_PACKET_BYTES as u64) ||
            env_size > (knix_stack::MAX_ARG_BYTES as u64) || cwd_size > 4096 ||
@@ -391,7 +379,7 @@ fn run_windows_worker() -> i64 {
         let elf_view = if req.elf_path.len > 0 { knix_worker_proto::view(payload[..], req.elf_path) }
                        else { knix_worker_proto::view(payload[..], req.argv[0]) };
         var img_changed = false;
-        if !knix_windows_admission::read_image_cached(elf_view, knix_execution::MAX_IMAGE_BYTES,
+        if !knix_windows_admission::read_image_cached(elf_view, knix_windows_exec::MAX_PROGRAM_BYTES,
                                                       cached_path, cached_meta, cached_image, img_changed) {
             knix_worker_proto::encode_response(126, "", "knix: cannot read ELF image\n", resp);
             if !win_pipe_write_all(stdout_h, resp[..]) { break; }
@@ -440,34 +428,18 @@ fn run_windows_worker() -> i64 {
             if !win_pipe_write_all(stdout_h, resp[..]) { break; }
             continue;
         }
-        let workspace: const u8[:] = if req.rw_dirs.len >= 2 { knix_worker_proto::view(payload[..], req.rw_dirs[1]) } else { "" };
+        var ro_dirs: u8[:][>..] = [];
+        var rw_dirs: u8[:][>..] = [];
+        for span in req.ro_dirs { ro_dirs.push(payload[span.off..span.off + span.len]); }
+        for span in req.rw_dirs { rw_dirs.push(payload[span.off..span.off + span.len]); }
+        let workspace: const u8[:] = "";
         var ro_mounts = knix_ro_mounts::RoMounts {};
-        var normalized_ro: u8[:][>..] = [];
-        var ro_path_buf: u8[>..] = [];
-        var ro_starts: i64[>..] = [];
-        var ro_limits: i64[>..] = [];
-        var ro_ok = true;
-        for i in req.ro_dirs.len / 2 {
-            let guest_dir = knix_worker_proto::view(payload[..], req.ro_dirs[i * 2]);
-            let host_dir = knix_worker_proto::view(payload[..], req.ro_dirs[i * 2 + 1]);
-            if host_dir.len == 0 || knix_ro_mounts::add_mount(ro_mounts, guest_dir, true) < 0 { ro_ok = false; break; }
-            let norm = knix_ro_mounts::mount_path(ro_mounts, i);
-            if norm == "/dev" || knix_resources::descendant(norm, "/dev") ||
-               norm == "/proc" || knix_resources::descendant(norm, "/proc") ||
-               (workspace.len != 0 && knix_workspace::mount_member(norm) >= 0) { ro_ok = false; break; }
-            ro_starts.push(ro_path_buf.len);
-            ro_path_buf.append(norm);
-            ro_limits.push(ro_path_buf.len);
-        }
-        if !ro_ok {
-            knix_worker_proto::encode_response(126, "", "knix: invalid read-only directory mount\n", resp);
+        var dirs: u8[:][>..] = [];
+        var writable: u64 = 0;
+        if !knix_windows_grants::prepare(ro_mounts, dirs, ro_dirs[..], rw_dirs[..], false, writable) {
+            knix_worker_proto::encode_response(126, "", "knix: invalid directory mount\n", resp);
             if !win_pipe_write_all(stdout_h, resp[..]) { break; }
             continue;
-        }
-        for i in req.ro_dirs.len / 2 {
-            normalized_ro.push(ro_path_buf[ro_starts[i]..ro_limits[i]]);
-            let hsp = req.ro_dirs[i * 2 + 1];
-            normalized_ro.push(payload[hsp.off..(hsp.off + hsp.len)]);
         }
         var files = knix_resources::VirtualFiles {};
         let stdin_granted = (req.flags & knix_worker_proto::FLAG_HAS_STDIN) != 0;
@@ -498,8 +470,8 @@ fn run_windows_worker() -> i64 {
         };
         let status, step = knix_windows_admission::run_with_persistent_ac(ac, pac, cached_image[..], image_gen, packed[..], snapshots[..], reply[..], raw_output,
                                                                           host_timeout_ms, workspace, owners, knix_limit_calls::pack_grant(sched),
-                                                                          net_active, serve_net, normalized_ro[..], packed_env[..], cwd_view,
-                                                                          worker_timeout_ms, output_limit, excl);
+                                                                          net_active, serve_net, dirs[..], packed_env[..], cwd_view,
+                                                                          worker_timeout_ms, output_limit, excl, writable);
         var exit_code: i32 = 0;
         if status == knix_windows_admission::WORKSPACE_BUSY {
             err_buf.append(str("knix: ", step, "\n")[..]);
@@ -559,7 +531,7 @@ fn main() {
     app.commands[c_run].max_args = -1;
     let f_ro       = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "ro", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, summary: "Read-only file grant", .. });
     let f_ro_dir   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "ro-dir", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, summary: "Read-only directory mount", .. });
-    let f_rw_dir   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rw-dir", kind: kcli::KIND_TEXT, arity: 2, conflicts_with: "rw|rw-exclusive", summary: "Read-write directory mount", .. });
+    let f_rw_dir   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rw-dir", kind: kcli::KIND_TEXT, arity: 2, repeatable: true, conflicts_with: "rw|rw-exclusive", summary: "Read-write directory mount", .. });
     let f_rw       = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rw", kind: kcli::KIND_TEXT, conflicts_with: "rw-exclusive|rw-dir", summary: "Workspace directory", .. });
     let f_rw_excl  = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "rw-exclusive", kind: kcli::KIND_TEXT, conflicts_with: "rw|rw-dir", summary: "Exclusive workspace directory", .. });
     let f_cwd      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "cwd", kind: kcli::KIND_TEXT, summary: "Initial guest working directory", .. });
@@ -635,17 +607,16 @@ fn main() {
         }
         var inputs: u8[:][>..] = [];
         var ro_dirs: u8[:][>..] = [];
+        var rw_dirs: u8[:][>..] = [];
         var env_vars: u8[:][>..] = [];
         let has_stdin = kcli::resolved_present(inv, f_stdin);
         let stdin_path = kcli::resolved_text(inv, f_stdin);
         let has_cwd = kcli::resolved_present(inv, f_cwd);
         let initial_cwd = kcli::resolved_text(inv, f_cwd);
         let live = kcli::resolved_active(inv, f_tty);
-        let has_rw_dir = kcli::resolved_present(inv, f_rw_dir);
         let has_rw = kcli::resolved_present(inv, f_rw);
         let has_rw_excl = kcli::resolved_present(inv, f_rw_excl);
-        let workspace = if has_rw_dir { kcli::resolved_text(inv, f_rw_dir) }
-                        else if has_rw { kcli::resolved_text(inv, f_rw) }
+        let workspace = if has_rw { kcli::resolved_text(inv, f_rw) }
                         else { kcli::resolved_text(inv, f_rw_excl) };
         let exclusive_workspace = has_rw_excl;
         var identity = knix_policy::Identity {};
@@ -653,7 +624,7 @@ fn main() {
         var net_cfg = knix_net_config::NetConfig {};
         scheduling.deadline = kcli::resolved_active(inv, f_deadline);
 
-        if (has_rw_dir || has_rw || has_rw_excl) && workspace.len == 0 { write_stderr(USAGE); exit(2); }
+        if (has_rw || has_rw_excl) && workspace.len == 0 { write_stderr(USAGE); exit(2); }
         if has_cwd && (initial_cwd.len == 0 || initial_cwd[0] != 47) { write_stderr(USAGE); exit(2); }
         if has_stdin && stdin_path.len == 0 { write_stderr(USAGE); exit(2); }
 
@@ -661,6 +632,7 @@ fn main() {
             let val = inv.pool[occ.span.off..occ.span.off + occ.span.len];
             if occ.flag == f_ro { inputs.push(val); }
             else if occ.flag == f_ro_dir { ro_dirs.push(val); }
+            else if occ.flag == f_rw_dir { rw_dirs.push(val); }
             else if occ.flag == f_env {
                 if !knix_limit_calls::valid_env_entry(val) { write_stderr(USAGE); exit(2); }
                 env_vars.push(val);
@@ -683,7 +655,7 @@ fn main() {
             }
         }
         let guest_start = argv.len - inv.positionals.len;
-        exit(run(argv[guest_start..], inputs[..], ro_dirs[..], stdin_path, live, workspace, identity, scheduling,
+        exit(run(argv[guest_start..], inputs[..], ro_dirs[..], rw_dirs[..], stdin_path, live, workspace, identity, scheduling,
                  env_vars[..], initial_cwd, exclusive_workspace, net_cfg));
     }
     write_stderr(USAGE);

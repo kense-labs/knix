@@ -1,3 +1,20 @@
+import knix_core.domain.execution.image_mappings;
+import knix_core.application.darwin_events;
+import knix_core.application.darwin_threads;
+import knix_core.application.darwin_text;
+import knix_core.application.windows_sockets;
+import knix_core.application.guest_netlink;
+import knix_core.shim.linux_netlink;
+import knix_core.platform.windows_workspace_transport;
+import knix_core.platform.windows_workspace;
+import knix_core.application.windows_paths;
+import knix_core.application.windows_space;
+import knix_core.application.page_requests;
+import knix_core.application.windows_pages;
+import knix_core.application.windows_address_spaces;
+import slice_pool;
+import knix_core.application.windows_workspace_files;
+import knix_core.application.windows_directory_grants;
 import knix_core.application.file_snapshots;
 import knix_core.application.optee_deadline;
 import knix_core.application.optee_fixtures;
@@ -79,6 +96,106 @@ fn fixture_elf(bytes: u8[:]) {
     put_at(bytes, 96, 128, 8);
     put_at(bytes, 104, 4096, 8);
     put_at(bytes, 112, 4096, 8);
+}
+
+struct WorkspaceFixture {
+    data: u8[16384] = [0; 16384],
+    reads: u8[16384] = [0; 16384],
+}
+
+fn check_workspace_elf() {
+    // Program headers can straddle the prefetch boundary or the mapped page.
+    let base = knix_execution::ARENA_START;
+    let offset: i64 = 12288;
+    let length: i64 = 4096;
+    let change = knix_pages::PageChange {
+        action: knix_pages::MAP, range: knix_execution::PageRange { base, base + 4096 },
+        permissions: knix_execution::CAN_EXEC | knix_execution::CAN_READ, offset: offset as u64
+    };
+    for ph in [64, 8180, 12000, 12280] {
+        var source = WorkspaceFixture {};
+        let data = source.data[..];
+        fixture_elf(data[..]);
+        put_at(data[..], 16, 3, 2);
+        put_at(data[..], 24, 0, 8);
+        put_at(data[..], 32, ph as u64, 8);
+        put_at(data[..], 72, (offset + 128) as u64, 8);
+        put_at(data[..], 80, 0x400080, 8);
+        put_at(data[..], 96, 3, 8);
+        put_at(data[..], 104, 3, 8);
+        if ph != 64 { data[ph..ph + 56].move_from(data[64..120]); }
+        data[offset + 128..offset + 131].move_from("\x90\x90\xc3");
+        let read = fn[source: WorkspaceFixture&](pos: u64, out: u8[:]) -> bool {
+            let start = pos as i64;
+            for i in out.len {
+                assert(source.reads[start + i] == 0);
+                source.reads[start + i] = 1;
+                out[i] = source.data[start + i];
+            }
+            return true;
+        };
+        var loaded: u8[>..] = [];
+        var code = knix_x64_code::CodeMap {};
+        assert(knix_windows_pages::prepare_workspace(data.len as u64, read, change, loaded, code));
+        assert(loaded.len == length && loaded[..] == data[offset..]);
+        assert(code.original[..] == "\x90\x90\xc3" && code.regions[0].address == base + 128);
+        assert(source.reads[9000] == 0);
+        let short = fn(_pos: u64, _out: u8[:]) -> bool { return false; };
+        knix_x64_code::reset(code);
+        assert(!knix_windows_pages::prepare_workspace(data.len as u64, short, change, loaded, code));
+        assert(code.regions.len == 0);
+    }
+}
+
+fn check_initial_text_reservation() {
+    var bytes: u8[8193] = [0; 8193];
+    fixture_elf(bytes[..]);
+    put_at(bytes[..], 16, 3, 2);
+    put_at(bytes[..], 24, 0, 8);
+    put_at(bytes[..], 56, 2, 2);
+    put_at(bytes[..], 72, 256, 8);
+    put_at(bytes[..], 80, 0x400100, 8);
+    put_at(bytes[..], 96, 1, 8);
+    put_at(bytes[..], 104, 1, 8);
+    // A writable section in the last page with a hole in front.
+    put_at(bytes[..], 120, 1, 4);
+    put_at(bytes[..], 124, 6, 4);
+    put_at(bytes[..], 128, 8192, 8);
+    put_at(bytes[..], 136, 0x403000, 8);
+    put_at(bytes[..], 152, 1, 8);
+    put_at(bytes[..], 160, 4096, 8);
+    put_at(bytes[..], 168, 4096, 8);
+    bytes[256] = 195;
+    let read = fn[data: const u8[:] = bytes[..]](pos: u64, out: u8[:]) -> bool {
+        let start = pos as i64;
+        if start < 0 || start + out.len > data.len { return false; }
+        out.move_from(data[start..start + out.len]);
+        return true;
+    };
+    let base = knix_execution::ARENA_START;
+    let access = knix_execution::CAN_READ | knix_execution::CAN_EXEC;
+    for pages in 1..6 {
+        var code = knix_x64_code::CodeMap {};
+        var loaded: u8[>..] = [];
+        let range = knix_execution::PageRange { base, base + (pages as u64) * 4096 };
+        let change = knix_pages::PageChange { action: knix_pages::MAP, range: range, permissions: access };
+        let ok = knix_windows_pages::prepare_workspace(8193, read, change, loaded, code);
+        assert(ok == (pages == 1 || pages == 4));
+        if !ok { assert(code.regions.len == 0); continue; }
+        var arena = knix_execution::PageArena {};
+        let empty = knix_execution::PageArena {};
+        assert(knix_execution::with_mapping(empty, range, access, arena));
+        assert(knix_windows_pages::restrict_text(arena, change, code));
+        assert(knix_execution::arena_access(arena, base, knix_execution::CAN_EXEC) == 4096);
+        assert(knix_x64_code::permits_entry(code, base + 256));
+        assert(!knix_x64_code::permits_entry(code, base + 8192));
+        if pages == 4 {
+            var holes = knix_execution::PageArena {};
+            assert(knix_windows_pages::with_holes(empty, change, 12288, holes));
+            assert(knix_execution::arena_access(holes, base + 12288, 0) == 4096);
+            assert(knix_execution::page_permissions(arena, base + 4096) == knix_execution::CAN_READ);
+        }
+    }
 }
 
 fn check_elf() {
@@ -322,6 +439,9 @@ fn check_contracts() {
     check_file_locks();
     check_ro_mounts();
     check_unix_sockets();
+    check_guest_netlink();
+    check_poll_rounds();
+    check_image_mappings();
     check_domain_modules();
     check_linux_fast();
     check_signal_queue();
@@ -330,6 +450,8 @@ fn check_contracts() {
     check_syscall_record();
     check_host_file();
     check_elf();
+    check_workspace_elf();
+    check_initial_text_reservation();
     check_elf_interpreter();
     check_stack();
     check_snp_report();
@@ -342,6 +464,9 @@ fn check_contracts() {
     check_directories();
     check_page_arena();
     check_executable_region_replacement();
+    check_packed_code_marks();
+    check_parked_images();
+    check_parked_code();
     check_deferred_code();
     let lea32 = knix_x64_user::decode("\x67\x8d\x51\xff");
     assert(lea32.op == .Address && lea32.length == 4 && lea32.dst.width == 4 && lea32.intercept);
@@ -1063,8 +1188,128 @@ fn check_page_arena() {
     assert(knix_execution::with_mapping(empty, middle, 0, memory.file_holes));
     assert(knix_execution::accessible(memory, knix_execution::GuestAddress { base }, read) == 4096);
     assert(knix_execution::accessible(memory, knix_execution::GuestAddress { middle.start }, read) == 0);
+    assert(knix_execution::accessible(memory, knix_execution::GuestAddress { middle.start-1 }, read) == 1);
+    assert(knix_execution::accessible(memory, knix_execution::GuestAddress { middle.limit-1 }, read) == 0);
+    assert(knix_execution::accessible(memory, knix_execution::GuestAddress { middle.limit }, read) == 4096);
+    assert(knix_execution::arena_access(split, middle.start, 0) == 0);
+    assert(knix_execution::page_permissions(split, middle.limit-1) == 0);
+    assert(knix_execution::page_permissions(split, middle.limit) == (read | write));
+    assert(knix_execution::page_permissions(split, range.limit) == 0);
     assert(knix_execution::file_page_missing(memory, middle.start, read));
     assert(!knix_execution::file_page_missing(memory, middle.start, knix_execution::CAN_EXEC));
+}
+
+fn check_parked_code() {
+    var pool = slice_pool<u8> {};
+    var code = knix_x64_code::CodeMap {};
+    let base: u64 = 0x40000000;
+    for example in 3 {
+        var space = knix_windows_address_spaces::AddressSpace {};
+        knix_x64_code::reset(code);
+        assert(knix_x64_code::index(code, base + 7, "\x0f\x05\xc3"));
+        if example != 2 { assert(knix_x64_code::index(code, base + 4096, "\x90\xc3")); }
+        assert(knix_x64_code::seal(code, false));
+        let stored: u64 = if example == 1 { 300 } else { 100 };
+        space.pages.spans.push(knix_windows_space::CommittedSpan { base, 4096, knix_execution::CAN_READ, stored });
+        let equal = fn(address: u64, bytes: const u8[:]) -> bool {
+            return address == 107 && bytes == "\x0f\x05\xc3";
+        };
+        knix_windows_address_spaces::save_code_with(space, code, pool, equal);
+        assert(space.original.size == (if example == 0 { 2 } else if example == 1 { 5 } else { 0 }));
+        assert(space.text_prefix == (if example == 1 { 0 } else { 107 }));
+        knix_x64_code::reset(code);
+        assert(knix_x64_code::index(code, base, "\xc3"));
+        let read = fn(address: u64, bytes: u8[:]) {
+            assert(address == 107 && bytes.len == 3);
+            bytes[0] = 15;
+            bytes[1] = 5;
+            bytes[2] = 195;
+        };
+        knix_windows_address_spaces::restore_code_with(space, code, pool, read);
+        assert(space.text_prefix == 0 && code.decoded.len == 0 && code.prepared.len == 0);
+        assert(knix_x64_code::instruction_at(code, base + 7).flow == knix_x64_user::Flow.Syscall);
+        if example != 2 {
+            assert(code.original[..] == "\x0f\x05\xc3\x90\xc3");
+            assert(knix_x64_code::instruction_at(code, base + 4097).flow == knix_x64_user::Flow.Return);
+        } else { assert(code.original[..] == "\x0f\x05\xc3"); }
+    }
+}
+
+fn check_parked_images() {
+    let mib: u64 = 1024 * 1024;
+    let read = knix_execution::CAN_READ;
+    let write = read | knix_execution::CAN_WRITE;
+    let address: u64 = 0x40000000;
+    let bytes = 320 * mib;
+    let budget = 1024 * mib;
+    let copy = fn(source: u64, _size: u64) -> u64 { return source + 1; };
+    let equal = fn(saved: u64, source: u64, _size: u64) -> bool { return saved == source + 1; };
+    var images = knix_windows_space::ImagePool {};
+    var first = knix_windows_space::Snapshot {};
+    first.spans.push(knix_windows_space::CommittedSpan { address, bytes, read, 0 });
+    first.spans.push(knix_windows_space::CommittedSpan { address + bytes, 3 * mib, write, 0 });
+    first.spans.push(knix_windows_space::CommittedSpan { knix_execution::ARENA_START, 80 * mib, read, 0 });
+    var second = first;
+    var other = first;
+    var retry = first;
+    assert(knix_windows_space::plan_snapshot(first, images, budget, 600 * mib, equal, copy));
+    assert(images.bytes == bytes && first.size == 83 * mib);
+    assert(knix_windows_space::snapshot_offset(first, address) < 0);
+    assert(knix_windows_space::snapshot_offset(first, address + bytes + 3) == 3);
+    assert(knix_windows_space::snapshot_offset(first, knix_execution::ARENA_START) == (3 * mib) as i64);
+    assert(knix_windows_space::plan_snapshot(second, images, budget - first.size, 600 * mib, equal, copy));
+    assert(images.bytes == bytes && second.size == first.size);
+    assert(first.spans[0].immutable != 0 && first.spans[0].immutable == second.spans[0].immutable);
+    other.spans[0].address += 4096;
+    assert(knix_windows_space::plan_snapshot(other, images, budget - 2 * first.size, 0, equal, copy));
+    assert(images.bytes == 2 * bytes && other.spans[0].immutable != first.spans[0].immutable);
+    assert(!knix_windows_space::plan_snapshot(retry, images, images.bytes, 0, equal, copy));
+    assert(!knix_windows_space::release_image(images, retry.spans[0].immutable));
+    assert(!knix_windows_space::release_image(images, second.spans[0].immutable));
+    assert(knix_windows_space::release_image(images, first.spans[0].immutable));
+    assert(images.bytes == bytes && knix_windows_space::release_image(images, other.spans[0].immutable));
+    assert(images.bytes == 0);
+}
+
+fn check_packed_code_marks() {
+    let base = knix_execution::ARENA_START;
+    let next = base + 4096;
+    let first_page = knix_execution::PageRange { base, next };
+    let second_page = knix_execution::PageRange { next, next + 4096 };
+    let empty = knix_x64_code::CodeMap {};
+    // Cover every alignment of both boundaries, including truncation in
+    // the middle of a byte and a deferred region added after a short one.
+    for prefix in 1..5 {
+        for tail in 1..9 {
+            var code = knix_x64_code::CodeMap {};
+            var other = knix_x64_code::CodeMap {};
+            let returns = "\xc3\xc3\xc3\xc3\xc3\xc3\xc3\xc3";
+            assert(knix_x64_code::index(code, base, returns[..prefix]));
+            assert(knix_x64_code::seal(code, false));
+            assert(knix_x64_code::index(other, next, returns[..tail]));
+            assert(knix_x64_code::seal(other, false));
+            for i in tail { knix_x64_code::set_mark(other, i, (i % 4) as u8); }
+            knix_x64_code::replace(code, second_page, other);
+            assert(code.prepared.len == 0 && code.marks.len == (prefix + tail + 3) / 4);
+            for i in prefix {
+                assert(knix_x64_code::mark_offset(code, i) == knix_x64_user::TRAP);
+            }
+            for i in tail { assert(knix_x64_code::mark_at(code, next + (i as u64)) == (i % 4) as u8); }
+            knix_x64_code::replace(code, first_page, empty);
+            for i in tail { assert(knix_x64_code::mark_offset(code, i) == (i % 4) as u8); }
+            assert(knix_x64_code::index(code, base, "\x90\x75\xfd\xc3\x0f\xb9\xc0"));
+            for i in 7 { assert(knix_x64_code::pending_at(code, base + (i as u64))); }
+            for i in tail { assert(knix_x64_code::mark_offset(code, i) == (i % 4) as u8); }
+            assert(knix_x64_code::prepare_block(code, base) == 4);
+            assert(knix_x64_code::trap_backward_branches(code, knix_x64_code::region_at(code, base)));
+            knix_x64_code::invalidate_decoded(code);
+            let branch = knix_x64_code::instruction_at(code, base + 1);
+            assert(branch.intercept && branch.condition == 5 && branch.displacement == -3);
+            assert(!knix_x64_code::permits_entry(code, base + 2));
+            assert(knix_x64_code::restore_direct_branch(code, base + 1, branch));
+            assert(code.prepared.len == 0 && !knix_x64_code::instruction_at(code, base + 1).intercept);
+        }
+    }
 }
 
 fn check_executable_region_replacement() {
@@ -1087,6 +1332,31 @@ fn check_executable_region_replacement() {
 }
 
 fn check_deferred_code() {
+    // Different instructions at colliding cache keys must still decode exactly.
+    var sparse = knix_x64_code::CodeMap {};
+    let stride = knix_x64_code::CACHE_SLOTS;
+    let start = knix_execution::ARENA_START;
+    var text: u8[>..] = [];
+    text.append("\x75\x02\x0f\xb9\xc0");
+    text.resize(stride, 0);
+    assert(knix_x64_code::index(sparse, start, text[..]));
+    assert(knix_x64_code::seal(sparse));
+    assert(sparse.decoded_slot.len < stride);
+    assert(knix_x64_code::prepare_block(sparse, start) == 2);
+    var extra = knix_x64_code::CodeMap {};
+    let second = start + (stride as u64);
+    assert(knix_x64_code::index(extra, second, "\x74\x01\x0f\xb9\xc0"));
+    assert(knix_x64_code::seal(extra));
+    assert(knix_x64_code::prepare_block(extra, second) == 2);
+    knix_x64_code::replace(sparse, knix_execution::PageRange { second, second + 4096 }, extra);
+    assert(sparse.decoded_slot.len == 1 && sparse.decoded.len == 1);
+    assert(knix_x64_code::instruction_at(sparse, start).condition == 5);
+    assert(knix_x64_code::instruction_at(sparse, second).condition == 4);
+    knix_x64_code::reset(extra);
+    knix_x64_code::replace(sparse, knix_execution::PageRange { start, second }, extra);
+    assert(knix_x64_code::instruction_at(sparse, start).length == 0);
+    assert(knix_x64_code::instruction_at(sparse, second).condition == 4);
+
     let base = knix_execution::ARENA_START;
     var code = knix_x64_code::CodeMap {};
     // MOV, then a conditional jump into the MOV immediate, then an unsupported encoding.
@@ -1306,11 +1576,76 @@ fn check_dynamic_quotas() {
     assert(knix_execution::free_process(procs) == -1);
 }
 
+fn check_windows_mounts() {
+    var names = knix_ro_mounts::RoMounts {};
+    var pairs: u8[:][>..] = [];
+    var ro: u8[>..] = [];
+    var rw: u8[>..] = [];
+    ro.append("/lib\0lib");
+    rw.append("/mnt/profile/\0profile\0/run/user/1000\0run\0/dev/shm\0shm");
+    var inputs = [ro[..4], ro[5..]];
+    var outputs = [rw[..13], rw[14..21], rw[22..36], rw[37..40], rw[41..49], rw[50..]];
+    var mask: u64 = 0;
+    assert(knix_windows_grants::prepare(names, pairs, inputs[..], outputs[..], false, mask));
+    assert(mask == 14 && pairs.len == 8 && pairs[2] == "/mnt/profile" && pairs[3] == "profile");
+    var host = knix_windows_workspace::Workspace {};
+    host.writable_roots = mask;
+    host.ro_count = 4;
+    for i in 4 {
+        for c in pairs[2*i] { host.ro_paths[host.ro_paths_len] = c; host.ro_paths_len += 1; }
+        host.ro_paths_len += 1;
+    }
+    var buf: u8[256] = [0; 256];
+    let reply = knix_windows_workspace::list_mounts(host, buf[..]);
+    var mount = knix_workspace_files::Mount {};
+    assert(knix_workspace_files::decode_mounts(mount, reply, buf[..]));
+    assert(knix_workspace_files::hold_directory(mount, 0));
+    for i in 4 {
+        let token = knix_workspace_transport::RO_TOKEN_BASE + (i as u64);
+        assert(knix_workspace_files::hold_directory(mount, token));
+        assert(knix_workspace_files::is_ro_token(mount, token) == (i == 0));
+        assert(knix_windows_workspace::read_only(host, i) == (i == 0));
+    }
+    assert(knix_windows_workspace::read_only(host, 4));
+    var invalid_reply = reply;
+    invalid_reply.size = 16;
+    var empty_mount = knix_workspace_files::Mount {};
+    assert(!knix_workspace_files::decode_mounts(empty_mount, invalid_reply, buf[..]));
+    var files = knix_resources::VirtualFiles {};
+    let root = knix_windows_paths::root();
+    let dev = knix_windows_paths::child(files, mount, root, "dev");
+    let shm = knix_windows_paths::child(files, mount, dev, "shm");
+    assert(shm.kind == .WorkspaceDirectory && shm.resource == 4);
+    let run = knix_windows_paths::child(files, mount, root, "run");
+    let user = knix_windows_paths::child(files, mount, run, "user");
+    let runtime = knix_windows_paths::child(files, mount, user, "1000");
+    assert(runtime.kind == .WorkspaceDirectory && runtime.resource == 3);
+    for invalid in ["/proc", "/dev", "/dev/null", "/", "/lib", "/lib/sub", "/work/x"] {
+        var other = knix_ro_mounts::RoMounts {};
+        var bad: u8[>..] = [];
+        bad.append(invalid);
+        var duplicate = [bad[..], rw[14..21]];
+        var rejected: u8[:][>..] = [];
+        assert(!knix_windows_grants::prepare(other, rejected, inputs[..], duplicate[..], true, mask));
+    }
+}
+
 fn check_ro_mounts() {
+    check_windows_mounts();
     var layered = knix_ro_mounts::RoMounts {};
     assert(knix_ro_mounts::add_mount(layered, "/", false) == 0);
     assert(knix_ro_mounts::add_mount(layered, "/", false) < 0);
     assert(knix_ro_mounts::add_mount(layered, "/bin") == 1);
+    var path_out: u8[64] = [1;64];
+    assert(knix_ro_mounts::guest_name(layered, 0, "tmp/item", path_out[..]) == 9);
+    assert(path_out[..9] == "/tmp/item" && path_out[9] == 0);
+    assert(knix_ro_mounts::guest_name(layered, -1, "", path_out[..]) == 5 && path_out[..5] == "/work");
+    var profile = knix_ro_mounts::RoMounts {};
+    assert(knix_ro_mounts::add_mount(profile, "/mnt/profile", false) == 0);
+    assert(knix_ro_mounts::guest_name(profile, 0, "current", path_out[..]) == 20);
+    assert(path_out[..20] == "/mnt/profile/current");
+    assert(knix_ro_mounts::guest_name(profile, 0, "current", path_out[..20]) < 0);
+    assert(knix_ro_mounts::guest_name(profile, 1, "current", path_out[..]) < 0);
     let child, _ = knix_ro_mounts::next_child_component(layered, "/", 0);
     assert(child == "bin");
     var reserved: u8[>..] = [];
@@ -1396,6 +1731,116 @@ fn check_linux_fast() {
     assert((arm_seg[3] & 0xfc) == 0x14 && arm_seg[4] == 0xc0 && arm_seg[5] == 0x03 && arm_seg[6] == 0x5f && arm_seg[7] == 0xd6);
 }
 
+fn check_image_mappings() {
+    // Exercise replacements, partial unmaps and joins against a page bitmap.
+    var m = knix_execution::ImageMappings {};
+    var pages: bool[128] = [false;128];
+    var seed: i64 = 101;
+    for _ in 2048 {
+        seed = (seed*48271)%2147483647;
+        let first = seed%128;
+        let last = min(128,first+(seed/128)%24);
+        let mapped = (seed&0x10000) != 0;
+        if mapped { knix_execution::own_mapping(m,first as u64,last as u64); }
+        else { knix_execution::forget_mapping(m,first as u64,last as u64); }
+        for j in last-first { pages[first+j] = mapped; }
+        var cursor: i64 = 0;
+        for r,i in m.ranges {
+            assert(r.start < r.limit && r.limit <= 128);
+            assert(i == 0 || m.ranges[i-1].limit < r.start);
+            while cursor < (r.start as i64) { assert(!pages[cursor]); cursor += 1; }
+            while cursor < (r.limit as i64) { assert(pages[cursor]); cursor += 1; }
+        }
+        while cursor < 128 { assert(!pages[cursor]); cursor += 1; }
+    }
+}
+
+fn check_poll_rounds() {
+    var s = knix_darwin_threads::State {};
+    let slots: i64[4] = [0, 7, 19, 63];
+    for slot in slots {
+        s.group.entries[slot].id = (slot+1) as i32;
+        s.slots[slot].polling = true;
+    }
+    for round in 5 {
+        var waited: i32 = 0;
+        for slot in slots {
+            s.current = slot;
+            waited += knix_darwin_events::idle_slice(s);
+        }
+        assert(waited == (if round == 0 { 0 } else { 1 }));
+    }
+    s.slots[7].polling = false;
+    assert(knix_darwin_events::idle_slice(s) == 0 && s.poll_seen == 0);
+    s.slots[7].polling = true;
+    assert(knix_darwin_events::idle_slice(s) == 0);
+    assert(knix_darwin_events::idle_slice(s) == 1);
+}
+
+fn check_guest_netlink() {
+    var sockets = knix_unix_sockets::UnixSockets {};
+    var table = knix_resources::DescriptorTable {};
+    let creds = knix_policy::Credentials {};
+    let fd = knix_windows_sockets::create_socket(table,sockets,creds,42,16,2,0);
+    let alt = knix_windows_sockets::create_socket(table,sockets,creds,42,16,3,0);
+    let events = knix_windows_sockets::create_socket(table,sockets,creds,42,16,0x80803,15);
+    assert(fd >= 0 && alt >= 0 && events >= 0 && table.close_on_exec[events]);
+    assert(knix_windows_sockets::create_socket(table,sockets,creds,42,16,3,99) == -93);
+    let route = table.descriptions[table.entries[fd]].resource;
+    let other = table.descriptions[table.entries[alt]].resource;
+    let monitor = table.descriptions[table.entries[events]].resource;
+    assert(sockets.entries[route].nl_type == 2 && sockets.entries[monitor].nl_type == 3);
+    assert(knix_guest_netlink::bind(sockets,monitor,42,0,2) == 0);
+    assert(knix_elf::le32(sockets.entries[monitor].addr.bytes[..],8) == 2);
+    var query: u8[20] = [0;20];
+    query[0] = 17;
+    query[4] = 18;
+    query[6] = 1;
+    query[7] = 3;
+    query[8] = 91;
+    assert(knix_guest_netlink::request(sockets,monitor,42,3,query[..]) == -1);
+    assert(!knix_unix_sockets::socket_readiness(sockets,monitor).readable);
+    assert(knix_guest_netlink::request(sockets,route,42,3,query[..16]) == -22);
+    assert(sockets.entries[route].state == .Unbound);
+    let masks: i64[4] = [knix_linux_netlink::interfaces(.Offline,false),
+        knix_linux_netlink::interfaces(.Loopback,false),knix_linux_netlink::interfaces(.Online,true),
+        knix_linux_netlink::interfaces(.Online,false)];
+    var reply: u8[192] = [0;192];
+    for mask in 4 {
+        assert(masks[mask] == mask);
+        for op in 2 {
+            query[4] = if op == 0 { 18 } else { 22 };
+            assert(knix_guest_netlink::request(sockets,route,42,mask,query[..]) == 20);
+            assert(knix_unix_sockets::socket_readiness(sockets,route).readable);
+            let msg, ok = knix_unix_sockets::msg_pop(sockets,route);
+            assert(ok && msg.sender_pid == 0 && msg.sender.kind == .Netlink);
+            assert(knix_elf::le32(msg.sender.bytes[..],4) == 0);
+            let count = knix_unix_sockets::rx_peek(sockets,route,reply[..]);
+            assert(count == msg.payload_len);
+            let has_loopback = (mask & 1) != 0;
+            let online = (mask & 2) != 0;
+            let lo_size = if op == 0 { 40 } else { 104 };
+            let out_size = if op == 0 { 44 } else { 40 };
+            assert(count == 20 + (if has_loopback { lo_size } else { 0 }) + (if online { out_size } else { 0 }));
+            assert(knix_elf::le16(reply[..],count-16) == 3);
+            assert(knix_elf::le32(reply[..],count-12) == 91 && knix_elf::le32(reply[..],count-8) == 42);
+            if online {
+                let start: i64 = if has_loopback { 40 } else { 0 };
+                if op == 0 { assert(reply[start+36..start+41] == "knix0"); }
+                else { assert(reply[start+28] == 192 && reply[start+30] == 2 && reply[start+31] == 1); }
+            }
+            knix_unix_sockets::rx_consume(sockets,route,count);
+            assert(!knix_unix_sockets::socket_readiness(sockets,route).readable);
+        }
+    }
+    assert(knix_guest_netlink::bind(sockets,other,42,42,0) == -98);
+    assert(knix_guest_netlink::bind(sockets,other,42,0,0) == 0);
+    assert(knix_elf::le32(sockets.entries[other].addr.bytes[..],4) != 42);
+    var released: i64[>..] = [];
+    knix_unix_sockets::close_socket(sockets,route,released);
+    assert(sockets.entries[route].nl_protocol == -1);
+}
+
 fn check_unix_sockets() {
     var sockets = knix_unix_sockets::UnixSockets {};
     let srv = knix_unix_sockets::alloc_socket(sockets, .Stream, 1, 1000, 1000);
@@ -1407,17 +1852,27 @@ fn check_unix_sockets() {
     assert(sockets.bound_pathname_count == 1);
     assert(knix_unix_sockets::bind_socket(sockets, cli, paddr) == -98);
     assert(knix_unix_sockets::find_bound_pathname(sockets, "/work/app.sock") == srv);
-    assert(knix_unix_sockets::listen_socket(sockets, srv, 4) == 0);
+    assert(knix_unix_sockets::listen_socket(sockets, srv, 4, 2, 1001, 1002) == 0);
     assert(!knix_unix_sockets::socket_readiness(sockets, srv).readable);
 
     let peer = knix_unix_sockets::alloc_socket(sockets, .Stream, 1, 1000, 1000);
     assert(knix_unix_sockets::can_accept_connect(sockets, srv));
-    knix_unix_sockets::enqueue_accept(sockets, srv, cli, peer);
+    sockets.entries[srv].passcred = true;
+    knix_unix_sockets::enqueue_accept(sockets, srv, cli, peer, 3, 1003, 1004);
+    // Inherited descriptors retain the identities at listen/connect, even after relisten.
+    assert(knix_unix_sockets::listen_socket(sockets, srv, 4, 4, 1005, 1006) == 0);
+    assert(sockets.entries[cli].peer_pid == 2 && sockets.entries[cli].peer_uid == 1001 && sockets.entries[cli].peer_gid == 1002);
+    assert(sockets.entries[peer].peer_pid == 3 && sockets.entries[peer].peer_uid == 1003 && sockets.entries[peer].peer_gid == 1004);
+    assert(knix_unix_sockets::capture_credentials(sockets, cli, peer));
+    assert(knix_unix_sockets::rx_append(sockets, peer, "hello"));
+    sockets.entries[srv].passcred = false;
     assert(knix_unix_sockets::socket_readiness(sockets, srv).readable);
     assert(knix_unix_sockets::pop_accept(sockets, srv) == peer);
     assert(!knix_unix_sockets::socket_readiness(sockets, srv).readable);
 
-    assert(knix_unix_sockets::rx_append(sockets, peer, "hello"));
+    assert(sockets.entries[peer].passcred && !sockets.entries[peer].pending_accept);
+    sockets.entries[peer].passcred = false;
+    assert(!knix_unix_sockets::capture_credentials(sockets, cli, peer));
     assert(knix_unix_sockets::rx_available(sockets, peer) == 5);
     assert(knix_unix_sockets::socket_readiness(sockets, peer).readable);
     var out: u8[5] = [0; 5];
@@ -1751,6 +2206,21 @@ fn check_domain_modules() {
     assert(knix_ssh_agent::validate_endpoint("\\\\.\\pipe\\openssh-ssh-agent", true));
     assert(!knix_ssh_agent::validate_endpoint("\\\\.\\pipe\\a\\b", true));
 
+    // Round-trip every byte position, including an unaligned last word.
+    var words: u8[1025] = [0;1025];
+    for i in 256 {
+        let value = (i as u32)*0x01010101 ^ 0x71c845fe;
+        knix_arm64_user::write_le32(words[..],1+i*4,value);
+        assert(knix_arm64_user::read_le32(words[..],1+i*4) == value);
+    }
+    // The high-byte prefilter must preserve the neighbours of optional ops.
+    let samples: u32[5] = [0xd3400000,0xd4400000,0xd503201f,0xd53bd0a3,0xd63bd0a3];
+    for w,i in samples { knix_arm64_user::write_le32(words[..],i*4,w); }
+    knix_darwin_text::lower_optional_cpu_ops(words[..20]);
+    for w,i in samples {
+        let expected = if i == 1 || i == 3 { 0 } else { w };
+        assert(knix_arm64_user::read_le32(words[..],i*4) == expected);
+    }
     // shim.aarch64.user_mode
     assert(knix_arm64_user::classify_insn(0xd4000001) == .LinuxSvc);
     assert(knix_arm64_user::classify_insn(0xd4001001) == .Forbidden); // macOS SVC #0x80

@@ -14,6 +14,12 @@ let SHARED_FILES: i64 = 64;
 let SHARED_LEASES: i64 = 256;
 let SHARED_SLOTS: i64 = 16384;
 
+// Each page needs one little-endian u32 slot in the MAP_SHARED reply.
+fn mapping_bytes(pages: u64) -> i64 {
+    if pages == 0 || pages > (SHARED_SLOTS as u64) || pages > ((IO_LIMIT / 4) as u64) { return 0; }
+    return (pages as i64) * 4;
+}
+
 let ACCESS_READ: u64 = 1;
 let ACCESS_WRITE: u64 = 2;
 let CREATE_FILE: u64 = 4;
@@ -32,6 +38,8 @@ let SYMBOLIC_LINK: u64 = 4;
 let MOUNT_READ_ONLY: u64 = 8;
 let RENAME_NOREPLACE: u64 = 1;
 let RENAME_DIRECTORY: u64 = 2;
+// Named roots use the original read-only token range. LIST_MOUNTS
+// carries a bit for each explicitly writable index in Reply.size.
 let MAX_RO_ROOTS: i64 = 16;
 let RO_TOKEN_BASE: u64 = 1;
 let DYNAMIC_TOKEN_BASE: u64 = 17;
@@ -105,6 +113,7 @@ let SSH_CONNECT: u64 = 53;
 let SSH_WRITE: u64 = 54;
 let SSH_READ: u64 = 55;
 let SSH_CLOSE: u64 = 56;
+let NET_INTERFACES: u64 = 57;
 let GROUP_LIMIT: u64 = 65536;
 let NOT_PERMITTED: i64 = -19;
 let TOO_MANY_LINKS: i64 = -20;

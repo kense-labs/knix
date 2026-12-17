@@ -1,3 +1,4 @@
+import shim.linux_netlink;
 import std;
 import application.net_config;
 import application.windows_code;
@@ -6,6 +7,7 @@ import domain.execution.address_space;
 import domain.policy.net_policy;
 import domain.policy.ssh_agent;
 import domain.resources.descriptor_table;
+import domain.resources.unix_sockets;
 import platform.windows_api;
 import platform.windows_workspace_transport;
 import shim.elf64;
@@ -243,6 +245,10 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
     let op = req.operation;
     var reply = proto::Reply { result: knix_abi::ERR_OPNOTSUPP };
 
+    if op == proto::NET_INTERFACES {
+        let mask = if b.cfg.pod.id.len != 0 { -97 } else { knix_linux_netlink::interfaces(b.cfg.mode,b.cfg.block_private) };
+        return proto::send_reply(link, proto::Reply { result: mask });
+    }
     if op == proto::NET_SOCKET {
         if b.cfg.mode == .Offline { return proto::send_reply(link, proto::Reply { result: ERR_ENETUNREACH }); }
         if !ensure_wsa(b) { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_IO }); }
@@ -520,7 +526,8 @@ fn handle_worker_io(link: proto::Link, memory: const knix_execution::GuestMemory
     return total;
 }
 
-fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, memory: const knix_execution::GuestMemory&,
+fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, sockets: const knix_unix_sockets::UnixSockets&,
+                       memory: const knix_execution::GuestMemory&,
                        code_map: const knix_x64_code::CodeMap&, table: knix_resources::DescriptorTable&,
                        frame: const u64[:]) -> bool, i64 {
     let call = frame[0];
@@ -549,6 +556,8 @@ fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, memory: const knix_exe
     let kind = table.descriptions[desc_idx].kind;
 
     if call == knix_abi::SYS_CONNECT && kind == .UnixSocket {
+        let sid = table.descriptions[desc_idx].resource;
+        if !knix_unix_sockets::valid_id(sockets,sid) || sockets.entries[sid].nl_protocol >= 0 { return false,0; }
         let alen = (frame[3] & 0xffffffff) as i64;
         if alen >= 3 && alen <= 110 && frame[2] != 0 {
             var raw: u8[110] = [0; 110];

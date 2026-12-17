@@ -1,4 +1,5 @@
 import slice_pool;
+import domain.resources.virtual_files;
 import application.credential_store;
 import application.file_calls;
 import application.thread_calls;
@@ -76,7 +77,7 @@ struct Session {
     output_limit: u64 = 4 * 1024 * 1024,
     used: u64 = 0,
     initial_cwd: knix_resources::PathEntry = knix_resources::PathEntry { .Directory, 0 },
-    initial_exe: u8[256] = [0; 256],
+    initial_exe: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH],
     initial_exe_len: i64 = 0,
     processes: knix_execution::ProcessRegistry = knix_execution::ProcessRegistry {},
     active: i64 = 0,
@@ -115,7 +116,7 @@ struct Process {
         [knix_file_locks::LockWait {}; knix_execution::THREAD_LIMIT],
     timers: knix_timers::Timers = knix_timers::Timers {},
     comm: u8[16] = [0; 16],
-    exe: u8[256] = [0; 256],
+    exe: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH],
     exe_len: i64 = 0,
 }
 

@@ -26,6 +26,7 @@ let D_O_WRONLY: i32 = 0x1;
 let D_O_RDWR: i32 = 0x2;
 let D_O_NONBLOCK: i32 = 0x4;
 let D_O_APPEND: i32 = 0x8;
+let D_O_NOFOLLOW_ANY: i32 = 0x20000000;
 let D_O_NOFOLLOW: i32 = 0x100;
 let D_O_CREAT: i32 = 0x200;
 let D_O_TRUNC: i32 = 0x400;
@@ -69,13 +70,14 @@ let D_F_GETFD: i32 = 1;
 let D_F_SETFD: i32 = 2;
 let D_F_GETFL: i32 = 3;
 let D_F_SETFL: i32 = 4;
+let D_F_GETPATH: i32 = 50;
 let D_F_DUPFD_CLOEXEC: i32 = 67;
 
 // Darwin clocks
 let D_CLOCK_REALTIME: i32 = 0;
 let D_CLOCK_MONOTONIC: i32 = 6;
 
-// Exact 816-byte guest register context shared with knix-darwin-abi.S.
+// Exact 1504-byte guest register context shared with knix-darwin-abi.S.
 struct DarwinRegs {
     x: u64[31] = [0; 31],
     sp: u64 = 0,
@@ -86,6 +88,14 @@ struct DarwinRegs {
     fault_addr: u64 = 0,
     pad_align: u64 = 0,
     q: u64[64] = [0; 64],
+    wide: u64[9] = [0; 9],
+    maps: u64[387] = [0; 387],
+    tails: u64[2310] = [0; 2310],
+    libraries: u64[128] = [0; 128],
+    library_bases: u64[128] = [0; 128],
+    library_lengths: u64[128] = [0; 128],
+    pending_start: u64 = 0,
+    pending_end: u64 = 0,
 }
 
 // Exact 144-byte Darwin arm64 struct stat.
@@ -143,6 +153,7 @@ struct DarwinPollFd {
 // Assembly gate stubs from scripts/darwin_abi.k
 extern fn knix_darwin_errno() -> i32;
 extern fn knix_darwin_openat(dirfd: i32, path: const u8&, flags: i32, mode: u32) -> i32;
+extern fn knix_darwin_fcntl_buffer(fd: i32, cmd: i32, buffer: u8&) -> i32;
 extern fn knix_darwin_fcntl_arg(fd: i32, cmd: i32, arg: i64) -> i32;
 extern fn knix_darwin_ioctl_arg(fd: i32, req: u64, arg: u64) -> i32;
 extern fn knix_darwin_read_mem(dst: u8&, src_addr: u64, len: u64) -> u64;
@@ -164,7 +175,37 @@ extern fn sys_sandbox_init(profile: const u8&, flags: u64, errbuf: u64&) -> i32 
 extern fn sys_sandbox_free_error(errbuf: u64) = "knix_darwin_sandbox_free_error";
 extern fn sys_realpath(path: const u8&, resolved: u8&) -> u64 = "knix_darwin_realpath";
 
+extern fn sys_sysctlbyname(name: const u8&, value: u64&, size: u64&, new_value: u64, new_len: u64) -> i32 = "knix_darwin_sysctlbyname";
+
+// These Darwin counters are little-endian uint32_t or uint64_t. Never pass
+// a guest-supplied name or pointer to sysctlbyname.
+fn host_counter(key: const u8[:]) -> u64 {
+    var name: u8[64] = [0;64];
+    if key.len >= name.len { return 0; }
+    for i in key.len { name[i] = key[i]; }
+    var value: u64 = 0;
+    var size: u64 = 8;
+    if sys_sysctlbyname(name[0],value,size,0,0) != 0 || (size != 4 && size != 8) { return 0; }
+    return value;
+}
+
+fn online_cpus() -> i64 {
+    return max(1,host_counter("hw.logicalcpu") as i64);
+}
+
 extern fn sys_close(fd: i32) -> i32 = "knix_darwin_close";
+// Kernel copyout reports EFAULT for read-only user buffers instead of
+// turning a failing guest query into a synchronous host memcpy fault.
+extern fn copyout_read(fd: i32, dst: u64, count: u64) -> i64 = "knix_darwin_copyout_read";
+fn checked_copyout(dst: u64, bytes: const u8[:]) -> bool {
+    if bytes.len <= 0 || bytes.len > 512 { return false; }
+    var fds: i32[2] = [-1,-1];
+    if sys_pipe(fds[0]) != 0 { return false; }
+    defer { for fd in fds { let _ = sys_close(fd); } }
+    let size = bytes.len as u64;
+    return sys_write(fds[1],bytes[0],size) == bytes.len && copyout_read(fds[0],dst,size) == bytes.len;
+}
+
 extern fn sys_read(fd: i32, buf: u8&, count: u64) -> i64 = "knix_darwin_read";
 extern fn sys_write(fd: i32, buf: const u8&, count: u64) -> i64 = "knix_darwin_write";
 extern fn sys_pread(fd: i32, buf: u8&, count: u64, off: i64) -> i64 = "knix_darwin_pread";
@@ -194,12 +235,15 @@ extern fn sys_fork() -> i32 = "knix_darwin_fork";
 extern fn sys_fast_exit(code: i32) = "knix_darwin_fast_exit";
 extern fn sys_waitpid(pid: i32, status: i32&, options: i32) -> i32 = "knix_darwin_waitpid";
 extern fn sys_kill(pid: i32, sig: i32) -> i32 = "knix_darwin_kill";
+extern fn sys_geteuid() -> u32 = "knix_darwin_geteuid";
 extern fn sys_getpid() -> i32 = "knix_darwin_getpid";
+extern fn task_audit(token: u8&, count: u32&) -> i32 = "knix_darwin_task_audit";
 extern fn sys_alarm(secs: u32) -> u32 = "knix_darwin_alarm";
 extern fn sys_clock_gettime(clk: i32, ts: DarwinTimespec&) -> i32 = "knix_darwin_clock_gettime";
 extern fn sys_nanosleep(req: const DarwinTimespec&, rem: u64) -> i32 = "knix_darwin_nanosleep";
 extern fn sys_getentropy(buf: u8&, len: u64) -> i32 = "knix_darwin_getentropy";
 
+extern fn sys_inet_pton(family: i32, text: u8&, address: u8&) -> i32 = "knix_darwin_inet_pton";
 extern fn sys_socket(domain: i32, stype: i32, proto: i32) -> i32 = "knix_darwin_socket";
 extern fn sys_socketpair(domain: i32, stype: i32, proto: i32, sv: i32&) -> i32 = "knix_darwin_socketpair";
 extern fn sys_bind(fd: i32, addr: const u8&, len: u32) -> i32 = "knix_darwin_bind";
@@ -208,6 +252,16 @@ extern fn sys_accept(fd: i32, addr: u8&, len: u32&) -> i32 = "knix_darwin_accept
 extern fn sys_connect(fd: i32, addr: const u8&, len: u32) -> i32 = "knix_darwin_connect";
 extern fn sys_getsockname(fd: i32, addr: u8&, len: u32&) -> i32 = "knix_darwin_getsockname";
 extern fn sys_getpeername(fd: i32, addr: u8&, len: u32&) -> i32 = "knix_darwin_getpeername";
+// An aligned Darwin ancillary buffer. Only the platform adapter constructs
+// native msghdr and iovec pointers.
+struct DarwinControl {
+    len: u32 = 0,
+    flags: u32 = 0,
+    bytes: u8[1024] = [0;1024],
+}
+extern fn unix_msg(fd: i32, data: u8&, len: u64, flags: i32, control: DarwinControl&, send: i32) -> i64 = "knix_darwin_unix_msg";
+extern fn sys_send(fd: i32, buf: const u8&, len: u64, flags: i32) -> i64 = "knix_darwin_send";
+extern fn sys_recv(fd: i32, buf: u8&, len: u64, flags: i32) -> i64 = "knix_darwin_recv";
 extern fn sys_sendto(fd: i32, buf: const u8&, len: u64, flags: i32, addr: const u8&, alen: u32) -> i64 = "knix_darwin_sendto";
 extern fn sys_recvfrom(fd: i32, buf: u8&, len: u64, flags: i32, addr: u8&, alen: u32&) -> i64 = "knix_darwin_recvfrom";
 extern fn sys_shutdown(fd: i32, how: i32) -> i32 = "knix_darwin_shutdown";
@@ -289,7 +343,7 @@ fn append_sb_escaped(dst: u8[>..]&, s: const u8[:]) {
 
 // Apply macOS Seatbelt deny-default MAC profile allowing ONLY explicitly granted
 // canonical host paths, network mode, and optional literal SSH agent socket.
-fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i32, ssh_sock: const u8[:], pod_dir: const u8[:]) -> bool {
+fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i32, ssh_sock: const u8[:], pod_dir: const u8[:], runtime: const u8[:] = "") -> bool {
     var prof: u8[>..] = [];
     prof.append("(version 1)(deny default)");
     prof.append("(allow process-fork)(allow signal (target self))(allow signal (target same-sandbox))");
@@ -309,6 +363,19 @@ fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i3
             append_sb_escaped(prof, canon[..]);
             prof.append("\"))");
         }
+    }
+    // An explicit private XDG runtime volume can host guest-local Unix
+    // sockets. No IP, generic workspace or global temporary path grant.
+    if runtime.len > 0 {
+        if !canonical_path(runtime,canon) || canon.len <= 1 { return false; }
+        var name: u8[>..] = [];
+        name.append(canon[..]); name.push(0);
+        var meta = DarwinStat {};
+        if sys_fstatat(AT_FDCWD,name[0],meta,AT_SYMLINK_NOFOLLOW) != 0 ||
+           meta.uid != sys_geteuid() || (meta.mode&0xf1ff) != 0x41c0 { return false; }
+        prof.append("(allow network-bind network-inbound network-outbound (subpath \"");
+        append_sb_escaped(prof,canon[..]);
+        prof.append("\"))");
     }
     if pod_dir.len > 0 {
         if !canonical_path(pod_dir,canon) { return false; }
@@ -392,4 +459,8 @@ fn write_fast_syscall_stub(stub_va: u64) {
         ((target >> 56) & 0xff) as u8,
     ];
     let _ = knix_darwin_write_mem(stub_va, bytes[0], 16);
+    // Linux arm64 rt_sigreturn veneer, mov x8,#139 followed by the
+    // regular knix syscall gate. No raw host syscall instruction.
+    var restorer: u8[8] = [0x68,0x11,0x80,0xd2,0,0x60,0x29,0xd4];
+    let _ = knix_darwin_write_mem(stub_va+16,restorer[0],8);
 }

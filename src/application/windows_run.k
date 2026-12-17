@@ -351,12 +351,14 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             if threads.group.active == 0 { return terminate(trap, status as u32); }
             result = 0;
         } else if operation == knix_abi::SYS_EXECVE || operation == knix_abi::SYS_EXECVEAT {
+            defer knix_windows_exec::discard_staging(next, next_code);
             let is_at = operation == knix_abi::SYS_EXECVEAT;
             result = knix_windows_exec::replace(memory, code_map, files, session.workspace, table, process.cwd,
                                                  if is_at { arg1 } else { arg0 },
                                                  if is_at { arg2 } else { arg1 },
                                                  if is_at { regs[knix_windows_gate::R10] } else { arg2 },
                                                  next, next_code, caller.limits.stack.soft, process.credentials[slot],
+                                                 pid, process.exe[..process.exe_len],
                                                  is_at, if is_at { arg0 } else { knix_io::AT_FDCWD },
                                                  if is_at { regs[knix_windows_gate::R8] & 0xffffffff } else { 0 });
             let old_space = session.spaces.active;
@@ -532,7 +534,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
         } else if knix_windows_sockets::is_socket_call(operation) {
             let frame: u64[7] = [operation, arg0, arg1, arg2, regs[knix_windows_gate::R10],
                                  regs[knix_windows_gate::R8], regs[knix_windows_gate::R9]];
-            let net_handled, net_res = knix_windows_net::try_dispatch_worker(worker_net, session.workspace.link,
+            let net_handled, net_res = knix_windows_net::try_dispatch_worker(worker_net, session.workspace.link, sockets,
                                                                              memory, code_map, table, frame[..]);
             if net_handled {
                 result = net_res;
@@ -576,7 +578,10 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
             }
             if result == knix_abi::ERR_INTR { restart_job = guest::restart_job(actions, job); }
             if result == 0 && operation == knix_abi::SYS_IOCTL {
-                if description.kind == .PidFd {
+                if found_fd && (description.kind == .UnixSocket || description.kind == .NetSocket) &&
+                   ((arg1 & 0xffffffff) == 0x8910 || (arg1 & 0xffffffff) == 0x8933) {
+                    result = knix_windows_sockets::interface_ioctl(sock_rt,session.workspace.link,memory,code_map,arg2,(arg1 & 0xffffffff)==0x8910);
+                } else if description.kind == .PidFd {
                     result = knix_windows_io::flags_ioctl(table, memory, code_map, fd, arg1 & 0xffffffff, arg2);
                 } else if found_fd && description.kind == .UnixSocket {
                     if (arg1 & 0xffffffff) == knix_windows_sockets::FIONREAD {
@@ -1192,7 +1197,7 @@ fn handle_trap(gate: const knix_windows_gate::Gate&, mappings: knix_windows_spac
                 }
             }
         } else {
-            let proc_res, proc_handled = knix_windows_parity::handle_proc_special(memory, code_map, files, session.memfds, table, pid,
+            let proc_res, proc_handled = knix_windows_parity::handle_proc_special(memory, code_map, files, session.workspace, table, pid,
                 process.exe[..process.exe_len], operation, arg0, arg1, arg2, regs[knix_windows_gate::R10], regs[knix_windows_gate::R8]);
             if proc_handled {
                 result = proc_res;
@@ -1567,7 +1572,7 @@ fn dispatch(gate: const knix_windows_gate::Gate&, mappings: knix_windows_space::
     return -1;
 }
 
-fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x64_code::CodeMap&,
+fn run_image(executable: knix_windows_exec::Executable&, code_map: knix_x64_code::CodeMap&,
              next: knix_windows_exec::Executable&, next_code: knix_x64_code::CodeMap&,
              files: const knix_resources::VirtualFiles&, input: const u8[:], output: u64,
              session: guest::Session&, group_storage: slice_pool<u32>&, pipes: knix_pipes::Pipes&,
@@ -1581,6 +1586,7 @@ fn run_image(executable: const knix_windows_exec::Executable&, code_map: knix_x6
                    else if load_error == .Stack { FAILED_GUEST_STACK } else { FAILED_IMAGE_MAPPING };
         return -1;
     }
+    knix_windows_exec::discard_image(executable);
     reply[3] = FAILED_GATE_RESOURCES;
     if !knix_windows_sfi::open() { return -1; }
     defer knix_windows_sfi::close();

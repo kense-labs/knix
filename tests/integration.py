@@ -1071,6 +1071,12 @@ def check_python_and_runtime():
 
 
 def check_unix_sockets():
+    inherited = build_k_fixture(ROOT / "tests/fixtures/windows_unix_sockets.k",
+                                FIXTURES / "unix-inherited", K, CC, KFLAGS, libc="static")
+    native = subprocess.run([inherited, "inherited", "credentials"], capture_output=True, timeout=5)
+    guest = invoke("run", "--", inherited, "inherited", "credentials")
+    assert native.returncode == guest.returncode == 0, (native, guest)
+
     source = FIXTURES / "unix_sockets.c"
     binary = FIXTURES / "unix-sockets"
     source.write_text(

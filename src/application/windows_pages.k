@@ -48,28 +48,95 @@ fn protect_backed(holes: const knix_execution::PageArena&, change: knix_pages::P
     return protect(knix_execution::PageRange { start, limit }, change.permissions);
 }
 
-fn prepare_executable(file: const u8[:], change: knix_pages::PageChange, code: knix_x64_code::CodeMap&) -> bool {
+// The index and the mapped pages must consume exactly the same bytes.
+fn prepare_mapped<Read>(file_size: i64, read: Read, change: knix_pages::PageChange,
+                        data: const u8[:], code: knix_x64_code::CodeMap&) -> bool {
     var elf = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
     // An executable file mapping validates a segment and never follows PT_INTERP.
-    if knix_elf::plan_elf(file, elf, link, knix_elf::INTERPRETER_BIAS, true) != 0 ||
+    if knix_elf::plan_reader(file_size, read, elf, link, knix_elf::INTERPRETER_BIAS, true) != 0 ||
        link.machine != knix_elf::X86_64 || link.load_bias == 0 {
         return false;
     }
 
     let map_start = change.offset;
     let map_limit = map_start + change.range.limit - change.range.start;
-    for segment in elf.segments {
+    for segment, index in elf.segments {
         if (segment.permissions & knix_execution::CAN_EXEC) == 0 || segment.file_size != segment.memory_size ||
            segment.file_size == 0 { continue; }
         let file_pages = knix_execution::page_range(knix_execution::GuestAddress { segment.file_offset }, segment.file_size);
-        if file_pages.start != map_start || file_pages.limit != map_limit { continue; }
-        let start = segment.file_offset as i64;
+        if file_pages.start != map_start { continue; }
+        if file_pages.limit != map_limit {
+            // glibc reserves the complete ET_DYN span using the first PT_LOAD
+            // before replacing later segments and protecting alignment holes.
+            if index != 0 || elf.segments.len < 2 || map_limit < file_pages.limit { continue; }
+            let first = knix_execution::page_range(segment.address, segment.memory_size);
+            let last = elf.segments[elf.segments.len - 1];
+            let end = knix_execution::page_range(last.address, last.memory_size).limit;
+            if map_limit - map_start != end - first.start { continue; }
+        }
+        let start = (segment.file_offset - map_start) as i64;
         let end = start + (segment.file_size as i64);
+        if end > data.len { return false; }
         let address = change.range.start + segment.file_offset - map_start;
-        return knix_x64_code::index(code, address, file[start..end]) && knix_x64_code::seal(code);
+        return knix_x64_code::index(code, address, data[start..end]) && knix_x64_code::seal(code, false);
     }
     return false;
+}
+
+// Most ELF program headers fit in two pages. A nonstandard header table or
+// PT_INTERP outside the prefix still goes through the bounded range reader.
+fn prepare_workspace<Read>(file_size: u64, read: Read, change: knix_pages::PageChange,
+                           loaded: u8[>..]&, code: knix_x64_code::CodeMap&) -> bool {
+    if file_size > (knix_resources::MAX_FILE_BYTES as u64) || change.offset >= file_size ||
+       change.range.limit <= change.range.start { return false; }
+    let size = min(file_size - change.offset, change.range.limit - change.range.start) as i64;
+    loaded.resize(size, 0);
+    if !read(change.offset, loaded[..]) { return false; }
+    var prefix: u8[8192] = [0; 8192];
+    let count = min(change.offset, prefix.len as u64) as i64;
+    if count != 0 && !read(0, prefix[..count]) { return false; }
+    let metadata = fn[head: const u8[:] = prefix[..count], mapped: const u8[:] = loaded[..],
+                      start: i64 = change.offset as i64, read: Read](offset: i64, bytes: u8[:]) -> bool {
+        if offset < 0 { return false; }
+        var used: i64 = 0;
+        while used < bytes.len {
+            let pos = offset + used;
+            if pos < head.len {
+                let n = min(head.len - pos, bytes.len - used);
+                bytes[used..used + n].move_from(head[pos..pos + n]);
+                used += n;
+            } else if pos >= start && pos - start < mapped.len {
+                let n = min(mapped.len - (pos - start), bytes.len - used);
+                bytes[used..used + n].move_from(mapped[pos - start..pos - start + n]);
+                used += n;
+            } else {
+                let n = if pos < start { min(start - pos, bytes.len - used) } else { bytes.len - used };
+                if !read(pos as u64, bytes[used..used + n]) { return false; }
+                used += n;
+            }
+        }
+        return true;
+    };
+    return prepare_mapped(file_size as i64, metadata, change, loaded[..], code);
+}
+
+// Strip execute permission from the reservation beyond the validated
+// segment. The host keeps all guest text non-executable under SFI.
+fn restrict_text(arena: knix_execution::PageArena&, change: knix_pages::PageChange,
+                 addition: const knix_x64_code::CodeMap&) -> bool {
+    if addition.regions.len != 1 { return false; }
+    let text = addition.regions[0];
+    let pages = knix_execution::page_range(knix_execution::GuestAddress { text.address }, text.size as u64);
+    if pages.start != change.range.start || pages.limit > change.range.limit { return false; }
+    if pages.limit == change.range.limit { return true; }
+    var result = knix_execution::PageArena {};
+    let tail = knix_execution::PageRange { pages.limit, change.range.limit };
+    if !knix_execution::with_page_change(arena, tail, change.permissions & ~knix_execution::CAN_EXEC, false, result) {
+        return false;
+    }
+    arena = result;
+    return true;
 }
 
 fn with_holes(current: const knix_execution::PageArena&, change: knix_pages::PageChange, backed: u64,
@@ -222,7 +289,16 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
         let memfd_map = change.memfd >= 0;
         let id = knix_resources::FileId { change.file };
         var loaded: u8[>..] = [];
-        if workspace {
+        if workspace && executable {
+            if !knix_workspace_files::is_ro_token(mount, change.workspace) { return knix_abi::ERR_ACCES, true; }
+            let info = knix_workspace_files::stat(mount, change.workspace, "", false, false);
+            if info.result < 0 { return info.result, true; }
+            let read = fn[mount: const knix_workspace_files::Mount&, token: u64 = change.workspace](
+                    offset: u64, bytes: u8[:]) -> bool {
+                return knix_workspace_files::read_range(mount, token, offset, bytes) == bytes.len;
+            };
+            if !prepare_workspace(info.size, read, change, loaded, addition) { return knix_abi::ERR_ACCES, true; }
+        } else if workspace {
             let status = knix_workspace_files::load_mapping(mount, change.workspace, change.offset, length, loaded);
             if status < 0 { return status, true; }
         } else if memfd_map {
@@ -235,17 +311,18 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
         let backed = if snapshot || workspace || memfd_map {
             knix_execution::page_range(knix_execution::GuestAddress {}, data.len as u64).limit
         } else { length };
-        if executable {
-            if snapshot {
-                let file = knix_resources::file_bytes(files, id, 0, knix_resources::MAX_FILE_BYTES);
-                if !prepare_executable(file, change, addition) { return knix_abi::ERR_ACCES, true; }
-            } else if workspace && knix_workspace_files::is_ro_token(mount, change.workspace) {
-                var full: u8[>..] = [];
-                let fstatus = knix_workspace_files::load_mapping(mount, change.workspace, 0, knix_resources::MAX_FILE_BYTES as u64, full);
-                if fstatus < 0 || !prepare_executable(full[..], change, addition) { return knix_abi::ERR_ACCES, true; }
-            } else { return knix_abi::ERR_ACCES, true; }
+        if executable && !workspace {
+            if !snapshot { return knix_abi::ERR_ACCES, true; }
+            let file = knix_resources::file_bytes(files, id, 0, knix_resources::MAX_FILE_BYTES);
+            let read = fn[file: const u8[:]](offset: i64, bytes: u8[:]) -> bool {
+                if offset < 0 || offset > file.len || bytes.len > file.len - offset { return false; }
+                bytes.move_from(file[offset..offset + bytes.len]);
+                return true;
+            };
+            if !prepare_mapped(file.len, read, change, data, addition) { return knix_abi::ERR_ACCES, true; }
         }
-        if remaining + addition.regions.len > knix_execution::MAX_SEGMENTS ||
+        if executable && !restrict_text(proposed.arena, change, addition) { return knix_abi::ERR_ACCES, true; }
+        if remaining + addition.regions.len > knix_x64_code::MAX_CODE_REGIONS ||
            !with_holes(memory.file_holes, change, backed, proposed.file_holes) { return knix_abi::ERR_NOMEM, true; }
         if !map_backed(change, data, backed, addition) { return 0, false; }
     } else if change.action == knix_pages::UNMAP {

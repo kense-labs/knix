@@ -711,7 +711,7 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
                                                      sockets.entries[tid].owner_pid,
                                                      sockets.entries[tid].owner_uid, sockets.entries[tid].owner_gid);
         if srv_id < 0 { return knix_abi::ERR_NOBUFS; }
-        knix_unix_sockets::enqueue_accept(sockets, tid, sid, srv_id);
+        knix_unix_sockets::enqueue_accept(sockets, tid, sid, srv_id, vpid, creds.user.effective, creds.group.effective);
         return 0;
     }
 
@@ -739,7 +739,7 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
             }
             let remaining = req.length - (req.completed as u64);
             let room = knix_unix_sockets::rx_room(sockets, peer) as u64;
-            let need_msg = req.completed == 0 && (req.rights_count > 0 || sockets.entries[peer].passcred);
+            let need_msg = req.completed == 0 && (req.rights_count > 0 || knix_unix_sockets::capture_credentials(sockets, sid, peer));
             if room == 0 || (need_msg && !knix_unix_sockets::msg_can_push(sockets, peer)) {
                 if !nonblock { return WAIT; }
                 return if req.completed == 0 { knix_abi::ERR_AGAIN } else { req.completed };
@@ -759,8 +759,8 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
                         sender: sockets.entries[sid].addr,
                         rights_count: req.rights_count,
                         sender_pid: vpid,
-                        sender_uid: creds.user.effective,
-                        sender_gid: creds.group.effective,
+                        sender_uid: creds.user.real,
+                        sender_gid: creds.group.real,
                     };
                     for i in req.rights_count {
                         qm.rights[i] = req.rights[i];
@@ -823,8 +823,8 @@ fn try_wait(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
             sender: sockets.entries[sid].addr,
             rights_count: req.rights_count,
             sender_pid: vpid,
-            sender_uid: creds.user.effective,
-            sender_gid: creds.group.effective,
+            sender_uid: creds.user.real,
+            sender_gid: creds.group.real,
         };
         for i in req.rights_count {
             qm.rights[i] = req.rights[i];
@@ -1184,7 +1184,8 @@ fn dispatch(pid: i32, group_pid: i32, proc_idx: i64, thread_slot: i64, memory: c
     if call == knix_abi::SYS_LISTEN {
         let desc_idx, err = require_socket(table, frame[1]);
         if err < 0 { return err, -1; }
-        return knix_unix_sockets::listen_socket(sockets, table.descriptions[desc_idx].resource, (frame[2] & 0xffffffff) as! i32), -1;
+        return knix_unix_sockets::listen_socket(sockets, table.descriptions[desc_idx].resource,
+            (frame[2] & 0xffffffff) as! i32, vpid, creds.user.effective, creds.group.effective), -1;
     }
     if call == knix_abi::SYS_SHUTDOWN {
         let desc_idx, err = require_socket(table, frame[1]);

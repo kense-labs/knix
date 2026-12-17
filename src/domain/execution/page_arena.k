@@ -11,8 +11,11 @@ struct RuntimeRegion {
     permissions: u32 = 0,
 }
 
+// Metadata only. The page budget remains independent of fragmentation.
+let MAX_ARENA_REGIONS: i64 = 512;
+
 struct PageArena {
-    regions: RuntimeRegion[..256] = [],
+    regions: RuntimeRegion[..MAX_ARENA_REGIONS] = [],
 }
 
 struct SharedRange {
@@ -85,13 +88,13 @@ fn default_brk_base(memory: const GuestMemory&) -> u64 {
 
 fn accessible(memory: const GuestMemory&, address: GuestAddress, permissions: u32) -> u64 {
     if address.value >= ARENA_START && address.value < arena_end(memory) {
-        var available = arena_access(memory.arena, address.value, permissions);
-        for hole in memory.file_holes.regions {
-            if address.value >= hole.pages.limit { continue; }
-            if address.value >= hole.pages.start { return 0; }
-            let length = hole.pages.start - address.value;
-            if length < available { available = length; }
-            break;
+        let available = arena_access(memory.arena, address.value, permissions);
+        if available == 0 || memory.file_holes.regions.len == 0 { return available; }
+        let i = region_at_or_after(memory.file_holes, address.value);
+        if i < memory.file_holes.regions.len {
+            let start = memory.file_holes.regions[i].pages.start;
+            if start <= address.value { return 0; }
+            return min(available, start - address.value);
         }
         return available;
     }
@@ -152,21 +155,31 @@ fn seal_image(memory: GuestMemory&, address: u64, length: u64) -> PageRange {
     return requested;
 }
 
-fn page_permissions(arena: const PageArena&, address: u64) -> u32 {
-    for region in arena.regions {
-        if address < region.pages.start { break; }
-        if address < region.pages.limit { return region.permissions; }
+// append_region maintains sorted, disjoint half-open intervals. Locate
+// the first interval that contains address or starts beyond a gap.
+fn region_at_or_after(arena: const PageArena&, address: u64) -> i64 {
+    var low: i64 = 0;
+    var high = arena.regions.len;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if arena.regions[mid].pages.limit <= address { low = mid + 1; }
+        else { high = mid; }
     }
-    return 0;
+    return low;
+}
+
+fn page_permissions(arena: const PageArena&, address: u64) -> u32 {
+    let i = region_at_or_after(arena, address);
+    if i == arena.regions.len || address < arena.regions[i].pages.start { return 0; }
+    return arena.regions[i].permissions;
 }
 
 fn arena_access(arena: const PageArena&, address: u64, permissions: u32) -> u64 {
     var limit = address;
-    for region in arena.regions {
-        if region.pages.start <= limit && limit < region.pages.limit &&
-           (region.permissions & permissions) == permissions {
-            limit = region.pages.limit;
-        }
+    for i in region_at_or_after(arena, address)..arena.regions.len {
+        let region = arena.regions[i];
+        if region.pages.start > limit || (region.permissions & permissions) != permissions { break; }
+        limit = region.pages.limit;
     }
     return limit - address;
 }
@@ -219,7 +232,7 @@ fn append_region(arena: PageArena&, range: PageRange, permissions: u32) -> bool 
             return true;
         }
     }
-    if arena.regions.len == 256 { return false; }
+    if arena.regions.len == MAX_ARENA_REGIONS { return false; }
     arena.regions.push(RuntimeRegion { range, permissions });
     return true;
 }

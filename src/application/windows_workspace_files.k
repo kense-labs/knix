@@ -49,21 +49,31 @@ fn init_mounts(mount: Mount&) -> bool {
     var request = protocol::request(protocol::LIST_MOUNTS);
     request.count = buf.len;
     let reply = call(mount.link, request, "", buf[..]);
-    if reply.result < 0 { return false; }
+    return decode_mounts(mount, reply, buf[..]);
+}
+
+fn decode_mounts(mount: Mount&, reply: protocol::Reply, buf: const u8[:]) -> bool {
+    if reply.result < 0 || reply.result > buf.len || reply.links > (protocol::MAX_RO_ROOTS as u64) ||
+       reply.size >> reply.links != 0 { return false; }
     mount.has_work = reply.attributes != 0;
     var start: i64 = 0;
     for i in reply.result {
         if buf[i] != 0 { continue; }
-        if i > start && knix_ro_mounts::add_mount(mount.ro_mounts, buf[start..i], true) < 0 { return false; }
+        let index = mount.ro_mounts.records.len;
+        let read_only = (reply.size & ((1 as u64) << index)) == 0;
+        if i == start || knix_ro_mounts::add_mount(mount.ro_mounts, buf[start..i], read_only) < 0 { return false; }
         start = i + 1;
     }
-    return true;
+    return start == reply.result && (mount.ro_mounts.records.len as u64) == reply.links;
 }
 
 fn has_workspace(mount: const Mount&) -> bool { return installed(mount) && mount.has_work; }
 
 fn is_ro_token(mount: const Mount&, token: u64) -> bool {
-    if token >= protocol::RO_TOKEN_BASE && token < protocol::DYNAMIC_TOKEN_BASE { return true; }
+    if token >= protocol::RO_TOKEN_BASE && token < protocol::DYNAMIC_TOKEN_BASE {
+        let index = (token - protocol::RO_TOKEN_BASE) as i64;
+        return index >= mount.ro_mounts.records.len || mount.ro_mounts.records[index].read_only;
+    }
     if token == 0 { return false; }
     for i in mount.tokens.len {
         if mount.tokens[i] == token { return mount.ro_tokens[i]; }
@@ -207,7 +217,7 @@ fn close_directory(mount: const Mount&, token: u64) {
     if token >= protocol::DYNAMIC_TOKEN_BASE { command(mount.link, protocol::request(protocol::CLOSE, token)); }
 }
 
-fn directory_path_info(mount: const Mount&, token: u64, path: u8[:]) -> i64, i64 {
+fn entry_path_info(mount: const Mount&, token: u64, path: u8[:]) -> i64, i64 {
     if token == 0 { return 0, -1; }
     if token >= protocol::RO_TOKEN_BASE && token < protocol::DYNAMIC_TOKEN_BASE {
         return 0, (token - protocol::RO_TOKEN_BASE) as i64;
@@ -218,9 +228,15 @@ fn directory_path_info(mount: const Mount&, token: u64, path: u8[:]) -> i64, i64
     return reply.result, (reply.links as i64) - 1;
 }
 
-fn directory_path(mount: const Mount&, token: u64, path: u8[:]) -> i64 {
-    let size, _ = directory_path_info(mount, token, path);
-    return size;
+// Translate only the mount-relative name returned by the broker. No
+// host drive or workspace prefix belongs in a guest descriptor link.
+fn guest_path(mount: const Mount&, token: u64, path: u8[:]) -> i64 {
+    var rel: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
+    let size, index = entry_path_info(mount, token, rel[..]);
+    if size < 0 { return size; }
+    if index < -1 || index >= mount.ro_mounts.records.len { return knix_abi::ERR_NOENT; }
+    let length = knix_ro_mounts::guest_name(mount.ro_mounts, index, rel[..size], path);
+    return if length < 0 { knix_abi::ERR_NAMETOOLONG } else { length };
 }
 
 fn parent_directory(mount: const Mount&, token: u64) -> protocol::Reply {
@@ -341,7 +357,7 @@ fn read_whole_file(mount: const Mount&, guest_path: const u8[:], limit: i64, out
     var normalized: u8[>..] = [];
     if !knix_ro_mounts::normalize_absolute(guest_path, normalized) { return false; }
     let idx, rel_start = knix_ro_mounts::match_normalized(mount.ro_mounts, normalized[..]);
-    if idx < 0 || rel_start >= normalized.len { return false; }
+    if idx < 0 || !mount.ro_mounts.records[idx].read_only || rel_start >= normalized.len { return false; }
     return read_at(mount, protocol::RO_TOKEN_BASE + (idx as u64), normalized[rel_start..], limit, out);
 }
 
@@ -417,6 +433,14 @@ fn load_mapping(mount: const Mount&, token: u64, offset: u64, length: u64, bytes
     if offset >= file.size { return 0; }
     let wanted = min(length, file.size - offset) as i64;
     bytes.resize(wanted, 0);
+    let used = read_range(mount, token, offset, bytes[..]);
+    if used < 0 { return used; }
+    bytes.resize(used, 0);
+    return 0;
+}
+
+fn read_range(mount: const Mount&, token: u64, offset: u64, bytes: u8[:]) -> i64 {
+    let wanted = bytes.len;
     var request = protocol::request(protocol::READ, token);
     var used: i64 = 0;
     while used < wanted {
@@ -428,8 +452,7 @@ fn load_mapping(mount: const Mount&, token: u64, offset: u64, length: u64, bytes
         used += reply.result;
         if reply.result < count { break; }
     }
-    bytes.resize(used, 0);
-    return 0;
+    return used;
 }
 
 fn path_change(mount: const Mount&, operation: u64, token: u64, path: const u8[:], flags: u64,

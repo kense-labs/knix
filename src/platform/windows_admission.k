@@ -74,17 +74,40 @@ fn append_native_wide(out: u16[:], offset: i64&, text: u64) -> bool {
     return true;
 }
 
-fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
-    if path.len <= 0 || path.len >= PATH_CAPACITY || limit < 0 { return false; }
-    for byte in path { if byte == 0 { return false; } }
+fn open_image(path: const u8[:], limit: i64, size: i64&) -> u64 {
+    if path.len <= 0 || path.len >= PATH_CAPACITY || limit < 0 { return INVALID_HANDLE; }
+    for byte in path { if byte == 0 { return INVALID_HANDLE; } }
     var wide: u16[PATH_CAPACITY] = [0; PATH_CAPACITY];
-    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], wide.len - 1) <= 0 { return false; }
+    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], wide.len - 1) <= 0 { return INVALID_HANDLE; }
     let file = knix_win::open_file(wide[0], READ_ACCESS, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if file == INVALID_HANDLE { return INVALID_HANDLE; }
+    if knix_win::file_type(file) != FILE_TYPE_DISK || knix_win::file_size(file, size) == 0 ||
+       size < 0 || size > limit {
+        knix_win::close_handle(file);
+        return INVALID_HANDLE;
+    }
+    return file;
+}
+
+fn read_image_range(file: u64, size: i64, offset: i64, out: u8[:]) -> bool {
+    if offset < 0 || offset > size || out.len > size - offset { return false; }
+    var position: i64 = 0;
+    if knix_win::seek_file(file, offset, position, 0) == 0 || position != offset { return false; }
+    var done: i64 = 0;
+    while done < out.len {
+        var count: u32 = 0;
+        if knix_win::read_bytes(file, out[done], min(65536, out.len - done) as u32, count, 0) == 0 ||
+           count == 0 { return false; }
+        done += count;
+    }
+    return true;
+}
+
+fn read_image(path: const u8[:], limit: i64, image: u8[>..]&) -> bool {
+    var size: i64 = 0;
+    let file = open_image(path, limit, size);
     if file == INVALID_HANDLE { return false; }
     defer knix_win::close_handle(file);
-    var size: i64 = 0;
-    if knix_win::file_type(file) != FILE_TYPE_DISK || knix_win::file_size(file, size) == 0 ||
-       size < 0 || size > limit { return false; }
     image.resize(size, 0);
     var offset: i64 = 0;
     while offset < size {
@@ -621,40 +644,56 @@ fn admit(image: const u8[:], reply: u64[:], timeout_ms: u32) -> i64, const u8[:]
 
 fn run(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
        timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
-       ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
-       worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
+       named_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
+       worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false, writable_roots: u64 = 0) -> i64, const u8[:] {
     let noop = fn(link: knix_workspace_transport::Link) -> bool { return no_net_broker(link); };
     return run_with_net(image, arguments, files, reply, output, timeout_ms, live, workspace_path, identity, scheduling,
-                        false, noop, ro_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+                        false, noop, named_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace, writable_roots);
 }
 
 fn run_with_net<ServeNet>(image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
                           timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
                           net_broker_active: bool, serve_net: ServeNet,
-                          ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
-                          worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
+                          named_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
+                          worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false, writable_roots: u64 = 0) -> i64, const u8[:] {
     var ac = AppContainerEnv {};
     let err, step = create_appcontainer_env(ac);
     if err != 0 { return err, step; }
     defer destroy_appcontainer_env(ac);
     return run_with_net_env(ac, image, arguments, files, reply, output, timeout_ms, live, workspace_path, identity, scheduling,
-                            net_broker_active, serve_net, ro_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+                            net_broker_active, serve_net, named_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace, writable_roots);
+}
+
+fn prepare_named_roots(workspace: knix_windows_workspace::Workspace&, dirs: u8[:][:],
+                       writable: u64, exclusive: bool) -> i64, const u8[:] {
+    let count = dirs.len / 2;
+    if dirs.len % 2 != 0 || count > knix_workspace_transport::MAX_RO_ROOTS ||
+       writable >> count != 0 { return 87, "invalid directory grants"; }
+    for i in count {
+        if !knix_windows_workspace::open_named_root(workspace, dirs[i * 2], dirs[i * 2 + 1]) {
+            return 5, "opening directory mount";
+        }
+        if (writable & ((1 as u64) << i)) != 0 {
+            if !knix_windows_workspace::lock_root(workspace, exclusive, i) {
+                return WORKSPACE_BUSY, "locking directory mount";
+            }
+        }
+    }
+    workspace.writable_roots = writable;
+    return 0, "";
 }
 
 fn run_with_net_env<ServeNet>(ac: const AppContainerEnv&, image: const u8[:], arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
                               timeout_ms: u32, live: bool, workspace_path: const u8[:], identity: u64, scheduling: u64,
                               net_broker_active: bool, serve_net: ServeNet,
-                              ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
-                              worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false) -> i64, const u8[:] {
+                              named_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
+                              worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT, exclusive_workspace: bool = false, writable_roots: u64 = 0) -> i64, const u8[:] {
     let writable = workspace_path.len != 0;
     var workspace = knix_windows_workspace::Workspace { identity: identity };
     defer knix_windows_workspace::release(workspace);
     if writable { let ws_err, ws_step = prepare_workspace(workspace, workspace_path, exclusive_workspace); if ws_err != 0 { return ws_err, ws_step; } }
-    for i in ro_dirs.len / 2 {
-        if !knix_windows_workspace::open_ro_root(workspace, ro_dirs[i * 2], ro_dirs[i * 2 + 1]) {
-            return 5, "opening read-only directory mount";
-        }
-    }
+    let mount_error, mount_step = prepare_named_roots(workspace, named_dirs, writable_roots, exclusive_workspace);
+    if mount_error != 0 { return mount_error, mount_step; }
     let broker = writable || workspace.ro_count > 0 || net_broker_active;
     let size = output_mapping_size(live, broker, output_limit);
     let section = knix_win::create_file_mapping(INVALID_HANDLE, 0, PAGE_READWRITE, 0, size as u32, 0);
@@ -943,22 +982,19 @@ fn run_with_persistent_ac<ServeNet>(ac: const AppContainerEnv&, pac: PersistentA
                                     arguments: const u8[:], files: const u8[:], reply: u64[:], output: u8[>..]&,
                                     timeout_ms: u32, workspace_path: const u8[:], identity: u64, scheduling: u64,
                                     net_broker_active: bool, serve_net: ServeNet,
-                                    ro_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
+                                    named_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
                                     worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT,
-                                    exclusive_workspace: bool = false) -> i64, const u8[:] {
+                                    exclusive_workspace: bool = false, writable_roots: u64 = 0) -> i64, const u8[:] {
     if output_limit != OUTPUT_LIMIT {
         return run_with_net_env(ac, image, arguments, files, reply, output, timeout_ms, false, workspace_path, identity, scheduling,
-                                net_broker_active, serve_net, ro_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace);
+                                net_broker_active, serve_net, named_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace, writable_roots);
     }
     let writable = workspace_path.len != 0;
     var workspace = knix_windows_workspace::Workspace { identity: identity };
     defer knix_windows_workspace::release(workspace);
     if writable { let ws_err, ws_step = prepare_workspace(workspace, workspace_path, exclusive_workspace); if ws_err != 0 { return ws_err, ws_step; } }
-    for i in ro_dirs.len / 2 {
-        if !knix_windows_workspace::open_ro_root(workspace, ro_dirs[i * 2], ro_dirs[i * 2 + 1]) {
-            return 5, "opening read-only directory mount";
-        }
-    }
+    let mount_error, mount_step = prepare_named_roots(workspace, named_dirs, writable_roots, exclusive_workspace);
+    if mount_error != 0 { return mount_error, mount_step; }
     let st_err, st_step = start_persistent_ac(ac, pac);
     if st_err != 0 { return st_err, st_step; }
     let broker = writable || workspace.ro_count > 0 || net_broker_active;

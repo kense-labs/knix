@@ -64,7 +64,7 @@ fn valid_permissions(value: u32) -> bool {
            (value & (CAN_WRITE | CAN_EXEC)) != (CAN_WRITE | CAN_EXEC);
 }
 
-fn add_segment(plan: LoadPlan&, segment: LoadSegment) -> bool {
+fn add_segment(plan: LoadPlan&, segment: LoadSegment, mapped_limit: u64 = MAX_MAPPED_BYTES) -> bool {
     if plan.segments.len == MAX_SEGMENTS || segment.memory_size == 0 ||
        !valid_permissions(segment.permissions) ||
        !within(segment.address, segment.memory_size, PAGE_SIZE * 16, USER_END) {
@@ -72,7 +72,7 @@ fn add_segment(plan: LoadPlan&, segment: LoadSegment) -> bool {
     }
     let range = page_range(segment.address, segment.memory_size);
     let mapped_size = range.limit - range.start;
-    if mapped_size > MAX_MAPPED_BYTES - plan.mapped_bytes ||
+    if plan.mapped_bytes > mapped_limit || mapped_size > mapped_limit - plan.mapped_bytes ||
        overlaps(range, PageRange { ARENA_START, ARENA_END }) ||
        overlaps(range, PageRange { STACK_BASE - PAGE_SIZE, STACK_TOP }) {
         return false;

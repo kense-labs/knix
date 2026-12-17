@@ -27,9 +27,18 @@ build:
 	*) printf '%s\n' 'No native build for this host. Use windows-x64 for a Windows x64 executable.' >&2; exit 1 ;; \
 	esac
 
+.PHONY: darwin-image-plan
+darwin-image-plan:
+	mkdir -p build
+	$(K) run scripts/darwin_abi.k $(KFLAGS) > build/darwin-image-plan.S
+	$(K) -o build/darwin-image-plan.c --standalone $(KFLAGS) tests/darwin_image_plan.k
+	$(CC) -O2 build/darwin-image-plan.c build/darwin-image-plan.S -o build/darwin-image-plan
+
 check: build
 	$(K) build check.k $(KFLAGS) --debug -o build/contracts
 	./build/contracts
+	$(K) build tests/windows_display_cache.k $(KFLAGS) -o build/display-cache
+	./build/display-cache
 	python3 tests/architecture.py
 	$(K) run scripts/portable_abi.k $(KFLAGS) > build/portable-abi.S
 	$(K) -o build/portable-file-test.c --standalone $(KFLAGS) --debug tests/portable_files.k
@@ -113,6 +122,7 @@ windows-admission-test: windows-user-mode
 		python3 tests/fixtures/build.py tests/fixtures/windows_timerfd.k build/windows-user-mode/timerfd-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_unix_sockets.k build/windows-user-mode/unix-sockets-x86-64.elf static
+	$(ZIG) cc -target x86_64-linux-musl -O2 -static -no-pie tests/fixtures/netlink_arm64.c -o build/windows-user-mode/netlink-x86-64.elf
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \
 		python3 tests/fixtures/build.py tests/fixtures/windows_pidfd.k build/windows-user-mode/pidfd-x86-64.elf static
 	CC="$(ZIG) cc -target x86_64-linux-musl" K="$(K)" KFLAGS="$(KFLAGS)" \

@@ -450,9 +450,23 @@ fn check_wave_o18() -> i32 {
     return 0;
 }
 
-export fn knix_fixture_main(argc: i32) -> i32 {
+extern fn knix_fixture_compare(actual: u64, expected: const u8&) -> i32;
+
+export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     // Shebang invocation arrives as: [/tools/parity-o16, "shebang-ok", "/tools/run-shebang", "tail"] (argc == 4).
-    if argc == 4 { return 42; }
+    if argc == 4 {
+        let link = address("/proc/self/exe\0");
+        let next: u64[6] = [link, argv[0], link, link, link, 0];
+        if call(knix_abi::SYS_EXECVEAT, CWD, link, address(bytes_of(next)), 0, 0x100) != knix_abi::ERR_LOOP { return 119; }
+        call(knix_abi::SYS_EXECVE, link, address(bytes_of(next)), 0);
+        return 120;
+    }
+    if argc == 5 {
+        var name: u8[4096] = [0; 4096];
+        let n = call(knix_abi::SYS_READLINK, address("/proc/self/exe\0"), address(name[..]), name.len);
+        if n <= 0 || n >= name.len || knix_fixture_compare(argv[1], name[0]) != 0 { return 121; }
+        return 42;
+    }
     let check_pipe = argc == 1;
     var rc = check_wave_o18();
     if rc != 0 { return rc; }

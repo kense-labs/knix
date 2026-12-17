@@ -1,3 +1,6 @@
+import application.guest_netlink;
+import shim.linux_netlink;
+import platform.windows_workspace_transport;
 import std;
 import application.file_calls;
 import application.windows_code;
@@ -9,7 +12,6 @@ import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.policy.credentials;
 import domain.resources.descriptor_table;
-import domain.resources.ro_mounts;
 import domain.resources.unix_sockets;
 import domain.resources.virtual_files;
 import platform.windows_api;
@@ -19,6 +21,9 @@ import shim.linux_x86_64.syscall;
 import shim.x86_64.code_map;
 
 namespace knix_windows_sockets;
+namespace nl = knix_linux_netlink;
+namespace guest_nl = knix_guest_netlink;
+namespace transport = knix_workspace_transport;
 namespace paths = knix_windows_paths;
 namespace workspace = knix_workspace_files;
 
@@ -86,6 +91,7 @@ struct SocketWait {
 }
 
 root struct SocketRuntime {
+    interface_mask: i64 = -1,
     waits: SocketWait[>..] = [],
     vectors: knix_windows_io::WriteSpan[>..] = [],
     active: i64 = 0,
@@ -113,18 +119,11 @@ fn socket_io_endpoint(table: const knix_resources::DescriptorTable&, call: u64, 
 fn canonical_workspace_path(mount: const workspace::Mount&, token: u64, leaf: const u8[:], out: u8[>..]&) -> bool {
     out.clear();
     var rel: u8[knix_resources::MAX_PATH] = [0; knix_resources::MAX_PATH];
-    let size, r_idx = workspace::directory_path_info(mount, token, rel[..]);
+    let size = workspace::guest_path(mount, token, rel[..]);
     if size < 0 { return false; }
-    let prefix = if r_idx >= 0 && r_idx < mount.ro_mounts.records.len {
-        knix_ro_mounts::mount_path(mount.ro_mounts, r_idx)
-    } else { "/work" };
-    out.append(prefix);
-    if size > 0 {
-        out.push(47);
-        out.append(rel[..size]);
-    }
+    out.append(rel[..size]);
     if leaf.len > 0 {
-        out.push(47);
+        if out[..] != "/" { out.push(47); }
         out.append(leaf);
     }
     return out.len > 0 && out.len < knix_unix_sockets::MAX_ADDR_LEN;
@@ -271,17 +270,63 @@ fn type_code(kind: knix_unix_sockets::SocketType) -> u64 {
     return knix_unix_sockets::SOCK_STREAM;
 }
 
+// Only query the session policy once. No host adapter identifiers cross the broker.
+fn interfaces(rt: SocketRuntime&, link: transport::Link) -> i64 {
+    if rt.interface_mask >= 0 { return rt.interface_mask; }
+    if link.base == 0 { rt.interface_mask = 0; return 0; }
+    var empty: u8[0] = [];
+    let r = transport::call(link, transport::Request { operation: transport::NET_INTERFACES }, empty[..], empty[..]);
+    if r.result < 0 { return r.result; }
+    if r.result > 3 { return -5; }
+    rt.interface_mask = r.result;
+    return rt.interface_mask;
+}
+
+fn interface_ioctl(rt: SocketRuntime&, link: transport::Link, memory: const knix_execution::GuestMemory&,
+                   code: const knix_x64_code::CodeMap&, ptr: u64, by_index: bool) -> i64 {
+    var req: u8[40] = [0;40];
+    if !read_guest(memory,code,ptr,req[..]) { return -14; }
+    let mask = interfaces(rt,link);
+    if mask < 0 { return mask; }
+    let rc = nl::interface_name(mask,req[..],by_index);
+    if rc != 0 { return rc; }
+    return if write_guest(memory,ptr,req[..]) { 0 } else { -14 };
+}
+
+fn netlink_address(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&,
+                   ptr: u64, size: u64, kernel: bool) -> i64, u32, u32 {
+    var raw: u8[12] = [0;12];
+    if (size & 0xffffffff) < 12 { return -22,0,0; }
+    if !read_guest(memory,code,ptr,raw[..]) { return -14,0,0; }
+    if knix_elf::le16(raw[..],0) != 16 { return -22,0,0; }
+    let port = knix_elf::le32(raw[..],4);
+    let groups = knix_elf::le32(raw[..],8);
+    if kernel && (port != 0 || groups != 0) { return -1,0,0; }
+    return 0,port,groups;
+}
+
 fn create_socket(table: knix_resources::DescriptorTable&, sockets: knix_unix_sockets::UnixSockets&,
                  creds: knix_policy::Credentials, vpid: i32, domain: u64, raw_type: u64, proto: u64) -> i64 {
-    if (domain & 0xffffffff) != knix_unix_sockets::AF_UNIX { return knix_abi::ERR_AFNOSUPPORT; }
+    let netlink = (domain & 0xffffffff) == 16;
+    if !netlink && (domain & 0xffffffff) != knix_unix_sockets::AF_UNIX { return knix_abi::ERR_AFNOSUPPORT; }
     var kind = knix_unix_sockets::SocketType.Stream;
     var nonblock = false;
     var cloexec = false;
-    let trc = parse_socket_type(raw_type & 0xffffffff, kind, nonblock, cloexec);
+    let base_type = raw_type & 15;
+    let protocol = (proto & 0xffffffff) as! i32;
+    if netlink && base_type != 2 && base_type != 3 { return -22; }
+    let flags = if netlink { (raw_type & ~15) | 2 } else { raw_type };
+    let trc = parse_socket_type(flags & 0xffffffff, kind, nonblock, cloexec);
     if trc < 0 { return trc; }
-    if (proto & 0xffffffff) != 0 { return knix_abi::ERR_PROTONOSUPPORT; }
+    if (netlink && protocol != nl::ROUTE && protocol != nl::UEVENT) ||
+       (!netlink && protocol != 0) { return knix_abi::ERR_PROTONOSUPPORT; }
     let sid = knix_unix_sockets::alloc_socket(sockets, kind, vpid, creds.user.effective, creds.group.effective);
     if sid < 0 { return knix_abi::ERR_MFILE; }
+    if netlink {
+        sockets.entries[sid].nl_protocol = protocol;
+        sockets.entries[sid].nl_type = base_type;
+        sockets.entries[sid].addr = guest_nl::address(0,0);
+    }
     let status: u64 = 2 | (if nonblock { knix_io::O_NONBLOCK } else { 0 });
     let fd = knix_resources::open_resource(table, .UnixSocket, sid, cloexec, status);
     if fd < 0 {
@@ -412,21 +457,9 @@ fn encode_sockaddr(memory: const knix_execution::GuestMemory&, code: const knix_
     if !read_guest(memory, code, addrlen_ptr, len_raw[..]) { return knix_abi::ERR_FAULT; }
     let cap = knix_elf::le32(len_raw[..], 0) as! i32;
     if cap < 0 { return knix_abi::ERR_INVAL; }
-    var raw: u8[110] = [0; 110];
-    raw[0] = 1;
-    raw[1] = 0;
-    var full_len: i64 = 2;
-    if addr.kind == .Abstract {
-        raw[2] = 0;
-        for i in addr.len { raw[3 + i] = addr.bytes[i]; }
-        full_len = 3 + addr.len;
-    } else if addr.kind == .Pathname {
-        for i in addr.len { raw[2 + i] = addr.bytes[i]; }
-        raw[2 + addr.len] = 0;
-        full_len = 2 + addr.len + 1;
-    }
-    let copy_len = min(cap as i64, full_len);
-    if copy_len > 0 && !write_guest(memory, addr_ptr, raw[..copy_len]) { return knix_abi::ERR_FAULT; }
+    var full_len: i64 = 0;
+    let rc = encode_sockaddr_direct(memory, addr, addr_ptr, cap, full_len);
+    if rc < 0 { return rc; }
     knix_stat::put_field(len_raw[..], 0, full_len as u64, 4);
     return if write_guest(memory, addrlen_ptr, len_raw[..]) { 0 } else { knix_abi::ERR_FAULT };
 }
@@ -437,7 +470,10 @@ fn encode_sockaddr_direct(memory: const knix_execution::GuestMemory&, addr: cons
     raw[0] = 1;
     raw[1] = 0;
     var full_len: i64 = 2;
-    if addr.kind == .Abstract {
+    if addr.kind == .Netlink {
+        raw[..12].move_from(addr.bytes[..12]);
+        full_len = 12;
+    } else if addr.kind == .Abstract {
         raw[2] = 0;
         for i in addr.len { raw[3 + i] = addr.bytes[i]; }
         full_len = 3 + addr.len;
@@ -624,7 +660,7 @@ fn wait_ready_io(rt: const SocketRuntime&, wslot: i64, table: const knix_resourc
             }
             if req.length == 0 { return true; }
             let room = knix_unix_sockets::rx_room(sockets, peer);
-            let need_msg = req.completed == 0 && (req.rights_count > 0 || sockets.entries[peer].passcred);
+            let need_msg = req.completed == 0 && (req.rights_count > 0 || knix_unix_sockets::capture_credentials(sockets, sid, peer));
             return room > 0 && (!need_msg || knix_unix_sockets::msg_can_push(sockets, peer));
         }
         var target_id: i64 = -1;
@@ -723,7 +759,7 @@ fn try_wait_once(rt: SocketRuntime&, wslot: i64, memory: const knix_execution::G
                                                      sockets.entries[tid].owner_pid,
                                                      sockets.entries[tid].owner_uid, sockets.entries[tid].owner_gid);
         if srv_id < 0 { return knix_abi::ERR_NOBUFS, false; }
-        knix_unix_sockets::enqueue_accept(sockets, tid, sid, srv_id);
+        knix_unix_sockets::enqueue_accept(sockets, tid, sid, srv_id, vpid, creds.user.effective, creds.group.effective);
         return 0, false;
     }
 
@@ -733,6 +769,15 @@ fn try_wait_once(rt: SocketRuntime&, wslot: i64, memory: const knix_execution::G
     let kind = sockets.entries[sid].kind;
 
     if req.op == .Send {
+        if sockets.entries[sid].nl_protocol >= 0 {
+            if req.rights_count != 0 || sockets.entries[sid].nl_protocol != nl::ROUTE { return -1,false; }
+            if req.length > 65536 { return -90,false; }
+            var packet: u8[>..] = [];
+            packet.resize(req.length as i64,0);
+            let used, fault = knix_windows_io::copy_spans(memory,code,spans,0,packet[..]);
+            if fault || used != packet.len { return -14,false; }
+            return guest_nl::request(sockets,sid,vpid as u32,rt.interface_mask,packet[..]),false;
+        }
         let nosig = (req.msg_flags & MSG_NOSIGNAL) != 0;
         if kind == .Stream {
             if sockets.entries[sid].state != .Connected && !sockets.entries[sid].peer_closed {
@@ -749,7 +794,7 @@ fn try_wait_once(rt: SocketRuntime&, wslot: i64, memory: const knix_execution::G
             }
             let remaining = req.length - (req.completed as u64);
             let room = knix_unix_sockets::rx_room(sockets, peer) as u64;
-            let need_msg = req.completed == 0 && (req.rights_count > 0 || sockets.entries[peer].passcred);
+            let need_msg = req.completed == 0 && (req.rights_count > 0 || knix_unix_sockets::capture_credentials(sockets, sid, peer));
             if room == 0 || (need_msg && !knix_unix_sockets::msg_can_push(sockets, peer)) {
                 if !nonblock { return WAIT, false; }
                 return (if req.completed == 0 { knix_abi::ERR_AGAIN } else { req.completed }), false;
@@ -769,8 +814,8 @@ fn try_wait_once(rt: SocketRuntime&, wslot: i64, memory: const knix_execution::G
                         sender: sockets.entries[sid].addr,
                         rights_count: req.rights_count,
                         sender_pid: vpid,
-                        sender_uid: creds.user.effective,
-                        sender_gid: creds.group.effective,
+                        sender_uid: creds.user.real,
+                        sender_gid: creds.group.real,
                     };
                     for i in req.rights_count {
                         qm.rights[i] = req.rights[i];
@@ -828,8 +873,8 @@ fn try_wait_once(rt: SocketRuntime&, wslot: i64, memory: const knix_execution::G
             sender: sockets.entries[sid].addr,
             rights_count: req.rights_count,
             sender_pid: vpid,
-            sender_uid: creds.user.effective,
-            sender_gid: creds.group.effective,
+            sender_uid: creds.user.real,
+            sender_gid: creds.group.real,
         };
         for i in req.rights_count {
             qm.rights[i] = req.rights[i];
@@ -1065,7 +1110,7 @@ fn handle_getsockopt(memory: const knix_execution::GuestMemory&, code: const kni
     var out: u8[16] = [0; 16];
     var out_len: i64 = 4;
     if opt == SO_REUSEADDR { knix_stat::put_field(out[..], 0, if s.reuseaddr { 1 } else { 0 }, 4); }
-    else if opt == SO_TYPE { knix_stat::put_field(out[..], 0, type_code(s.kind), 4); }
+    else if opt == SO_TYPE { knix_stat::put_field(out[..], 0, if s.nl_protocol >= 0 { s.nl_type } else { type_code(s.kind) }, 4); }
     else if opt == SO_ERROR {
         knix_stat::put_field(out[..], 0, s.so_error as! u64, 4);
         s.so_error = 0;
@@ -1092,8 +1137,8 @@ fn handle_getsockopt(memory: const knix_execution::GuestMemory&, code: const kni
         knix_stat::put_field(out[..], 8, (us % 1_000_000) as u64, 8);
     }
     else if opt == SO_ACCEPTCONN { knix_stat::put_field(out[..], 0, if s.state == .Listening { 1 } else { 0 }, 4); }
-    else if opt == SO_PROTOCOL { knix_stat::put_field(out[..], 0, 0, 4); }
-    else if opt == SO_DOMAIN { knix_stat::put_field(out[..], 0, knix_unix_sockets::AF_UNIX, 4); }
+    else if opt == SO_PROTOCOL { knix_stat::put_field(out[..], 0, if s.nl_protocol >= 0 { s.nl_protocol as u64 } else { 0 }, 4); }
+    else if opt == SO_DOMAIN { knix_stat::put_field(out[..], 0, if s.nl_protocol >= 0 { 16 } else { 1 }, 4); }
     else { return knix_abi::ERR_NOPROTOOPT; }
 
     let copy_len = min(cap as i64, out_len);
@@ -1156,10 +1201,29 @@ fn dispatch(rt: SocketRuntime&, memory: const knix_execution::GuestMemory&, code
             vpid: i32, frame: const u64[:]) -> i64, i64, bool {
     let call = frame[0];
     if call == knix_abi::SYS_SOCKET {
+        if (frame[1]&0xffffffff) == 16 {
+            let mask = interfaces(rt,mount.link);
+            if mask < 0 { return mask,-1,false; }
+        }
         return create_socket(table, sockets, creds, vpid, frame[1], frame[2], frame[3]), -1, false;
     }
     if call == knix_abi::SYS_SOCKETPAIR {
         return create_socketpair(memory, table, sockets, creds, vpid, frame[1], frame[2], frame[3], frame[4]), -1, false;
+    }
+    if call == knix_abi::SYS_BIND || call == knix_abi::SYS_CONNECT || call == knix_abi::SYS_GETPEERNAME {
+        let desc, err = require_socket(table,frame[1]);
+        if err < 0 { return err,-1,false; }
+        let sid = table.descriptions[desc].resource;
+        if sockets.entries[sid].nl_protocol >= 0 {
+            if call == knix_abi::SYS_GETPEERNAME {
+                return encode_sockaddr(memory,code,guest_nl::address(0,0),frame[2],frame[3]),-1,false;
+            }
+            let connecting = call == knix_abi::SYS_CONNECT;
+            let rc, port, groups = netlink_address(memory,code,frame[2],frame[3],connecting);
+            if rc < 0 { return rc,-1,false; }
+            if connecting && sockets.entries[sid].state != .Unbound { return 0,-1,false; }
+            return guest_nl::bind(sockets,sid,vpid as u32,port,groups),-1,false;
+        }
     }
     if call == knix_abi::SYS_BIND {
         let desc_idx, err = require_socket(table, frame[1]);
@@ -1174,7 +1238,8 @@ fn dispatch(rt: SocketRuntime&, memory: const knix_execution::GuestMemory&, code
     if call == knix_abi::SYS_LISTEN {
         let desc_idx, err = require_socket(table, frame[1]);
         if err < 0 { return err, -1, false; }
-        return knix_unix_sockets::listen_socket(sockets, table.descriptions[desc_idx].resource, (frame[2] & 0xffffffff) as! i32), -1, false;
+        return knix_unix_sockets::listen_socket(sockets, table.descriptions[desc_idx].resource,
+            (frame[2] & 0xffffffff) as! i32, vpid, creds.user.effective, creds.group.effective), -1, false;
     }
     if call == knix_abi::SYS_SHUTDOWN {
         let desc_idx, err = require_socket(table, frame[1]);
@@ -1263,16 +1328,21 @@ fn dispatch(rt: SocketRuntime&, memory: const knix_execution::GuestMemory&, code
         var dest = knix_unix_sockets::UnixAddress {};
         if frame[5] != 0 && (frame[6] & 0xffffffff) != 0 {
             let sid = table.descriptions[desc_idx].resource;
-            if sockets.entries[sid].kind != .Datagram {
-                return (if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }), -1, false;
+            if sockets.entries[sid].nl_protocol >= 0 {
+                let rc, _, _ = netlink_address(memory,code,frame[5],frame[6],true);
+                if rc < 0 { return rc,-1,false; }
+            } else {
+                if sockets.entries[sid].kind != .Datagram {
+                    return (if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }), -1, false;
+                }
+                var unspec = false;
+                var exists = false;
+                let drc = decode_sockaddr(memory, code, files, mount, table, cwd, frame[5], frame[6], false, false, dest, unspec, exists);
+                if drc < 0 { return drc, -1, false; }
+                let _, lerr = lookup_bound(sockets, dest, exists);
+                if lerr < 0 { return lerr, -1, false; }
+                has_dest = true;
             }
-            var unspec = false;
-            var exists = false;
-            let drc = decode_sockaddr(memory, code, files, mount, table, cwd, frame[5], frame[6], false, false, dest, unspec, exists);
-            if drc < 0 { return drc, -1, false; }
-            let _, lerr = lookup_bound(sockets, dest, exists);
-            if lerr < 0 { return lerr, -1, false; }
-            has_dest = true;
         }
         let w = SocketWait {
             op: .Send,
@@ -1340,16 +1410,21 @@ fn dispatch(rt: SocketRuntime&, memory: const knix_execution::GuestMemory&, code
         if call == knix_abi::SYS_SENDMSG {
             if msg_name != 0 && msg_namelen != 0 {
                 let sid = table.descriptions[desc_idx].resource;
-                if sockets.entries[sid].kind != .Datagram {
-                    return (if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }), -1, false;
+                if sockets.entries[sid].nl_protocol >= 0 {
+                    let rc, _, _ = netlink_address(memory,code,msg_name,msg_namelen,true);
+                    if rc < 0 { return rc,-1,false; }
+                } else {
+                    if sockets.entries[sid].kind != .Datagram {
+                        return (if sockets.entries[sid].state == .Connected { knix_abi::ERR_ISCONN } else { knix_abi::ERR_OPNOTSUPP }), -1, false;
+                    }
+                    var unspec = false;
+                    var exists = false;
+                    let drc = decode_sockaddr(memory, code, files, mount, table, cwd, msg_name, msg_namelen, false, false, w.dest, unspec, exists);
+                    if drc < 0 { return drc, -1, false; }
+                    let _, lerr = lookup_bound(sockets, w.dest, exists);
+                    if lerr < 0 { return lerr, -1, false; }
+                    w.has_dest = true;
                 }
-                var unspec = false;
-                var exists = false;
-                let drc = decode_sockaddr(memory, code, files, mount, table, cwd, msg_name, msg_namelen, false, false, w.dest, unspec, exists);
-                if drc < 0 { return drc, -1, false; }
-                let _, lerr = lookup_bound(sockets, w.dest, exists);
-                if lerr < 0 { return lerr, -1, false; }
-                w.has_dest = true;
             }
             let crc = parse_send_control(memory, code, table, msg_control, msg_controllen, w);
             if crc < 0 { return crc, -1, false; }

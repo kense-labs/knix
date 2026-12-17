@@ -1,10 +1,10 @@
 import std;
 import os;
 import application.darwin_fs;
+import application.darwin_domains;
 import application.darwin_run;
 import application.diagnostics;
 import application.identity_calls;
-import application.inspect;
 import application.resource_limit_calls;
 import kcli;
 
@@ -12,17 +12,7 @@ namespace knix_darwin_cli;
 
 let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix run [--stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--rw-dir GUEST_DIR HOST_DIR]... [--net offline|loopback|online] [--block-private] [--egress-allow-domains CSV] [--egress-deny-domains CSV] [--ssh-agent[=ENDPOINT]] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] -- ELF [ARG...]\n";
 
-fn split_csv(csv: const u8[:], out: const u8[:][>..]&) {
-    var start: i64 = 0;
-    for i in 0..(csv.len + 1) {
-        if i == csv.len || csv[i] == 44 {
-            if i > start { out.push(csv[start..i]); }
-            start = i + 1;
-        }
-    }
-}
-
-fn darwin_cli<Read>(read: Read) -> i64 {
+fn darwin_cli<Read, Inspect, Resolve>(read: Read, inspect: Inspect, resolve: Resolve) -> i64 {
     var app = kcli::AppSpec { .. };
     kcli::app_init(app, "knix", "", "Zero-HV Linux ELF execution runtime (macOS)");
     app.commands[0].require_subcommand = true;
@@ -70,8 +60,10 @@ fn darwin_cli<Read>(read: Read) -> i64 {
     let f_gid      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "gid", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest GID", .. });
 
     let argv = args();
+    // The Darwin guest does not poll CLI cancellation. Keep host TERM
+    // semantics throughout `run`, including argument parsing before exec.
     var ctx = kcli::Context { .. };
-    kcli::ctx_init_stdio(ctx);
+    if argv.len < 2 || argv[1] != "run" { kcli::ctx_init_stdio(ctx); }
     let empty_cfg: kcli::ConfigEntry[0] = [];
     var inv = kcli::Invocation { .. };
     var ok = kcli::parse_argv(app, argv[1..], inv);
@@ -93,10 +85,10 @@ fn darwin_cli<Read>(read: Read) -> i64 {
         return knix_diagnostics::describe("version", "macos", 183);
     }
     if inv.command == c_insp {
-        return knix_inspect::inspect_image(kcli::positional_text(inv, 0), read, kcli::resolved_active(inv, f_insp_json));
+        return inspect(kcli::positional_text(inv, 0), knix_darwin_run::PROGRAM_LIMIT, kcli::resolved_active(inv, f_insp_json));
     }
     if inv.command == c_worker {
-        return knix_darwin_run::run_darwin_worker(read);
+        return knix_darwin_run::run_darwin_worker(read, resolve);
     }
     if inv.command == c_run {
         if !inv.literal || inv.positionals.len == 0 || inv.positionals.len >= argv.len ||
@@ -118,6 +110,7 @@ fn darwin_cli<Read>(read: Read) -> i64 {
         let initial_cwd = kcli::resolved_text(inv, f_cwd);
         var scheduling = knix_limit_calls::SchedulingGrant {};
         var identity = knix_identity_calls::IdentityGrant {};
+        var allow: u8[>..] = []; var deny: u8[>..] = [];
         var net_cfg = knix_darwin_fs::NetConfig {};
         scheduling.deadline = kcli::resolved_active(inv, f_deadline);
         net_cfg.block_private = kcli::resolved_active(inv, f_blk_priv);
@@ -136,14 +129,15 @@ fn darwin_cli<Read>(read: Read) -> i64 {
                 env_vars.push(val);
             } else if occ.flag == f_net {
                 if !knix_darwin_fs::parse_net_mode(val, net_cfg) { write_stderr(USAGE); return 2; }
-            } else if occ.flag == f_allow {
-                var tmp_doms: const u8[:][>..] = [];
-                split_csv(val, tmp_doms);
-                net_cfg.allow_count += tmp_doms.len;
-            } else if occ.flag == f_deny {
-                var tmp_doms: const u8[:][>..] = [];
-                split_csv(val, tmp_doms);
-                net_cfg.deny_count += tmp_doms.len;
+            } else if occ.flag == f_allow || occ.flag == f_deny {
+                if val.len == 0 { return 2; }
+                if occ.flag == f_allow {
+                    if allow.len > 0 { allow.push(44); }
+                    allow.append(val);
+                } else {
+                    if deny.len > 0 { deny.push(44); }
+                    deny.append(val);
+                }
             } else if occ.flag == f_nice || occ.flag == f_rtprio || occ.flag == f_mem ||
                       occ.flag == f_fds || occ.flag == f_procs || occ.flag == f_timeout || occ.flag == f_outlim {
                 let opt = str("--", app.flags[occ.flag].name[..]);
@@ -165,6 +159,9 @@ fn darwin_cli<Read>(read: Read) -> i64 {
             let hostname = kcli::resolved_text(inv, f_hostname);
             if hostname.len == 0 || hostname.len > 64 { write_stderr("knix: invalid hostname length\n"); return 2; }
             net_cfg.pod.hostname = hostname;
+        }
+        if net_cfg.mode == .Online && !knix_darwin_domains::prepare(net_cfg.domains,allow[..],deny[..],net_cfg.block_private, resolve) {
+            write_stderr("knix: domain policy requires resolvable, permitted exact names\n"); return 2;
         }
         let elf_path = kcli::resolved_text(inv,f_elf);
         let guest_start = argv.len - inv.positionals.len;

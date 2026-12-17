@@ -124,6 +124,7 @@ extern "kernel32.dll" {
     fn file_size(file: u64, size: i64&) -> i32 = "GetFileSizeEx";
     fn lock_file(file: u64, flags: u32, reserved: u32, low: u32, high: u32, overlap: u64&) -> i32 = "LockFileEx";
     fn unlock_file(file: u64, reserved: u32, low: u32, high: u32, overlap: u64&) -> i32 = "UnlockFileEx";
+    fn seek_file(file: u64, distance: i64, position: i64&, method: u32) -> i32 = "SetFilePointerEx";
     fn read_bytes(file: u64, buffer: u8&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
     fn read_words(file: u64, buffer: u64&, size: u32, read: u32&, overlapped: u64) -> i32 = "ReadFile";
     fn write_bytes(file: u64, buffer: const u8&, size: u32, written: u32&, overlapped: u64) -> i32 = "WriteFile";
@@ -223,6 +224,8 @@ extern "bcrypt.dll" {
 }
 
 extern "msvcrt.dll" {
+    fn compare_native(left: u64, right: u64, size: u64) -> i32 = "memcmp";
+    fn compare_native_bytes(left: u64, right: const u8&, size: u64) -> i32 = "memcmp";
     fn copy_native_range(destination: u64, source: u64, size: u64) -> u64 = "memcpy";
     fn copy_native_bytes(destination: u64, source: const u8&, size: u64) -> u64 = "memcpy";
     fn copy_native_words(destination: u64, source: const u64&, size: u64) -> u64 = "memcpy";

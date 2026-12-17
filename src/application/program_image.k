@@ -18,7 +18,8 @@ struct ProgramImage {
 }
 
 fn attach_interpreter(image: u8[>..]&, file: const u8[:], machine: u16,
-                      plan: knix_execution::LoadPlan&, transfer: knix_execution::GuestAddress&) -> i64 {
+                      plan: knix_execution::LoadPlan&, transfer: knix_execution::GuestAddress&,
+                      image_limit: i64 = knix_execution::MAX_IMAGE_BYTES) -> i64 {
     var loader = knix_execution::LoadPlan {};
     var loader_link = knix_elf::LinkInfo {};
     let loader_result = knix_elf::plan_elf(file, loader, loader_link, knix_elf::INTERPRETER_BIAS);
@@ -29,14 +30,13 @@ fn attach_interpreter(image: u8[>..]&, file: const u8[:], machine: u16,
 
     let page = knix_execution::PAGE_SIZE as i64;
     let start = (image.len + page - 1) / page * page;
-    if start > knix_execution::MAX_IMAGE_BYTES ||
-       file.len > knix_execution::MAX_IMAGE_BYTES - start {
+    if start > image_limit || file.len > image_limit - start {
         return IMAGE_LIMIT;
     }
     for segment in loader.segments {
         var relocated = segment;
         relocated.file_offset += start as u64;
-        if !knix_execution::add_segment(plan, relocated) { return OVERLAPPING_IMAGES; }
+        if !knix_execution::add_segment(plan, relocated, max(knix_execution::MAX_MAPPED_BYTES, image_limit as u64)) { return OVERLAPPING_IMAGES; }
     }
     image.resize(start, 0);
     image.append(file);
@@ -46,10 +46,11 @@ fn attach_interpreter(image: u8[>..]&, file: const u8[:], machine: u16,
 }
 
 fn plan_program_with<ReadInterp>(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
-                                 machine: u16, program: ProgramImage&, read_interp: ReadInterp) -> i64 {
+                                 machine: u16, program: ProgramImage&, read_interp: ReadInterp,
+                                 image_limit: i64 = knix_execution::MAX_IMAGE_BYTES) -> i64 {
     var plan = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
-    let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS);
+    let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS, false, image_limit);
     if result != 0 { return result; }
     if link.machine != machine { return WRONG_MACHINE; }
 
@@ -63,11 +64,11 @@ fn plan_program_with<ReadInterp>(image: u8[>..]&, files: const knix_resources::V
         var attach_result: i64 = 0;
         if id.value >= 0 {
             let file = knix_resources::file_bytes(files, id, 0, knix_execution::MAX_IMAGE_BYTES);
-            attach_result = attach_interpreter(image, file, machine, plan, transfer);
+            attach_result = attach_interpreter(image, file, machine, plan, transfer, image_limit);
         } else {
             var fallback: u8[>..] = [];
             if !read_interp(key[..], fallback) { return MISSING_INTERPRETER; }
-            attach_result = attach_interpreter(image, fallback[..], machine, plan, transfer);
+            attach_result = attach_interpreter(image, fallback[..], machine, plan, transfer, image_limit);
         }
         if attach_result != 0 { return attach_result; }
     }

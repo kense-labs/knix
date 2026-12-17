@@ -49,13 +49,19 @@ fn descriptor_type(fd: i32) -> i32 {
     return if result < 0 { result } else { file_type(mode) };
 }
 
-fn read_image_path<Read>(path: const u8[:], limit: i64, image: u8[>..]&, read: Read) -> bool {
+fn terminate_path(path: const u8[:], terminated: u8[HOST_PATH_BYTES]&) -> bool {
     if path.len == 0 || path.len >= HOST_PATH_BYTES { return false; }
-    var terminated: u8[HOST_PATH_BYTES] = [0; HOST_PATH_BYTES];
     for i in path.len {
         if path[i] == 0 { return false; }
         terminated[i] = path[i];
     }
+    terminated[path.len] = 0;
+    return true;
+}
+
+fn read_image_path<Read>(path: const u8[:], limit: i64, image: u8[>..]&, read: Read) -> bool {
+    var terminated: u8[HOST_PATH_BYTES] = [0; HOST_PATH_BYTES];
+    if !terminate_path(path, terminated) { return false; }
     return read(terminated[..path.len + 1], limit, image);
 }
 

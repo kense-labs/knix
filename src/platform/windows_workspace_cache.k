@@ -8,7 +8,7 @@ namespace wire = knix_workspace_transport;
 let PAGE_LIMIT: i64 = wire::SHARED_SLOTS;
 let FILE_LIMIT: i64 = wire::SHARED_FILES;
 let LEASE_LIMIT: i64 = wire::SHARED_LEASES;
-let INDEX_SIZE: i64 = 32768;
+let INDEX_SIZE: i64 = 2 * PAGE_LIMIT;
 let PAGE: u64 = wire::SHARED_PAGE;
 
 struct File {
@@ -115,7 +115,11 @@ fn lease_index(cache: const Cache&, token: u64) -> i64 {
 
 fn bucket(file: i64, offset: u64) -> i64 {
     let page = offset / PAGE;
-    let mixed = (page ^ (page >> 21) ^ (page >> 42)) + (file as u64) * 40503;
+    // A display buffer pins and drops thousands of consecutive pages.
+    // Spread those pages around the power-of-two table with an odd stride
+    // so backward-shift deletion does not scan the rest of the frame.
+    let folded = page ^ (page >> 15) ^ (page >> 30) ^ (page >> 45);
+    let mixed = (folded & ((INDEX_SIZE - 1) as u64)) * 40503 + (file as u64) * 2654435761;
     return (mixed & ((INDEX_SIZE - 1) as u64)) as i64;
 }
 

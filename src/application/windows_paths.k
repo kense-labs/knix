@@ -28,6 +28,55 @@ struct Location {
     require_directory: bool = false,
 }
 
+fn format_dec_u64(val: u64, out: u8[24]&) -> i64 {
+    if val == 0 { out[0] = 48; return 1; }
+    var tmp: u8[24] = [0; 24];
+    var v = val;
+    var n: i64 = 0;
+    while v > 0 {
+        tmp[n] = (48 + (v % 10)) as u8;
+        v /= 10;
+        n += 1;
+    }
+    for i in n { out[i] = tmp[n - 1 - i]; }
+    return n;
+}
+
+// Match /proc/self/{exe,fd,fd/N} and /proc/<self_pid>/{exe,fd,fd/N}.
+// Returns: 0 = not handled, 2 = /proc/self/fd dir, 3 = exe symlink, 4 = fd/N symlink.
+fn match_proc_special(path: const u8[:], self_pid: i32, out_fd: i64&) -> i64 {
+    out_fd = -1;
+    if path.len < 10 || path[0] != 47 { return 0; }
+    var pid_buf: u8[24] = [0; 24];
+    let pid_len = format_dec_u64(if self_pid > 0 { self_pid as u64 } else { 1 }, pid_buf);
+    var pid_prefix: u8[32] = [0; 32];
+    pid_prefix[0] = '/'; pid_prefix[1] = 'p'; pid_prefix[2] = 'r'; pid_prefix[3] = 'o'; pid_prefix[4] = 'c'; pid_prefix[5] = '/';
+    for i in pid_len { pid_prefix[6 + i] = pid_buf[i]; }
+    let pid_dir_len = 6 + pid_len;
+    var sub_start: i64 = 0;
+    if path.len > 11 && path[..11] == "/proc/self/" { sub_start = 11; }
+    else if path.len > pid_dir_len + 1 && path[..pid_dir_len] == pid_prefix[..pid_dir_len] && path[pid_dir_len] == '/' {
+        sub_start = pid_dir_len + 1;
+    } else { return 0; }
+    var end = path.len;
+    while end > sub_start && path[end - 1] == 47 { end -= 1; }
+    let sub = path[sub_start..end];
+    if sub == "exe" { return 3; }
+    if sub == "fd" { return 2; }
+    if sub.len > 3 && sub[..3] == "fd/" {
+        let digits = sub[3..];
+        if digits.len == 0 || digits.len > 6 { return 0; }
+        var num: i64 = 0;
+        for b in digits {
+            if b < 48 || b > 57 { return 0; }
+            num = num * 10 + (b - 48);
+        }
+        out_fd = num;
+        return 4;
+    }
+    return 0;
+}
+
 fn read_path(memory: const knix_execution::GuestMemory&, code: const knix_x64_code::CodeMap&, address: u64, buffer: u8[:]) -> i64 {
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ);
     let length = min(span, buffer.len as u64);
@@ -105,7 +154,7 @@ fn virtual_dir_path(files: const knix_resources::VirtualFiles&, mount: const wor
 
 fn mount_child(files: const knix_resources::VirtualFiles&, mount: const workspace::Mount&,
                entry: knix_resources::PathEntry, name: const u8[:]) -> knix_resources::PathEntry {
-    if mount.ro_mounts.records.len == 0 || (entry.kind != .Directory && entry.kind != .HostRoDir) {
+    if mount.ro_mounts.records.len == 0 || (entry.kind != .Directory && entry.kind != .HostRoDir && entry.kind != .DeviceDirectory) {
         return knix_resources::PathEntry {};
     }
     let prefix = virtual_dir_path(files, mount, entry);
@@ -146,6 +195,7 @@ fn virtual_parent_of_path(files: const knix_resources::VirtualFiles&, mount: con
     while end > 0 && path[end - 1] != 47 { end -= 1; }
     if end <= 1 { return root(); }
     let prefix = path[..end - 1];
+    if prefix == "/dev" { return knix_resources::PathEntry { .DeviceDirectory, knix_devices::DEV }; }
     let existing, status = knix_resources::resolve_path(files, knix_resources::DirectoryId {}, prefix);
     if status == .Found && existing.kind == .Directory { return existing; }
     let anc = find_ancestor_resource(mount.ro_mounts, prefix);

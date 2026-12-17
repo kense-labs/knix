@@ -69,7 +69,11 @@ fn install(files: knix_resources::VirtualFiles&, mount: const knix_workspace_fil
                    else if volume.kind == protocol::VOLUME_EXFAT { "exfat" } else { "none" };
         let id = if status == 0 { volume.identity } else { knix_workspace_files::stat(mount, token, "", true, true).device };
         let mpath = knix_ro_mounts::mount_path(mount.ro_mounts, i);
-        append(mountinfo, mounts, Entry { WORK_ID + 1 + (i as u64), 1, id, mpath, kind, "ro-dir", "ro,nosuid,nodev", "ro" });
+        let named_rw = !mount.ro_mounts.records[i].read_only;
+        let writable = named_rw && status == 0 && !volume.read_only;
+        let options = if writable { "rw,nosuid,nodev,noexec" } else if named_rw { "ro,nosuid,nodev,noexec" } else { "ro,nosuid,nodev" };
+        append(mountinfo, mounts, Entry { WORK_ID + 1 + (i as u64), if mpath == "/dev/shm" { 2 } else { 1 },
+               id, mpath, kind, if named_rw { "rw-dir" } else { "ro-dir" }, options, if writable { "rw" } else { "ro" } });
     }
     knix_resources::add_runtime_file(files, "/proc/self/mountinfo", mountinfo[..]);
     knix_resources::add_runtime_file(files, "/proc/self/mounts", mounts[..]);
