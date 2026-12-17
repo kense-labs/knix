@@ -49,6 +49,35 @@ ok:
  adr x0,ok
  cmp x18,x0
  b.ne fail
+ // A Chromium jump table computes its destination in Linux x18.
+ mov x16,#12
+ mov x17,#24
+ mov x0,#1
+ adr x18,fail_jump
+ add x18,x18,x0,lsl #2
+ cmp x0,#1
+ br x18
+fail_jump:
+ b fail
+jump_ok:
+ b.ne fail
+ cmp x16,#12
+ b.ne fail
+ cmp x17,#24
+ b.ne fail
+ adr x18,callee
+ blr x18
+return_site:
+ cmp x0,#77
+ b.ne fail
+ b resume
+callee:
+ adr x18,return_site
+ cmp x30,x18
+ b.ne fail
+ mov x0,#77
+ ret x18
+resume:
  // Carry chains must read and write the virtual register and preserve NZCV.
  mov x18,#-1
  cmp xzr,xzr

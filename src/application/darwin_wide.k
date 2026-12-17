@@ -43,6 +43,17 @@ fn put64(buf: u8[:], offset: i64, n: u64) {
     knix_arm64_user::write_le32(buf,offset+4,(n>>32) as u32);
 }
 
+// An indirect jump cannot return to LEAVE to restore a scratch GPR.
+// Reserve descriptors outside registers 9..13. Only registered source PCs
+// can dispatch these transfers. The corresponding slot is never executed.
+fn append_indirect(b: Builder&, pc: u64, link: bool) -> bool {
+    if b.base == 0 || pc < b.base || pc-b.base > 0xffffffff || b.order.len >= CAPACITY { return false; }
+    b.order.push(((pc-b.base)<<32) | (b.order.len as u64));
+    b.operands.push(if link { 33 } else { 32 });
+    b.slots.resize(b.slots.len+32,0);
+    return true;
+}
+
 fn append_site(b: Builder&, pc: u64, w: u32, fields: u32, scratch: u32) -> bool {
     if b.base == 0 || pc < b.base || pc-b.base > 0xffffffff ||
        b.order.len >= CAPACITY || scratch < 9 || scratch > 13 { return false; }

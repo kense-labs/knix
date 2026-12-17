@@ -356,6 +356,22 @@ fn emit_arm64_runtime() {
     b L_wide_search
     L_wide_match:
     ldr w13, [x17, #8]
+    cmp x13, #32
+    b.eq L_wide_indirect
+    cmp x13, #33
+    b.ne L_wide_operand
+    // BLR writes the original Linux return PC into the saved LR.
+    add x14, x11, #4
+    str x14, [x9, #256]
+    L_wide_indirect:
+    ldr x8, [x16]
+    add x6, x16, #24
+    cmp x8, #0
+    csel x8, x6, x8, eq
+    ldr x8, [x8]
+    str x8, [x9, #272]
+    ret
+    L_wide_operand:
     cmp x13, #9
     b.lo L_wide_fail
     cmp x13, #13

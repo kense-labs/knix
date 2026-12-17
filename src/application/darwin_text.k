@@ -343,6 +343,12 @@ fn patch_virtual_register(code: u8[:], base: u64, stub: u64, helpers: u8[>..]&, 
             continue;
         }
         if rd != 18 && rn != 18 && rm != 18 && ra != 18 { continue; }
+        // BR, BLR and RET x18 use the thread's virtual Linux register.
+        if wide.base != 0 && (w == 0xd61f0240 || w == 0xd63f0240 || w == 0xd65f0240) {
+            if !knix_wide::append_indirect(wide,base+(i as u64)*4,w == 0xd63f0240) { return false; }
+            knix_arm64_user::write_le32(code,i*4,knix_wide::ENTER);
+            continue;
+        }
         let mask = operand_mask(w);
         var fields: u32 = 0;
         if (mask & 1) != 0 && rd == 18 { fields |= 1; }
