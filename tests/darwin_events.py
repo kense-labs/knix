@@ -111,3 +111,19 @@ int main(void) {
  return 0;
 }
 """)
+    check("descriptor_pairs",r"""
+#include <sys/socket.h>
+#include <unistd.h>
+int main(void) {
+    int s[2]={-1,-1}, p[2]={-1,-1};
+    char c;
+    if (socketpair(AF_UNIX,SOCK_STREAM,0,s) || s[0]==s[1]) return 1;
+    if (write(s[0],"A",1)!=1 || read(s[1],&c,1)!=1 || c!='A') return 2;
+    if (write(s[1],"B",1)!=1 || read(s[0],&c,1)!=1 || c!='B') return 3;
+    if (close(s[1]) || read(s[0],&c,1)!=0 || close(s[0])) return 4;
+    if (pipe(p) || p[0]==p[1]) return 5;
+    if (write(p[1],"C",1)!=1 || close(p[1])) return 6;
+    if (read(p[0],&c,1)!=1 || c!='C' || read(p[0],&c,1)!=0) return 7;
+    return close(p[0]);
+}
+""")
