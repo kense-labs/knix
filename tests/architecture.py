@@ -6,6 +6,9 @@ import re
 SOURCE = Path(__file__).resolve().parents[1] / "src"
 IMPORT = re.compile(r"^\s*import\s+([\w.]+)", re.MULTILINE)
 NATIVE = re.compile(r"^\s*(?:pure\s+)?extern\b", re.MULTILINE)
+FORBIDDEN_UPSTREAM = re.compile(
+    r"\b(?:brave|chromewebstore|kgpui|kos-desktop|wayland)\b", re.IGNORECASE
+)
 LAYERS = {
     "adapters": {"adapters", "application"},
     "application": {"application", "domain", "shim", "platform"},
@@ -24,6 +27,8 @@ def check():
             continue
         layer, context, *_ = relative.parts
         source = path.read_text()
+        hit = FORBIDDEN_UPSTREAM.search(source)
+        assert not hit, f"{path}: forbidden upper-layer reference {hit.group(0)!r}"
         allowed = LAYERS[layer]
         if layer == "domain":
             assert not NATIVE.search(source), f"{path}: native declaration in domain"

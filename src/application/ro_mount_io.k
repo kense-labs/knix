@@ -93,7 +93,7 @@ fn add(host: HostMounts&, files: const knix_resources::VirtualFiles&, guest_dir:
     }
     let fd = knix_linux_ro_mounts::open_root(host_dir);
     if fd < 0 { return false; }
-    let idx = knix_ro_mounts::add_mount(host.mounts, guest_dir, read_only);
+    let idx = knix_ro_mounts::add_mount(host.mounts, guest_dir, read_only, true);
     if idx < 0 {
         knix_linux_ro_mounts::close_fd(fd);
         return false;
@@ -304,15 +304,30 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                 if cur_fd < 0 { return cur_fd; }
             }
             if cur_fd >= 0 {
+                if resolved.len + 1 + comp.len >= knix_resources::MAX_PATH {
+                    knix_linux_ro_mounts::close_fd(cur_fd);
+                    return knix_abi::ERR_NAMETOOLONG;
+                }
+                var cand_path: u8[>..] = [];
+                cand_path.append(resolved[..]);
+                cand_path.push(47);
+                cand_path.append(comp);
+                let sub_idx, sub_rel = knix_ro_mounts::match_normalized(host.mounts, cand_path[..]);
+                if sub_idx >= 0 && sub_idx != cur_mount && sub_rel == cand_path.len {
+                    knix_linux_ro_mounts::close_fd(cur_fd);
+                    let dup_fd = knix_linux_ro_mounts::reopen_dir(host.root_fds[sub_idx]);
+                    if dup_fd < 0 { return dup_fd; }
+                    cur_fd = dup_fd;
+                    cur_mount = sub_idx;
+                    resolved.push(47);
+                    resolved.append(comp);
+                    continue;
+                }
                 let need_dir = !is_last || require_dir || trailing_slash;
                 let final_write = is_last && want_write;
                 let ro_mount = is_read_only(host, cur_mount);
                 if final_write && !ro_mount && host.ro_files.len > 0 {
-                    var cand: u8[>..] = [];
-                    cand.append(resolved[..]);
-                    cand.push(47);
-                    cand.append(comp);
-                    if is_ro_file(host, cand[..]) {
+                    if is_ro_file(host, cand_path[..]) {
                         knix_linux_ro_mounts::close_fd(cur_fd);
                         return knix_abi::ERR_ROFS;
                     }
@@ -327,6 +342,17 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                     knix_linux_ro_mounts::open_component(cur_fd, comp, need_dir)
                 };
                 if next_fd < 0 {
+                    if (next_fd == knix_abi::ERR_NOENT ||
+                        next_fd == knix_linux_ro_mounts::ERR_LOOP ||
+                        next_fd == knix_linux_ro_mounts::ERR_NOTDIR) && !is_last &&
+                       knix_ro_mounts::is_ancestor_dir(host.mounts, cand_path[..]) {
+                        knix_linux_ro_mounts::close_fd(cur_fd);
+                        cur_fd = -1;
+                        cur_mount = -1;
+                        resolved.push(47);
+                        resolved.append(comp);
+                        continue;
+                    }
                     let maybe_link = next_fd == knix_linux_ro_mounts::ERR_LOOP ||
                                      next_fd == knix_linux_ro_mounts::ERR_NOTDIR;
                     let can_follow = !is_last || (follow_final && !(create && excl));

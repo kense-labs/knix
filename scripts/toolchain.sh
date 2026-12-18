@@ -7,29 +7,22 @@ if [ -n "${KNIX_K:-}" ]; then
     printf '%s\n' "$KNIX_K"
     exit 0
 fi
-if [ -z "${KNIX_USE_PINNED_TOOLCHAIN:-}" ] && [ -x "$root/../klang/build-release/k" ]; then
-    local_k=$(CDPATH= cd -- "$root/../klang/build-release" && pwd)/k
-    "$local_k" version >&2
-    printf '%s\n' "$local_k"
-    exit 0
-fi
-
-version=0.4.1
+version=0.8.3
 case "$(uname -s)/$(uname -m)" in
     Darwin/arm64)
         target=macos-arm64-core
-        compiler_digest=2aa36de1d86c9ae1ae27162b6ac8a3b771fa72479c861506f1db8b538bef1908
-        digest=47abdbf65219fc5cdc23292f3de55f39d75601bce702fbfa889bf7d168e5b6e1
+        compiler_digest=b1aab89eae083523efe3b0a2ac04912fd1b786e3c7c22d42a8c516bfa0f0f7c5
+        digest=006050e44d5a1a729a3da52ae12bd4560f5e88c4573c25bb13040137d58b088e
         ;;
     Linux/x86_64)
         target=linux-x64
-        compiler_digest=ac8facff758ec0d9c80c762849d390cb67646b31a9ac7ddcd789c6cbf268bd53
-        digest=2240ab8656f4f47071ea20b92b47c6f55124d18a22d8dbaaafc5f7d1d8dc97ab
+        compiler_digest=5d2d0a6025e41c30c262a932ba0029d1fca8e977b5e386fea7bc41473b16331e
+        digest=e14d868ac432f4f6ad74ab97cee197c2bb3ca20fbca2fe8409323cc31e270bec
         ;;
     Linux/aarch64)
         target=linux-arm64-cloud
-        compiler_digest=6a0dfa480db5d87dba9100871d149eb78d0167e328c7b12cd74d7ba0e4e9ceb0
-        digest=91d36bef5b5ec45f979dfa13d8ec55d57d0d9c30b185dd346a6ee3216598e683
+        compiler_digest=69982bde9679d8cea9328ad58c03fbb4f6b5ce9b5f87731a586e3e31653d7234
+        digest=38e0f7b5dd0f8082669fb24554feb8126c6d2d0b2c710ee6ce81057417db9c0c
         ;;
     *)
         printf 'No pinned K bundle for %s/%s\n' "$(uname -s)" "$(uname -m)" >&2

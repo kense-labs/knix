@@ -210,6 +210,7 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         report(problem);
         return 126;
     }
+    attach_clock(image, machine, program.plan);
     let plan = program.plan;
     var stack: u8[>..] = [];
     var entropy: u8[16] = [0; 16];
@@ -220,6 +221,11 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     let credentials = knix_policy::launch_credentials(identity.identity);
     var env_views: const u8[:][>..] = [];
     for item in env_vars { env_views.push(item); }
+    // A second glibc arena can reserve 64 MiB, the full default guest
+    // arena. Keep an explicit image or workload preference authoritative.
+    if net_cfg.pod.id.len > 0 && !knix_limit_calls::has_env_key(env_views[..], "MALLOC_ARENA_MAX=") {
+        env_views.push("MALLOC_ARENA_MAX=1");
+    }
     if use_tty && !knix_limit_calls::has_env_key(env_views[..], "TERM=") {
         env_views.push("TERM=xterm-256color");
     }
@@ -243,11 +249,18 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         report_backend("cannot read monotonic clock", started);
         return 125;
     }
-    let deadline = started + grants.timeout_ms;
-    let cpu_seconds = ((grants.timeout_ms + 1999) / 1000) as u64;
+    let deadline = if grants.timeout_ms > 0 { started + grants.timeout_ms } else { 0x7fffffffffffffff };
+    let cpu_seconds = if grants.timeout_ms > 0 { ((grants.timeout_ms + 1999) / 1000) as u64 } else { 0xffffffff };
     var fast_base: u64 = 0;
     var fast_map: u64 = 0;
-    let child = start_traced(program, image, stack, stack_pointer, files, knix_limit_calls::arena_bytes(scheduling),
+    // Older x86-64 loaders reserve multi-MiB alignment gaps for shared
+    // libraries. Preserve any explicit memory limit and the static default.
+    var effective = scheduling;
+    if machine == knix_elf::X86_64 && plan.interpreter_base != 0 &&
+       net_cfg.pod.id.len > 0 && scheduling.mem_limit_mb == 0 {
+        effective.mem_limit_mb = 128;
+    }
+    let child = start_traced(program, image, stack, stack_pointer, files, knix_limit_calls::arena_bytes(effective),
                              deadline, machine, fast_base, fast_map, fork, true,
                              knix_execution::STACK_BASE, knix_execution::STACK_SIZE, cpu_seconds);
     if child < 0 {
@@ -257,8 +270,29 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     let pid = child as i32;
     let child_signals = knix_linux_trace::begin_child_notifications(deadline);
     defer knix_linux_trace::end_child_notifications(child_signals);
-    return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, use_tty, argv[0], machine, scheduling, credentials,
+    return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, use_tty, argv[0], machine, effective, credentials,
                    child_signals, fast_base, fast_map, fork, initial_cwd, net_cfg);
+}
+
+// glibc 2.19 falls back to a legacy fixed-address clock call without a
+// vDSO. Provide only the versioned clock entry in a separate RX page.
+// The existing mapping checks also cover guest collisions and byte limits.
+fn attach_clock(image: u8[>..]&, machine: u16, plan: knix_execution::LoadPlan&) {
+    if machine != knix_elf::X86_64 || plan.interpreter_base == 0 { return; }
+    let clock = embed_file("../../build/clock.so");
+    let page = knix_execution::PAGE_SIZE as i64;
+    let start = (image.len + page - 1) / page * page;
+    if clock.len < 64 || clock.len > page || start + clock.len > knix_execution::MAX_IMAGE_BYTES { return; }
+    let base = knix_elf::INTERPRETER_BIAS - knix_execution::PAGE_SIZE;
+    if !knix_execution::add_segment(plan, knix_execution::LoadSegment {
+        address: knix_execution::GuestAddress { base },
+        memory_size: knix_execution::PAGE_SIZE,
+        file_offset: start as u64, file_size: clock.len as u64,
+        permissions: knix_execution::CAN_READ | knix_execution::CAN_EXEC
+    }) { return; }
+    image.resize(start, 0);
+    image.append(clock);
+    plan.vdso_base = base;
 }
 
 fn start_traced<Fork>(program: const knix_program::ProgramImage&, image: const u8[:], stack: const u8[:],
@@ -596,6 +630,7 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
     let problem = knix_program::prepare_program_with(image, files, machine, program, read_interp);
     if problem.len != 0 { return knix_abi::ERR_NOEXEC; }
 
+    attach_clock(image, machine, program.plan);
     var entropy: u8[16] = [0; 16];
     if !random_bytes(entropy[..]) { return knix_abi::ERR_IO; }
     var argv_views: const u8[:][knix_stack::MAX_ARG_COUNT] = [arg_text[0..0]; knix_stack::MAX_ARG_COUNT];

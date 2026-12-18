@@ -32,6 +32,7 @@ struct SchedulingGrant {
     max_procs: u32 = 0,
     timeout_ms: u32 = 0,
     output_limit_mb: u32 = 0,
+    unbounded_timeout: bool = false,
 }
 
 fn parse_bounded_u32(text: const u8[:], low: u32, high: u32) -> u32, bool {
@@ -109,6 +110,7 @@ fn has_env_key(entries: const u8[:][:], prefix: const u8[:]) -> bool {
 }
 
 fn timeout_ms(grant: SchedulingGrant, fallback_ms: i64) -> i64 {
+    if grant.unbounded_timeout { return 0; }
     return if grant.timeout_ms == 0 { fallback_ms } else { grant.timeout_ms };
 }
 

@@ -20,7 +20,7 @@ fn aux(bytes: u8[:], offset: i64&, kind: u64, value: u64) {
     put_word(bytes, offset, value);
 }
 
-fn stack_size<Args>(argv: Args, env: const u8[:][:] = [], executable: const u8[:] = "") -> i64 {
+fn stack_size<Args>(argv: Args, env: const u8[:][:] = [], executable: const u8[:] = "", vdso: bool = false) -> i64 {
     if argv.len == 0 || argv.len > MAX_ARG_COUNT || env.len > MAX_ARG_COUNT { return 0; }
     var text_size = 0;
     for arg in argv {
@@ -35,7 +35,7 @@ fn stack_size<Args>(argv: Args, env: const u8[:][:] = [], executable: const u8[:
         if executable.len >= MAX_ARG_BYTES - text_size { return 0; }
         text_size += executable.len + 1;
     }
-    let size = (argv.len + env.len + STACK_WORDS) * 8 + text_size + 16;
+    let size = (argv.len + env.len + STACK_WORDS) * 8 + text_size + 16 + (if vdso { 16 } else { 0 });
     return (size + 15) / 16 * 16;
 }
 
@@ -52,10 +52,10 @@ fn build_into<Args>(argv: Args, plan: const knix_execution::LoadPlan&,
               entropy: const u8[:], stack_top: u64, bytes: u8[:],
               env: const u8[:][:] = [], executable: const u8[:] = "",
               credentials: knix_policy::Credentials = knix_policy::Credentials {}) -> u64 {
-    let size = stack_size(argv, env, executable);
+    let size = stack_size(argv, env, executable, plan.vdso_base != 0);
     if size == 0 || entropy.len != 16 || bytes.len < size ||
        stack_top % 16 != 0 || stack_top < (size as u64) { return 0; }
-    let words_size = (argv.len + env.len + STACK_WORDS) * 8;
+    let words_size = (argv.len + env.len + STACK_WORDS) * 8 + (if plan.vdso_base != 0 { 16 } else { 0 });
     let stack_pointer = stack_top - (size as u64);
     var offset = 0;
     put_word(bytes, offset, argv.len as u64);
@@ -90,6 +90,7 @@ fn build_into<Args>(argv: Args, plan: const knix_execution::LoadPlan&,
     aux(bytes, offset, 31, execfn);
     aux(bytes, offset, 7, plan.interpreter_base);
     aux(bytes, offset, 17, knix_cpu_abi::CLOCK_TICKS);
+    if plan.vdso_base != 0 { aux(bytes, offset, 33, plan.vdso_base); }
     aux(bytes, offset, 0, 0);
     for byte in entropy {
         bytes[text_offset] = byte;
@@ -103,7 +104,7 @@ fn build_stack(argv: u8[:][:], plan: const knix_execution::LoadPlan&,
                entropy: const u8[:], bytes: u8[>..]&, credentials: knix_policy::Credentials = knix_policy::Credentials {}) -> u64 {
     bytes.clear();
     if entropy.len != 16 { return 0; }
-    let size = stack_size(argv);
+    let size = stack_size(argv, [], "", plan.vdso_base != 0);
     bytes.resize(size, 0);
     return build_into(argv, plan, entropy, knix_execution::STACK_TOP, bytes[..], credentials: credentials);
 }
@@ -113,7 +114,7 @@ fn build_stack_env(argv: const u8[:][:], env: const u8[:][:], executable: const 
                    credentials: knix_policy::Credentials = knix_policy::Credentials {}) -> u64 {
     bytes.clear();
     if entropy.len != 16 { return 0; }
-    let size = stack_size(argv, env, executable);
+    let size = stack_size(argv, env, executable, plan.vdso_base != 0);
     if size == 0 { return 0; }
     bytes.resize(size, 0);
     return build_into(argv, plan, entropy, knix_execution::STACK_TOP, bytes[..], env, executable, credentials);

@@ -1539,6 +1539,9 @@ fn check_dynamic_quotas() {
     assert(knix_limit_calls::timeout_ms(grant, 5000) == 15000);
     assert(knix_limit_calls::grant_option(grant, "--timeout", "259290000"));
     assert(knix_limit_calls::timeout_ms(grant, 5000) == 259290000);
+    grant.unbounded_timeout = true;
+    assert(knix_limit_calls::timeout_ms(grant, 5000) == 0);
+    grant.unbounded_timeout = false;
     assert(knix_limit_calls::output_bytes(grant) == 16 * 1024 * 1024);
     assert(knix_limit_calls::valid_env_entry("FOO=bar"));
     assert(knix_limit_calls::valid_env_entry("EMPTY="));
@@ -1700,6 +1703,16 @@ fn check_ro_mounts() {
     assert(w_idx == 3 && !mounts.records[w_idx].read_only && mounts.records[0].read_only);
     assert(knix_ro_mounts::add_mount(mounts, "/work/sub", true) < 0);
     assert(knix_ro_mounts::conflicts_with_file(mounts, "/work/data"));
+
+    // Opt-in nested mounts match longest prefix (used by Linux container bind mounts).
+    var nested = knix_ro_mounts::RoMounts {};
+    assert(knix_ro_mounts::add_mount(nested, "/etc", true, true) == 0);
+    assert(knix_ro_mounts::add_mount(nested, "/etc/coredns", true, true) == 1);
+    assert(knix_ro_mounts::add_mount(nested, "/etc/coredns", true, true) < 0);
+    let nm0, nr0 = knix_ro_mounts::match_normalized(nested, "/etc/hosts");
+    assert(nm0 == 0 && nr0 == 5);
+    let nm1, nr1 = knix_ro_mounts::match_normalized(nested, "/etc/coredns/Corefile");
+    assert(nm1 == 1 && nr1 == 13);
 }
 
 fn check_linux_fast() {

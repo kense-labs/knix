@@ -9,6 +9,10 @@ BENCH_CC ?= musl-gcc
 build:
 	mkdir -p build
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
+		if [ "$$(uname -m)" = x86_64 ]; then \
+			$(CC) -nostdlib -shared -Wl,--hash-style=sysv,--build-id=none,-soname,linux-vdso.so.1,-T,scripts/linux_clock.ld \
+				scripts/linux_clock.S -o build/clock.so; \
+		else printf 'unused' >build/clock.so; fi && \
 		$(K) run tests/abi/layout.k $(KFLAGS) -- linux > build/bootstrap-abi-check.c && \
 		$(CC) -Wall -Wextra -Werror -c build/bootstrap-abi-check.c -o build/bootstrap-abi-check.o && \
 		$(K) run scripts/linux_abi.k $(KFLAGS) > build/knix-linux-abi.S && \

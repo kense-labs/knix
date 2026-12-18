@@ -69,7 +69,7 @@ fn normalize_mount_path(path: const u8[:], out: u8[>..]&) -> bool {
     return knix_resources::path_key(trimmed, out);
 }
 
-fn add_mount(mounts: RoMounts&, guest_path: const u8[:], read_only: bool = true) -> i64 {
+fn add_mount(mounts: RoMounts&, guest_path: const u8[:], read_only: bool = true, allow_nested: bool = false) -> i64 {
     if mounts.records.len == MAX_RO_MOUNTS { return -1; }
     var key: u8[>..] = [];
     let layer = !read_only && guest_path == "/";
@@ -77,7 +77,8 @@ fn add_mount(mounts: RoMounts&, guest_path: const u8[:], read_only: bool = true)
     else if !normalize_mount_path(guest_path, key) { return -1; }
     for i in mounts.records.len {
         let existing = mount_path(mounts, i);
-        if existing == key || knix_resources::descendant(existing, key) || knix_resources::descendant(key, existing) {
+        if existing == key { return -1; }
+        if !allow_nested && (knix_resources::descendant(existing, key) || knix_resources::descendant(key, existing)) {
             return -1;
         }
     }
@@ -109,13 +110,19 @@ fn conflicts_with_file(mounts: const RoMounts&, file_path: const u8[:]) -> bool 
 // Returns (mount_index, relative_start) where path[relative_start..] is the
 // mount-relative path (empty string for the mount root itself), or (-1, 0).
 fn match_normalized(mounts: const RoMounts&, path: const u8[:]) -> i64, i64 {
+    var best_idx: i64 = -1;
+    var best_rel: i64 = 0;
+    var best_len: i64 = -1;
     for i in mounts.records.len {
         if i == mounts.root_layer { continue; }
         let root = mount_path(mounts, i);
-        if path == root { return i, path.len; }
-        if knix_resources::descendant(path, root) { return i, root.len + 1; }
+        if path == root && root.len > best_len {
+            best_idx = i; best_rel = path.len; best_len = root.len;
+        } else if knix_resources::descendant(path, root) && root.len > best_len {
+            best_idx = i; best_rel = root.len + 1; best_len = root.len;
+        }
     }
-    return -1, 0;
+    return best_idx, best_rel;
 }
 
 // Normalize an arbitrary absolute guest path (resolving "." and ".." cleanly within "/").

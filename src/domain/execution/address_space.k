@@ -41,6 +41,7 @@ struct LoadPlan {
     program_headers: GuestAddress = GuestAddress {},
     header_count: u64 = 0,
     interpreter_base: u64 = 0,
+    vdso_base: u64 = 0,
 }
 
 fn within(address: GuestAddress, size: u64, start: u64, limit: u64) -> bool {

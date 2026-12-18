@@ -12,7 +12,7 @@ fn describe(command: const u8[:], host: const u8[:], machine: i32) -> i64 {
     }
     if host == "macos" {
         if machine == knix_elf::AARCH64 {
-            write_stdout("{\"schema\":1,\"host\":\"macos\",\"backend\":\"seatbelt-aarch64\",\"machine\":183,\"page_size\":16384,\"execution\":true,\"exact_host_pins\":true,\"runtime_probe\":false}\n");
+            write_stdout("{\"schema\":1,\"host\":\"macos\",\"backend\":\"seatbelt-aarch64\",\"machine\":183,\"page_size\":16384,\"execution\":true,\"exact_host_pins\":true,\"unbounded_timeout\":true,\"runtime_probe\":false}\n");
             return 0;
         }
         write_stdout("{\"schema\":1,\"host\":\"macos\",\"backend\":\"inspect-only\",\"execution\":false}\n");
@@ -27,6 +27,6 @@ fn describe(command: const u8[:], host: const u8[:], machine: i32) -> i64 {
         return 125;
     }
     write_stdout(str("{\"schema\":1,\"host\":\"linux\",\"backend\":\"ptrace\",\"machine\":", machine,
-                     ",\"page_size\":4096,\"execution\":true,\"runtime_probe\":false}\n"));
+                     ",\"page_size\":4096,\"execution\":true,\"unbounded_timeout\":true,\"runtime_probe\":false}\n"));
     return 0;
 }

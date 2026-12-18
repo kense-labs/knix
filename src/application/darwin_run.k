@@ -1701,18 +1701,24 @@ fn socket_message(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, fd: i64,
     // here. Forwarding or DNS-aware sockets require a different peer policy.
     let udp = !send && e.sock_type == 2 && (e.sock_domain == 2 || e.sock_domain == 10) &&
         fs.net.mode == .Loopback && fs.net.pod.id.len == 0;
-    if e.sock_domain != 1 && !netlink && !udp { return EAFNOSUPPORT; }
+    let pod_udp = send && e.sock_type == 2 && e.sock_domain == 2 && fs.net.pod.id.len > 0;
+    if e.sock_domain != 1 && !netlink && !udp && !pod_udp { return EAFNOSUPPORT; }
     if !guest_ptr_ok(addr,56) { return EFAULT; }
     var header: u8[56] = [0;56];
     let _ = knix_darwin_rt::knix_darwin_read_mem(header[0],addr,56);
-    if send && read_le32(header[..],8) != 0 {
-        if !netlink { return -95; }
-        let err = netlink_destination(read_le64(header[..],0),read_le32(header[..],8));
-        if err != 0 { return err; }
+    let name_addr = read_le64(header[..],0);
+    let name_len = read_le32(header[..],8) as u64;
+    if send && name_len != 0 {
+        if !netlink && !pod_udp { return -95; }
+        if netlink {
+            let err = netlink_destination(name_addr,name_len);
+            if err != 0 { return err; }
+        }
     }
     let ctl_addr = read_le64(header[..],32);
     let ctl_len = read_le64(header[..],40);
     if ctl_len != 0 && !guest_ptr_ok(ctl_addr,ctl_len) { return EFAULT; }
+    if pod_udp && ctl_len != 0 { return -95; }
     var ctl = knix_darwin_rt::DarwinControl {};
     if send && ctl_len > 0 {
         if !e.local_pair { return -95; }
@@ -1728,9 +1734,10 @@ fn socket_message(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, fd: i64,
     entries.resize((count*16) as i64,0);
     if count > 0 { let _ = knix_darwin_rt::knix_darwin_read_mem(entries[0],iov,count*16); }
     var len: u64 = 0;
+    let max_bytes: u64 = if pod_udp { 65507 } else { 1048576 };
     for i in count as i64 {
         let bytes = read_le64(entries[..],16*i+8);
-        if bytes > 1048576-len { return -90; }
+        if bytes > max_bytes-len { return -90; }
         if !guest_ptr_ok(read_le64(entries[..],16*i),bytes) { return EFAULT; }
         len += bytes;
     }
@@ -1748,6 +1755,23 @@ fn socket_message(st: const GuestState&, fs: knix_darwin_fs::DarwinFs&, fd: i64,
             offset += bytes as i64;
         }
         if netlink { return knix_netlink::request(fs,fd,guest_pid(st) as u32,data[..offset]); }
+        if pod_udp {
+            if name_addr != 0 && name_len > 0 {
+                var daddr: u8[128] = [0;128];
+                var is_dns = false;
+                let dlen = translate_and_check_sockaddr(fs,name_addr,name_len,daddr[..],true,false,is_dns);
+                if dlen < 0 { return dlen; }
+                if fs.fds[fd].socket_aux < 0 {
+                    let rc = pod_autobind(fs,fd);
+                    if rc < 0 { return rc; }
+                }
+                fs.fds[fd].sock_dns_peer = is_dns;
+                let r = knix_darwin_rt::sys_sendto(fs.fds[fd].host_fd,data[0],len,mode,daddr[0],dlen as u32);
+                return if r < 0 { knix_darwin_rt::last_linux_errno() } else { r };
+            }
+            let r = knix_darwin_rt::sys_send(fs.fds[fd].host_fd,data[0],len,mode);
+            return if r < 0 { knix_darwin_rt::last_linux_errno() } else { r };
+        }
         if ctl.len != 0 {
             let sent = knix_darwin_rights::transmit(fs,e.host_fd,data[0],len+(prefix as u64),mode,ctl);
             return if sent < 0 { sent } else { sent-prefix };
@@ -3659,9 +3683,11 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
     }
 
     let now_ms = knix_darwin_rt::monotonic_ms();
-    st.deadline_ms = if now_ms > 0 { now_ms + st.grants.timeout_ms } else { 0 };
-    let alarm_secs = ((st.grants.timeout_ms + 999) / 1000) as u32;
-    if alarm_secs > 0 { let _ = knix_darwin_rt::sys_alarm(alarm_secs + 1); }
+    st.deadline_ms = if st.grants.timeout_ms > 0 && now_ms > 0 { now_ms + st.grants.timeout_ms } else { 0 };
+    if st.grants.timeout_ms > 0 {
+        let alarm_secs = ((st.grants.timeout_ms + 999) / 1000) as u32;
+        if alarm_secs > 0 { let _ = knix_darwin_rt::sys_alarm(alarm_secs + 1); }
+    }
 
     var regs = knix_darwin_rt::DarwinRegs { sp: guest_sp, pc: entry_pc, tpidr: 0, nzcv: 0 };
     defer {
@@ -3946,6 +3972,7 @@ fn run_darwin_worker<Read, Resolve>(read: Read, resolve: Resolve) -> i64 {
                 max_procs: req.max_procs,
                 timeout_ms: req.timeout_ms,
                 output_limit_mb: req.output_limit_mb,
+                unbounded_timeout: req.timeout_ms == 0,
             };
             var ident = knix_identity_calls::IdentityGrant {};
             ident.identity.uid = req.uid;

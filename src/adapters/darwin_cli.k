@@ -54,7 +54,8 @@ fn darwin_cli<Read, Inspect, Resolve>(read: Read, inspect: Inspect, resolve: Res
     let f_mem      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "mem-limit", kind: kcli::KIND_TEXT, repeatable: true, summary: "Memory limit in MB", .. });
     let f_fds      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "max-fds", kind: kcli::KIND_TEXT, repeatable: true, summary: "Maximum file descriptors", .. });
     let f_procs    = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "max-procs", kind: kcli::KIND_TEXT, repeatable: true, summary: "Maximum guest processes", .. });
-    let f_timeout  = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "timeout", kind: kcli::KIND_TEXT, repeatable: true, summary: "Timeout in milliseconds", .. });
+    let f_timeout  = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "timeout", kind: kcli::KIND_TEXT, repeatable: true, conflicts_with: "no-timeout", summary: "Timeout in milliseconds", .. });
+    let f_no_tmo   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "no-timeout", kind: kcli::KIND_SWITCH, conflicts_with: "timeout", summary: "Disable wall-clock timeout for supervised sessions", .. });
     let f_outlim   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "output-limit", kind: kcli::KIND_TEXT, repeatable: true, summary: "Output limit in MB", .. });
     let f_uid      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "uid", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest UID", .. });
     let f_gid      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "gid", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest GID", .. });
@@ -113,6 +114,7 @@ fn darwin_cli<Read, Inspect, Resolve>(read: Read, inspect: Inspect, resolve: Res
         var allow: u8[>..] = []; var deny: u8[>..] = [];
         var net_cfg = knix_darwin_fs::NetConfig {};
         scheduling.deadline = kcli::resolved_active(inv, f_deadline);
+        scheduling.unbounded_timeout = kcli::resolved_active(inv, f_no_tmo);
         net_cfg.block_private = kcli::resolved_active(inv, f_blk_priv);
 
         if (has_rw || has_rw_excl) && rw_dir.len == 0 { write_stderr(USAGE); return 2; }
