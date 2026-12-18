@@ -18,6 +18,7 @@ struct Context {
     rights: knix_user_ns::Rights = knix_user_ns::Rights {},
     name: u8[16] = [0;16],
     polling: bool = false, poll_end: i64 = -1,
+    futex_expected: u32 = 0,
 }
 struct TrapFrame {
     saved: Context = Context {},
@@ -126,6 +127,7 @@ fn futex(s: State&, addr: u64, op: u64, value: u64, timeout: u64, mask: u64) -> 
         expires = sec*1000000000+ns;
         if cmd == 0 { expires += now(false); }
     }
+    s.slots[s.current].futex_expected = value as! u32;
     knix_execution::park_futex(s.group,s.current,key,bits,expires,0,.Legacy,real);
     return 0;
 }
@@ -144,6 +146,19 @@ fn schedule(s: State&, r: knix_darwin_rt::DarwinRegs&, deadline: i64, clock_read
     if s.group.active == 1 && s.group.entries[s.current].id != 0 && s.group.entries[s.current].wait.order == 0 { return true; }
     if s.group.entries[s.current].id != 0 { save(s.slots[s.current],r); }
     while s.group.active > 0 {
+        // Process-shared futexes (e.g. musl sem_t) may be woken by another forked process.
+        for i in knix_execution::THREAD_LIMIT {
+            let entry: knix_execution::GuestThread& = s.group.entries[i];
+            if entry.id != 0 && entry.wait.order != 0 && !entry.wait.key.process_private {
+                var word: u8[4] = [0;4];
+                let _ = knix_darwin_rt::knix_darwin_read_mem(word[0],entry.wait.key.address,4);
+                if knix_arm64_user::read_le32(word[..],0) != s.slots[i].futex_expected {
+                    entry.wait = knix_execution::FutexWait {};
+                    entry.reply = 0;
+                    entry.reply_pending = true;
+                }
+            }
+        }
         knix_execution::expire_futex(s.group,now(false),-110,now(true));
         let next = knix_execution::next_thread(s.group);
         if next >= 0 {

@@ -55,7 +55,8 @@ fn control(fs: knix_darwin_fs::DarwinFs&, ep: i64, op: u64, fd: i64, addr: u64) 
     if fs.fds[ep].kind != .Epoll || fd == ep || op < 1 || op > 3 { return -22; }
     if fs.fds[fd].kind != .Socket && fs.fds[fd].kind != .Pipe && fs.fds[fd].kind != .Counter && fs.fds[fd].kind != .Notify { return -1; }
     let owner = fs.fds[ep].event_root;
-    let target = if fs.fds[fd].event_root >= 0 { fs.fds[fd].event_root } else { fd };
+    if fs.fds[fd].event_root < 0 { fs.fds[fd].event_root = fd; }
+    let target = fs.fds[fd].event_root;
     let idx = knix_event_polls::find(fs.polls,owner,fd,target);
     if op == 1 && idx >= 0 { return -17; }
     if op != 1 && idx < 0 { return -2; }
@@ -120,7 +121,7 @@ fn retry(s: knix_darwin_threads::State&) {
 }
 
 fn wait_events(fs: knix_darwin_fs::DarwinFs&, s: knix_darwin_threads::State&, ep: i64,
-               dst: u64, limit: i32, timeout: i32) -> i64 {
+               dst: u64, limit: i32, timeout: i32, max_slice: i32 = -1) -> i64 {
     if ep < 0 || ep >= fs.fds.len || fs.fds[ep].kind == .Free { return -9; }
     if fs.fds[ep].kind != .Epoll || limit <= 0 || limit > 0x7ffffff { return -22; }
     let owner = fs.fds[ep].event_root;
@@ -140,7 +141,8 @@ fn wait_events(fs: knix_darwin_fs::DarwinFs&, s: knix_darwin_threads::State&, ep
             count += 1;
         }
     }
-    let ms = slice_ms(s,timeout);
+    var ms = slice_ms(s,timeout);
+    if max_slice >= 0 && (ms < 0 || ms > max_slice) { ms = max_slice; }
     let rc = knix_darwin_rt::sys_poll(pfds[0],count as u32,if knix_event_polls::pending(fs.polls,owner) { 0 } else { ms });
     if rc < 0 { return knix_darwin_rt::last_linux_errno(); }
     for i in count {

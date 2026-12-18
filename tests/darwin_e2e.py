@@ -493,6 +493,7 @@ int main(void) {
 
         # T-MAC-02: Full musl C static-pie ELF (TLS/errno, malloc/brk, uname, clock, getrandom, env, FS, fork+pipe)
         musl_prog = compile_c(r"""
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -565,7 +566,17 @@ int main(int argc, char **argv) {
 
     // fork() + pipe() + waitpid() inside macOS Seatbelt!
     int pfd[2];
+    if (pipe2(pfd,O_NONBLOCK) != 0) return 81;
+    char byte;
+    if (read(pfd[0],&byte,1)!=-1 || errno!=EAGAIN) return 82;
+    close(pfd[0]); close(pfd[1]);
     if (pipe(pfd) != 0) return 28;
+    int peer=dup(pfd[0]);
+    if (peer<0 || fcntl(peer,F_SETFL,O_NONBLOCK)!=0) return 83;
+    if (!(fcntl(pfd[0],F_GETFL)&O_NONBLOCK) || (fcntl(pfd[1],F_GETFL)&O_NONBLOCK)) return 84;
+    if (read(pfd[0],&byte,1)!=-1 || errno!=EAGAIN) return 85;
+    if (fcntl(pfd[0],F_SETFL,0)!=0 || (fcntl(peer,F_GETFL)&O_NONBLOCK)) return 86;
+    close(peer);
     pid_t pid = fork();
     if (pid < 0) return 29;
     if (pid == 0) {

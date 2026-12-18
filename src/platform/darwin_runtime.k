@@ -156,6 +156,7 @@ struct DarwinPollFd {
 extern fn knix_darwin_errno() -> i32;
 extern fn knix_darwin_openat(dirfd: i32, path: const u8&, flags: i32, mode: u32) -> i32;
 extern fn knix_darwin_fcntl_buffer(fd: i32, cmd: i32, buffer: u8&) -> i32;
+extern fn knix_darwin_fcntl_lock(fd: i32, cmd: i32, lock: u8&) -> i32;
 extern fn knix_darwin_fcntl_arg(fd: i32, cmd: i32, arg: i64) -> i32;
 extern fn knix_darwin_ioctl_arg(fd: i32, req: u64, arg: u64) -> i32;
 extern fn knix_darwin_read_mem(dst: u8&, src_addr: u64, len: u64) -> u64;
