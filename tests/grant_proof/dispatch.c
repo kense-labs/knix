@@ -57,7 +57,7 @@ void grants(void) {
     OPTION("--rlimit-rtprio", realtime_g, 0, 99);
     OPTION("--mem-limit", mem_limit_mb_g, 1, 256);
     OPTION("--max-fds", max_fds_g, 8, 256);
-    OPTION("--max-procs", max_procs_g, 1, 16);
+    OPTION("--max-procs", max_procs_g, 1, 64);
     OPTION("--timeout", timeout_ms_g, 100, 259290000);
     OPTION("--output-limit", output_limit_mb_g, 1, 64);
     WITNESS(recognized && !decimal);
@@ -71,6 +71,7 @@ void grants(void) {
     __CPROVER_assert(result.nice_g == expected.nice_g && result.realtime_g == expected.realtime_g &&
         result.deadline_g == expected.deadline_g && result.mem_limit_mb_g == expected.mem_limit_mb_g &&
         result.max_fds_g == expected.max_fds_g && result.max_procs_g == expected.max_procs_g &&
-        result.timeout_ms_g == expected.timeout_ms_g && result.output_limit_mb_g == expected.output_limit_mb_g,
+        result.timeout_ms_g == expected.timeout_ms_g && result.output_limit_mb_g == expected.output_limit_mb_g &&
+        result.unbounded_timeout_g == expected.unbounded_timeout_g,
         "exact grant update");
 }

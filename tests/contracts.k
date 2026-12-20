@@ -26,13 +26,17 @@ import knix_core.domain.execution.clock_wait;
 import knix_core.domain.execution.cpu_time;
 import knix_core.domain.execution.guest_process;
 import knix_core.domain.execution.page_arena;
+import knix_core.domain.execution.pid_namespace;
+import knix_core.domain.execution.program_budget;
 import knix_core.domain.execution.process_group;
+import knix_core.domain.execution.shared_views;
 import knix_core.domain.execution.resource_limits;
 import knix_core.domain.execution.scheduling;
 import knix_core.domain.execution.fair_scheduling;
 import knix_core.domain.execution.deadline_scheduling;
 import knix_core.domain.execution.signal_mask;
 import knix_core.domain.execution.thread_group;
+import knix_core.domain.snapshot.image;
 import knix_core.domain.execution.timers;
 import knix_core.domain.execution.futex_priority;
 import knix_core.domain.policy.credentials;
@@ -1200,6 +1204,9 @@ fn check_page_arena() {
 }
 
 fn check_parked_code() {
+    // Windows fork() must always have enough parked budget for a max-sized process image + arena + stack.
+    assert(knix_windows_address_spaces::MAX_PARKED_BYTES >=
+           knix_execution::MAX_MAPPED_BYTES + knix_execution::MAX_ARENA_BYTES + knix_execution::STACK_SIZE);
     var pool = slice_pool<u8> {};
     var code = knix_x64_code::CodeMap {};
     let base: u64 = 0x40000000;
@@ -1551,7 +1558,7 @@ fn check_dynamic_quotas() {
     assert(knix_limit_calls::has_env_key(sample_env[..], "TERM="));
     assert(!knix_limit_calls::has_env_key(sample_env[..], "HOME="));
     assert(!knix_limit_calls::grant_option(grant, "--mem-limit", "0"));
-    assert(!knix_limit_calls::grant_option(grant, "--mem-limit", "512"));
+    assert(!knix_limit_calls::grant_option(grant, "--mem-limit", "2048"));
     assert(!knix_limit_calls::grant_option(grant, "--max-fds", "4"));
     assert(!knix_limit_calls::grant_option(grant, "--max-fds", "512"));
     assert(!knix_limit_calls::grant_option(grant, "--max-procs", "0"));
@@ -1563,15 +1570,24 @@ fn check_dynamic_quotas() {
     let restored, valid = knix_limit_calls::unpack_grant(packed);
     assert(valid && restored.nice == 25 && restored.realtime == 50 && restored.deadline &&
            restored.mem_limit_mb == 192 && restored.max_fds == 160 && restored.max_procs == 12);
+    let max_grant = knix_limit_calls::SchedulingGrant { nice: 40, realtime: 99, deadline: true, mem_limit_mb: 2047, max_fds: 256, max_procs: 64 };
+    let max_restored, max_valid = knix_limit_calls::unpack_grant(knix_limit_calls::pack_grant(max_grant));
+    assert(max_valid && max_restored.mem_limit_mb == 2047 && max_restored.max_fds == 256 && max_restored.max_procs == 64);
     assert(knix_limit_calls::arena_bytes(restored) == 192 * 1024 * 1024);
     assert(knix_limit_calls::fd_limit(restored) == 160);
     assert(knix_limit_calls::process_limit(restored) == 12);
 
     var mem = knix_execution::GuestMemory { arena_limit: 128 * 1024 * 1024 };
     let end = knix_execution::arena_end(mem);
-    assert(end == knix_execution::ARENA_START + 128 * 1024 * 1024);
+    assert(end == knix_execution::ARENA_END);
     assert(knix_execution::arena_range(knix_execution::ARENA_START + 96 * 1024 * 1024, 4096, end).limit != 0);
-    assert(knix_execution::arena_range(knix_execution::ARENA_START + 128 * 1024 * 1024, 4096, end).limit == 0);
+    assert(knix_execution::arena_range(knix_execution::ARENA_END, 4096, end).limit == 0);
+    var reserved = knix_execution::PageArena {};
+    assert(knix_execution::with_mapping(mem.arena, knix_execution::PageRange { knix_execution::ARENA_START, knix_execution::ARENA_START + 512 * 1024 * 1024 }, 0, reserved, end));
+    assert(knix_execution::committed_arena_bytes(reserved) == 0);
+    var committed = knix_execution::PageArena {};
+    assert(knix_execution::with_mapping(reserved, knix_execution::PageRange { knix_execution::ARENA_START + 512 * 1024 * 1024, knix_execution::ARENA_START + 640 * 1024 * 1024 }, knix_execution::CAN_READ | knix_execution::CAN_WRITE, committed, end));
+    assert(knix_execution::committed_arena_bytes(committed) == 128 * 1024 * 1024);
 
     var procs = knix_execution::ProcessRegistry { process_limit: 12 };
     knix_execution::start_group(procs);
@@ -2249,4 +2265,74 @@ fn check_domain_modules() {
     let a64_patched, a64_ok = knix_arm64_user::validate_and_patch_segment(a64_seg[..], 0x100000, 0x101000);
     assert(a64_ok && a64_patched == 1);
     assert(knix_arm64_user::read_le32(a64_seg[..], 0) == 0x14000400); // b +0x1000
+
+    // domain.snapshot.image (KNIXSNAP v1 fail-closed contracts)
+    var shdr = knix_snapshot_domain::SnapshotHeader {
+        magic: knix_snapshot_domain::SNAPSHOT_MAGIC,
+        version: knix_snapshot_domain::SNAPSHOT_VERSION,
+        arch: knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64,
+        page_size: knix_snapshot_domain::SNAPSHOT_PAGE_SIZE,
+        cpu_features_hash: 0x12345678,
+        num_procs: 1,
+        num_regions: 2,
+        num_pages: 4,
+        num_fds: 3,
+        num_mounts: 1,
+        payload_len: 16384,
+    };
+    assert(knix_snapshot_domain::is_supported_arch(knix_snapshot_domain::SNAPSHOT_ARCH_X86_64));
+    assert(knix_snapshot_domain::is_supported_arch(knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64));
+    assert(!knix_snapshot_domain::is_supported_arch(0));
+    assert(knix_snapshot_domain::validate_header(shdr, knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64, 4096, 0x12345678, 96 + 16384) == .Ok);
+    assert(knix_snapshot_domain::validate_header(shdr, knix_snapshot_domain::SNAPSHOT_ARCH_X86_64, 4096, 0x12345678, 96 + 16384) == .ArchMismatch);
+    assert(knix_snapshot_domain::validate_header(shdr, knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64, 4096, 0x99999999, 96 + 16384) == .FeatureMismatch);
+    assert(knix_snapshot_domain::validate_header(shdr, knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64, 16384, 0x12345678, 96 + 16384) == .BadPageSize);
+    assert(knix_snapshot_domain::validate_header(shdr, knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64, 4096, 0x12345678, 96 + 16383) == .BoundsExceeded);
+    shdr.magic = 0;
+    assert(knix_snapshot_domain::validate_header(shdr, knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64, 4096, 0x12345678, 96 + 16384) == .BadMagic);
+    shdr.magic = knix_snapshot_domain::SNAPSHOT_MAGIC;
+    shdr.version = 2;
+    assert(knix_snapshot_domain::validate_header(shdr, knix_snapshot_domain::SNAPSHOT_ARCH_AARCH64, 4096, 0x12345678, 96 + 16384) == .UnsupportedVersion);
+    assert(knix_snapshot_domain::validate_page_entry(0x400000, 5, 0, 4096) == .Ok);
+    assert(knix_snapshot_domain::validate_page_entry(0x400001, 5, 0, 4096) == .UnalignedPage);
+    assert(knix_snapshot_domain::validate_page_entry(0x1000, 5, 0, 4096) == .BoundsExceeded);
+    assert(knix_snapshot_domain::validate_page_entry(0x400000, 8, 0, 4096) == .BoundsExceeded);
+    assert(knix_snapshot_domain::validate_page_entry(0x400000, 5, 1, 4096) == .BoundsExceeded);
+    assert(knix_snapshot_domain::validate_mount_path("/work/data") == .Ok);
+    assert(knix_snapshot_domain::validate_mount_path("relative/path") == .UnsafeMountPath);
+    assert(knix_snapshot_domain::validate_mount_path("/work/../etc") == .UnsafeMountPath);
+    assert(knix_snapshot_domain::validate_mount_path("/work//etc") == .UnsafeMountPath);
+    assert(knix_snapshot_domain::validate_mount_path("/work/\\bad") == .UnsafeMountPath);
+    assert(knix_snapshot_domain::validate_fd_kind(knix_snapshot_domain::SNAPSHOT_FD_REGFILE, false) == .Ok);
+    assert(knix_snapshot_domain::validate_fd_kind(knix_snapshot_domain::SNAPSHOT_FD_EXTERNAL_SOCKET, false) == .ActiveExternalSocket);
+    assert(knix_snapshot_domain::validate_fd_kind(knix_snapshot_domain::SNAPSHOT_FD_STDIO, true) == .ActiveExternalSocket);
+    assert(knix_snapshot_domain::validate_fd_kind(9, false) == .BoundsExceeded);
+    assert(knix_snapshot_domain::validate_restore_order(true, true) == .Ok);
+    assert(knix_snapshot_domain::validate_restore_order(false, true) == .PolicyNotApplied);
+    assert(knix_snapshot_domain::validate_restore_order(true, false) == .PolicyNotApplied);
+    var d1: u8[32] = [0xab; 32];
+    var d2: u8[32] = [0xab; 32];
+    assert(knix_snapshot_domain::const_time_digest_eq(d1, d2));
+    d2[31] = 0xac;
+    assert(!knix_snapshot_domain::const_time_digest_eq(d1, d2));
+    assert(knix_program_budget::parse("64") == 64 * knix_program_budget::MIB);
+    assert(knix_program_budget::parse("512") == 512 * knix_program_budget::MIB);
+    assert(knix_program_budget::parse("63") == 0);
+    assert(knix_program_budget::parse("513") == 0);
+    assert(knix_program_budget::parse("") == 0);
+    let root_ns = knix_pid_ns::Scope {};
+    let ns1 = knix_pid_ns::child(root_ns, 1, 7, true);
+    assert(knix_pid_ns::visible(ns1, 7) == 1 && knix_pid_ns::visible(ns1, 9) == 9);
+    let ns2 = knix_pid_ns::child(ns1, 7, 9, false);
+    assert(ns2.parent == 1 && knix_pid_ns::inode(ns1) == 0x200000007);
+    var sv = knix_execution::SharedViews {};
+    sv.entries.push(knix_execution::SharedView { start: 0x10000, end: 0x14000, writable: false, video_slot: 0, requested_end: 0x13000 });
+    assert(!knix_execution::allows_shared_protection(sv, 0x10000, 0x11000, true, false));
+    assert(!knix_execution::allows_shared_protection(sv, 0x10000, 0x11000, false, true));
+    assert(knix_execution::allows_shared_protection(sv, 0x20000, 0x21000, true, true));
+    assert(knix_execution::shared_unmap_end(sv, 0x10000, 0x13000, 0x12000) == 0x14000);
+    knix_execution::remove_shared(sv, 0x11000, 0x12000);
+    assert(sv.entries.len == 2);
+    knix_execution::remove_shared(sv, 0x10000, 0x15000);
+    assert(sv.entries.len == 0);
 }

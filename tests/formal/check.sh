@@ -30,7 +30,7 @@ verify() {
     echo "$directory/$name $(grep 'covered (' "$log" | tail -1)"
 }
 
-for group in grants streams credentials limits bounds rounding segments; do
+for group in grants streams credentials limits bounds rounding segments snapshot; do
     verify "$out" "$group"
 done
 sh tests/formal/negative.sh

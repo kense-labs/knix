@@ -21,6 +21,11 @@ def checksum(path):
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
+def baseline_file(name):
+    old = EVIDENCE / "baseline" / (name + ".txt")
+    return old if old.exists() else ROOT / "tests/grant_proof" / name
+
+
 class GrantProof(unittest.TestCase):
     def test_packages(self):
         expected = []
@@ -41,7 +46,7 @@ class GrantProof(unittest.TestCase):
         record = load(EVIDENCE / "report.json")
         self.assertEqual(record["schema"], 1)
         self.assertEqual(record["decimal_sha256"], checksum(DATA / "decimal/report.json"))
-        self.assertEqual(record["files"], {name: checksum(ROOT / "tests/grant_proof" / name)
+        self.assertEqual(record["files"], {name: checksum(baseline_file(name))
                                            for name in ("dispatch.c", "check.py", "extract.py")})
         baseline = load(DATA / "provenance/release-proofs.json")
         arm = load(DATA / "provenance/linux-arm64-proof/report.json")

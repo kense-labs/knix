@@ -6,7 +6,7 @@
 
 ## 发布决策
 
-按平台分别判断兼容性、隔离、可恢复性和交付来源。首个优先验证目标是 4 KiB 页的 Linux x86-64。Linux ARM64 和 Windows x64 继续验证。macOS 仅做 ELF 检查。OP-TEE 和 SNP 延续实验性范围。各执行平台均禁止宿主网络访问。不得从单机功能通过推导跨平台、长期运行或不可信多租户安全保证。
+按平台分别判断兼容性、隔离、可恢复性和交付来源。首个优先验证目标是 4 KiB 页的 Linux x86-64。Linux ARM64 和 Windows x64 继续验证。macOS ARM64 已支持基于 `(deny default)` Seatbelt + AArch64 SFI（含 `classify_insn` 与 `validate_and_patch_segment` CBMC 证明）的 Linux AArch64 来宾执行；其中 `offline`/`loopback` 及配合 `KNIX_DARWIN_EGRESS_PROXY_PORT` 外置代理的 `online` 模式由 XNU Seatbelt 在内核态强制隔离，无外置代理的直连 `online` 模式依赖进程内策略，当前仅适用于开发/半可信评估。OP-TEE 和 SNP 延续实验性范围。不得从单机功能通过推导跨平台、长期运行或不可信多租户安全保证。
 
 | 工作项 | 执行人与验收证据 | 状态 |
 |---|---|---|

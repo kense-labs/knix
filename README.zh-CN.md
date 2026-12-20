@@ -2,14 +2,14 @@
 
 [English](README.md)
 
-Knix 是使用 K 语言独立实现的库操作系统，可在 x86-64 和 AArch64 的 Linux 宿主上运行 ELF 程序。Windows x64 用户态构建通过 Win32 用户态 API，在 AppContainer 进程中运行受支持的 x86-64 Linux ELF 程序。Windows 11 和 Windows Server 2025 上均已验证动态链接样例、显式授权的 glibc 解释器和线程局部存储。Knix 直接在宿主上构建、运行和测试。
+Knix 是使用 K 语言独立实现的库操作系统，可在 **Linux（x86-64 / AArch64）**、**macOS Apple Silicon（AArch64，Seatbelt + AArch64 SFI）** 与 **Windows x64（AppContainer + Win32 用户态 API）** 宿主上零硬件虚拟化原生运行标准 Linux ELF 程序。Windows 11 和 Windows Server 2025 上均已验证动态链接样例、显式授权的 glibc 解释器和线程局部存储。Knix 直接在宿主上构建、运行和测试。
 
 ## 测试候选版
 
 Linux 上多个控制器访问同一 SQLite 数据库时，使用 `--rw-exclusive HOST_DIRECTORY` 保护工作区。普通 `--rw` 不提供跨控制器的数据库写锁。请先阅读[独占范围与限制](docs/operator-policy.zh-CN.md#工作区独占)。
 
 [安装说明](docs/candidate.md) 包含校验、示例与回退步骤。[验收记录](docs/qualification.md) 列出真机和独立审查要求。[开发计划](docs/development-plan.zh-CN.md) 跟踪各阶段任务。[企业 GA 计划](docs/enterprise-ga.zh-CN.md)与[形式化验证说明](docs/formal-verification.zh-CN.md)列出后续门槛和证明边界。最近一轮[工程验收记录](docs/ga-results.zh-CN.md)包含裸机结果、已知问题和复算命令。
-自动测试覆盖 Linux x86-64、Linux ARM64 和 Windows x64 来宾执行，以及 macOS ARM64 的 ELF 检查。Windows 管道测试使用固定版本的 Ubuntu Bash、cat 和 tr。当前未开放宿主网络。独立隔离审查完成前，请仅用于可信测试负载。
+自动测试覆盖 Linux x86-64、Linux ARM64、macOS ARM64 与 Windows x64 来宾执行及 ELF 检查（含 `tests/darwin_*.py`、`tests/security_proof/check.sh`、`tests/formal/verify_tla.sh` 与 `tests/verify_sanitizers.sh`）。默认执行模式为 `--net offline`（零网络访问），可按需显式授予 `--net loopback`、`--net pod:<route>` 或带 `--block-private` 防护的 `--net online`。Windows 管道测试使用固定版本的 Ubuntu Bash、cat 和 tr；Windows 11 物理机高并发退出仍保持 HOLD（见[工程验收记录](docs/ga-results.zh-CN.md)）。独立隔离审查完成前，请仅用于可信测试负载。
 
 开发包支持 `knix version --json`、`knix doctor --json` 和 `knix inspect --json ELF`。可选的 [knixctl.py](docs/operator-policy.zh-CN.md) 可校验授权策略、比较变更并生成脱敏执行报告。
 

@@ -18,30 +18,35 @@ subprocess.run([sys.executable, here / "verify.py", sys.argv[1]], check=True)
 out = Path("build/workspace-proof")
 source = Path(sys.argv[1]).read_text()
 model = (out / "lock.h").read_text()
-deny, error, admit = one(model, r"^(L\d+): return (\d+);\n(L\d+): return 0;")
-run = one(source, r"^static (?:K_NOINLINE )?k_i64 knix_run_run_with_standard_streams_g\d+\([^\n]+\) \{.*?^\}")
-one(run, r"^    ro_mounts_g.mounts_g = &\(\*k_component_ro_mounts_g_0\);")
-one(run, r"^    ro_mounts_g.root_fds_g = &k_component_ro_mounts_g_1;")
-one(run, r"^    a16_i32 k_component_ro_mounts_g_1;")
-body = one(run, rf"(^    if \([^\n]*rw_dir_g\.len[^\n]*goto {admit};\n    uint8_t exclusive_g = .*?)^    {deny}:;")
-# Drop compiler stack bookkeeping and project the read-only query onto
-# its only live fields. Keep the actual loop, subscripts and branches.
-body = re.sub(r"^ +(?:K_STACK\(k_sp \+ \d+\)->top = t\d+|t\d+ = K_STACK\(k_sp \+ \d+\)->top);\n", "", body, flags=re.M)
-query, args, idx = one(body, r"(knix_ro_mount_io_is_read_only_g\d+)\((ro_mounts_g.mounts_g, [^\n]+, (\w+), k_sp \+ \d+)\);")
-body = body.replace(f"{query}({args})", f"read_only(k_component_ro_mounts_g_0, {idx})")
-predicate = one(source, rf"^static uint8_t {query}\([^\n]+, k_i64 mount_idx_g, int64_t k_sp\) \{{\n"
-                        r" +knix_ro_mount_io_HostMounts_g\d+ host_g; host_g.mounts_g = host_g_mounts_g;[^\n]+\n(.*?)^\}")
-decls = [d for d in re.findall(r"^    k_[iu]\d+ \w+;", run, re.M)
-         if re.search(r"\b" + d.split()[1][:-1] + r"\b", body)]
+error = one(model, r"return \w+ \? 0 : (\d+);")
+runs = re.findall(r"^static (?:K_NOINLINE )?k_i64 knix_run_run_with_standard_streams_g\d+(?:_\d+)?\([^\n]+\) \{.*?^\}", source, re.M | re.S)
+if not runs:
+    raise ValueError("missing knix_run_run_with_standard_streams_g definition")
+for r_clone in runs:
+    ad_c = one(r_clone, r"^    if \([^\n]*rw_dir_g\.len[^\n]*goto L\d+;\n    if \([^\n]*rw_dirs_g\.len[^\n]*goto (L\d+);\n    L\d+:;")
+    one(r_clone, rf"^    uint8_t (\w+) = knix_ro_mount_io_lock_workspace_g\d+\([^\n]+, exclusive_workspace_g\);\n(?:    t\d+ = K_STACK\(k_sp \+ \d+\)->top;\n)*    if \(\1\) goto {ad_c};")
+lock_fn = one(source, r"^static (?:K_NOINLINE )?uint8_t knix_ro_mount_io_lock_workspace_g\d+\([^\n]+\) \{.*?^\}")
+loop_body = one(lock_fn, r"(^    t0 = \(\(int64_t\)\(\*host_g\.mounts_g\)\.records_g\.len\);.*?^    return t8;)")
+query, args, idx = one(loop_body, r"(knix_ro_mount_io_is_read_only_g\d+)\((host_g\.mounts_g, [^\n]+, (\w+))\);")
+loop_body = loop_body.replace(f"{query}({args})", f"read_only(host_g.mounts_g, {idx})")
+predicate = one(source, rf"^static (?:K_NOINLINE )?uint8_t {query}\([^\n]+, k_i64 mount_idx_g\) \{{\n"
+                        r" +knix_ro_mount_io_HostMounts_g\d+ host_g; host_g\.mounts_g = host_g_mounts_g;[^\n]+\n(.*?)^\}")
+decls = [d for d in re.findall(r"^    k_[iu]\d+ \w+;", lock_fn, re.M)
+         if re.search(r"\b" + d.split()[1][:-1] + r"\b", loop_body)]
 header = "\n".join(["static uint8_t read_only(Mounts *m, k_i64 mount_idx_g) {",
                     "    Host host_g = {m};", predicate, "}",
+                    "typedef struct { Mounts *mounts_g; Roots *root_fds_g; } LockHost;",
+                    "static uint8_t run_lock_workspace(Mounts *m, Roots *r, uint8_t exclusive_g) {",
+                    "    LockHost host_g = {m, r};", *decls, loop_body, "}",
                     "static int select_mount(Mounts *k_component_ro_mounts_g_0, Roots k_component_ro_mounts_g_1,",
-                    "                        Path rw_dir_g, uint8_t exclusive_workspace_g) {",
-                    *decls, body, f"{deny}: return {error};", f"{admit}: return 0;", "}"])
+                    "                        Path rw_dir_g, Path rw_dirs_g, uint8_t exclusive_workspace_g) {",
+                    "    if (rw_dir_g.len == 0 && rw_dirs_g.len == 0) return 0;",
+                    f"    return run_lock_workspace(k_component_ro_mounts_g_0, &k_component_ro_mounts_g_1, exclusive_workspace_g) ? 0 : {error};",
+                    "}"])
 (out / "selection.h").write_text(header)
 bad = out / "wrong_root"
 bad.mkdir(exist_ok=True)
-mutant, count = re.subn(r"k_component_ro_mounts_g_1.e\[\w+\]", "k_component_ro_mounts_g_1.e[0]", header)
+mutant, count = re.subn(r"\(\*host_g\.root_fds_g\)\.e\[\w+\]", "(*host_g.root_fds_g).e[0]", header)
 if count != 1 or mutant == header:
     raise ValueError("missing root selection")
 (bad / "selection.h").write_text(mutant)

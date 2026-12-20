@@ -135,7 +135,8 @@ void segments(void) {
     LoadSegment s;
     unsigned n = plan.segments_g.len;
     uint64_t old = plan.mapped_bytes_g;
-    ASSUME(n <= 32 && old <= BUDGET);
+    uint64_t limit;
+    ASSUME(n <= 32 && limit <= (512ULL << 20) && old <= (512ULL << 20));
     for (unsigned i = 0; i < n; i++) {
         // Rounding lemma proves both fields fit in 47 bits. We can even
         // drop the joint range assumption for prior segments here.
@@ -143,10 +144,11 @@ void segments(void) {
         plan.segments_g.e[i].memory_size_g &= MAX_USER - 1;
     }
     LoadPlan initial = plan;
-    int ok = knix_execution_add_segment(&plan, s);
-    COVER(ok && n == 31);
+    int ok = knix_execution_add_segment(&plan, s, limit);
+    COVER(ok && n == 31 && limit == BUDGET);
     COVER(!ok && n == 32);
-    COVER(!ok && n == 0);
+    COVER(!ok && n == 0 && old <= limit);
+    COVER(!ok && old > limit);
     REQUIRE(plan.entry_g.value_g == initial.entry_g.value_g &&
             plan.program_headers_g.value_g == initial.program_headers_g.value_g &&
             plan.header_count_g == initial.header_count_g &&
@@ -173,7 +175,7 @@ void segments(void) {
     REQUIRE(s.permissions_g <= 7 && (s.permissions_g & 3) != 3, "no writable executable segment");
     PageRange pages = knix_execution_page_range(s.address_g, s.memory_size_g);
     REQUIRE(plan.mapped_bytes_g == old + (pages.limit_g - pages.start_g) &&
-            plan.mapped_bytes_g <= BUDGET, "exact page accounting within budget");
+            plan.mapped_bytes_g <= limit, "exact page accounting within budget");
     REQUIRE(pages.limit_g <= 0x500000000000ULL || pages.start_g >= 0x500010000000ULL, "arena excluded");
     REQUIRE(pages.limit_g <= 0x6fffffeff000ULL || pages.start_g >= 0x700000000000ULL, "stack and guard excluded");
     for (unsigned index = 0; index < n; index++) {
@@ -187,7 +189,7 @@ void segments(void) {
 #ifndef CONTROLLER
 static int grant_valid(SchedulingGrant g) {
     return g.nice_g <= 40 && g.realtime_g <= 99 && g.deadline_g <= 1 &&
-           g.mem_limit_mb_g <= 256 && (g.max_fds_g == 0 || (g.max_fds_g >= 8 && g.max_fds_g <= 256)) &&
+           g.mem_limit_mb_g <= 2047 && (g.max_fds_g == 0 || (g.max_fds_g >= 8 && g.max_fds_g <= 256)) &&
            g.max_procs_g <= 64;
 }
 
@@ -195,8 +197,8 @@ void grants(void) {
     uint64_t word;
     uint8_t valid;
     SchedulingGrant decoded = knix_limit_calls_unpack_grant(word, &valid);
-    REQUIRE(decoded.nice_g == (word & 255) && decoded.mem_limit_mb_g == ((word >> 8) & 511) &&
-            decoded.max_fds_g == ((word >> 17) & 511) && decoded.realtime_g == ((word >> 32) & 255) &&
+    REQUIRE(decoded.nice_g == (word & 255) && decoded.mem_limit_mb_g == ((word >> 8) & 2047) &&
+            decoded.max_fds_g == ((word >> 19) & 511) && decoded.realtime_g == ((word >> 32) & 255) &&
             decoded.max_procs_g == ((word >> 40) & 255) && decoded.deadline_g == (word >> 63),
             "wire fields are independent");
     REQUIRE(!decoded.output_limit_mb_g && !decoded.timeout_ms_g, "no out-of-band limits injected");
@@ -212,7 +214,52 @@ void grants(void) {
             g.realtime_g == decoded.realtime_g && g.mem_limit_mb_g == decoded.mem_limit_mb_g &&
             g.max_fds_g == decoded.max_fds_g && g.max_procs_g == decoded.max_procs_g,
             "grant round trip preserves all six fields");
-    COVER(valid && g.deadline_g && g.max_fds_g == 256 && g.mem_limit_mb_g == 256 && g.max_procs_g == 16);
-    COVER(valid && g.deadline_g && g.max_fds_g == 256 && g.mem_limit_mb_g == 256 && g.max_procs_g == 64);
+    COVER(valid && g.deadline_g && g.max_fds_g == 256 && g.mem_limit_mb_g == 2047 && g.max_procs_g == 16);
+    COVER(valid && g.deadline_g && g.max_fds_g == 256 && g.mem_limit_mb_g == 2047 && g.max_procs_g == 64);
+}
+
+void snapshot(void) {
+    SnapshotHeader hdr;
+    uint16_t host_arch;
+    uint32_t host_page;
+    uint64_t host_feat, total_len;
+    SnapshotError herr = knix_snapshot_domain_validate_header(&hdr, host_arch, host_page, host_feat, total_len);
+    if (herr.tag == 0) {
+        REQUIRE(hdr.magic_g == 0x50414e5358494e4bULL && hdr.version_g == 1, "valid snapshot magic and version");
+        REQUIRE((hdr.arch_g == 62 || hdr.arch_g == 183) && hdr.arch_g == host_arch, "exact arch match");
+        REQUIRE(hdr.page_size_g == 4096 && host_page == 4096, "strict 4KiB page size");
+        REQUIRE(hdr.cpu_features_hash_g != 0 && hdr.cpu_features_hash_g == host_feat, "exact CPU feature match");
+        REQUIRE(total_len >= 96 && total_len - 96 == hdr.payload_len_g && hdr.payload_len_g > 0 && hdr.payload_len_g <= 301989888ULL,
+                "exact file length and bounded payload");
+    }
+    COVER(herr.tag == 0);
+    COVER(herr.tag != 0 && hdr.arch_g != host_arch);
+
+    uint64_t vaddr, data_off, plen;
+    uint32_t perms;
+    SnapshotError perr = knix_snapshot_domain_validate_page_entry(vaddr, perms, data_off, plen);
+    if (perr.tag == 0) {
+        REQUIRE((vaddr & 4095ULL) == 0 && vaddr >= 0x10000ULL && vaddr <= 0x7ffffffff000ULL - 4096ULL,
+                "aligned in-bounds guest page");
+        REQUIRE(perms <= 7 && plen <= 301989888ULL && data_off <= plen && plen - data_off >= 4096ULL,
+                "bounded page offset without overflow");
+    }
+    COVER(perr.tag == 0);
+    COVER(perr.tag != 0 && (vaddr & 4095ULL) != 0);
+
+    uint8_t fkind;
+    uint8_t is_ext;
+    ASSUME(is_ext <= 1);
+    SnapshotError ferr = knix_snapshot_domain_validate_fd_kind(fkind, is_ext);
+    if (is_ext || fkind == 4) {
+        REQUIRE(ferr.tag != 0, "active external socket always rejected fail-closed");
+    }
+    COVER(ferr.tag == 0);
+
+    uint8_t pol, lock;
+    ASSUME(pol <= 1 && lock <= 1);
+    SnapshotError oerr = knix_snapshot_domain_validate_restore_order(pol, lock);
+    REQUIRE((oerr.tag == 0) == (pol && lock), "policy and sandbox lock required before restore");
+    COVER(oerr.tag != 0);
 }
 #endif

@@ -13,6 +13,10 @@ typedef struct { k_u16 e[32]; } a32_u16;
 typedef struct { k_u64 e[2]; } a2_u64;
 typedef struct { k_u64 e[4]; } a4_u64;
 typedef struct { k_u64 e[6]; } a6_u64;
+typedef a32_u16 *r_a32_u16;
+typedef a2_u64 *r_a2_u64;
+typedef a4_u64 *r_a4_u64;
+typedef a6_u64 *r_a6_u64;
 typedef struct { r_u64 root_g; r_u64 lock_g; r_u64 scratch_g; } WorkspaceModel;
 
 #define K_UNREACHABLE(...) __CPROVER_assert(0, "unreachable")
@@ -31,27 +35,27 @@ static k_u64 lock_handle, close_handle;
 static k_u32 lock_flags, lock_reserved, lock_low, lock_high;
 static k_u64 lock_ov[4];
 
-static k_u64 copy_words(k_u64 dst, const k_u64 *src, k_u64 n) {
+static k_u64 copy_words(k_u64 dst, const a2_u64 *src, k_u64 n) {
     __CPROVER_assert(dst == (k_u64)(scratch_mem) && n == 16, "unicode string header copy");
-    memcpy((void *)dst, src, (size_t)n);
+    memcpy((void *)dst, src->e, (size_t)n);
     return dst;
 }
 
-static k_u64 copy_wide(k_u64 dst, const k_u16 *src, k_u64 n) {
+static k_u64 copy_wide(k_u64 dst, const a32_u16 *src, k_u64 n) {
     __CPROVER_assert(dst == (k_u64)(scratch_mem + 16) && n == 40, "stream wide name copy");
-    memcpy((void *)dst, src, (size_t)n);
+    memcpy((void *)dst, src->e, (size_t)n);
     return dst;
 }
 
-static k_i32 mock_nt_create(k_u64 *handle, k_u32 access, const k_u64 *attr, k_u64 *status,
+static k_i32 mock_nt_create(k_u64 *handle, k_u32 access, const a6_u64 *attr, a2_u64 *status,
                             k_u64 alloc, k_u32 file_attr, k_u32 share, k_u32 disp,
                             k_u32 opts, k_u64 ea, k_u32 ea_size) {
     (void)status; (void)alloc; (void)file_attr; (void)ea; (void)ea_size;
     create_calls++;
-    create_obj_len = attr[0];
-    create_root = attr[1];
-    create_name_ptr = attr[2];
-    create_attr_flags = attr[3];
+    create_obj_len = attr->e[0];
+    create_root = attr->e[1];
+    create_name_ptr = attr->e[2];
+    create_attr_flags = attr->e[3];
     create_access = access;
     create_share = share;
     create_disp = disp;
@@ -63,14 +67,14 @@ static k_i32 mock_nt_create(k_u64 *handle, k_u32 access, const k_u64 *attr, k_u6
 }
 
 static k_i32 mock_lock_file(k_u64 handle, k_u32 flags, k_u32 reserved,
-                            k_u32 low, k_u32 high, k_u64 *overlap) {
+                            k_u32 low, k_u32 high, a4_u64 *overlap) {
     lock_calls++;
     lock_handle = handle;
     lock_flags = flags;
     lock_reserved = reserved;
     lock_low = low;
     lock_high = high;
-    for (int i = 0; i < 4; i++) lock_ov[i] = overlap[i];
+    for (int i = 0; i < 4; i++) lock_ov[i] = overlap->e[i];
     return lock_ok_in;
 }
 

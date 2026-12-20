@@ -14,11 +14,29 @@ def one(text, pattern):
     return matches[0]
 
 
-planner = one(source, r"^static k_i64 knix_elf_plan_reader_g\d+(?:_\d+)?\([^\n]+\) \{.*?^\}")
-tail = one(planner, r"(^    if \([^\n]*candidate_g\.segments_g\.len[^\n]*\n    if \(entryless_object_g\).*?)^    \(\*link_g\) = links_g;")
-# Keep the failure return and successful plan assignment verbatim. Only the
-# unrelated link output and unreachable epilogue following that store are omitted.
-one(planner, r"^    \(\*link_g\) = links_g;\n    (t\d+) = 0;\n    return \1;\n    K_UNREACHABLE")
+planners = re.findall(r"^static k_i64 knix_elf_plan_reader_g\d+(?:_\d+)?\([^\n]+\) \{.*?^\}", source, re.M | re.S)
+if not planners:
+    raise ValueError("expected at least one knix_elf_plan_reader definition")
+
+def normalize_tail(text):
+    text = re.sub(r"\bt\d+\b", "tN", text)
+    return re.sub(r"\bL\d+\b", "LN", text)
+
+canonical_norm = None
+planner = planners[0]
+tail = None
+for candidate in planners:
+    cand_tail = one(candidate, r"(^    if \([^\n]*candidate_g\.segments_g\.len[^\n]*\n    if \(entryless_object_g\).*?)^    \(\*link_g\) = links_g;")
+    # Keep the failure return and successful plan assignment verbatim. Only the
+    # unrelated link output and unreachable epilogue following that store are omitted.
+    one(candidate, r"^    \(\*link_g\) = links_g;\n    (t\d+) = 0;\n    return \1;\n    K_UNREACHABLE")
+    norm = normalize_tail(cand_tail)
+    if canonical_norm is None:
+        canonical_norm = norm
+        planner = candidate
+        tail = cand_tail
+    elif norm != canonical_norm:
+        raise ValueError("monomorphized knix_elf_plan_reader decision tails diverged")
 if target == "windows":
     print(one(source, r"^static uint8_t knix_execution_contains_entry_g\d+\([^\n]*\) \{.*?^\}"))
     one(tail, r"knix_execution_contains_entry_g\d+\(&candidate_g\)")

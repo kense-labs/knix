@@ -36,6 +36,13 @@ static uint64_t checked_range_u(uint64_t v, uint64_t hi) {
     return v;
 }
 #define K_RANGE_U(v, hi, ...) checked_range_u((v), (hi))
+static int64_t checked_range_s(int64_t v, int64_t lo, int64_t hi) {
+    __CPROVER_assert(v >= lo && v <= hi, "signed conversion in range");
+    return v;
+}
+#define K_RANGE(v, lo, hi, ...) checked_range_s((v), (lo), (hi))
+static uint8_t k_sub_u8(uint8_t a, uint8_t b) { return (uint8_t)(a - b); }
+static uint32_t k_sub_u32(uint32_t a, uint32_t b) { return a - b; }
 static uint16_t k_shl_u16(uint16_t a, int64_t n) { return (uint16_t)(a << (n & 15)); }
 static uint32_t k_shl_u32(uint32_t a, int64_t n) { return a << (n & 31); }
 static uint32_t k_shr_u32(uint32_t a, int64_t n) { return a >> (n & 31); }
@@ -56,6 +63,18 @@ static int64_t k_sub_i64(int64_t a, int64_t b, const char *f, int l) {
     __CPROVER_assert(r >= INT64_MIN && r <= INT64_MAX, "i64 sub overflow");
     return (int64_t)r;
 }
+static int64_t k_mul_i64(int64_t a, int64_t b, const char *f, int l) {
+    (void)f; (void)l;
+    __int128 r = (__int128)a * (__int128)b;
+    __CPROVER_assert(r >= INT64_MIN && r <= INT64_MAX, "i64 mul overflow");
+    return (int64_t)r;
+}
+static int64_t k_div_i64(int64_t a, int64_t b, const char *f, int l) {
+    (void)f; (void)l;
+    __CPROVER_assert(b != 0, "i64 div by zero");
+    return a / b;
+}
+#define K_E_SLICE 2
 """)
 
 # Extract enums for Decision and InsnClass
@@ -80,6 +99,12 @@ FUNCS = [
     "knix_ssh_agent_classify_client_message",
     "knix_ssh_agent_validate_endpoint",
     "knix_arm64_user_classify_insn",
+    "k_eq_knix_arm64_user_InsnClass",
+    "knix_arm64_user_read_le32",
+    "knix_arm64_user_write_le32",
+    "knix_arm64_user_encode_branch_rel26",
+    "knix_arm64_user_validate_and_patch_segment",
+    "knix_program_budget_parse",
 ]
 
 body_parts = []

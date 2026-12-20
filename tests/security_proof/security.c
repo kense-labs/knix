@@ -229,3 +229,105 @@ void proof_ssh_agent(void) {
     __CPROVER_cover(ok && is_win && elen > 9);
 #endif
 }
+
+/* 5. Bounded AArch64 segment validator/rewriter & B-rel26 encoder proof. */
+void proof_aarch64_segment_patch(void) {
+    /* 5a. Exact B rel26 alignment & range round-trip proof */
+    uint64_t from_va = nondet_u64();
+    uint64_t to_va = nondet_u64();
+    uint8_t br_ok = 0;
+    uint32_t br = knix_arm64_user_encode_branch_rel26(from_va, to_va, &br_ok);
+    if ((from_va & 3ull) != 0ull || (to_va & 3ull) != 0ull) {
+        __CPROVER_assert(!br_ok, "unaligned branch endpoints rejected");
+    }
+    if (br_ok) {
+        __CPROVER_assert((br >> 26) == 5u, "encoded opcode is AArch64 B imm26");
+        int32_t imm26 = (int32_t)(br & 0x03ffffffu);
+        if (imm26 & 0x02000000) imm26 |= (int32_t)0xfc000000u;
+        uint64_t target = (imm26 >= 0)
+            ? (from_va + (uint64_t)imm26 * 4ull)
+            : (from_va - (uint64_t)(-(int64_t)imm26) * 4ull);
+        __CPROVER_assert(target == to_va, "encoded B rel26 round-trips to exact target");
+    }
+
+    /* 5b. Segment validate_and_patch_segment over arbitrary 0..=12 byte code buffers */
+    uint8_t orig[12];
+    uint8_t code[12];
+    for (int i = 0; i < 12; i++) {
+        orig[i] = nondet_u8();
+        code[i] = orig[i];
+    }
+    int64_t clen = (int64_t)(nondet_u8() % 13u);
+    uint64_t base_va = 0x10000000ull + (uint64_t)(nondet_u8() & 7u);
+    uint64_t tramp_va = nondet_bool() ? 0ull : (0x10000000ull + 0x2000ull);
+    uint8_t seg_ok = 0;
+    int64_t patched = knix_arm64_user_validate_and_patch_segment(code, clen, base_va, tramp_va, &seg_ok);
+
+    if ((clen & 3) != 0 || (base_va & 3ull) != 0ull) {
+        __CPROVER_assert(!seg_ok, "unaligned segment length or base_va rejected");
+    } else if (seg_ok) {
+        __CPROVER_assert(patched >= 0 && patched <= clen / 4, "patched count bounded");
+        for (int64_t off = 0; off < clen; off += 4) {
+            uint32_t w_in = (uint32_t)orig[off] | ((uint32_t)orig[off + 1] << 8) |
+                            ((uint32_t)orig[off + 2] << 16) | ((uint32_t)orig[off + 3] << 24);
+            uint32_t w_out = (uint32_t)code[off] | ((uint32_t)code[off + 1] << 8) |
+                             ((uint32_t)code[off + 2] << 16) | ((uint32_t)code[off + 3] << 24);
+            /* No input instruction was Forbidden */
+            __CPROVER_assert(knix_arm64_user_classify_insn(w_in).tag != 4,
+                             "no Forbidden instruction accepted");
+            /* No raw SVC/HVC/SMC/HLT/ERET/EL1 system instruction survives in output */
+            __CPROVER_assert((w_out & 0xffe0001fu) != 0xd4000001u, "zero raw SVC survives");
+            __CPROVER_assert((w_out & 0xffe0001fu) != 0xd4000002u, "zero HVC survives");
+            __CPROVER_assert((w_out & 0xffe0001fu) != 0xd4000003u, "zero SMC survives");
+            __CPROVER_assert((w_out & 0xffc00000u) != 0xd6800000u, "zero ERET survives");
+        }
+    }
+
+#ifdef WITNESSES
+    __CPROVER_cover(br_ok && to_va < from_va);
+    __CPROVER_cover(!br_ok && (from_va & 3ull) == 0ull && (to_va & 3ull) == 0ull);
+    __CPROVER_cover(seg_ok && clen == 8 && patched >= 1);
+    __CPROVER_cover(!seg_ok && clen == 4 && (base_va & 3ull) == 0ull);
+#endif
+}
+
+/* 6. Production program_budget::parse exact bounds & input-validation proof. */
+void proof_program_budget_bounds(void) {
+    uint8_t raw[4];
+    for (int i = 0; i < 4; i++) raw[i] = nondet_u8();
+    int64_t len = (int64_t)(nondet_u8() % 5u);
+    int64_t bytes = knix_program_budget_parse(raw, len);
+
+    const int64_t MIB = 1024LL * 1024LL;
+    if (len == 0 || len > 3) {
+        __CPROVER_assert(bytes == 0, "empty or >3 digit budget rejected");
+    }
+    if (bytes != 0) {
+        __CPROVER_assert(bytes >= 64LL * MIB && bytes <= 512LL * MIB,
+                         "accepted budget strictly in [64 MiB, 512 MiB]");
+        __CPROVER_assert((bytes % MIB) == 0, "accepted budget is exact MiB multiple");
+        for (int64_t i = 0; i < len; i++) {
+            __CPROVER_assert(raw[i] >= '0' && raw[i] <= '9', "accepted budget is pure ASCII digits");
+        }
+    }
+    if (len == 2 && raw[0] == '6' && raw[1] == '4') {
+        __CPROVER_assert(bytes == 64LL * MIB, "lower boundary 64 MiB accepted");
+    }
+    if (len == 2 && raw[0] == '6' && raw[1] == '3') {
+        __CPROVER_assert(bytes == 0, "below-lower boundary 63 MiB rejected");
+    }
+    if (len == 3 && raw[0] == '5' && raw[1] == '1' && raw[2] == '2') {
+        __CPROVER_assert(bytes == 512LL * MIB, "upper boundary 512 MiB accepted");
+    }
+    if (len == 3 && raw[0] == '5' && raw[1] == '1' && raw[2] == '3') {
+        __CPROVER_assert(bytes == 0, "above-upper boundary 513 MiB rejected");
+    }
+
+#ifdef WITNESSES
+    __CPROVER_cover(bytes == 64LL * MIB);
+    __CPROVER_cover(bytes == 512LL * MIB);
+    __CPROVER_cover(bytes == 0 && len == 2 && raw[0] == '6' && raw[1] == '3');
+    __CPROVER_cover(bytes == 0 && len == 3 && raw[0] == '5' && raw[1] == '1' && raw[2] == '3');
+    __CPROVER_cover(bytes == 0 && len == 4);
+#endif
+}

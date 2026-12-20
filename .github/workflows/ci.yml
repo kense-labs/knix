@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [formal, entry_proof]
+        suite: [formal, entry_proof, security_proof]
     steps:
       - uses: actions/checkout@v4
       - name: Verify generated policy and ELF functions
@@ -57,6 +57,21 @@ jobs:
             build/entry-proof/report.json
             build/workspace-proof/
             build/delivery-proof/
+            build/security-proof/
+
+  tlc-sandbox-net:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Run TLC on knix_sandbox_net.tla + knix_lifecycle.tla and 11 invariant mutants
+        run: |
+          curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          TLA2TOOLS_JAR=/tmp/tla2tools.jar bash tests/formal/verify_tla.sh
 
   contracts:
     strategy:
@@ -69,6 +84,10 @@ jobs:
       - name: Install the Linux ABI fixture toolchain
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools libssl-dev sqlite3 git gcc python3 coreutils dash
+      - uses: mlugg/setup-zig@v2
+        if: runner.os == 'macOS'
+        with:
+          version: 0.16.0
       - name: Build and verify contracts
         env:
           KNIX_STRICT_APPS: "1"
@@ -99,6 +118,22 @@ jobs:
           python3 tests/entry_proof/inspect_entry.py build/knix
           python3 tests/check_entry_matrix.py
           python3 tests/entry_matrix.py build/knix > build/entry-matrix.json
+      - name: Run C controller and contracts ASan + UBSan gate & 50k parser fuzz regression
+        run: |
+          bash tests/verify_sanitizers.sh
+          bash tests/fuzz/run_regression.sh 50000
+      - name: Run live adversarial security escape suite
+        run: python3 tests/security_escape_e2e.py --knix build/knix
+      - name: Run POSIX socket semantics E2E suite (Linux)
+        if: runner.os == 'Linux'
+        run: python3 tests/net_posix_e2e.py --knix build/knix
+      - name: Run Darwin ARM64 guest execution E2E suite
+        if: runner.os == 'macOS'
+        run: |
+          python3 tests/darwin_e2e.py
+          python3 tests/darwin_events.py
+          python3 tests/darwin_locks.py
+          python3 tests/darwin_program_budget.py
       - name: Compare native and guest vector transfers
         if: runner.os == 'Linux'
         run: |
@@ -591,6 +626,8 @@ jobs:
         run: |
           .\windows-admission-test.exe .\knix.exe .\hello-x86-64.elf .\hello-aarch64.elf .\dynamic-x86-64.elf .\static-musl-x86-64.elf .\interpreter.so .\files-x86-64.elf
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Windows live adversarial security escape suite
+        run: python tests/security_escape_e2e.py --knix suite/knix.exe
       - run: python -m pip install psutil==7.2.2
       - name: Record controller modules during Windows guest execution
         run: python tests/windows_inventory.py suite/knix.exe suite/concurrent.elf delivery-candidate/dependencies.json suite/windows-host.json

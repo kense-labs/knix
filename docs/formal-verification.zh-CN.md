@@ -1,6 +1,6 @@
 # 授权、资源限额和 ELF 装载的形式化验证
 
-开发构建采用 CBMC 6.11.0 检查 K 0.4.1 生成的 C 函数。验证入口为 [check.sh](../tests/formal/check.sh)，断言与输入前提见 [contracts.c](../tests/formal/contracts.c)。安装 CBMC 并确保 cc 和 Python 3 可用后，在仓库根目录执行以下命令。
+开发构建采用 CBMC 6.11.0 检查当前固定工具链（`scripts/toolchain.sh`，`K 0.8.3`；历史 2026-12-12 归档证据由 `K 0.4.1` 生成）生成的 C 函数。验证入口为 [check.sh](../tests/formal/check.sh)、[entry_proof/check.sh](../tests/entry_proof/check.sh)、[security_proof/check.sh](../tests/security_proof/check.sh) 与 TLA+ [verify_tla.sh](../tests/formal/verify_tla.sh)，断言与输入前提见 [contracts.c](../tests/formal/contracts.c)。安装 CBMC 并确保 cc 和 Python 3 可用后，在仓库根目录执行以下命令。
 
 ```sh
 CBMC=cbmc tests/formal/check.sh

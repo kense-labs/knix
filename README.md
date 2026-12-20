@@ -3,11 +3,12 @@
 [简体中文](README.zh-CN.md)
 
 Knix is an independently implemented library OS written in K. It runs Linux
-ELF programs on x86-64 and AArch64 Linux hosts. The Windows x64 user-mode build
-runs supported x86-64 Linux ELF programs in AppContainer processes using Win32
-user-mode APIs. On Windows 11 and Windows Server 2025, a dynamically linked
-fixture ran with an explicitly granted glibc interpreter and exercised
-thread-local storage. Knix builds, runs, and tests directly on the host.
+ELF programs without hardware virtualization on **Linux (x86-64 / AArch64)**,
+**macOS Apple Silicon (AArch64, Seatbelt + AArch64 SFI)**, and **Windows x64**
+(AppContainer + Win32 user-mode APIs). On Windows 11 and Windows Server 2025,
+a dynamically linked fixture ran with an explicitly granted glibc interpreter
+and exercised thread-local storage. Knix builds, runs, and tests directly on
+the host.
 
 ## Test candidates
 
@@ -15,10 +16,15 @@ On Linux, use `--rw-exclusive HOST_DIRECTORY` for single-writer data. Ordinary `
 
 The [candidate guide](docs/candidate.md) covers installation, checksums,
 examples and rollback. See the [qualification record](docs/qualification.md)
-for release gates. CI tests Linux x86-64 and ARM64 execution, Windows x64
-AppContainer execution and macOS ARM64 inspection. The Windows pipeline suite
-runs pinned Ubuntu Bash, cat and tr. Host networking remains unavailable.
-Use trusted evaluation workloads pending independent isolation review.
+for release gates. CI tests Linux x86-64 and ARM64 execution, macOS ARM64 guest execution and
+inspection (`tests/darwin_*.py`), Windows x64 AppContainer execution, CBMC
+formal & security proofs (`tests/formal/check.sh`, `tests/entry_proof/check.sh`,
+`tests/security_proof/check.sh`), TLA+/TLC (`tests/formal/verify_tla.sh`), and
+ASan/UBSan (`tests/verify_sanitizers.sh`). Default execution is `--net offline`
+with explicit opt-in `--net loopback`, `--net pod:<route>`, or `--net online`
+with `--block-private`. Windows 11 bare-metal 32-way concurrency exit remains
+HOLD pending host-module mitigation. Use trusted evaluation workloads pending
+independent isolation review.
 See the [enterprise GA plan](docs/enterprise-ga.zh-CN.md) and [formal verification scope](docs/formal-verification.zh-CN.md) (Chinese).
 
 Development packages include JSON diagnostics through `knix version --json`,

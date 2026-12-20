@@ -90,7 +90,7 @@ GuestDnsReply(contains_private) ==
     /\ guest_replies < 3
     /\ net_mode = "online"
     /\ LET rewritten_refused == block_private /\ contains_private
-       IN /\ dns_private_leaked' = dns_private_leaked \/ (contains_private /\ block_private /\ ~rewritten_refused)
+       IN /\ dns_private_leaked' = (dns_private_leaked \/ (contains_private /\ block_private /\ ~rewritten_refused))
           /\ guest_replies' = guest_replies + 1
     /\ UNCHANGED <<platform, phase, sfi_ok, hv_used, net_mode, block_private, ssh_enabled,
                    host_net_contacts, host_ssh_opcodes>>
