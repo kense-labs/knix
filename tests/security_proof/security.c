@@ -331,3 +331,39 @@ void proof_program_budget_bounds(void) {
     __CPROVER_cover(bytes == 0 && len == 4);
 #endif
 }
+
+/* 12. Windows WSAPoll revents -> Linux POLL/EPOLL readiness translation proof. */
+void proof_windows_wsapoll_readiness_map(void) {
+    uint64_t rev = nondet_u64();
+    uint64_t lev = knix_net_policy_wsapoll_revents_to_linux(rev);
+    /* Only valid Linux POLL/EPOLL mask bits may ever be set. */
+    const uint64_t allowed = 0x041ULL | 0x104ULL | 0x008ULL | 0x010ULL | 0x020ULL | 0x2000ULL;
+    __CPROVER_assert((lev & ~allowed) == 0ULL, "no unknown event bits emitted");
+    if ((rev & 0x0300ULL) != 0ULL) {
+        __CPROVER_assert((lev & 0x041ULL) == 0x041ULL, "POLLRDNORM/RDBAND maps to POLLIN|POLLRDNORM");
+    }
+    if ((rev & 0x0010ULL) != 0ULL) {
+        __CPROVER_assert((lev & 0x104ULL) == 0x104ULL, "POLLWRNORM maps to POLLOUT|POLLWRNORM");
+    }
+    if ((rev & 0x0001ULL) != 0ULL) {
+        __CPROVER_assert((lev & 0x008ULL) == 0x008ULL, "Winsock POLLERR always preserved");
+    }
+    if ((rev & 0x0002ULL) != 0ULL) {
+        __CPROVER_assert((lev & (0x041ULL | 0x010ULL | 0x2000ULL)) == (0x041ULL | 0x010ULL | 0x2000ULL),
+                         "Winsock POLLHUP maps to READABLE|POLLHUP|POLLRDHUP");
+    }
+    if ((rev & 0x0004ULL) != 0ULL) {
+        __CPROVER_assert((lev & 0x020ULL) == 0x020ULL, "Winsock POLLNVAL always preserved");
+    }
+    if ((rev & 0x0317ULL) == 0ULL) {
+        __CPROVER_assert(lev == 0ULL, "unrecognized or zero revents maps cleanly to 0");
+    }
+#ifdef WITNESSES
+    __CPROVER_cover(lev == 0ULL);
+    __CPROVER_cover((lev & 0x041ULL) != 0ULL && (lev & 0x010ULL) == 0ULL);
+    __CPROVER_cover((lev & 0x104ULL) != 0ULL);
+    __CPROVER_cover((lev & 0x008ULL) != 0ULL);
+    __CPROVER_cover((lev & (0x010ULL | 0x2000ULL)) == (0x010ULL | 0x2000ULL));
+    __CPROVER_cover((lev & 0x020ULL) != 0ULL);
+#endif
+}

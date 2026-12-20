@@ -44,6 +44,8 @@ import knix_core.domain.policy.grants;
 import knix_core.domain.policy.identity;
 import knix_core.domain.policy.net_policy;
 import knix_core.domain.policy.ssh_agent;
+import knix_core.domain.policy.syscall_filter;
+import knix_core.domain.policy.user_namespace;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.domain.resources.device_nodes;
 import knix_core.domain.resources.event_counters;
@@ -2335,4 +2337,114 @@ fn check_domain_modules() {
     assert(sv.entries.len == 2);
     knix_execution::remove_shared(sv, 0x10000, 0x15000);
     assert(sv.entries.len == 0);
+    assert(knix_net_policy::wsapoll_revents_to_linux(0) == 0);
+    assert(knix_net_policy::wsapoll_revents_to_linux(0x0100) == 0x041);
+    assert(knix_net_policy::wsapoll_revents_to_linux(0x0010) == 0x104);
+    assert(knix_net_policy::wsapoll_revents_to_linux(0x0001) == 0x008);
+    assert(knix_net_policy::wsapoll_revents_to_linux(0x0002) == (0x041 | 0x010 | 0x2000));
+    assert(knix_net_policy::wsapoll_revents_to_linux(0x0004) == 0x020);
+
+    // knix_filter (BPF syscall filter domain)
+    var fstore = knix_filter::Store {};
+    let bad_empty: u64[0] = [];
+    assert(!knix_filter::valid(bad_empty[..]));
+    let bad_op: u64[2] = [0x0000000000000099, ((knix_filter::ALLOW as u64) << 32) | 0x06];
+    assert(!knix_filter::valid(bad_op[..]));
+    let bad_ld: u64[2] = [(8 << 32) | 0x20, ((knix_filter::ALLOW as u64) << 32) | 0x06];
+    assert(!knix_filter::valid(bad_ld[..]));
+    let bad_ja: u64[2] = [(5 << 32) | 0x05, ((knix_filter::ALLOW as u64) << 32) | 0x06];
+    assert(!knix_filter::valid(bad_ja[..]));
+    let bad_jeq: u64[2] = [(1 << 16) | 0x15, ((knix_filter::ALLOW as u64) << 32) | 0x06];
+    assert(!knix_filter::valid(bad_jeq[..]));
+    let bad_ret: u64[1] = [(0x12340000 << 32) | 0x06];
+    assert(!knix_filter::valid(bad_ret[..]));
+    assert(knix_filter::append_filter(fstore, 0, bad_op[..]) == -22);
+    // Program 1: check arch (4), nr (0), arg0 (16), ALU ops (0x00/0x54/0x44/0xa4), jumps (0x05/0x15/0x25/0x35/0x45) -> ERRNO(1) on nr==99, else ALLOW
+    let p1: u64[13] = [
+        (4 << 32) | 0x20,                                    // ld arch
+        ((0xc00000b7 as u64) << 32) | (0 << 16) | (10 << 24) | 0x15,  // jeq AARCH64 ? +0 : +10 (KILL)
+        (16 << 32) | 0x20,                                   // ld arg0 low
+        (0xff << 32) | 0x54,                                 // and 0xff
+        (0x01 << 32) | 0x44,                                 // or 0x01
+        (0x02 << 32) | 0xa4,                                 // xor 0x02
+        (1 << 32) | (0 << 16) | (0 << 24) | 0x45,            // jset 1 -> +0
+        (0 << 32) | 0x00,                                    // ld #0
+        (0 << 32) | 0x05,                                    // ja +0
+        (0 << 32) | 0x20,                                    // ld nr
+        (99 << 32) | (1 << 16) | (0 << 24) | 0x15,           // jeq 99 ? +1 (ERRNO) : +0 (ALLOW)
+        ((knix_filter::ALLOW as u64) << 32) | 0x06,
+        (((knix_filter::ERRNO | 1) as u64) << 32) | 0x06,
+    ];
+    let h1 = knix_filter::append_filter(fstore, 0, p1[..]);
+    assert(h1 == 1 && knix_filter::ancestor(fstore, 0, h1) && knix_filter::ancestor(fstore, 1, h1) && !knix_filter::ancestor(fstore, 2, h1));
+    let fargs: u64[6] = [42, 0, 0, 0, 0, 0];
+    assert(knix_filter::decide(fstore, h1, 10, fargs[..]) == knix_filter::ALLOW);
+    assert(knix_filter::decide(fstore, h1, 99, fargs[..]) == (knix_filter::ERRNO | 1));
+    // Program 2 stacked on h1: TRAP on nr > 50, KILL on nr >= 200
+    let p2: u64[6] = [
+        (0 << 32) | 0x20,
+        (200 << 32) | (3 << 16) | (0 << 24) | 0x35, // jge 200 -> KILL
+        (50 << 32) | (1 << 16) | (0 << 24) | 0x25,  // jgt 50 -> TRAP
+        ((knix_filter::ALLOW as u64) << 32) | 0x06,
+        ((knix_filter::TRAP as u64) << 32) | 0x06,
+        ((knix_filter::KILL as u64) << 32) | 0x06,
+    ];
+    let h2 = knix_filter::append_filter(fstore, h1, p2[..]);
+    assert(h2 == 2 && knix_filter::ancestor(fstore, 1, h2));
+    assert(knix_filter::decide(fstore, h2, 10, fargs[..]) == knix_filter::ALLOW);
+    assert(knix_filter::decide(fstore, h2, 99, fargs[..]) == knix_filter::TRAP);
+    assert(knix_filter::decide(fstore, h2, 200, fargs[..]) == knix_filter::KILL);
+
+    // knix_user_ns (user namespace mapping & capability restriction domain)
+    var ur = knix_user_ns::Rights { effective: knix_user_ns::MAPPING_RIGHTS, permitted: knix_user_ns::MAPPING_RIGHTS };
+    assert(!knix_user_ns::restrict(ur, knix_user_ns::MAP_UID, 0));
+    assert(knix_user_ns::restrict(ur, knix_user_ns::MAP_UID | knix_user_ns::MAP_GID, knix_user_ns::MAPPING_RIGHTS));
+    var us = knix_user_ns::Scope { owner: 42, depth: 1, outer_uid: 1000, outer_gid: 1000 };
+    assert(knix_user_ns::inode(us) > 0x100000000);
+    let nonroot = knix_policy::launch_credentials(knix_policy::Identity { uid: 1000, gid: 1000 });
+    assert(!knix_user_ns::eligible(us, nonroot));
+    assert(knix_user_ns::visible(us).user.effective == knix_user_ns::OVERFLOW);
+    assert(knix_user_ns::file("/proc/self/uid_map") == .UserMap);
+    assert(knix_user_ns::file("/proc/self/gid_map") == .GroupMap);
+    assert(knix_user_ns::file("/proc/self/setgroups") == .SetGroups);
+    assert(knix_user_ns::file("/proc/self/other") == .None);
+    assert(knix_user_ns::write(us, 99, ur, .SetGroups, "deny\n") == -1);
+    assert(knix_user_ns::write(us, 42, ur, .SetGroups, "allow\n") == 6);
+    assert(knix_user_ns::write(us, 42, ur, .SetGroups, "bad\n") == -22);
+    assert(knix_user_ns::write(us, 42, ur, .GroupMap, "0 1000 1\n") == -1);
+    assert(knix_user_ns::write(us, 42, ur, .SetGroups, "deny\n") == 5);
+    assert(knix_user_ns::write(us, 42, ur, .SetGroups, "allow\n") == -1);
+    assert(knix_user_ns::write(us, 42, ur, .UserMap, "0 999 1\n") == -1);
+    assert(knix_user_ns::write(us, 42, ur, .UserMap, "0 1000 0\n") == -22);
+    assert(knix_user_ns::write(us, 42, ur, .UserMap, "0 1000 1\n") == 9);
+    assert(knix_user_ns::write(us, 42, ur, .UserMap, "0 1000 1\n") == -1);
+    assert(knix_user_ns::write(us, 42, ur, .GroupMap, "0 1000 1\n") == 9);
+    assert(knix_user_ns::write(us, 42, ur, .SetGroups, "deny\n") == -1);
+    assert(knix_user_ns::eligible(us, nonroot) && knix_user_ns::visible(us).user.effective == 0);
+
+    // knix_net_policy DNS reply inspection (A + AAAA + pointer compression + blocked private)
+    // Header(12) + Q: 1 'a' 0 QTYPE=1 QCLASS=1 (7) + A1(ptr 0xc00c, type=1, class=1, ttl=60, rdlen=4, 10.0.0.1)
+    let dns_v4_priv: u8[35] = [
+        0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0,
+        1, 97, 0, 0, 1, 0, 1,
+        0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 10, 0, 0, 1,
+    ];
+    assert(knix_net_policy::dns_reply_has_blocked_ip(dns_v4_priv[..], true));
+    assert(!knix_net_policy::dns_reply_has_blocked_ip(dns_v4_priv[..], false));
+    // AAAA ::1 (loopback)
+    let dns_v6_priv: u8[47] = [
+        0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0,
+        1, 97, 0, 0, 28, 0, 1,
+        0xc0, 0x0c, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+    ];
+    assert(knix_net_policy::dns_reply_has_blocked_ip(dns_v6_priv[..], true));
+    assert(!knix_net_policy::dns_reply_has_blocked_ip(dns_v6_priv[..], false));
+    // Public IPv4 93.184.216.34
+    let dns_v4_pub: u8[35] = [
+        0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0,
+        1, 97, 0, 0, 1, 0, 1,
+        0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34,
+    ];
+    assert(!knix_net_policy::dns_reply_has_blocked_ip(dns_v4_pub[..], true));
 }

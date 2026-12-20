@@ -48,6 +48,7 @@ verify proof_dns_refused 22
 verify proof_dns_inspect 18 --unwindset "${dns_fn}.0:3,${dns_fn}.1:3"
 verify proof_ssh_agent 20
 verify proof_program_budget_bounds 6
+verify proof_windows_wsapoll_readiness_map 2
 
 # Production Linux seccomp-bpf compiler CBMC verification (x86_64 + AArch64)
 "$K" -o "$out/bootstrap.c" --standalone --offline --debug knix_bootstrap.k
@@ -167,8 +168,13 @@ m10 = re.sub(r"(knix_program_budget_parse_g\d+\(.*?\(k_i64\)\()64(\))", r"\g<1>2
 assert m10 != h, "mutant 10 did not match"
 pathlib.Path("build/security-proof/m10/generated.h").parent.mkdir(parents=True, exist_ok=True)
 pathlib.Path("build/security-proof/m10/generated.h").write_text(m10)
+# Mutant 11: drop POLLRDHUP/POLLHUP on Winsock POLLHUP (0x0002 -> 0x0000) in wsapoll_revents_to_linux
+m11 = re.sub(r"(knix_net_policy_wsapoll_revents_to_linux_g\d+\(.*?&) \(k_u64\)\(2\)", r"\g<1> (k_u64)(0)", h, count=1, flags=re.S)
+assert m11 != h, "mutant 11 did not match"
+pathlib.Path("build/security-proof/m11/generated.h").parent.mkdir(parents=True, exist_ok=True)
+pathlib.Path("build/security-proof/m11/generated.h").write_text(m11)
 '
-for pair in "m1:proof_aarch64_sfi:5" "m2:proof_net_egress:5" "m3:proof_ssh_agent:20" "m4:proof_aarch64_segment_patch:14" "m10:proof_program_budget_bounds:6"; do
+for pair in "m1:proof_aarch64_sfi:5" "m2:proof_net_egress:5" "m3:proof_ssh_agent:20" "m4:proof_aarch64_segment_patch:14" "m10:proof_program_budget_bounds:6" "m11:proof_windows_wsapoll_readiness_map:2"; do
     mdir=${pair%%:*}
     rest=${pair#*:}
     fn=${rest%%:*}
@@ -210,4 +216,4 @@ for pair in "m7:proof_x64_sfi_decode_safety:17" "m8:proof_x64_sfi_decode_safety:
     grep -q 'VERIFICATION FAILED' "$out/$mdir.log"
     echo "security-proof/mutant-$mdir ($fn): CAUGHT (VERIFICATION FAILED)"
 done
-echo "ALL_11_SECURITY_PROOFS_AND_10_MUTANTS_PASSED"
+echo "ALL_12_SECURITY_PROOFS_AND_11_MUTANTS_PASSED"

@@ -289,12 +289,7 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
             if prc > 0 {
                 for j in n_wsa {
                     let rev = knix_elf::le16(pfds.data[..], j * 16 + 10) as u64;
-                    var lev: u64 = 0;
-                    if (rev & 0x0300) != 0 { lev |= 0x041; } // READABLE (POLLIN|POLLRDNORM)
-                    if (rev & 0x0010) != 0 { lev |= 0x104; } // WRITABLE (POLLOUT|POLLWRNORM)
-                    if (rev & 0x0001) != 0 { lev |= 0x008; } // POLLERR
-                    if (rev & 0x0002) != 0 { lev |= 0x041 | 0x010 | 0x2000; } // READABLE|POLLHUP|POLLRDHUP
-                    if (rev & 0x0004) != 0 { lev |= 0x020; } // POLLNVAL
+                    let lev = knix_net_policy::wsapoll_revents_to_linux(rev);
                     knix_stat::put_field(out_ev[..], pfd_to_idx[j] * 4, lev, 4);
                 }
             }

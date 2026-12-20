@@ -97,4 +97,38 @@ for mutant in dual_running profile_mismatch leak_on_idle timeout_leaves_parked; 
     echo "knix-tla/lifecycle-mutant-$mutant: CAUGHT (Invariant Safety is violated)"
 done
 
-echo "ALL_2_KNIX_TLA_SPECS_AND_11_MUTANTS_PASSED"
+# 3. Verify knix_windows_sfi_cache.tla (persistent SFI/plan cache fail-closed invalidation) + 4 mutants
+cp "$OLDPWD/tests/formal/knix_windows_sfi_cache.tla" "$OLDPWD/tests/formal/knix_windows_sfi_cache.cfg" "$tmp/"
+run_tlc_sfi() {
+    "$JAVA_BIN" -Djava.io.tmpdir="$tmp" -cp "$jar" tlc2.TLC -workers 2 -cleanup -config knix_windows_sfi_cache.cfg knix_windows_sfi_cache.tla >"$1.log" 2>&1
+}
+run_tlc_sfi sfi_base || { cat sfi_base.log; exit 1; }
+grep -q 'Model checking completed. No error has been found.' sfi_base.log
+grep -q '0 states left on queue' sfi_base.log
+grep 'distinct states found' sfi_base.log
+
+cp knix_windows_sfi_cache.tla sfi_original
+for mutant in stale_image_reuse keep_after_mutate keep_after_error skip_fresh_stack; do
+    case "$mutant" in
+        stale_image_reuse)
+            sed 's/planReady'\'' = IF changed THEN FALSE ELSE planReady/UNCHANGED planReady/' sfi_original ;;
+        keep_after_mutate)
+            sed 's/LET keep == (~reqError \/\\ ~codeMutated \/\\ ~timeSlicing)/LET keep == (~reqError \/\\ ~timeSlicing)/' sfi_original ;;
+        keep_after_error)
+            sed 's/LET keep == (~reqError \/\\ ~codeMutated \/\\ ~timeSlicing)/LET keep == (~codeMutated \/\\ ~timeSlicing)/' sfi_original ;;
+        skip_fresh_stack)
+            sed 's/stackFresh'\'' = TRUE/stackFresh'\'' = FALSE/' sfi_original ;;
+    esac >knix_windows_sfi_cache.tla
+    if cmp -s sfi_original knix_windows_sfi_cache.tla; then
+        echo "ERROR: mutant $mutant did not modify knix_windows_sfi_cache.tla" >&2
+        exit 1
+    fi
+    if run_tlc_sfi "sfi_$mutant"; then
+        echo "ERROR: mutant $mutant survived TLC!" >&2
+        exit 1
+    fi
+    grep -q 'Invariant Safety is violated' "sfi_$mutant.log" || { cat "sfi_$mutant.log"; exit 1; }
+    echo "knix-tla/sfi-cache-mutant-$mutant: CAUGHT (Invariant Safety is violated)"
+done
+
+echo "ALL_3_KNIX_TLA_SPECS_AND_15_MUTANTS_PASSED"

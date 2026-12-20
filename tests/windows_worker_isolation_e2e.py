@@ -206,6 +206,14 @@ def main() -> int:
     knix_bin = str(Path(args.knix).resolve())
     assert Path(knix_bin).is_file(), f"knix not found: {knix_bin}"
 
+    def list_ac_artifacts() -> tuple[set[str], set[str]]:
+        pkg_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Packages"
+        tmp_dir = Path(os.environ.get("TEMP", ""))
+        pkgs = {p.name for p in pkg_dir.iterdir() if p.name.lower().startswith("knix.admit.")} if pkg_dir.is_dir() else set()
+        tmps = {p.name for p in tmp_dir.iterdir() if p.name.lower().startswith("knix.admit.")} if tmp_dir.is_dir() else set()
+        return pkgs, tmps
+
+    before_pkgs, before_tmps = list_ac_artifacts()
     with tempfile.TemporaryDirectory(prefix="knix-win-iso-") as td:
         src = Path(td) / "iso.c"
         elf = Path(td) / "iso.elf"
@@ -260,12 +268,18 @@ def main() -> int:
         finally:
             proc.stdin.close()
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=8)
             except subprocess.TimeoutExpired:
                 proc.terminate()
                 proc.wait(timeout=5)
 
-    print(f"[WIN-WORKER-ISO] PASS {len(seen_rnd)} warm invocations (data/bss/mmap/fd/env/AT_RANDOM/fork/mprotect/interleave)")
+    after_pkgs, after_tmps = list_ac_artifacts()
+    leaked_pkgs = sorted(after_pkgs - before_pkgs)
+    leaked_tmps = sorted(after_tmps - before_tmps)
+    assert not leaked_pkgs and not leaked_tmps, (
+        f"AppContainer/TEMP leak detected: pkgs={leaked_pkgs} tmps={leaked_tmps}"
+    )
+    print(f"[WIN-WORKER-ISO] PASS {len(seen_rnd)} warm invocations (data/bss/mmap/fd/env/AT_RANDOM/fork/mprotect/interleave, 0 AC/TEMP leaks)")
     return 0
 
 

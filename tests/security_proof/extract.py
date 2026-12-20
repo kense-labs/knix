@@ -95,6 +95,7 @@ FUNCS = [
     "knix_net_policy_skip_dns_name",
     "knix_net_policy_dns_reply_has_blocked_ip",
     "knix_net_policy_build_dns_refused_reply",
+    "knix_net_policy_wsapoll_revents_to_linux",
     "knix_ssh_agent_is_ascii_space",
     "knix_ssh_agent_classify_client_message",
     "knix_ssh_agent_validate_endpoint",

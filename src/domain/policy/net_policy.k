@@ -232,3 +232,15 @@ fn build_dns_refused_reply(req: const u8[:], out: u8[:]) -> i64 {
     }
     return DNS_HEADER_LEN;
 }
+
+// Translate Winsock WSAPoll revents bitmask to Linux POLL*/EPOLL* event mask.
+// Preserves error (POLLERR), peer hangup (POLLIN|POLLRDNORM|POLLHUP|POLLRDHUP), and POLLNVAL fail-closed.
+fn wsapoll_revents_to_linux(rev: u64) -> u64 {
+    var lev: u64 = 0;
+    if (rev & 0x0300) != 0 { lev |= 0x041; } // POLLIN | POLLRDNORM
+    if (rev & 0x0010) != 0 { lev |= 0x104; } // POLLOUT | POLLWRNORM
+    if (rev & 0x0001) != 0 { lev |= 0x008; } // POLLERR
+    if (rev & 0x0002) != 0 { lev |= 0x041 | 0x010 | 0x2000; } // READABLE | POLLHUP | POLLRDHUP
+    if (rev & 0x0004) != 0 { lev |= 0x020; } // POLLNVAL
+    return lev;
+}
