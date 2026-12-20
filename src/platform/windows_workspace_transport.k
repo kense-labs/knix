@@ -114,6 +114,7 @@ let SSH_WRITE: u64 = 54;
 let SSH_READ: u64 = 55;
 let SSH_CLOSE: u64 = 56;
 let NET_INTERFACES: u64 = 57;
+let NET_POLL: u64 = 58;
 let GROUP_LIMIT: u64 = 65536;
 let NOT_PERMITTED: i64 = -19;
 let TOO_MANY_LINKS: i64 = -20;
@@ -224,14 +225,14 @@ struct Link {
 
 fn read_request(link: Link) -> Request {
     var words: u64[8] = [0; 8];
-    knix_win::read_native_words(words[0], link.base, 64);
+    knix_win::read_native_word_slice(words[..], link.base, 64);
     return Request { words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7] };
 }
 
 fn send_reply(link: Link, reply: Reply) -> bool {
     let words: u64[14] = [reply.result as! u64, reply.size, reply.inode, reply.attributes, reply.device, reply.links,
                           reply.permissions, reply.valid, reply.accessed, reply.modified, reply.changed, reply.created, reply.allocation, reply.owners];
-    knix_win::copy_native_words(link.base, words[0], HEADER_BYTES);
+    knix_win::copy_native_word_slice(link.base, words[..], HEADER_BYTES);
     return knix_win::signal_event(link.events.reply) != 0;
 }
 
@@ -243,12 +244,12 @@ fn call(link: Link, request: Request, input: const u8[:], output: u8[:]) -> Repl
     let words: u64[8] = [request.operation, request.token, request.target, request.flags,
                          request.offset, request.count, request.path_length, request.extra];
     if input.len > 0 { knix_win::copy_native_bytes(link.base + HEADER_BYTES, input[0], input.len as u64); }
-    knix_win::copy_native_words(link.base, words[0], 64);
+    knix_win::copy_native_word_slice(link.base, words[..], 64);
     if knix_win::signal_event(link.events.request) == 0 || knix_win::wait(link.events.reply, 0xffffffff) != 0 {
         return Reply { result: FAILED };
     }
     var reply: u64[14] = [0; 14];
-    knix_win::read_native_words(reply[0], link.base, HEADER_BYTES);
+    knix_win::read_native_word_slice(reply[..], link.base, HEADER_BYTES);
     let result = reply[0] as! i64;
     if result > 0 && output.len > 0 {
         if result > output.len { return Reply { result: FAILED }; }

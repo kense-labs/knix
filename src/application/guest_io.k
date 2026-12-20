@@ -52,6 +52,7 @@ let FIONCLEX: u64 = 0x5450;
 let FIOCLEX: u64 = 0x5451;
 let PROC_FD_DIR: i64 = 99;
 let PROC_DIR: i64 = 98;
+let PROC_ROOT_DIR: i64 = 97;
 
 // shortcut: cwd tracked as normalized virtual path; if unlinked underneath, lookups fail cleanly with ENOENT.
 root struct ProcessFs {
@@ -221,6 +222,7 @@ fn resolve_base_path(files: const knix_resources::VirtualFiles&, ro_mounts: cons
     if desc.kind == .DeviceDirectory {
         if desc.resource == PROC_FD_DIR { return "/proc/self/fd", true, 0; }
         if desc.resource == PROC_DIR { return "/proc/self", true, 0; }
+        if desc.resource == PROC_ROOT_DIR { return "/proc", true, 0; }
         if desc.resource == knix_devices::PTS { return "/dev/pts", true, 0; }
         return "/dev", true, 0;
     }
@@ -298,7 +300,8 @@ fn match_proc_path(base: const u8[:], path: const u8[:], self_pid: i32, out_fd: 
     var norm: u8[>..] = [];
     if !knix_ro_mount_io::join_and_normalize(base, path, norm) { return 0; }
     let p = norm[..];
-    if p == "/proc" || p == "/proc/self" { return 1; }
+    if p == "/proc" { return 5; }
+    if p == "/proc/self" { return 1; }
     var pid_buf: u8[24] = [0; 24];
     let pid_len = format_u64_dec(if self_pid > 0 { self_pid as u64 } else { 1 }, pid_buf);
     var pid_prefix: u8[32] = [0; 32];
@@ -369,6 +372,7 @@ fn proc_fd_target(files: const knix_resources::VirtualFiles&, ro_mounts: const k
         if desc.resource == knix_devices::PTS { out.append("/dev/pts"); }
         else if desc.resource == PROC_FD_DIR { out.append("/proc/self/fd"); }
         else if desc.resource == PROC_DIR { out.append("/proc/self"); }
+        else if desc.resource == PROC_ROOT_DIR { out.append("/proc"); }
         else { out.append("/dev"); }
         return true;
     }
@@ -740,7 +744,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if slot < 0 || slot >= knix_resources::FD_LIMIT || ro_mounts.open_fds[slot] < 0 { return knix_abi::ERR_BADF; }
         if knix_ro_mount_io::is_read_only(ro_mounts, ro_mounts.open_mounts[slot]) { return knix_abi::ERR_ROFS; }
         if ro_mounts.open_mounts[slot] == knix_ro_mount_io::MEMFD_MOUNT &&
-           (length as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES {
+           (length as u64) > knix_ro_mount_io::memfd_limit(ro_mounts) {
             return knix_abi::ERR_FBIG;
         }
         if (length as u64) > fs.fsize_limit {
@@ -777,7 +781,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
         if m_idx == knix_ro_mount_io::MEMFD_MOUNT {
             let seals = knix_linux_ro_mounts::fcntl_cmd(ro_mounts.open_fds[slot], 1034, 0);
             if seals >= 0 && (seals & 4) != 0 { return knix_abi::ERR_PERM; }
-            if (end_off as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES { return knix_abi::ERR_FBIG; }
+            if (end_off as u64) > knix_ro_mount_io::memfd_limit(ro_mounts) { return knix_abi::ERR_FBIG; }
         }
         var cur_st = knix_linux_ro_mounts::HostStat {};
         if knix_ro_mount_io::refresh_stat(ro_mounts, slot, cur_st) < 0 { return knix_abi::ERR_IO; }
@@ -863,7 +867,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
             let m_idx = if slot >= 0 && slot < knix_resources::FD_LIMIT { ro_mounts.open_mounts[slot] } else { -1 };
             mount_filesystem(ro_mounts, m_idx)
         } else if description.kind == .DeviceDirectory || description.kind == .Character {
-            if description.resource == PROC_FD_DIR || description.resource == PROC_DIR {
+            if description.resource == PROC_FD_DIR || description.resource == PROC_DIR || description.resource == PROC_ROOT_DIR {
                 knix_statfs::Statistics { magic: knix_statfs::PROC, block_size: knix_execution::PAGE_SIZE, name_limit: 255, flags: knix_statfs::VALID | knix_statfs::READ_ONLY }
             } else if description.kind == .DeviceDirectory && description.resource == knix_devices::PTS {
                 devpts_filesystem()
@@ -941,6 +945,7 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     if description.kind == .DeviceDirectory {
         if call == knix_abi::SYS_LSEEK {
             let end_off = if description.resource == PROC_FD_DIR { 2 + table.allocation_limit }
+                          else if description.resource == PROC_ROOT_DIR { 3 }
                           else if description.resource == PROC_DIR { 2 }
                           else if description.resource == knix_devices::PTS { 2 + knix_resources::FD_LIMIT }
                           else { 5 + knix_devices::MINORS.len };
@@ -1068,7 +1073,7 @@ fn write_host_file(pid: i32, memory: const knix_execution::GuestMemory&, ro_moun
     var want = min(min(count_raw, MAX_IO), span) as i64;
     if (want as u64) > fs.fsize_limit - offset { want = (fs.fsize_limit - offset) as i64; }
     if ro_mounts.open_mounts[slot] == knix_ro_mount_io::MEMFD_MOUNT &&
-       (offset >= knix_ro_mount_io::MEMFD_MAX_BYTES || (want as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES - offset) {
+       (offset >= knix_ro_mount_io::memfd_limit(ro_mounts) || (want as u64) > knix_ro_mount_io::memfd_limit(ro_mounts) - offset) {
         return knix_abi::ERR_FBIG;
     }
     let copied = knix_memory::read(pid, buf_addr, buffer[..want]);
@@ -1371,9 +1376,10 @@ fn open_at_path(files: const knix_resources::VirtualFiles&,
         }
         var proc_fd: i64 = -1;
         let proc_kind = match_proc_path(base, path, fs.self_pid, proc_fd);
-        if proc_kind == 1 || proc_kind == 2 {
+        if proc_kind == 1 || proc_kind == 2 || proc_kind == 5 {
             if want_write { return knix_abi::ERR_ROFS; }
-            return fd_result(knix_resources::open_resource(table, .DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }, cloexec, status_flags));
+            let pres = if proc_kind == 2 { PROC_FD_DIR } else if proc_kind == 5 { PROC_ROOT_DIR } else { PROC_DIR };
+            return fd_result(knix_resources::open_resource(table, .DeviceDirectory, pres, cloexec, status_flags));
         }
         if want_write { return knix_abi::ERR_ROFS; }
         if from_host {
@@ -1395,9 +1401,10 @@ fn open_at_path(files: const knix_resources::VirtualFiles&,
         }
         var proc_fd: i64 = -1;
         let proc_kind = match_proc_path(base_no_mount, path, fs.self_pid, proc_fd);
-        if proc_kind == 1 || proc_kind == 2 {
+        if proc_kind == 1 || proc_kind == 2 || proc_kind == 5 {
             if want_write { return knix_abi::ERR_ROFS; }
-            return fd_result(knix_resources::open_resource(table, .DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }, cloexec, status_flags));
+            let pres = if proc_kind == 2 { PROC_FD_DIR } else if proc_kind == 5 { PROC_ROOT_DIR } else { PROC_DIR };
+            return fd_result(knix_resources::open_resource(table, .DeviceDirectory, pres, cloexec, status_flags));
         }
     }
     if want_write { return knix_abi::ERR_ROFS; }
@@ -1564,7 +1571,9 @@ fn read_device_directory(pid: i32, table: knix_resources::DescriptorTable&,
         knix_resources::seek(table, fd, offset);
         return used;
     }
-    let total_entries = if description.resource == PROC_DIR { 2 as u64 } else { (5 + knix_devices::MINORS.len) as u64 };
+    let total_entries = if description.resource == PROC_ROOT_DIR { 3 as u64 }
+                        else if description.resource == PROC_DIR { 2 as u64 }
+                        else { (5 + knix_devices::MINORS.len) as u64 };
     while offset < total_entries {
         var name: const u8[:] = ".";
         var ino: u64 = knix_resources::inode(.DeviceDirectory, knix_devices::DEV);
@@ -1572,6 +1581,10 @@ fn read_device_directory(pid: i32, table: knix_resources::DescriptorTable&,
         if offset == 1 {
             name = "..";
             ino = knix_resources::inode(.Directory, 0);
+        } else if description.resource == PROC_ROOT_DIR && offset == 2 {
+            name = "1";
+            ino = knix_resources::inode(.DeviceDirectory, PROC_DIR + 10);
+            kind = 4;
         } else if offset == 2 {
             name = "pts";
             ino = knix_resources::inode(.DeviceDirectory, knix_devices::PTS);
@@ -1673,6 +1686,7 @@ fn fchdir_fd(files: const knix_resources::VirtualFiles&, ro_mounts: const knix_r
         if desc.resource == knix_devices::PTS { set_cwd(fs, "/dev/pts"); }
         else if desc.resource == PROC_FD_DIR { set_cwd(fs, "/proc/self/fd"); }
         else if desc.resource == PROC_DIR { set_cwd(fs, "/proc/self"); }
+        else if desc.resource == PROC_ROOT_DIR { set_cwd(fs, "/proc"); }
         else { set_cwd(fs, "/dev"); }
         return 0;
     }
@@ -2142,7 +2156,7 @@ fn copy_between_fds(pid: i32, memory: const knix_execution::GuestMemory&, files:
         var written: i64 = 0;
         if out_desc.kind == .HostRoFile {
             if ro_mounts.open_mounts[out_desc.resource] == knix_ro_mount_io::MEMFD_MOUNT &&
-               (out_off >= knix_ro_mount_io::MEMFD_MAX_BYTES || (got as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES - out_off) {
+               (out_off >= knix_ro_mount_io::memfd_limit(ro_mounts) || (got as u64) > knix_ro_mount_io::memfd_limit(ro_mounts) - out_off) {
                 return if total == 0 { knix_abi::ERR_FBIG } else { total as i64 };
             }
             let host_fd = ro_mounts.open_fds[out_desc.resource];
@@ -2226,7 +2240,7 @@ fn handle_splice(pid: i32, memory: const knix_execution::GuestMemory&, files: co
     if in_pipe {
         let avail = knix_pipes::available(pipes, in_desc.resource);
         if avail == 0 {
-            return if knix_pipes::has_end(table, in_desc.resource, .PipeWrite) { knix_abi::ERR_AGAIN } else { 0 };
+            return if knix_pipes::has_writer(pipes, table, in_desc.resource) { knix_abi::ERR_AGAIN } else { 0 };
         }
         if avail < cap { cap = avail; }
     }
@@ -2268,7 +2282,7 @@ fn handle_splice(pid: i32, memory: const knix_execution::GuestMemory&, files: co
         var want = got;
         if (want as u64) > fs.fsize_limit - out_off { want = (fs.fsize_limit - out_off) as i64; }
         if ro_mounts.open_mounts[oslot] == knix_ro_mount_io::MEMFD_MOUNT &&
-           (out_off >= knix_ro_mount_io::MEMFD_MAX_BYTES || (want as u64) > knix_ro_mount_io::MEMFD_MAX_BYTES - out_off) {
+           (out_off >= knix_ro_mount_io::memfd_limit(ro_mounts) || (want as u64) > knix_ro_mount_io::memfd_limit(ro_mounts) - out_off) {
             return knix_abi::ERR_FBIG;
         }
         while true {
@@ -2590,8 +2604,9 @@ fn resolve_stat_meta(files: const knix_resources::VirtualFiles&, ro_mounts: cons
         var proc_fd: i64 = -1;
         let proc_kind = match_proc_path(base, target_path, fs.self_pid, proc_fd);
         if proc_kind != 0 {
-            if proc_kind == 1 || proc_kind == 2 {
-                out_meta = knix_resources::FileMetadata { inode: knix_resources::inode(.DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }), mode: 0x416d };
+            if proc_kind == 1 || proc_kind == 2 || proc_kind == 5 {
+                let pres = if proc_kind == 2 { PROC_FD_DIR } else if proc_kind == 5 { PROC_ROOT_DIR } else { PROC_DIR };
+                out_meta = knix_resources::FileMetadata { inode: knix_resources::inode(.DeviceDirectory, pres), mode: 0x416d };
                 return 0;
             }
             if proc_kind == 3 {
@@ -2638,8 +2653,9 @@ fn resolve_stat_meta(files: const knix_resources::VirtualFiles&, ro_mounts: cons
         var proc_fd: i64 = -1;
         let proc_kind = match_proc_path(base_dev, target_path, fs.self_pid, proc_fd);
         if proc_kind != 0 {
-            if proc_kind == 1 || proc_kind == 2 {
-                out_meta = knix_resources::FileMetadata { inode: knix_resources::inode(.DeviceDirectory, if proc_kind == 2 { PROC_FD_DIR } else { PROC_DIR }), mode: 0x416d };
+            if proc_kind == 1 || proc_kind == 2 || proc_kind == 5 {
+                let pres = if proc_kind == 2 { PROC_FD_DIR } else if proc_kind == 5 { PROC_ROOT_DIR } else { PROC_DIR };
+                out_meta = knix_resources::FileMetadata { inode: knix_resources::inode(.DeviceDirectory, pres), mode: 0x416d };
                 return 0;
             }
             if proc_kind == 3 {

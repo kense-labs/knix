@@ -64,13 +64,20 @@ fn cleanup(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThr
     cleanup_with_waker(group, thread, memory, read, write, wake);
 }
 
+fn signed_offset(raw: u64) -> i64 {
+    if raw <= 0x7fffffffffffffff { return raw as i64; }
+    let mag = (~raw) + 1;
+    if mag == 0x8000000000000000 { return (-9223372036854775807) - 1; }
+    return -(mag as i64);
+}
+
 fn cleanup_with_waker<Read, Write, Wake>(group: knix_execution::ThreadGroup&, thread: knix_execution::GuestThread,
                                     memory: const knix_execution::GuestMemory&, read: Read, write: Write, wake: Wake) {
     let head = thread.robust_head;
     if head == 0 { return; }
     var header: u8[HEAD_SIZE] = [0; HEAD_SIZE];
     if !read_field(memory, head, header[..], read) { return; }
-    let offset = knix_elf::le64(header[..], 8) as i64;
+    let offset = signed_offset(knix_elf::le64(header[..], 8));
     let pending = knix_elf::le64(header[..], 16);
     var next = knix_elf::le64(header[..], 0);
     var link: u8[8] = [0; 8];

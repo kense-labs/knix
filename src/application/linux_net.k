@@ -913,6 +913,80 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         }
         return true, gfd;
     }
+    if call == knix_abi::SYS_SENDMMSG {
+        if is_ssh { return true, knix_abi::ERR_OPNOTSUPP; }
+        let msgvec = frame[2];
+        let vlen_raw = frame[3] & 0xffffffff;
+        let flags = frame[4] & 0xffffffff;
+        if vlen_raw == 0 { return true, 0; }
+        if msgvec == 0 { return true, knix_abi::ERR_FAULT; }
+        let vlen = min(vlen_raw, 16) as i64;
+        var sent_cnt: i64 = 0;
+        for mi in vlen {
+            let entry_addr = msgvec + ((mi as u64) * 64);
+            var hdr: u8[56] = [0; 56];
+            if knix_execution::accessible(memory, knix_execution::GuestAddress { entry_addr }, knix_execution::CAN_READ) < 56 ||
+               knix_memory::read(pid, entry_addr, hdr[..]) != 56 {
+                return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_FAULT };
+            }
+            if knix_elf::le64(hdr[..], 40) != 0 {
+                return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_OPNOTSUPP };
+            }
+            let name = knix_elf::le64(hdr[..], 0);
+            let alen = knix_elf::le32(hdr[..], 8) as i64;
+            var spans: knix_linux_sockets::SocketSpan[>..] = [];
+            let lrc = knix_linux_sockets::load_iov(pid, memory, knix_elf::le64(hdr[..], 16),
+                                                   knix_elf::le64(hdr[..], 24), spans);
+            if lrc < 0 { return true, if sent_cnt > 0 { sent_cnt } else { lrc }; }
+            var buf: u8[>..] = [];
+            for span in spans {
+                if span.size == 0 { continue; }
+                let off = buf.len;
+                if span.size > ((65507 - off) as u64) { return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_MSGSIZE }; }
+                if knix_execution::accessible(memory, knix_execution::GuestAddress { span.address }, knix_execution::CAN_READ) < span.size {
+                    return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_FAULT };
+                }
+                buf.resize(off + (span.size as i64), 0);
+                if knix_memory::read(pid, span.address, buf[off..]) != (span.size as i64) {
+                    return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_FAULT };
+                }
+            }
+            var wrc: i64 = 0;
+            if name != 0 && alen > 0 {
+                if alen < 2 || alen > 128 { return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_INVAL }; }
+                var raw: u8[128] = [0; 128];
+                if knix_memory::read(pid, name, raw[..alen]) != alen {
+                    return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_FAULT };
+                }
+                if rt.cfg.pod.id.len > 0 {
+                    if rt.slots[slot].stype != SOCK_DGRAM { return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_INVAL }; }
+                    var addr: u8[128] = [0; 128];
+                    let size = knix_pod_net::endpoint(rt.cfg.pod, true, raw[..alen], false, addr[..]);
+                    if size < 0 { return true, if sent_cnt > 0 { sent_cnt } else { size }; }
+                    if rt.slots[slot].port_lock < 0 {
+                        let brc = pod_autobind(rt, slot);
+                        if brc < 0 { return true, if sent_cnt > 0 { sent_cnt } else { brc }; }
+                    }
+                    wrc = h_sendto(rt.slots[slot].host_fd, buf[..], flags, addr[..size]);
+                } else {
+                    var is_dns = false;
+                    let p_rc = check_sockaddr_policy(rt, rt.slots[slot].stype, raw[..alen], false, is_dns);
+                    if p_rc < 0 { return true, if sent_cnt > 0 { sent_cnt } else { p_rc }; }
+                    rt.slots[slot].dns_peer = is_dns;
+                    wrc = h_sendto(rt.slots[slot].host_fd, buf[..], flags, raw[..alen]);
+                }
+            } else {
+                var empty: u8[0] = [];
+                wrc = h_sendto(rt.slots[slot].host_fd, buf[..], flags, empty[..]);
+            }
+            if wrc < 0 { return true, if sent_cnt > 0 { sent_cnt } else { wrc }; }
+            var mlen_b: u8[4] = [0; 4];
+            knix_stat::put_field(mlen_b[..], 0, wrc as u64, 4);
+            let _ = knix_memory::write(pid, entry_addr + 56, mlen_b[..]);
+            sent_cnt += 1;
+        }
+        return true, sent_cnt;
+    }
     if call == knix_abi::SYS_SENDTO || call == knix_abi::SYS_SENDMSG {
         var name = frame[5];
         var alen = (frame[6] & 0xffffffff) as i64;
@@ -1148,7 +1222,12 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         let vlen = min(frame[5] & 0xffffffff, 256) as i64;
         var val: u8[256] = [0; 256];
         if vlen > 0 && knix_memory::read(pid, frame[4], val[..vlen]) != vlen { return true, knix_abi::ERR_FAULT; }
-        return true, h_setsockopt(rt.slots[slot].host_fd, frame[2], frame[3], val[..vlen]);
+        let rc = h_setsockopt(rt.slots[slot].host_fd, frame[2], frame[3], val[..vlen]);
+        if rc < 0 && rt.cfg.pod.id.len > 0 && (rc == -95 || rc == -92) {
+            let lvl = frame[2] & 0xffffffff;
+            if lvl == 0 || lvl == 1 || lvl == 6 || lvl == 41 { return true, 0; }
+        }
+        return true, rc;
     }
     if call == knix_abi::SYS_GETSOCKOPT {
         if is_ssh { return true, 0; }
@@ -1157,7 +1236,14 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         let cap = min(knix_elf::le32(ulen_b[..], 0), 256);
         var val: u8[256] = [0; 256];
         var vlen: u32 = cap;
-        let rc = h_getsockopt(rt.slots[slot].host_fd, frame[2], frame[3], val[..cap], vlen);
+        var rc = h_getsockopt(rt.slots[slot].host_fd, frame[2], frame[3], val[..cap], vlen);
+        if rc < 0 && rt.cfg.pod.id.len > 0 && (rc == -95 || rc == -92) {
+            let lvl = frame[2] & 0xffffffff;
+            if lvl == 0 || lvl == 1 || lvl == 6 || lvl == 41 {
+                vlen = min(cap, 4);
+                rc = 0;
+            }
+        }
         if rc < 0 { return true, rc; }
         let cp = min(cap, vlen) as i64;
         if cp > 0 && knix_memory::write(pid, frame[4], val[..cp]) != cp { return true, knix_abi::ERR_FAULT; }

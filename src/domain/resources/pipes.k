@@ -10,6 +10,7 @@ struct PipeBuffer {
     size: i64 = 0,
     writes: u64 = 0,
     space_reopened: u64 = 0,
+    host_writer: bool = false,
 }
 
 root struct Pipes {
@@ -33,6 +34,10 @@ fn has_end(table: const knix_resources::DescriptorTable&, pipe: i64, kind: knix_
         if description.references != 0 && description.kind == kind && description.resource == pipe { return true; }
     }
     return false;
+}
+
+fn has_writer(pipes: const Pipes&, table: const knix_resources::DescriptorTable&, pipe: i64) -> bool {
+    return pipes.buffers[pipe].host_writer || has_end(table, pipe, .PipeWrite);
 }
 
 fn reset(pipes: Pipes&, pipe: i64) {

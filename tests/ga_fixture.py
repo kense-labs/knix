@@ -8,6 +8,7 @@ import time
 import zipfile
 
 import ga_check as ga
+from compiler_inventory import pins
 from delivery import decision, encode, sha
 from ga_manifest import prepare as manifest
 from ga_operator import archived_hash
@@ -43,6 +44,9 @@ def synthetic_zip(root):
     files = manifest["files"]
     record = json.loads((DATA / "writev/rebuild.json").read_bytes())
     rebuild = record["targets"][ga.TARGET]
+    host_pin = pins()["/".join(rebuild["host"])]
+    k_ver = host_pin["name"].split("-")[1]
+    rebuild["tools"]["k"] = {"version": f"k {k_ver} (synthetic)", "sha256": host_pin["compiler_sha256"]}
     rebuild.update(dirty=False, sources=sources, source_sha256=sha(encode(sources)), commit=manifest["commit"],
                    zip_sha256=sha(raw), sbom_sha256=files.pop("sbom.spdx.json"), matches=files)
     (root / "package.zip").write_bytes(raw)

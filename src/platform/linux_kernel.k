@@ -19,11 +19,12 @@ extern fn copy_bytes(dst: u64, src: u64, len: u64) = "knix_linux_copy_bytes";
 extern fn flush_icache(start: u64, len: u64) = "knix_linux_flush_icache";
 extern fn alarm_handler_addr() -> u64 = "knix_linux_alarm_handler_addr";
 extern fn sigreturn_addr() -> u64 = "knix_linux_sigreturn_addr";
+extern fn has_sha2() -> i32 = "knix_arm64_has_sha2";
+extern fn sha256_blocks(state_addr: u64, data_addr: u64, blocks: u64) = "knix_arm64_sha256_blocks";
 
 fn number(x86_64: u32, aarch64: u32) -> u32 {
-    let host = machine();
-    if host == X86_64 { return x86_64; }
-    return if host == AARCH64 { aarch64 } else { INVALID_SYSCALL };
+    if machine() == X86_64 { return x86_64; }
+    return if machine() == AARCH64 { aarch64 } else { INVALID_SYSCALL };
 }
 
 fn invoke(number: u32, first: u64, second: u64 = 0, third: u64 = 0,

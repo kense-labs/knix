@@ -151,6 +151,9 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
         }
     }
 
+    if memory.arena_limit > 0 && knix_execution::committed_arena_bytes(next) > memory.arena_limit {
+        return PageChange {}, knix_abi::ERR_NOMEM;
+    }
     proposed.arena = next;
     return PageChange { action, range, permissions, file, offset, replace, workspace, shared, writable, host_ro_slot, memfd }, 0;
 }

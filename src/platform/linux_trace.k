@@ -139,7 +139,7 @@ fn begin_child_notifications(deadline: i64 = 0) -> bool {
                 let unmask: u64[1] = [SIGALRM_MASK];
                 knix_linux_host_signal::change_mask(knix_linux_host_signal::UNBLOCK,
                                                     knix_linux_kernel::buffer_address(bytes_of(unmask)));
-                let delay = max(1, deadline - now);
+                let delay = min(max(1, deadline - now), 2_592_000_000);
                 if set_real_timer(delay, 10000) == 0 {
                     g_previous_alarm = prev[0];
                     g_alarm_deadline = deadline;

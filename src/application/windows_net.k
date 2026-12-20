@@ -162,10 +162,10 @@ fn ssh_open_pipe(b: HostNetBroker&, slot: i64) -> bool {
     let ep = knix_net_config::endpoint_view(b.cfg.ssh_agent_endpoint);
     if ep.len == 0 || ep.len >= 256 { return false; }
     var wide: u16[300] = [0; 300];
-    let n = knix_win::utf8_to_wide(65001, 0, ep[0], ep.len as i32, wide[0], 299);
+    let n = knix_win::utf8_to_wide(65001, 0, ep[0], ep.len as i32, wide[..], 299);
     if n <= 0 { return false; }
     wide[n] = 0;
-    let h = knix_win::open_file(wide[0], 0xc0000000, 0, 0, 3, 0x80, 0);
+    let h = knix_win::open_file(wide[..], 0xc0000000, 0, 0, 3, 0x80, 0);
     if h == INVALID_HANDLE { return false; }
     b.slots[slot].pipe_handle = h;
     return true;
@@ -239,6 +239,11 @@ fn host_ssh_tx(b: HostNetBroker&, slot: i64, data: const u8[:]) -> i64 {
     return data.len;
 }
 
+struct AlignedPollFds {
+    align: u64 = 0,
+    data: u8[1024] = [0; 1024],
+}
+
 fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
     let req = proto::read_request(link);
     let data_addr = link.base + proto::HEADER_BYTES;
@@ -249,8 +254,57 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         let mask = if b.cfg.pod.id.len != 0 { -97 } else { knix_linux_netlink::interfaces(b.cfg.mode,b.cfg.block_private) };
         return proto::send_reply(link, proto::Reply { result: mask });
     }
+    if op == proto::NET_POLL {
+        let cnt = min(req.count, MAX_SOCKETS as u64) as i64;
+        if cnt <= 0 { return proto::send_reply(link, proto::Reply { result: 0 }); }
+        var slots_in: u8[MAX_SOCKETS] = [0; MAX_SOCKETS];
+        let _ = knix_win::read_native_bytes(slots_in[0], data_addr, cnt as u64);
+        var pfds = AlignedPollFds {};
+        var pfd_to_idx: i64[MAX_SOCKETS] = [0; MAX_SOCKETS];
+        var n_wsa: i64 = 0;
+        var out_ev: u8[MAX_SOCKETS * 4] = [0; MAX_SOCKETS * 4];
+        for i in cnt {
+            let slot = slots_in[i] as i64;
+            if slot < 0 || slot >= MAX_SOCKETS || !b.slots[slot].active {
+                knix_stat::put_field(out_ev[..], i * 4, 0x020, 4); // POLLNVAL
+                continue;
+            }
+            if b.slots[slot].ssh_proxy {
+                var ev: u64 = 0x104; // WRITABLE
+                if b.ssh_owner_slot == slot && b.ssh_rx.len > b.ssh_rx_pos { ev |= 0x041; } // READABLE
+                if b.slots[slot].ssh_failed { ev |= 0x041 | 0x010; } // READABLE | POLLHUP
+                knix_stat::put_field(out_ev[..], i * 4, ev, 4);
+                continue;
+            }
+            let off = n_wsa * 16;
+            knix_stat::put_field(pfds.data[..], off, b.slots[slot].sock, 8);
+            // Winsock POLLRDNORM (0x0100) | POLLWRNORM (0x0010)
+            knix_stat::put_field(pfds.data[..], off + 8, 0x0110, 2);
+            knix_stat::put_field(pfds.data[..], off + 10, 0, 2);
+            pfd_to_idx[n_wsa] = i;
+            n_wsa += 1;
+        }
+        if n_wsa > 0 && ensure_wsa(b) {
+            let prc = knix_win::wsa_poll(pfds.data[0], n_wsa as u32, 0);
+            if prc > 0 {
+                for j in n_wsa {
+                    let rev = knix_elf::le16(pfds.data[..], j * 16 + 10) as u64;
+                    var lev: u64 = 0;
+                    if (rev & 0x0300) != 0 { lev |= 0x041; } // READABLE (POLLIN|POLLRDNORM)
+                    if (rev & 0x0010) != 0 { lev |= 0x104; } // WRITABLE (POLLOUT|POLLWRNORM)
+                    if (rev & 0x0001) != 0 { lev |= 0x008; } // POLLERR
+                    if (rev & 0x0002) != 0 { lev |= 0x041 | 0x010 | 0x2000; } // READABLE|POLLHUP|POLLRDHUP
+                    if (rev & 0x0004) != 0 { lev |= 0x020; } // POLLNVAL
+                    knix_stat::put_field(out_ev[..], pfd_to_idx[j] * 4, lev, 4);
+                }
+            }
+        }
+        let out_bytes = cnt * 4;
+        let _ = knix_win::copy_native_bytes(data_addr, out_ev[0], out_bytes as u64);
+        return proto::send_reply(link, proto::Reply { result: out_bytes });
+    }
     if op == proto::NET_SOCKET {
-        if b.cfg.mode == .Offline { return proto::send_reply(link, proto::Reply { result: ERR_ENETUNREACH }); }
+        if b.cfg.mode == .Offline { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_AFNOSUPPORT }); }
         if !ensure_wsa(b) { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_IO }); }
         let dom_l = req.flags;
         let af: i32 = if dom_l == AF_INET { 2 } else if dom_l == AF_INET6_LINUX { AF_INET6_WIN } else { -1 };
@@ -321,7 +375,14 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         } else {
             knix_win::wsa_bind(s, waddr[0], wlen as i32)
         };
-        reply.result = if rc == 0 { 0 } else { wsa_to_linux_errno(knix_win::wsa_last_error()) };
+        if rc == 0 {
+            reply.result = 0;
+        } else {
+            let werr = knix_win::wsa_last_error();
+            // Winsock reports WSAEWOULDBLOCK (10035) for non-blocking connect; POSIX/Linux expects EINPROGRESS.
+            reply.result = if op == proto::NET_CONNECT && werr == 10035 { knix_abi::ERR_INPROGRESS }
+                           else { wsa_to_linux_errno(werr) };
+        }
         return proto::send_reply(link, reply);
     }
     if op == proto::NET_LISTEN {
@@ -334,10 +395,20 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         var plen: i32 = 128;
         let cs = knix_win::wsa_accept(s, peer[0], plen);
         if cs == INVALID_SOCKET { return proto::send_reply(link, proto::Reply { result: wsa_to_linux_errno(knix_win::wsa_last_error()) }); }
+        if (req.flags & SOCK_NONBLOCK) != 0 {
+            var nb: u32 = 1;
+            let _ = knix_win::wsa_ioctlsocket(cs, -2147195266, nb);
+        }
         let nslot = alloc_host_slot(b);
         if nslot < 0 { let _ = knix_win::wsa_closesocket(cs); return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_MFILE }); }
         b.slots[nslot] = HostSlot { active: true, sock: cs, domain_linux: b.slots[slot].domain_linux, stype: b.slots[slot].stype };
-        return proto::send_reply(link, proto::Reply { result: nslot });
+        var peer_len: u64 = 0;
+        if plen > 0 && plen <= 128 {
+            translate_sockaddr_to_linux(peer[..], plen);
+            let _ = knix_win::copy_native_bytes(data_addr, peer[0], plen as u64);
+            peer_len = plen as u64;
+        }
+        return proto::send_reply(link, proto::Reply { result: nslot, size: peer_len });
     }
     if op == proto::NET_SEND {
         let total = min(req.count, proto::IO_LIMIT as u64) as i64;
@@ -362,25 +433,37 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         return proto::send_reply(link, reply);
     }
     if op == proto::NET_RECV {
-        let cap = min(req.count, proto::IO_LIMIT as u64) as i64;
+        let want_addr = req.flags == 1;
+        let max_cap = if want_addr { proto::IO_LIMIT - 128 } else { proto::IO_LIMIT };
+        let cap = min(req.count, max_cap as u64) as i64;
         var buf: u8[>..] = [];
-        buf.resize(cap, 0);
-        let got = knix_win::wsa_recv(s, buf[0], cap as i32, 0);
+        buf.resize(if cap > 0 { cap } else { 1 }, 0);
+        var from: u8[128] = [0; 128];
+        var flen: i32 = 128;
+        let got = if want_addr { knix_win::wsa_recvfrom(s, buf[0], cap as i32, 0, from[0], flen) }
+                  else { knix_win::wsa_recv(s, buf[0], cap as i32, 0) };
         if got < 0 { return proto::send_reply(link, proto::Reply { result: wsa_to_linux_errno(knix_win::wsa_last_error()) }); }
         var out_n = got as i64;
+        var addr_n: i64 = 0;
+        if want_addr && flen > 0 && flen <= 128 {
+            translate_sockaddr_to_linux(from[..], flen);
+            let _ = knix_win::copy_native_bytes(data_addr, from[0], flen as u64);
+            addr_n = flen;
+        }
+        let payload_addr = data_addr + (addr_n as u64);
         if out_n > 0 {
             if b.slots[slot].dns_peer && b.cfg.block_private && knix_net_policy::dns_reply_has_blocked_ip(buf[..out_n], true) {
                 var ref_pkt: u8[512] = [0; 512];
                 let rlen = knix_net_policy::build_dns_refused_reply(buf[..out_n], ref_pkt[..]);
                 if rlen > 0 {
                     out_n = min(rlen, cap);
-                    let _ = knix_win::copy_native_bytes(data_addr, ref_pkt[0], out_n as u64);
-                    return proto::send_reply(link, proto::Reply { result: out_n });
+                    let _ = knix_win::copy_native_bytes(payload_addr, ref_pkt[0], out_n as u64);
+                    return proto::send_reply(link, proto::Reply { result: out_n, size: addr_n as u64 });
                 }
             }
-            let _ = knix_win::copy_native_bytes(data_addr, buf[0], out_n as u64);
+            let _ = knix_win::copy_native_bytes(payload_addr, buf[0], out_n as u64);
         }
-        return proto::send_reply(link, proto::Reply { result: out_n });
+        return proto::send_reply(link, proto::Reply { result: out_n, size: addr_n as u64 });
     }
     if op == proto::NET_GETSOCKNAME || op == proto::NET_GETPEERNAME {
         var addr: u8[128] = [0; 128];
@@ -393,15 +476,39 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         return proto::send_reply(link, proto::Reply { result: alen });
     }
     if op == proto::NET_SETSOCKOPT {
-        if req.flags == 1 && req.target == 2 && req.count >= 4 {
+        if req.count >= 4 {
             var v: u8[4] = [0; 4];
             let _ = knix_win::read_native_bytes(v[0], data_addr, 4);
-            let _ = knix_win::wsa_setsockopt(s, 0xffff, 0x0004, v[0], 4);
+            if req.flags == 1 && req.target == 2 {
+                let _ = knix_win::wsa_setsockopt(s, 0xffff, 0x0004, v[0], 4);
+            } else if req.flags == 1 && req.target == 9 {
+                let _ = knix_win::wsa_setsockopt(s, 0xffff, 0x0008, v[0], 4);
+            } else if req.flags == 6 && req.target == 1 {
+                let _ = knix_win::wsa_setsockopt(s, 6, 1, v[0], 4);
+            }
         }
         return proto::send_reply(link, proto::Reply { result: 0 });
     }
     if op == proto::NET_GETSOCKOPT {
         var z: u8[4] = [0; 4];
+        var olen: i32 = 4;
+        if req.flags == 1 && req.target == 4 {
+            // SOL_SOCKET / SO_ERROR: translate Winsock error code to positive Linux errno.
+            if knix_win::wsa_getsockopt(s, 0xffff, 0x1007, z[0], olen) == 0 {
+                let werr = knix_elf::le32(z[..], 0) as! i32;
+                let lerr: u64 = if werr == 0 { 0 } else { (-wsa_to_linux_errno(werr)) as u64 };
+                knix_stat::put_field(z[..], 0, lerr, 4);
+            }
+        } else if req.flags == 1 && req.target == 3 {
+            // SOL_SOCKET / SO_TYPE
+            knix_stat::put_field(z[..], 0, b.slots[slot].stype, 4);
+        } else if req.flags == 1 && req.target == 2 {
+            let _ = knix_win::wsa_getsockopt(s, 0xffff, 0x0004, z[0], olen);
+        } else if req.flags == 1 && req.target == 9 {
+            let _ = knix_win::wsa_getsockopt(s, 0xffff, 0x0008, z[0], olen);
+        } else if req.flags == 6 && req.target == 1 {
+            let _ = knix_win::wsa_getsockopt(s, 6, 1, z[0], olen);
+        }
         let _ = knix_win::copy_native_bytes(data_addr, z[0], 4);
         return proto::send_reply(link, proto::Reply { result: 4 });
     }
@@ -434,12 +541,40 @@ fn guest_write(memory: const knix_execution::GuestMemory&, addr: u64, src: const
     return true;
 }
 
-root struct WorkerNet {
+struct WorkerNet {
     active: bool[MAX_SOCKETS] = [false; MAX_SOCKETS],
     is_ssh: bool[MAX_SOCKETS] = [false; MAX_SOCKETS],
+    poll_events: u32[MAX_SOCKETS] = [0; MAX_SOCKETS],
+    poll_gen: u64[MAX_SOCKETS] = [0; MAX_SOCKETS],
+    has_active: bool = false,
+}
+
+fn refresh_poll(wn: WorkerNet&, link: proto::Link) {
+    if !wn.has_active || link.base == 0 { return; }
+    var slots_in: u8[MAX_SOCKETS] = [0; MAX_SOCKETS];
+    var cnt: i64 = 0;
+    for i in MAX_SOCKETS {
+        if wn.active[i] {
+            slots_in[cnt] = i as u8;
+            cnt += 1;
+        }
+    }
+    if cnt == 0 { wn.has_active = false; return; }
+    var out_ev: u8[MAX_SOCKETS * 4] = [0; MAX_SOCKETS * 4];
+    let r = proto::call(link, proto::Request { operation: proto::NET_POLL, count: cnt as u64 }, slots_in[..cnt], out_ev[..cnt * 4]);
+    if r.result != cnt * 4 { return; }
+    for i in cnt {
+        let slot = slots_in[i] as i64;
+        let ev = knix_elf::le32(out_ev[..cnt * 4], i * 4);
+        if wn.poll_events[slot] != ev {
+            wn.poll_events[slot] = ev;
+            wn.poll_gen[slot] += 1;
+        }
+    }
 }
 
 fn reap_worker(wn: WorkerNet&, link: proto::Link, table: const knix_resources::DescriptorTable&) {
+    if !wn.has_active { return; }
     var live: bool[MAX_SOCKETS] = [false; MAX_SOCKETS];
     for desc in table.descriptions {
         if desc.references > 0 && (desc.kind == .NetSocket || desc.kind == .SshAgentProxy) &&
@@ -448,6 +583,7 @@ fn reap_worker(wn: WorkerNet&, link: proto::Link, table: const knix_resources::D
         }
     }
     var empty: u8[0] = [];
+    var any_left = false;
     for i in MAX_SOCKETS {
         if wn.active[i] && !live[i] {
             if link.base != 0 {
@@ -456,8 +592,12 @@ fn reap_worker(wn: WorkerNet&, link: proto::Link, table: const knix_resources::D
             }
             wn.active[i] = false;
             wn.is_ssh[i] = false;
+            wn.poll_events[i] = 0;
+        } else if wn.active[i] {
+            any_left = true;
         }
     }
+    wn.has_active = any_left;
 }
 
 fn net_io_endpoint(table: const knix_resources::DescriptorTable&, call: u64, fd_raw: u64) -> i64 {
@@ -535,7 +675,7 @@ fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, sockets: const knix_un
     if call == knix_abi::SYS_SOCKET {
         let dom = frame[1] & 0xffffffff;
         if dom != AF_INET && dom != AF_INET6_LINUX { return false, 0; }
-        if link.base == 0 { return true, ERR_ENETUNREACH; }
+        if link.base == 0 { return true, knix_abi::ERR_AFNOSUPPORT; }
         let raw_t = frame[2] & 0xffffffff;
         let cloexec = (raw_t & SOCK_CLOEXEC) != 0;
         let nonblock = (raw_t & SOCK_NONBLOCK) != 0;
@@ -549,6 +689,8 @@ fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, sockets: const knix_un
         }
         wn.active[slot] = true;
         wn.is_ssh[slot] = false;
+        wn.poll_events[slot] = 0;
+        wn.has_active = true;
         return true, gfd;
     }
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 });
@@ -571,6 +713,8 @@ fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, sockets: const knix_un
                     let slot = r.result;
                     wn.active[slot] = true;
                     wn.is_ssh[slot] = true;
+                    wn.poll_events[slot] = 0x104;
+                    wn.has_active = true;
                     table.descriptions[desc_idx].kind = .SshAgentProxy;
                     table.descriptions[desc_idx].resource = slot;
                     return true, 0;
@@ -601,16 +745,33 @@ fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, sockets: const knix_un
     }
     if call == knix_abi::SYS_ACCEPT || call == knix_abi::SYS_ACCEPT4 {
         let aflags = if call == knix_abi::SYS_ACCEPT4 { frame[4] & 0xffffffff } else { 0 };
-        let r = proto::call(link, proto::Request { operation: proto::NET_ACCEPT, token: slot }, empty[..], empty[..]);
+        let nonblock = (aflags & SOCK_NONBLOCK) != 0;
+        let r = proto::call(link, proto::Request { operation: proto::NET_ACCEPT, token: slot, flags: aflags }, empty[..], empty[..]);
         if r.result < 0 { return true, r.result; }
         let nslot = r.result;
-        let gfd = knix_resources::open_resource(table, .NetSocket, nslot, (aflags & SOCK_CLOEXEC) != 0, 2);
+        let status: u64 = 2 | (if nonblock { SOCK_NONBLOCK } else { 0 });
+        let gfd = knix_resources::open_resource(table, .NetSocket, nslot, (aflags & SOCK_CLOEXEC) != 0, status);
         if gfd < 0 {
             let _ = proto::call(link, proto::Request { operation: proto::NET_CLOSE, token: nslot as u64 }, empty[..], empty[..]);
             return true, knix_abi::ERR_MFILE;
         }
         wn.active[nslot] = true;
         wn.is_ssh[nslot] = false;
+        wn.poll_events[nslot] = 0;
+        wn.has_active = true;
+        if frame[2] != 0 && frame[3] != 0 && r.size > 0 && r.size <= 128 {
+            var ulen_b: u8[4] = [0; 4];
+            if guest_read(memory, code_map, frame[3], ulen_b[..]) {
+                let plen = r.size as i64;
+                var peer: u8[128] = [0; 128];
+                let _ = knix_win::read_native_bytes(peer[0], link.base + proto::HEADER_BYTES, plen as u64);
+                let cap = knix_elf::le32(ulen_b[..], 0) as i64;
+                let cp = min(cap, plen);
+                if cp > 0 { let _ = guest_write(memory, frame[2], peer[..cp]); }
+                knix_stat::put_field(ulen_b[..], 0, plen as u64, 4);
+                let _ = guest_write(memory, frame[3], ulen_b[..]);
+            }
+        }
         return true, gfd;
     }
     if call == knix_abi::SYS_SENDTO {
@@ -628,10 +789,33 @@ fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, sockets: const knix_un
         return true, r.result;
     }
     if call == knix_abi::SYS_RECVFROM {
-        let n = min(frame[3], proto::IO_LIMIT as u64) as i64;
-        if n == 0 { return true, 0; }
+        let want_addr = !is_ssh && frame[5] != 0 && frame[6] != 0;
+        let max_n = if want_addr { proto::IO_LIMIT - 128 } else { proto::IO_LIMIT };
+        let n = min(frame[3], max_n as u64) as i64;
+        if n == 0 && !want_addr { return true, 0; }
         var buf: u8[>..] = [];
-        buf.resize(n, 0);
+        buf.resize(if n > 0 { n } else { 1 }, 0);
+        if want_addr {
+            let r = proto::call(link, proto::Request { operation: proto::NET_RECV, token: slot, flags: 1, count: n as u64 }, empty[..], empty[..]);
+            if r.result < 0 { return true, r.result; }
+            let alen = min(r.size, 128) as i64;
+            if alen > 0 {
+                var from: u8[128] = [0; 128];
+                let _ = knix_win::read_native_bytes(from[0], link.base + proto::HEADER_BYTES, alen as u64);
+                var ulen_b: u8[4] = [0; 4];
+                if !guest_read(memory, code_map, frame[6], ulen_b[..]) { return true, knix_abi::ERR_FAULT; }
+                let cap = knix_elf::le32(ulen_b[..], 0) as i64;
+                let cp = min(cap, alen);
+                if cp > 0 && !guest_write(memory, frame[5], from[..cp]) { return true, knix_abi::ERR_FAULT; }
+                knix_stat::put_field(ulen_b[..], 0, alen as u64, 4);
+                let _ = guest_write(memory, frame[6], ulen_b[..]);
+            }
+            if r.result > 0 {
+                let _ = knix_win::read_native_bytes(buf[0], link.base + proto::HEADER_BYTES + (alen as u64), r.result as u64);
+                if !guest_write(memory, frame[2], buf[..r.result]) { return true, knix_abi::ERR_FAULT; }
+            }
+            return true, r.result;
+        }
         let op = if is_ssh { proto::SSH_READ } else { proto::NET_RECV };
         let r = proto::call(link, proto::Request { operation: op, token: slot, count: n as u64 }, empty[..], buf[..]);
         if r.result > 0 && !guest_write(memory, frame[2], buf[..r.result]) { return true, knix_abi::ERR_FAULT; }
@@ -661,7 +845,16 @@ fn try_dispatch_worker(wn: WorkerNet&, link: proto::Link, sockets: const knix_un
     if call == knix_abi::SYS_GETSOCKOPT {
         var val: u8[4] = [0; 4];
         let r = proto::call(link, proto::Request { operation: proto::NET_GETSOCKOPT, token: slot, target: frame[3], flags: frame[2], count: 4 }, empty[..], val[..]);
-        if r.result > 0 && frame[4] != 0 { let _ = guest_write(memory, frame[4], val[..r.result]); }
+        if r.result < 0 { return true, r.result; }
+        var cap: i64 = r.result;
+        if frame[5] != 0 {
+            var ulen_b: u8[4] = [0; 4];
+            if !guest_read(memory, code_map, frame[5], ulen_b[..]) { return true, knix_abi::ERR_FAULT; }
+            cap = min(knix_elf::le32(ulen_b[..], 0) as i64, r.result);
+            knix_stat::put_field(ulen_b[..], 0, cap as u64, 4);
+            let _ = guest_write(memory, frame[5], ulen_b[..]);
+        }
+        if cap > 0 && frame[4] != 0 && !guest_write(memory, frame[4], val[..cap]) { return true, knix_abi::ERR_FAULT; }
         return true, 0;
     }
     if call == knix_abi::SYS_SHUTDOWN {

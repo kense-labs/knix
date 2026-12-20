@@ -64,10 +64,16 @@ struct GuestMemory {
 }
 
 fn arena_end(memory: const GuestMemory&) -> u64 {
-    let bytes = if memory.arena_limit == 0 || memory.arena_limit > MAX_ARENA_BYTES {
-        MAX_ARENA_BYTES
-    } else { memory.arena_limit };
-    return ARENA_START + bytes;
+    let _ = memory;
+    return ARENA_START + MAX_ARENA_BYTES;
+}
+
+fn committed_arena_bytes(arena: const PageArena&) -> u64 {
+    var total: u64 = 0;
+    for region in arena.regions {
+        if region.permissions != 0 { total += region.pages.limit - region.pages.start; }
+    }
+    return total;
 }
 
 fn arena_mapped_bytes(arena: const PageArena&) -> u64 {

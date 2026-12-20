@@ -354,9 +354,22 @@ fn append_sb_escaped(dst: u8[>..]&, s: const u8[:]) {
     }
 }
 
+// Parse positive TCP port 1..65535 from strict ASCII decimal.
+fn parse_seatbelt_port(s: const u8[:]) -> i32, bool {
+    if s.len == 0 || s.len > 5 { return 0, false; }
+    var v: i32 = 0;
+    for i in s.len {
+        let c = s[i];
+        if c < 48 || c > 57 { return 0, false; }
+        v = v * 10 + (c - 48);
+    }
+    if v < 1 || v > 65535 { return 0, false; }
+    return v, true;
+}
+
 // Apply macOS Seatbelt deny-default MAC profile allowing ONLY explicitly granted
 // canonical host paths, network mode, and optional literal SSH agent socket.
-fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i32, ssh_sock: const u8[:], pod_dir: const u8[:], runtime: const u8[:] = "") -> bool {
+fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i32, ssh_sock: const u8[:], pod_dir: const u8[:], runtime: const u8[:] = "", block_private: bool = true) -> bool {
     var prof: u8[>..] = [];
     prof.append("(version 1)(deny default)");
     prof.append("(allow process-fork)(allow signal (target self))(allow signal (target same-sandbox))");
@@ -405,10 +418,26 @@ fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i3
         prof.append("(allow network-inbound (local ip \"localhost:*\"))");
         prof.append("(allow network-outbound (remote ip \"localhost:*\"))");
     } else if net_mode == 2 {
-        // Online (K NetPolicy enforces block-private, DNS firewall & domain rules)
-        prof.append("(allow network-outbound (remote ip \"*:*\"))");
-        prof.append("(allow network-bind (local ip \"*:*\"))");
-        prof.append("(allow network-inbound (local ip \"*:*\"))");
+        // When an out-of-process host L7 egress proxy port is pinned via KNIX_DARWIN_EGRESS_PROXY_PORT,
+        // lock Seatbelt outbound IP strictly to localhost:<port> so in-process guest code cannot bypass it.
+        var proxy_env: u8[>..] = [];
+        if env("KNIX_DARWIN_EGRESS_PROXY_PORT", proxy_env) && proxy_env.len > 0 {
+            let pport, pok = parse_seatbelt_port(proxy_env[..]);
+            if !pok { return false; }
+            prof.append("(allow network-outbound (remote ip \"localhost:");
+            prof.append(str(pport)[..]);
+            prof.append("\"))");
+        } else {
+            // Online (K NetPolicy enforces block-private, DNS firewall & domain rules;
+            // Seatbelt additionally blocks DoT :853 in kernel. Note: SBPL remote ip only accepts * or localhost;
+            // for kernel-enforced private-IP isolation on Darwin, route through KNIX_DARWIN_EGRESS_PROXY_PORT).
+            prof.append("(allow network-outbound (remote ip \"*:*\"))");
+            prof.append("(allow network-bind (local ip \"*:*\"))");
+            prof.append("(allow network-inbound (local ip \"*:*\"))");
+            if block_private {
+                prof.append("(deny network-outbound (remote ip \"*:853\"))");
+            }
+        }
     }
     if ssh_sock.len > 0 {
         if canonical_path(ssh_sock, canon) {

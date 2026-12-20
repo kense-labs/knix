@@ -126,24 +126,25 @@ fn replace(handle: u64, data: const u8[:], found: Search, name: const u8[:], val
     if size > RECORD_LIMIT { return protocol::DISK_FULL; }
     // Writing an empty EA value removes the reserved attribute.
     let payload = if size == FORMAT_BYTES { 0 } else { size };
-    var updated: u8[VALUE_AT + RECORD_LIMIT] = [0; VALUE_AT + RECORD_LIMIT];
-    posix::ea_header(posix::XATTR_NAME, payload, updated[..]);
+    // NtSetEaFile probes Buffer for ULONG (4-byte) alignment.
+    var updated = AlignedXattrBuf {};
+    posix::ea_header(posix::XATTR_NAME, payload, updated.data[..]);
     if payload != 0 {
-        updated[VALUE_AT] = 1;
-        for i in found.offset { updated[VALUE_AT + i] = data[i]; }
+        updated.data[VALUE_AT] = 1;
+        for i in found.offset { updated.data[VALUE_AT + i] = data[i]; }
         var offset = VALUE_AT + found.offset + version;
         if !removing {
-            updated[offset] = name.len as u8;
-            updated[offset + 1] = (value.len & 255) as u8;
-            updated[offset + 2] = (value.len >> 8) as u8;
+            updated.data[offset] = name.len as u8;
+            updated.data[offset + 1] = (value.len & 255) as u8;
+            updated.data[offset + 2] = (value.len >> 8) as u8;
             offset += ENTRY_BYTES;
-            for byte in name { updated[offset] = byte; offset += 1; }
-            for byte in value { updated[offset] = byte; offset += 1; }
+            for byte in name { updated.data[offset] = byte; offset += 1; }
+            for byte in value { updated.data[offset] = byte; offset += 1; }
         }
-        for i in found.end..data.len { updated[offset + i - found.end] = data[i]; }
+        for i in found.end..data.len { updated.data[offset + i - found.end] = data[i]; }
     }
     var status: u64[2] = [0; 2];
-    let raw = posix::set_ea(handle, status[0], updated[0], (VALUE_AT + payload) as u32);
+    let raw = posix::set_ea(handle, status, updated.data[0], (VALUE_AT + payload) as u32);
     if raw >= 0 { return 0; }
     let code = raw as! u32;
     if code == 0xc0000050 || code == 0xc000007f { return protocol::DISK_FULL; }
@@ -153,12 +154,18 @@ fn replace(handle: u64, data: const u8[:], found: Search, name: const u8[:], val
     return protocol::FAILED;
 }
 
+// NtQueryEaFile / NtSetEaFile probe Buffer for ULONG (4-byte) alignment.
+struct AlignedXattrBuf {
+    align: u32 = 0,
+    data: u8[VALUE_AT + RECORD_LIMIT] = [0; VALUE_AT + RECORD_LIMIT],
+}
+
 fn access(handle: u64, operation: u64, name: const u8[:], value: const u8[:],
           output: u8[:], flags: u64, root: bool) -> i64 {
-    var record: u8[VALUE_AT + RECORD_LIMIT] = [0; VALUE_AT + RECORD_LIMIT];
-    let size = posix::read_ea(handle, posix::XATTR_NAME, record[..]);
+    var record = AlignedXattrBuf {};
+    let size = posix::read_ea(handle, posix::XATTR_NAME, record.data[..]);
     if size < 0 { return size; }
-    let data = record[VALUE_AT..VALUE_AT + size];
+    let data = record.data[VALUE_AT..VALUE_AT + size];
     let found, status = search(data, name, root);
     if status < 0 { return status; }
     if operation == protocol::LIST_XATTR { return list(data, root, output, found.list_size); }

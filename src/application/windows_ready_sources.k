@@ -49,7 +49,8 @@ fn discard_unready(polls: knix_event_polls::EventPolls&, owners: knix_resources:
 fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
           terminals: const knix_terminals::Terminals&, sockets: const knix_unix_sockets::UnixSockets&,
           polls: const knix_event_polls::EventPolls&,
-          description: i64, selecting: bool = false, pending_signals: u64 = 0) -> u32 {
+          description: i64, selecting: bool = false, pending_signals: u64 = 0,
+          net_events: const u32[:] = []) -> u32 {
     let file = table.descriptions[description];
     if (file.status_flags & knix_workspace_abi::O_PATH) != 0 {
         return if selecting { knix_ready_abi::READABLE | knix_ready_abi::WRITABLE } else { knix_ready_abi::POLLNVAL };
@@ -106,6 +107,9 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
                (if r.hup { knix_ready_abi::POLLHUP } else { 0 }) |
                (if r.err { knix_ready_abi::POLLERR } else { 0 });
     }
+    if file.kind == .NetSocket || file.kind == .SshAgentProxy {
+        return if file.resource >= 0 && file.resource < net_events.len { net_events[file.resource] } else { 0 };
+    }
     if file.kind == .Character && file.resource == knix_devices::RANDOM { return knix_ready_abi::READABLE; }
     if file.kind == .Input { return knix_ready_abi::READABLE | knix_ready_abi::POLLHUP; }
     if file.kind == .Stream { return knix_ready_abi::WRITABLE; }
@@ -115,7 +119,7 @@ fn events(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes
 fn generations(table: const knix_resources::DescriptorTable&, pipes: const knix_pipes::Pipes&,
                terminals: const knix_terminals::Terminals&, sockets: const knix_unix_sockets::UnixSockets&,
                polls: const knix_event_polls::EventPolls&,
-               description: i64) -> u64, u64 {
+               description: i64, net_gen: const u64[:] = []) -> u64, u64 {
     let file = table.descriptions[description];
     if file.kind == .EventPoll { return polls.notifications[description], 0; }
     if file.kind == .TimerFd { return file.timer_notifications, 0; }
@@ -123,6 +127,10 @@ fn generations(table: const knix_resources::DescriptorTable&, pipes: const knix_
     if file.kind == .PipeRead { return pipes.buffers[file.resource].writes, 0; }
     if file.kind == .PipeWrite { return 0, pipes.buffers[file.resource].space_reopened; }
     if file.kind == .UnixSocket { return knix_unix_sockets::socket_generations(sockets, file.resource); }
+    if file.kind == .NetSocket || file.kind == .SshAgentProxy {
+        let g = if file.resource >= 0 && file.resource < net_gen.len { net_gen[file.resource] } else { 0 };
+        return g, g;
+    }
     if file.kind == .TerminalMaster {
         return terminals.entries[file.resource].output.writes, terminals.entries[file.resource].input.space_reopened;
     }

@@ -22,7 +22,7 @@ let R10: i64 = 10;
 let R11: i64 = 11;
 let RIP: i64 = 16;
 
-extern fn knix_windows_sse_scalar(key: u32, registers: u64&) -> i32;
+extern fn knix_windows_sse_scalar(key: u32, registers: u64[3]&) -> i32;
 
 enum OpenError { None, Resources, Thread }
 
@@ -86,7 +86,7 @@ fn thread_vectors(bytes: u8[>..]&, restore: bool) {
 fn set_ranges(gate: const Gate&, ranges: const u64[:]) -> bool {
     if ranges.len == 0 || ranges.len > 66 || ranges.len % 2 != 0 { return false; }
     let count = (ranges.len / 2) as u64;
-    knix_win::copy_native_words(gate.mailbox + 16, ranges[0], (ranges.len * 8) as u64);
+    knix_win::copy_native_word_slice(gate.mailbox + 16, ranges[..], (ranges.len * 8) as u64);
     knix_win::copy_native_words(gate.mailbox + 8, count, 8);
     return true;
 }
@@ -94,7 +94,7 @@ fn set_ranges(gate: const Gate&, ranges: const u64[:]) -> bool {
 fn start(gate: Gate&, entry: u64, ranges: const u64[:], fast_handler: u64 = 0) -> bool {
     if !set_ranges(gate, ranges) { return false; }
     let kernel32: u16[13] = [107, 101, 114, 110, 101, 108, 51, 50, 46, 100, 108, 108, 0];
-    let kernel = knix_win::module_handle(kernel32[0]);
+    let kernel = knix_win::module_handle(kernel32[..]);
     if kernel == 0 { return false; }
     let signal_and_wait = procedure(kernel, "SignalObjectAndWait\x00");
     if signal_and_wait == 0 { return false; }

@@ -53,20 +53,22 @@ let EXCLUSIVE_LOCK_NOWAIT: u32 = 3;
 let MAX_FILE_SIZE: u64 = 0x7fffffffffffffff;
 
 extern "ntdll.dll" {
-    fn create(handle: u64&, access: u32, attributes: const u64&, status: u64&, allocation: u64,
+    fn create(handle: u64&, access: u32, attributes: const u64[6]&, status: u64[2]&, allocation: u64,
               file_attributes: u32, share: u32, disposition: u32, options: u32, ea: u64, ea_size: u32) -> i32 = "NtCreateFile";
-    fn read_at(handle: u64, event: u64, apc: u64, context: u64, status: u64&, bytes: u8&,
+    fn read_at(handle: u64, event: u64, apc: u64, context: u64, status: u64[2]&, bytes: u8&,
                length: u32, offset: const i64&, key: u64) -> i32 = "NtReadFile";
-    fn write_at(handle: u64, event: u64, apc: u64, context: u64, status: u64&, bytes: const u8&,
+    fn write_at(handle: u64, event: u64, apc: u64, context: u64, status: u64[2]&, bytes: const u8&,
                 length: u32, offset: const i64&, key: u64) -> i32 = "NtWriteFile";
-    fn set_information(handle: u64, status: u64&, info: const u64&, length: u32, kind: u32) -> i32 = "NtSetInformationFile";
-    fn set_disposition(handle: u64, status: u64&, info: const u32&, length: u32, kind: u32) -> i32 = "NtSetInformationFile";
-    fn set_rename(handle: u64, status: u64&, info: u64, length: u32, kind: u32) -> i32 = "NtSetInformationFile";
-    fn query_directory(handle: u64, event: u64, apc: u64, context: u64, status: u64&, bytes: u64,
+    fn set_information_raw(handle: u64, status: u64[2]&, info: u64, length: u32, kind: u32) -> i32 = "NtSetInformationFile";
+    fn set_information_word(handle: u64, status: u64[2]&, info: const u64&, length: u32, kind: u32) -> i32 = "NtSetInformationFile";
+    fn set_disposition(handle: u64, status: u64[2]&, info: const u32&, length: u32, kind: u32) -> i32 = "NtSetInformationFile";
+    fn set_rename(handle: u64, status: u64[2]&, info: u64, length: u32, kind: u32) -> i32 = "NtSetInformationFile";
+    fn query_directory(handle: u64, event: u64, apc: u64, context: u64, status: u64[2]&, bytes: u64,
                        length: u32, kind: u32, single: u8, name: u64, restart: u8) -> i32 = "NtQueryDirectoryFile";
-    fn query_info(handle: u64, status: u64&, info: u64&, length: u32, kind: u32) -> i32 = "NtQueryInformationFile";
-    fn query_volume(handle: u64, status: u64&, info: u64&, length: u32, kind: u32) -> i32 = "NtQueryVolumeInformationFile";
-    fn flush(handle: u64, status: u64&) -> i32 = "NtFlushBuffersFile";
+    fn query_info_raw(handle: u64, status: u64[2]&, info: u64, length: u32, kind: u32) -> i32 = "NtQueryInformationFile";
+    fn query_info_word(handle: u64, status: u64[2]&, info: u64&, length: u32, kind: u32) -> i32 = "NtQueryInformationFile";
+    fn query_volume_raw(handle: u64, status: u64[2]&, info: u64, length: u32, kind: u32) -> i32 = "NtQueryVolumeInformationFile";
+    fn flush(handle: u64, status: u64[2]&) -> i32 = "NtFlushBuffersFile";
     fn system_error(status: i32) -> u32 = "RtlNtStatusToDosError";
 }
 
@@ -163,7 +165,7 @@ fn native_error(native: u32) -> i64 {
 
 fn native_metadata(handle: u64) -> protocol::Reply {
     var info: u32[13] = [0; 13];
-    if knix_win::file_information(handle, info[0]) == 0 { return protocol::Reply { result: protocol::FAILED }; }
+    if knix_win::file_information(handle, info[..]) == 0 { return protocol::Reply { result: protocol::FAILED }; }
     if (info[0] & FILE_ATTRIBUTE_REPARSE_POINT) != 0 { return protocol::Reply { result: protocol::REDIRECTED }; }
     let directory = (info[0] & FILE_ATTRIBUTE_DIRECTORY) != 0;
     let attributes = (if directory { protocol::DIRECTORY } else { 0 }) |
@@ -257,7 +259,7 @@ fn reopen_node(workspace: const Workspace&, handle: u64, file: protocol::Reply, 
     var reopened: u64 = 0;
     if (file.attributes & protocol::DIRECTORY) != 0 {
         let identity: u64[3] = [24, file.inode, 0]; // FILE_ID_DESCRIPTOR with FileIdType.
-        reopened = knix_win::open_file_by_id(r_handle, identity[0], access | READ_ATTRIBUTES, SHARE_ALL, 0, flags);
+        reopened = knix_win::open_file_by_id(r_handle, identity[..], access | READ_ATTRIBUTES, SHARE_ALL, 0, flags);
     } else { reopened = knix_win::reopen_file(handle, access | READ_ATTRIBUTES, SHARE_ALL, flags); }
     if reopened == 0xffffffffffffffff { return 0, native_error(knix_win::last_error()); }
     let about = metadata(workspace, reopened, root_index);
@@ -396,7 +398,7 @@ fn resume_access_time(entry: Entry&) {
     // NTFS and ReFS use -2 to resume automatic updates when the guest reads data again.
     let info: u64[5] = [0, 0xfffffffffffffffe, 0, 0, 0];
     var status: u64[2] = [0; 2];
-    if set_information(entry.handle, status[0], info[0], 40, FILE_BASIC_INFORMATION) >= 0 {
+    if set_information_raw(entry.handle, status, knix_win::words_ptr(info[..]), 40, FILE_BASIC_INFORMATION) >= 0 {
         entry.access_time_fixed = false;
     }
 }
@@ -416,7 +418,7 @@ fn record_guest_access(workspace: const Workspace&, entry: Entry) {
     var now: u64 = 0;
     knix_win::precise_file_time(now);
     var basic: u64[5] = [0; 5];
-    if knix_win::file_information_ex(entry.handle, 0, basic[0], 40) == 0 { return; }
+    if knix_win::file_information_ex(entry.handle, 0, basic[..], 40) == 0 { return; }
     if accessed > basic[2] && accessed > basic[3] && (now <= accessed || now - accessed < ACCESS_TIME_DAY) { return; }
     let needed = posix::WRITE_ATTRIBUTES | posix::WRITE_EA;
     var target = entry.handle;
@@ -431,17 +433,17 @@ fn record_guest_access(workspace: const Workspace&, entry: Entry) {
     let suppress: u64[5] = [0, 0, 0, 0xffffffffffffffff, 0];
     let restore: u64[5] = [0, 0, 0, 0xfffffffffffffffe, 0];
     var io: u64[2] = [0; 2];
-    if set_information(target, io[0], suppress[0], 40, FILE_BASIC_INFORMATION) < 0 { return; }
+    if set_information_raw(target, io, knix_win::words_ptr(suppress[..]), 40, FILE_BASIC_INFORMATION) < 0 { return; }
     posix::set_guest_access_time(target, now);
-    if !reopen { set_information(target, io[0], restore[0], 40, FILE_BASIC_INFORMATION); }
+    if !reopen { set_information_raw(target, io, knix_win::words_ptr(restore[..]), 40, FILE_BASIC_INFORMATION); }
 }
 
 fn open_root(workspace: Workspace&, path: const u8[:]) -> bool {
     var wide: u16[32768] = [0; 32768];
     if path.len == 0 || path.len >= wide.len { return false; }
-    let count = knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], wide.len - 1);
+    let count = knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[..], wide.len - 1);
     if count <= 0 { return false; }
-    let root = knix_win::open_file(wide[0], READ_DATA | TRAVERSE | READ_ATTRIBUTES | posix::READ_EA | SYNCHRONIZE, SHARE_ALL,
+    let root = knix_win::open_file(wide[..], READ_DATA | TRAVERSE | READ_ATTRIBUTES | posix::READ_EA | SYNCHRONIZE, SHARE_ALL,
                                   0, 3, 0x02000000 | OPEN_REPARSE_POINT, 0);
     if root == 0xffffffffffffffff { return false; }
     let stat = native_metadata(root);
@@ -466,17 +468,17 @@ fn lock_root(workspace: Workspace&, exclusive: bool, index: i64 = -1) -> bool {
     for byte, i in stream { wide[i] = byte; }
     let bytes = (stream.len as u64) * 2;
     let name: u64[2] = [bytes | (bytes << 16), workspace.scratch + 16];
-    knix_win::copy_native_words(workspace.scratch, name[0], 16);
-    knix_win::copy_native_wide(workspace.scratch + 16, wide[0], bytes);
+    knix_win::copy_native_words2(workspace.scratch, name, 16);
+    knix_win::copy_native_wide32(workspace.scratch + 16, wide, bytes);
     let attributes: u64[6] = [48, root, workspace.scratch, OBJ_DONT_REPARSE, 0, 0];
     var status: u64[2] = [0; 2];
     var handle: u64 = 0;
-    let result = create(handle, READ_DATA | SYNCHRONIZE, attributes[0], status[0], 0, 0,
+    let result = create(handle, READ_DATA | SYNCHRONIZE, attributes, status, 0, 0,
                         SHARE_ALL, FILE_OPEN_IF, NON_DIRECTORY | SYNCHRONOUS | OPEN_REPARSE_POINT, 0, 0);
     if result < 0 || handle == 0 { return false; }
     var overlap: u64[4] = [0; 4];
     let mode = if exclusive { EXCLUSIVE_LOCK_NOWAIT } else { SHARED_LOCK_NOWAIT };
-    if knix_win::lock_file(handle, mode, 0, 1, 0, overlap[0]) == 0 {
+    if knix_win::lock_file(handle, mode, 0, 1, 0, overlap) == 0 {
         knix_win::close_handle(handle);
         return false;
     }
@@ -490,9 +492,9 @@ fn open_named_root(workspace: Workspace&, guest_path: const u8[:], host_path: co
        workspace.ro_paths_len + guest_path.len + 1 > workspace.ro_paths.len { return false; }
     var wide: u16[32768] = [0; 32768];
     if host_path.len == 0 || host_path.len >= wide.len { return false; }
-    let count = knix_win::utf8_to_wide(65001, 8, host_path[0], host_path.len as i32, wide[0], wide.len - 1);
+    let count = knix_win::utf8_to_wide(65001, 8, host_path[0], host_path.len as i32, wide[..], wide.len - 1);
     if count <= 0 { return false; }
-    let root = knix_win::open_file(wide[0], READ_DATA | TRAVERSE | READ_ATTRIBUTES | posix::READ_EA | SYNCHRONIZE, SHARE_ALL,
+    let root = knix_win::open_file(wide[..], READ_DATA | TRAVERSE | READ_ATTRIBUTES | posix::READ_EA | SYNCHRONIZE, SHARE_ALL,
                                   0, 3, 0x02000000 | OPEN_REPARSE_POINT, 0);
     if root == 0xffffffffffffffff { return false; }
     let stat = native_metadata(root);
@@ -548,7 +550,7 @@ fn host_name(path: const u8[:], wide: u16[:]) -> i64 {
     for byte in path {
         if byte < 32 || byte == 47 || byte == 92 || byte == 58 || byte == 42 || byte == 63 { return protocol::INVALID_REQUEST; }
     }
-    let length = knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[0], wide.len as i32) as i64;
+    let length = knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, wide[..], wide.len as i32) as i64;
     if length == 0 { return protocol::INVALID_REQUEST; }
     return length;
 }
@@ -573,8 +575,8 @@ fn open_component(workspace: const Workspace&, root: u64, path: const u8[:], acc
     if length < 0 { return 0, length, false; }
     let bytes = (length as u64) * 2;
     let name: u64[2] = [bytes | (bytes << 16), workspace.scratch + 16];
-    knix_win::copy_native_words(workspace.scratch, name[0], 16);
-    knix_win::copy_native_wide(workspace.scratch + 16, wide[0], bytes);
+    knix_win::copy_native_words2(workspace.scratch, name, 16);
+    knix_win::copy_native_wide4096(workspace.scratch + 16, wide, bytes);
     var ea: u64 = 0;
     var ea_size: u32 = 0;
     if creation.mode != posix::NO_MODE {
@@ -589,11 +591,11 @@ fn open_component(workspace: const Workspace&, root: u64, path: const u8[:], acc
     var handle: u64 = 0;
     let rights = access | SYNCHRONIZE | READ_ATTRIBUTES | posix::READ_EA;
     let open_options = options | SYNCHRONOUS | OPEN_REPARSE_POINT;
-    var result = create(handle, rights, attributes[0], status[0], 0, 0, SHARE_ALL, disposition, open_options, ea, ea_size);
+    var result = create(handle, rights, attributes, status, 0, 0, SHARE_ALL, disposition, open_options, ea, ea_size);
     let defaults = if (options & DIRECTORY) != 0 { protocol::DIRECTORY } else { 0 };
     if ea_size != 0 && link_target.len == 0 && creation.mode == posix::default_mode(defaults) &&
        creation.owners == protocol::DEFAULT_OWNERS && error(result) == protocol::OP_NOT_SUPPORTED {
-        result = create(handle, rights, attributes[0], status[0], 0, 0, SHARE_ALL, disposition, open_options, 0, 0);
+        result = create(handle, rights, attributes, status, 0, 0, SHARE_ALL, disposition, open_options, 0, 0);
     }
     return handle, error(result), result >= 0 && status[1] == 2;
 }
@@ -642,7 +644,7 @@ fn open_relative(workspace: const Workspace&, root: u64, path: const u8[:], acce
 fn resize(handle: u64, bytes: u64) -> i64 {
     if bytes > 0x7fffffffffffffff { return protocol::INVALID_REQUEST; }
     var status: u64[2] = [0; 2];
-    return error(set_information(handle, status[0], bytes, 8, FILE_END_OF_FILE_INFORMATION));
+    return error(set_information_word(handle, status, bytes, 8, FILE_END_OF_FILE_INFORMATION));
 }
 
 fn cached_bytes(size: u64, offset: u64) -> u64 {
@@ -667,7 +669,7 @@ fn observe_cache_size(cache: shared::Cache&, file: i64) -> i64 {
         let position = (entry.offset + before) as i64;
         var bytes: u8[shared::PAGE] = [0; shared::PAGE];
         var status: u64[2] = [0; 2];
-        let result = error(read_at(cache.files[file].handle, 0, 0, 0, status[0], bytes[0], count as u32, position, 0));
+        let result = error(read_at(cache.files[file].handle, 0, 0, 0, status, bytes[0], count as u32, position, 0));
         if result < 0 { return result; }
         knix_win::copy_native_bytes(shared::contents(cache, slot) + before, bytes[0], count);
         knix_win::copy_native_bytes(shared::clean_copy(cache, slot) + before, bytes[0], count);
@@ -721,7 +723,7 @@ fn load_cache_page(cache: const shared::Cache&, file: i64, offset: u64, slot: i6
     if count != 0 {
         var status: u64[2] = [0; 2];
         let position = offset as i64;
-        let result = error(read_at(cache.files[file].handle, 0, 0, 0, status[0], bytes[0], count as u32, position, 0));
+        let result = error(read_at(cache.files[file].handle, 0, 0, 0, status, bytes[0], count as u32, position, 0));
         if result < 0 { return result; }
     }
     knix_win::copy_native_bytes(shared::contents(cache, slot), bytes[0], shared::PAGE);
@@ -796,7 +798,7 @@ fn flush_cache_page(cache: const shared::Cache&, file: i64, slot: i64, limit: u6
         while end < count && current[end] != clean[end] { end += 1; }
         let position = (offset + (begin as u64)) as i64;
         var status: u64[2] = [0; 2];
-        let result = error(write_at(handle, 0, 0, 0, status[0], current[begin], (end - begin) as u32, position, 0));
+        let result = error(write_at(handle, 0, 0, 0, status, current[begin], (end - begin) as u32, position, 0));
         if result < 0 { return result; }
         if status[1] == 0 || status[1] > ((end - begin) as u64) { return protocol::FAILED; }
         knix_win::copy_native_bytes(shared::clean_copy(cache, slot) + (begin as u64), current[begin], status[1]);
@@ -817,7 +819,7 @@ fn sync_cached_file(cache: shared::Cache&, file: i64, start: u64, end: u64, limi
     }
     if !stable { return 0; }
     var status: u64[2] = [0; 2];
-    return error(flush(cache.files[file].handle, status[0]));
+    return error(flush(cache.files[file].handle, status));
 }
 
 fn sync_mapping(cache: shared::Cache&, request: protocol::Request) -> i64 {
@@ -880,8 +882,8 @@ fn resize_file(workspace: Workspace&, handle: u64, identity: protocol::Reply, si
     // Cache writeback uses a separate handle and only touches bytes we retain.
     var overlap: u64[4] = [0, 0, size, 0];
     let lock_size = MAX_FILE_SIZE - size;
-    if protect_tail && !lock_file_tail(handle, lock_size, overlap[0]) { return native_error(knix_win::last_error()); }
-    defer { if protect_tail { unlock_file_tail(handle, lock_size, overlap[0]); } }
+    if protect_tail && !lock_file_tail(handle, lock_size, overlap) { return native_error(knix_win::last_error()); }
+    defer { if protect_tail { unlock_file_tail(handle, lock_size, overlap); } }
     if needs_check {
         var current: i64 = 0;
         if knix_win::file_size(handle, current) == 0 { return native_error(knix_win::last_error()); }
@@ -1078,7 +1080,7 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
     }
     var status: u64[2] = [0; 2];
     if !rename {
-        return error(set_disposition(handle, status[0], DELETE_POSIX, 4, FILE_DISPOSITION_INFORMATION_EX));
+        return error(set_disposition(handle, status, DELETE_POSIX, 4, FILE_DISPOSITION_INFORMATION_EX));
     }
     if other.len == 0 { return protocol::DENIED; }
     let target, close_target, target_problem = base_handle(workspace, request.target);
@@ -1118,17 +1120,17 @@ fn node_change(workspace: const Workspace&, root: u64, request: protocol::Reques
     let length = (units as u64) * 2;
     let flags = if replace { RENAME_REPLACE_POSIX } else { 0 as u64 };
     let info: u64[3] = [flags, parent, length];
-    knix_win::copy_native_words(workspace.scratch, info[0], 24);
-    knix_win::copy_native_wide(workspace.scratch + 20, wide[0], length);
-    return error(set_rename(handle, status[0], workspace.scratch, (20 + length) as u32, FILE_RENAME_INFORMATION_EX));
+    knix_win::copy_native_word_slice(workspace.scratch, info[..], 24);
+    knix_win::copy_native_wide(workspace.scratch + 20, wide[..], length);
+    return error(set_rename(handle, status, workspace.scratch, (20 + length) as u32, FILE_RENAME_INFORMATION_EX));
 }
 
-fn lock_file_tail(handle: u64, length: u64, overlap: u64&) -> bool {
+fn lock_file_tail(handle: u64, length: u64, overlap: u64[4]&) -> bool {
     return knix_win::lock_file(handle, EXCLUSIVE_LOCK_NOWAIT, 0, (length & 0xffffffff) as u32,
                                (length >> 32) as u32, overlap) != 0;
 }
 
-fn unlock_file_tail(handle: u64, length: u64, overlap: u64&) {
+fn unlock_file_tail(handle: u64, length: u64, overlap: u64[4]&) {
     knix_win::unlock_file(handle, 0, (length & 0xffffffff) as u32, (length >> 32) as u32, overlap);
 }
 
@@ -1146,10 +1148,10 @@ fn data_transfer(cache: shared::Cache&, entry: Entry, request: protocol::Request
     if locked_append && mutex == 0 { return protocol::Reply { result: protocol::FAILED }; }
     defer { if mutex != 0 { knix_win::release_mutex(mutex); knix_win::close_handle(mutex); } }
     var overlap: u64[4] = [0; 4];
-    if locked_append && !lock_file_tail(entry.handle, MAX_FILE_SIZE, overlap[0]) {
+    if locked_append && !lock_file_tail(entry.handle, MAX_FILE_SIZE, overlap) {
         return protocol::Reply { result: native_error(knix_win::last_error()) };
     }
-    defer { if locked_append { unlock_file_tail(entry.handle, MAX_FILE_SIZE, overlap[0]); } }
+    defer { if locked_append { unlock_file_tail(entry.handle, MAX_FILE_SIZE, overlap); } }
     var offset = if append && !limited { -1 } else { request.offset as i64 };
     if locked_append && knix_win::file_size(entry.handle, offset) == 0 {
         return protocol::Reply { result: native_error(knix_win::last_error()) };
@@ -1162,15 +1164,15 @@ fn data_transfer(cache: shared::Cache&, entry: Entry, request: protocol::Request
         if observed < 0 { return protocol::Reply { result: observed }; }
     }
     var status: u64[2] = [0; 2];
-    let raw = if writing { write_at(entry.handle, 0, 0, 0, status[0], data[0], count as u32, offset, 0) }
-              else { read_at(entry.handle, 0, 0, 0, status[0], data[0], count as u32, offset, 0) };
+    let raw = if writing { write_at(entry.handle, 0, 0, 0, status, data[0], count as u32, offset, 0) }
+              else { read_at(entry.handle, 0, 0, 0, status, data[0], count as u32, offset, 0) };
     let result = error(raw);
     if result < 0 { return protocol::Reply { result: result }; }
     if status[1] > count { return protocol::Reply { result: protocol::FAILED }; }
     let transferred = status[1];
     var end = (if locked_append { offset as u64 } else { request.offset }) + transferred;
     if append && !limited {
-        let problem = error(query_info(entry.handle, status[0], end, 8, FILE_POSITION_INFORMATION));
+        let problem = error(query_info_word(entry.handle, status, end, 8, FILE_POSITION_INFORMATION));
         if problem != 0 { return protocol::Reply { result: problem }; }
     }
     if file >= 0 && transferred != 0 {
@@ -1190,7 +1192,7 @@ fn directory_entry(workspace: Workspace&, index: i64, cookie: u64, data: u8[:]) 
     var wide: u16[256] = [0; 256];
     var status: u64[2] = [0; 2];
     while true {
-        let raw = query_directory(entry.handle, 0, 0, 0, status[0], workspace.scratch, packet_bytes,
+        let raw = query_directory(entry.handle, 0, 0, 0, status, workspace.scratch, packet_bytes,
                                   FILE_ID_BOTH_DIRECTORY_INFORMATION, 1, 0, restart);
         restart = 0;
         let code = raw as! u32;
@@ -1211,8 +1213,8 @@ fn directory_entry(workspace: Workspace&, index: i64, cookie: u64, data: u8[:]) 
             return protocol::Reply { result: protocol::FAILED };
         }
         if data.len == 0 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
-        knix_win::read_native_wide(wide[0], workspace.scratch + (DIRECTORY_NAME_AT as u64), bytes as u64);
-        let count = knix_win::wide_to_utf8(65001, 0x80, wide[0], (bytes / 2) as i32, data[0], data.len as i32, 0, 0);
+        knix_win::read_native_wide(wide[..], workspace.scratch + (DIRECTORY_NAME_AT as u64), bytes as u64);
+        let count = knix_win::wide_to_utf8(65001, 0x80, wide[..], (bytes / 2) as i32, data[0], data.len as i32, 0, 0);
         if count == 0 { return protocol::Reply { result: protocol::INVALID_REQUEST }; }
         let inode = if entry.is_root && data[..(count as i64)] == ".." { 0 } else { fields[1] };
         let kind = if (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 { protocol::DIRECTORY }
@@ -1243,7 +1245,7 @@ fn resolve_entry(workspace: const Workspace&, entry: Entry, data: u8[:], directo
     }
     if handle == 0 {
         let identity: u64[3] = [24, entry.inode, 0]; // FILE_ID_DESCRIPTOR with FileIdType.
-        handle = knix_win::open_file_by_id(r_handle, identity[0], READ_ATTRIBUTES, SHARE_ALL, 0,
+        handle = knix_win::open_file_by_id(r_handle, identity[..], READ_ATTRIBUTES, SHARE_ALL, 0,
                                           0x02000000 | OPEN_REPARSE_POINT);
         if handle == 0xffffffffffffffff { return 0, protocol::NOT_FOUND; }
     }
@@ -1251,8 +1253,8 @@ fn resolve_entry(workspace: const Workspace&, entry: Entry, data: u8[:], directo
     var root: u16[4096] = [0; 4096];
     var child: u16[4096] = [0; 4096];
     let volume_name_nt: u32 = 2;
-    var prefix = knix_win::final_path(r_handle, root[0], root.len, volume_name_nt) as i64;
-    let length = knix_win::final_path(handle, child[0], child.len, volume_name_nt) as i64;
+    var prefix = knix_win::final_path(r_handle, root[..], root.len, volume_name_nt) as i64;
+    let length = knix_win::final_path(handle, child[..], child.len, volume_name_nt) as i64;
     if prefix == 0 || length == 0 { return 0, protocol::NOT_FOUND; }
     if prefix >= root.len || length >= child.len { return 0, protocol::NAME_TOO_LONG; }
     if root[prefix - 1] == 92 { prefix -= 1; }
@@ -1264,7 +1266,7 @@ fn resolve_entry(workspace: const Workspace&, entry: Entry, data: u8[:], directo
         if child[i] == 92 { child[i] = 47; }
     }
     if data.len == 0 { return 0, protocol::NAME_TOO_LONG; }
-    let size = knix_win::wide_to_utf8(65001, 0x80, child[start], (length - start) as i32, data[0], data.len as i32, 0, 0) as i64;
+    let size = knix_win::wide_to_utf8(65001, 0x80, child[start..], (length - start) as i32, data[0], data.len as i32, 0, 0) as i64;
     if size <= 0 { return 0, protocol::NAME_TOO_LONG; }
     let access: u32 = if directory { TRAVERSE } else { READ_ATTRIBUTES };
     let kind: u32 = if directory { DIRECTORY } else { NON_DIRECTORY };
@@ -1309,7 +1311,7 @@ fn live_link_inside(workspace: const Workspace&, file: protocol::Reply, parent_i
         wide[index] = ((packet[(byte / 8) as i64] >> ((byte % 8) * 8)) & 0xffff) as u16;
     }
     var name: u8[1024] = [0; 1024];
-    let length = knix_win::wide_to_utf8(65001, 0x80, wide[0], units as i32, name[0], name.len, 0, 0);
+    let length = knix_win::wide_to_utf8(65001, 0x80, wide[..], units as i32, name[0], name.len, 0, 0);
     if length <= 0 { return false; }
     let alias, problem, _ = open_component(workspace, parent, name[..(length as i64)], 0, FILE_OPEN, NON_DIRECTORY);
     if problem < 0 { return false; }
@@ -1323,7 +1325,7 @@ fn link_parents_inside(workspace: const Workspace&, handle: u64, file: protocol:
     if file.links == 0 || file.links > HARD_LINK_LIMIT || file.device != r_device { return false; }
     var standard: u64[2] = [0; 2];
     var status: u64[2] = [0; 2];
-    if query_info(handle, status[0], standard[0], 12, FILE_STANDARD_LINK_INFORMATION) < 0 ||
+    if query_info_raw(handle, status, knix_win::words_ptr(standard[..]), 12, FILE_STANDARD_LINK_INFORMATION) < 0 ||
        (standard[0] & 0xffffffff) != file.links { return false; }
     let total = standard[0] >> 32;
     if total < file.links || total > HARD_LINK_LIMIT { return false; }
@@ -1331,7 +1333,7 @@ fn link_parents_inside(workspace: const Workspace&, handle: u64, file: protocol:
     let capacity = 8 + total * 536;
     var packet: u64[>..] = [];
     packet.resize((capacity / 8) as i64, 0);
-    if query_info(handle, status[0], packet[0], capacity as u32, FILE_HARD_LINK_INFORMATION) < 0 ||
+    if query_info_raw(handle, status, knix_win::words_ptr(packet[..]), capacity as u32, FILE_HARD_LINK_INFORMATION) < 0 ||
        status[1] < 8 || status[1] > capacity { return false; }
     let needed = packet[0] & 0xffffffff;
     if (packet[0] >> 32) != total || needed < 8 || needed > status[1] { return false; }
@@ -1362,7 +1364,7 @@ fn link_parents_inside(workspace: const Workspace&, handle: u64, file: protocol:
         offset += next;
     }
     let expected = standard[0];
-    return inside == file.links && query_info(handle, status[0], standard[0], 12, FILE_STANDARD_LINK_INFORMATION) >= 0 &&
+    return inside == file.links && query_info_raw(handle, status, knix_win::words_ptr(standard[..]), 12, FILE_STANDARD_LINK_INFORMATION) >= 0 &&
            standard[0] == expected;
 }
 
@@ -1443,14 +1445,14 @@ fn stat_volume(workspace: const Workspace&, handle: u64, data: u8[:], root_index
     if file.device != r_device { return protocol::DIFFERENT_DEVICE; }
     var status: u64[2] = [0; 2];
     var size: u64[4] = [0; 4];
-    let measured = query_volume(r_handle, status[0], size[0], 32, FILE_FS_FULL_SIZE_INFORMATION);
+    let measured = query_volume_raw(r_handle, status, knix_win::words_ptr(size[..]), 32, FILE_FS_FULL_SIZE_INFORMATION);
     if measured < 0 { return error(measured); }
     let allocation = (size[3] & 0xffffffff) * (size[3] >> 32);
     if status[1] != 32 || allocation == 0 || allocation > 0x7fffffffffffffff ||
        (size[0] | size[1] | size[2]) > 0x7fffffffffffffff { return protocol::FAILED; }
 
     var attributes: u64[16] = [0; 16];
-    let described = query_volume(r_handle, status[0], attributes[0], 128, FILE_FS_ATTRIBUTE_INFORMATION);
+    let described = query_volume_raw(r_handle, status, knix_win::words_ptr(attributes[..]), 128, FILE_FS_ATTRIBUTE_INFORMATION);
     // A truncated name still leaves the fixed attributes available.
     if described < 0 && (described as! u32) != 0x80000005 { return error(described); }
     let name_bytes = attributes[1] & 0xffffffff;
@@ -1582,10 +1584,10 @@ fn hard_link(workspace: const Workspace&, request: protocol::Request, data: cons
     if units < 0 { return units; }
     let length = (units as u64) * 2;
     let info: u64[3] = [0, target, length];
-    knix_win::copy_native_words(workspace.scratch, info[0], 24);
-    knix_win::copy_native_wide(workspace.scratch + 20, wide[0], length);
+    knix_win::copy_native_word_slice(workspace.scratch, info[..], 24);
+    knix_win::copy_native_wide(workspace.scratch + 20, wide[..], length);
     var status: u64[2] = [0; 2];
-    return error(set_rename(source, status[0], workspace.scratch, max(24, 20 + length) as u32, FILE_LINK_INFORMATION));
+    return error(set_rename(source, status, workspace.scratch, max(24, 20 + length) as u32, FILE_LINK_INFORMATION));
 }
 
 fn file_xattr(workspace: const Workspace&, handle: u64, rights: u32,
@@ -1888,7 +1890,7 @@ fn process(workspace: Workspace&, worker: u64, request: protocol::Request, data:
         }
         if read_only(workspace, entry.root_index) || (entry.flags & protocol::ACCESS_WRITE) == 0 { return protocol::Reply {}; }
         var status: u64[2] = [0; 2];
-        return protocol::Reply { result: error(flush(entry.handle, status[0])) };
+        return protocol::Reply { result: error(flush(entry.handle, status)) };
     }
     if request.operation == protocol::RESIZE {
         if read_only(workspace, entry.root_index) { return protocol::Reply { result: protocol::WRITE_PROTECTED }; }

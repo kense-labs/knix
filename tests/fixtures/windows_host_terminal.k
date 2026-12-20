@@ -6,7 +6,7 @@ namespace knix_fixture_host_terminal;
 
 extern "kernel32.dll" {
     fn set_std_handle(which: i32, handle: u64) -> i32 = "SetStdHandle";
-    fn create_test_process(image: const u16&, command: u16&, process_security: u64, thread_security: u64,
+    fn create_test_process(image: u64, command: u64, process_security: u64, thread_security: u64,
                            inherit: i32, flags: u32, environment: u64, directory: u64,
                            startup: const knix_win::StartupInfo&, process: knix_win::ProcessInformation&) -> i32 = "CreateProcessW";
     fn set_pseudoconsole(list: u64, flags: u32, kind: u64, console: u64, size: u64,
@@ -51,8 +51,8 @@ fn launch(knix: const u8[:], program: const u8[:], console: u64, input: u64, out
     var wide: u16[4096] = [0; 4096];
     var executable: u16[4096] = [0; 4096];
     let image = str(knix, "\0");
-    if knix_win::utf8_to_wide(65001, 8, command[0], command.len as i32, wide[0], 4096) <= 0 ||
-       knix_win::utf8_to_wide(65001, 8, image[0], image.len as i32, executable[0], 4096) <= 0 { return false; }
+    if knix_win::utf8_to_wide(65001, 8, command[0], command.len as i32, wide[..], 4096) <= 0 ||
+       knix_win::utf8_to_wide(65001, 8, image[0], image.len as i32, executable[..], 4096) <= 0 { return false; }
     var needed: u64 = 0;
     knix_win::initialize_attributes(0, 1, 0, needed);
     if needed == 0 { return false; }
@@ -69,7 +69,7 @@ fn launch(knix: const u8[:], program: const u8[:], console: u64, input: u64, out
         if set_pseudoconsole(attributes, 0, PSEUDOCONSOLE, console, 8, 0, 0) == 0 { return false; }
     } else {
         let handles: u64[2] = [input, output];
-        if knix_win::set_handle_list(attributes, 0, HANDLE_LIST, handles[0], 16, 0, 0) == 0 { return false; }
+        if knix_win::set_handle_list(attributes, 0, HANDLE_LIST, handles[..], 16, 0, 0) == 0 { return false; }
         startup.input = input;
         startup.output = output;
         startup.diagnostics = output;
@@ -81,9 +81,9 @@ fn launch(knix: const u8[:], program: const u8[:], console: u64, input: u64, out
         let previous: u64[3] = [knix_win::standard_handle(-10), knix_win::standard_handle(-11), knix_win::standard_handle(-12)];
         defer { for which, index in standard { set_std_handle(which, previous[index]); } }
         for which in standard { if set_std_handle(which, 0) == 0 { return false; } }
-        return create_test_process(executable[0], wide[0], 0, 0, 0, flags, 0, 0, startup, process) != 0;
+        return create_test_process(knix_win::wide_ptr(executable[..]), knix_win::wide_ptr(wide[..]), 0, 0, 0, flags, 0, 0, startup, process) != 0;
     }
-    return create_test_process(executable[0], wide[0], 0, 0, 1, flags, 0, 0, startup, process) != 0;
+    return create_test_process(knix_win::wide_ptr(executable[..]), knix_win::wide_ptr(wide[..]), 0, 0, 1, flags, 0, 0, startup, process) != 0;
 }
 
 fn wait_for_output(process: u64, output: u64, transcript: u8[>..]&, marker: const u8[:], exited: bool) -> bool {

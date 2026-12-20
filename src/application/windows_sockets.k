@@ -1216,7 +1216,8 @@ fn dispatch(rt: SocketRuntime&, memory: const knix_execution::GuestMemory&, code
         let sid = table.descriptions[desc].resource;
         if sockets.entries[sid].nl_protocol >= 0 {
             if call == knix_abi::SYS_GETPEERNAME {
-                return encode_sockaddr(memory,code,guest_nl::address(0,0),frame[2],frame[3]),-1,false;
+                let nl_addr = guest_nl::address(0, 0);
+                return encode_sockaddr(memory, code, nl_addr, frame[2], frame[3]), -1, false;
             }
             let connecting = call == knix_abi::SYS_CONNECT;
             let rc, port, groups = netlink_address(memory,code,frame[2],frame[3],connecting);

@@ -89,9 +89,9 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     let path = str(directory[..], "/knix-workspace-", getpid(), "-", random_seed());
     var native: u16[32768] = [0; 32768];
     let security = knix_win::SecurityAttributes {};
-    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, native[0], native.len - 1) == 0 ||
-       knix_win::create_directory(native[0], security) == 0 { return false; }
-    defer knix_win::remove_directory(native[0]);
+    if knix_win::utf8_to_wide(65001, 8, path[0], path.len as i32, native[..], native.len - 1) == 0 ||
+       knix_win::create_directory(native[..], security) == 0 { return false; }
+    defer knix_win::remove_directory(native[..]);
     let result = str(path, "/result.txt");
     defer delete_file(result);
     let program = beside(fixture, "workspace-x86-64.elf");
@@ -131,10 +131,10 @@ fn check_workspace(knix: const u8[:], fixture: const u8[:]) -> bool {
     let ownership = beside(fixture, "ownership-x86-64.elf");
     let owned_path = str(path, "/owned");
     var owned_native: u16[32768] = [0; 32768];
-    if knix_win::utf8_to_wide(65001, 8, owned_path[0], owned_path.len as i32, owned_native[0], owned_native.len - 1) == 0 {
+    if knix_win::utf8_to_wide(65001, 8, owned_path[0], owned_path.len as i32, owned_native[..], owned_native.len - 1) == 0 {
         return false;
     }
-    defer knix_win::remove_directory(owned_native[0]);
+    defer knix_win::remove_directory(owned_native[..]);
     defer delete_file(str(owned_path, "/record"));
     let root = str(grant, "--uid\0", "0\0--gid\0", "0\0");
     let owner = str(grant, "--uid\0", "4242\0--gid\0", "702\0");
@@ -685,12 +685,12 @@ fn check_ro_dir(knix: const u8[:], program_template: const u8[:], library_templa
     var root_wide: u16[32768] = [0; 32768];
     var sub_wide: u16[32768] = [0; 32768];
     let security = knix_win::SecurityAttributes {};
-    if knix_win::utf8_to_wide(65001, 8, root[0], root.len as i32, root_wide[0], root_wide.len - 1) == 0 ||
-       knix_win::utf8_to_wide(65001, 8, sub[0], sub.len as i32, sub_wide[0], sub_wide.len - 1) == 0 ||
-       knix_win::create_directory(root_wide[0], security) == 0 { return false; }
-    defer knix_win::remove_directory(root_wide[0]);
-    if knix_win::create_directory(sub_wide[0], security) == 0 { return false; }
-    defer knix_win::remove_directory(sub_wide[0]);
+    if knix_win::utf8_to_wide(65001, 8, root[0], root.len as i32, root_wide[..], root_wide.len - 1) == 0 ||
+       knix_win::utf8_to_wide(65001, 8, sub[0], sub.len as i32, sub_wide[..], sub_wide.len - 1) == 0 ||
+       knix_win::create_directory(root_wide[..], security) == 0 { return false; }
+    defer knix_win::remove_directory(root_wide[..]);
+    if knix_win::create_directory(sub_wide[..], security) == 0 { return false; }
+    defer knix_win::remove_directory(sub_wide[..]);
 
     let input_file = str(sub, "/input");
     let top_file = str(root, "/top");

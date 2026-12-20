@@ -6,14 +6,89 @@ import application.ro_mount_io;
 import domain.execution.address_space;
 import domain.execution.page_arena;
 import domain.resources.descriptor_table;
+import platform.linux_kernel;
 import platform.linux_ro_mounts;
 import shim.linux_x86_64.syscall;
 
 namespace knix_pages;
 
+struct RoMapEntry {
+    group_pid: i32 = 0,
+    start: u64 = 0,
+    limit: u64 = 0,
+    mount_idx: i64 = -1,
+    host_ino: u64 = 0,
+    host_size: i64 = 0,
+    host_mtime_s: i64 = 0,
+    host_mtime_ns: u32 = 0,
+    file_off: u64 = 0,
+}
+
+struct RoMapCache {
+    entries: RoMapEntry[16] = [RoMapEntry {}; 16],
+    next_slot: i64 = 0,
+}
+
+fn ro_cache_clear_group(cache: RoMapCache&, group_pid: i32) {
+    for i in 16 {
+        if cache.entries[i].group_pid == group_pid { cache.entries[i].group_pid = 0; }
+    }
+}
+
+fn ro_cache_invalidate_range(cache: RoMapCache&, group_pid: i32, start: u64, limit: u64) {
+    for i in 16 {
+        if cache.entries[i].group_pid == group_pid && cache.entries[i].start < limit && start < cache.entries[i].limit {
+            cache.entries[i].group_pid = 0;
+        }
+    }
+}
+
+fn ro_cache_arena_nonwritable(arena: const knix_execution::PageArena&, start: u64, limit: u64) -> bool {
+    var covered = start;
+    for r in arena.regions {
+        if r.pages.limit <= start { continue; }
+        if r.pages.start >= limit { break; }
+        if (r.permissions & knix_execution::CAN_WRITE) != 0 { return false; }
+        if r.pages.start > covered { return false; }
+        if r.pages.limit > covered { covered = r.pages.limit; }
+    }
+    return covered >= limit;
+}
+
+fn ro_cache_hit(cache: const RoMapCache&, group_pid: i32, memory: const knix_execution::GuestMemory&,
+                mount_idx: i64, st: const knix_linux_ro_mounts::HostStat&,
+                start: u64, limit: u64, file_off: u64) -> bool {
+    if group_pid <= 0 || limit <= start || st.size <= 0 { return false; }
+    if file_off > (st.size as u64) || (limit - start) > (st.size as u64) - file_off { return false; }
+    for i in 16 {
+        let e = cache.entries[i];
+        if e.group_pid == group_pid && e.mount_idx == mount_idx &&
+           e.host_ino == st.inode && e.host_size == st.size &&
+           e.host_mtime_s == st.mtime_sec && e.host_mtime_ns == st.mtime_nsec &&
+           start >= e.start && limit <= e.limit &&
+           e.file_off + (start - e.start) == file_off {
+            return ro_cache_arena_nonwritable(memory.arena, start, limit);
+        }
+    }
+    return false;
+}
+
+fn ro_cache_record(cache: RoMapCache&, group_pid: i32, mount_idx: i64, st: const knix_linux_ro_mounts::HostStat&,
+                   start: u64, limit: u64, file_off: u64) {
+    if group_pid <= 0 || limit <= start { return; }
+    ro_cache_invalidate_range(cache, group_pid, start, limit);
+    let idx = cache.next_slot & 15;
+    cache.next_slot += 1;
+    cache.entries[idx] = RoMapEntry {
+        group_pid: group_pid, start: start, limit: limit, mount_idx: mount_idx,
+        host_ino: st.inode, host_size: st.size, host_mtime_s: st.mtime_sec, host_mtime_ns: st.mtime_nsec,
+        file_off: file_off,
+    };
+}
+
 fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
          ro_mounts: const knix_ro_mount_io::HostMounts&, frame: const u64[:], deadline: i64, machine: u16,
-         out_change: PageChange&) -> i64, i32 {
+         out_change: PageChange&, ro_cache: RoMapCache&, group_pid: i32) -> i64, i32 {
     out_change = PageChange {};
     var proposed = knix_execution::GuestMemory {};
     var change, validation = plan_change(memory, table, frame, proposed, true, true, false);
@@ -39,7 +114,7 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
                 change.writable = false;
             }
         }
-        let result, status = apply_host_ro_map(pid, ro_mounts, change, deadline, machine);
+        let result, status = apply_host_ro_map(pid, memory, ro_mounts, change, deadline, machine, ro_cache, group_pid);
         if status < 0 { return 0, status; }
         if change.replace != 0 && result < 0 { return 0, result as i32; }
         if result >= 0 {
@@ -55,19 +130,26 @@ fn apply(pid: i32, memory: knix_execution::GuestMemory&, table: const knix_resou
     // instead of resuming it with a page table that may differ from ours.
     if (change.action != MAP || change.replace != 0) && result < 0 { return 0, result as i32; }
     if result >= 0 {
+        if change.action != PROTECT || (change.permissions & knix_execution::CAN_WRITE) != 0 {
+            ro_cache_invalidate_range(ro_cache, group_pid, change.range.start, change.range.limit);
+        }
         memory = proposed;
         out_change = change;
     }
     return result, 0;
 }
 
-fn apply_host_ro_map(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
-                     change: PageChange, deadline: i64, machine: u16) -> i64, i32 {
+fn apply_host_ro_map(pid: i32, memory: const knix_execution::GuestMemory&,
+                     ro_mounts: const knix_ro_mount_io::HostMounts&,
+                     change: PageChange, deadline: i64, machine: u16,
+                     ro_cache: RoMapCache&, group_pid: i32) -> i64, i32 {
     let slot = change.host_ro_slot;
     if slot < 0 || slot >= knix_resources::FD_LIMIT || ro_mounts.open_fds[slot] < 0 {
         return knix_abi::ERR_BADF, 0;
     }
     let host_fd = ro_mounts.open_fds[slot];
+    let mount_idx = ro_mounts.open_mounts[slot];
+    let is_ro_mount = knix_ro_mount_io::is_read_only(ro_mounts, mount_idx);
     var st = knix_linux_ro_mounts::HostStat {};
     let st_rc = knix_ro_mount_io::refresh_stat(ro_mounts, slot, st);
     if st_rc < 0 { return st_rc as i64, 0; }
@@ -75,6 +157,20 @@ fn apply_host_ro_map(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
     let length = change.range.limit - change.range.start;
     let native_protection = (((change.permissions & 1) << 2) | (change.permissions & 2) |
                              ((change.permissions & 4) >> 2)) as u64;
+    // Fast path for glibc ld.so MAP_FIXED re-protection of an already-populated non-writable RO file segment.
+    if is_ro_mount && change.replace != 0 && !change.shared &&
+       ro_cache_hit(ro_cache, group_pid, memory, mount_idx, st, change.range.start, change.range.limit, change.offset) {
+        var prot_result: i64 = 0;
+        let prot_status = knix_linux_calls::pages(pid, machine, PROTECT, change.range.start, length,
+                                                  native_protection, -1, 0, 0, deadline, prot_result);
+        if prot_status < 0 { return 0, prot_status; }
+        if prot_result < 0 { return prot_result, 0; }
+        if (change.permissions & knix_execution::CAN_WRITE) != 0 {
+            ro_cache_invalidate_range(ro_cache, group_pid, change.range.start, change.range.limit);
+        }
+        return change.range.start as! i64, 0;
+    }
+    ro_cache_invalidate_range(ro_cache, group_pid, change.range.start, change.range.limit);
     var result: i64 = 0;
     // Map anonymous RW inside the arena (zero child fds, strict seccomp preserved), populate, then lock down.
     // Non-writable MAP_SHARED uses MAP_PRIVATE in the worker so controller FOLL_FORCE refreshes work on PROT_READ VMAs.
@@ -83,18 +179,36 @@ fn apply_host_ro_map(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
     if status < 0 || result < 0 { return result, status; }
     if file_size > 0 && change.offset < (file_size as u64) {
         let to_copy = min(length, (file_size as u64) - change.offset);
-        var chunk: u8[65536] = [0; 65536];
         var copied: u64 = 0;
-        while copied < to_copy {
-            let want = min(to_copy - copied, chunk.len) as i64;
-            let got = knix_linux_ro_mounts::read_at(host_fd, chunk[..want], (change.offset + copied) as i64);
-            if got == -4 { continue; }
-            if got < 0 { return 0, got as i32; }
-            if got == 0 { break; }
-            if knix_memory::write(pid, change.range.start + copied, chunk[..got]) != got {
-                return 0, knix_abi::ERR_IO as i32;
+        // Zero-copy host page cache -> guest arena transfer for read-only mounts (e.g. libc.so.6).
+        if to_copy >= 4096 && is_ro_mount {
+            let map_off = change.offset & ~4095;
+            let lead = change.offset - map_off;
+            let map_len = lead + to_copy;
+            let mapped = knix_linux_kernel::invoke(knix_linux_kernel::number(9, 222), 0, map_len, 1, 2, host_fd as! u64, map_off);
+            if mapped >= 0 || mapped < -4095 {
+                let src_base = mapped as! u64;
+                while copied < to_copy {
+                    let wrote = knix_memory::write_addr(pid, change.range.start + copied, src_base + lead + copied, to_copy - copied);
+                    if wrote <= 0 { break; }
+                    copied += wrote as u64;
+                }
+                let _ = knix_linux_kernel::invoke(knix_linux_kernel::number(11, 215), src_base, map_len);
             }
-            copied += got as u64;
+        }
+        if copied < to_copy {
+            var chunk: u8[65536] = [0; 65536];
+            while copied < to_copy {
+                let want = min(to_copy - copied, chunk.len) as i64;
+                let got = knix_linux_ro_mounts::read_at(host_fd, chunk[..want], (change.offset + copied) as i64);
+                if got == -4 { continue; }
+                if got < 0 { return 0, got as i32; }
+                if got == 0 { break; }
+                if knix_memory::write(pid, change.range.start + copied, chunk[..got]) != got {
+                    return 0, knix_abi::ERR_IO as i32;
+                }
+                copied += got as u64;
+            }
         }
     }
     if native_protection != 3 {
@@ -103,6 +217,10 @@ fn apply_host_ro_map(pid: i32, ro_mounts: const knix_ro_mount_io::HostMounts&,
                                                   native_protection, -1, 0, 0, deadline, prot_result);
         if prot_status < 0 { return 0, prot_status; }
         if prot_result < 0 { return 0, prot_result as i32; }
+    }
+    if is_ro_mount && !change.shared && (change.permissions & knix_execution::CAN_WRITE) == 0 &&
+       file_size > 0 && change.offset <= (file_size as u64) && length <= (file_size as u64) - change.offset {
+        ro_cache_record(ro_cache, group_pid, mount_idx, st, change.range.start, change.range.limit, change.offset);
     }
     return result, 0;
 }
@@ -140,7 +258,8 @@ fn apply_brk(pid: i32, memory: knix_execution::GuestMemory&, req_addr: u64,
         let mapped = knix_execution::total_mapped_bytes(memory);
         if delta > as_limit || mapped > as_limit - delta { return memory.brk_current as i64, 0; }
         var next = knix_execution::PageArena {};
-        if !knix_execution::with_mapping(memory.arena, grow, knix_execution::CAN_READ | knix_execution::CAN_WRITE, next, limit) {
+        if !knix_execution::with_mapping(memory.arena, grow, knix_execution::CAN_READ | knix_execution::CAN_WRITE, next, limit) ||
+           (memory.arena_limit > 0 && knix_execution::committed_arena_bytes(next) > memory.arena_limit) {
             return memory.brk_current as i64, 0;
         }
         var res: i64 = 0;
@@ -220,7 +339,8 @@ fn apply_mremap(pid: i32, memory: knix_execution::GuestMemory&, frame: const u64
         if knix_execution::free_range(memory.arena, grow) {
             if delta > as_limit || mapped > as_limit - delta { return knix_abi::ERR_NOMEM, 0; }
             var next = knix_execution::PageArena {};
-            if knix_execution::with_mapping(memory.arena, grow, perms, next, limit) {
+            if knix_execution::with_mapping(memory.arena, grow, perms, next, limit) &&
+               (memory.arena_limit == 0 || knix_execution::committed_arena_bytes(next) <= memory.arena_limit) {
                 var res: i64 = 0;
                 let st = knix_linux_calls::pages(pid, machine, MAP, grow.start, delta, native_prot, -1, 0, 0, deadline, res, false);
                 if st < 0 { return 0, st; }
@@ -256,7 +376,8 @@ fn apply_mremap(pid: i32, memory: knix_execution::GuestMemory&, frame: const u64
         after = cleared;
     }
     var next = knix_execution::PageArena {};
-    if !knix_execution::with_mapping(after, dst_range, perms, next, limit) { return knix_abi::ERR_NOMEM, 0; }
+    if !knix_execution::with_mapping(after, dst_range, perms, next, limit) ||
+       (memory.arena_limit > 0 && knix_execution::committed_arena_bytes(next) > memory.arena_limit) { return knix_abi::ERR_NOMEM, 0; }
     var map_res: i64 = 0;
     let map_st = knix_linux_calls::pages(pid, machine, MAP, dst_range.start, new_len, 3, -1, 0, replace, deadline, map_res, false);
     if map_st < 0 { return 0, map_st; }

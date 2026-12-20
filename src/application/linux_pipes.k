@@ -808,7 +808,7 @@ fn try_pipe(pid: i32, group_pid: i32, slot: i64, memory: const knix_execution::G
     if req.operation == knix_abi::SYS_READ || req.operation == knix_abi::SYS_READV {
         let avail = knix_pipes::available(pipes, pipe);
         if avail == 0 {
-            if !knix_pipes::has_end(table, pipe, .PipeWrite) { return 0; }
+            if !knix_pipes::has_writer(pipes, table, pipe) { return 0; }
             return if nonblock { knix_abi::ERR_AGAIN } else { WAIT };
         }
         let want = min(req.length, avail as u64) as i64;
@@ -902,7 +902,7 @@ fn fd_events(table: const knix_resources::DescriptorTable&, pipes: const knix_pi
     }
     if file.kind == .PipeRead {
         let buffered = knix_pipes::available(pipes, file.resource) != 0;
-        let writer = knix_pipes::has_end(table, file.resource, .PipeWrite);
+        let writer = knix_pipes::has_writer(pipes, table, file.resource);
         return (if buffered { knix_ready_abi::READABLE } else { 0 }) | (if writer { 0 } else { knix_ready_abi::POLLHUP });
     }
     if file.kind == .PipeWrite {

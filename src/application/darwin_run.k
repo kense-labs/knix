@@ -4142,7 +4142,7 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
         var pod_dir: u8[>..] = [];
         if fs.net.pod.id.len > 0 { pod_dir.append(knix_pod_net::directory(fs.net.pod)); }
         let ipc: const u8[:] = if fs.runtime_mount < 0 { "" } else { knix_darwin_fs::fstr_view(fs.mounts[fs.runtime_mount].host_root) };
-        if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], net_mode_i, ssh_sock_sb, pod_dir[..],ipc) {
+        if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], net_mode_i, ssh_sock_sb, pod_dir[..], ipc, fs.net.block_private) {
             report("failed to apply macOS Seatbelt sandbox");
             return 125;
         }
@@ -4410,7 +4410,8 @@ fn run_darwin_worker<Read, Resolve>(read: Read, resolve: Resolve) -> i64 {
             for i in rw_s.len / 2 {
                 if rw_s[2*i] == runtime_guest[..] { ipc.append(rw_s[2*i+1]); }
             }
-            if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], nm, ssh_ep, "",ipc[..]) {
+            let blk_priv = (req.flags & knix_worker_proto::FLAG_BLOCK_PRIVATE) != 0;
+            if !knix_darwin_rt::apply_seatbelt(sb_ro[..], sb_rw[..], nm, ssh_ep, "", ipc[..], blk_priv) {
                 knix_worker_proto::encode_response(125, "", "knix: worker seatbelt failed\n", resp);
                 if !darwin_write_all(1, resp[..]) { return 1; }
                 continue;

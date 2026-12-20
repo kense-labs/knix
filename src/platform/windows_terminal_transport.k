@@ -37,7 +37,7 @@ fn lock(link: Link, state: State&) -> bool {
     let waited = knix_win::wait(link.handles.mutex, 1000);
     if waited == 128 { knix_win::release_mutex(link.handles.mutex); }
     if waited != 0 { return false; }
-    knix_win::read_native_words(state.words[0], link.base, SERIALIZED_BYTES);
+    knix_win::read_native_word_slice(state.words[..], link.base, SERIALIZED_BYTES);
     for read_index in [IN_READ, OUT_READ] {
         let read = state.words[read_index];
         let write = state.words[read_index + 1];
@@ -50,7 +50,7 @@ fn lock(link: Link, state: State&) -> bool {
 }
 
 fn save(link: Link, state: const State&) {
-    knix_win::copy_native_words(link.base, state.words[0], SERIALIZED_BYTES);
+    knix_win::copy_native_word_slice(link.base, state.words[..], SERIALIZED_BYTES);
 }
 
 fn count(state: const State&, input: bool) -> i64 {

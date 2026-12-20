@@ -181,7 +181,7 @@ fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code
                 let right = knix_x64_user::unsigned_imm(source[offset..], 8);
                 lanes[i] = if insn.op == .VectorAddQwords { left + right } else { left - right };
             }
-            knix_win::copy_native_words(xmm, lanes[0], 16);
+            knix_win::copy_native_word_slice(xmm, lanes[..], 16);
             return true;
         } else if insn.op == .VectorAddDwords {
             for i in 4 {
@@ -222,7 +222,7 @@ fn vector_scalar(memory: const knix_execution::GuestMemory&, state: State&, code
     let value, ok = read(memory, state, code, insn.src, regs, next_ip);
     if !ok { return false; }
     let packed: u64[2] = [value, 0];
-    knix_win::copy_native_words(xmm, packed[0], 16);
+    knix_win::copy_native_word_slice(xmm, packed[..], 16);
     return true;
 }
 
@@ -269,7 +269,7 @@ fn scalar_float(memory: const knix_execution::GuestMemory&, state: State&, code:
     let destination = vectors + (insn.dst.reg as u64) * 16;
     if insn.op == .ScalarFloatMove {
         let packed: u64[2] = [source, 0];
-        knix_win::copy_native_words(destination, packed[0], 16);
+        knix_win::copy_native_word_slice(destination, packed[..], 16);
         return true;
     }
     var left: u64 = 0;
@@ -278,7 +278,7 @@ fn scalar_float(memory: const knix_execution::GuestMemory&, state: State&, code:
     knix_win::read_native_words(control, context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, 4);
     // Mask native exceptions while computing from copies, then apply the guest's mask.
     var operands: u64[3] = [left, source, (control & (FX_MXCSR_MASK & ~MXCSR_EXCEPTIONS)) | MXCSR_MASK_ALL];
-    if knix_windows_gate::knix_windows_sse_scalar(insn.immediate as u32, operands[0]) == 0 {
+    if knix_windows_gate::knix_windows_sse_scalar(insn.immediate as u32, operands) == 0 {
         state.fault = knix_execution::SynchronousFault { number: 4 };
         return false;
     }
@@ -293,7 +293,7 @@ fn scalar_float(memory: const knix_execution::GuestMemory&, state: State&, code:
     }
     if insn.op == .ScalarFloatCompare { flags = (flags & ~SCALAR_COMPARE_FLAGS) | (operands[0] & SCALAR_COMPARE_FLAGS); }
     else if insn.op == .ScalarToInteger { return move_to(memory, state, insn.dst, regs, next_ip, operands[0]); }
-    else { knix_win::copy_native_words(destination, operands[0], insn.dst.width); }
+    else { knix_win::copy_native_word_slice(destination, operands[..], insn.dst.width); }
     return true;
 }
 
@@ -437,7 +437,7 @@ fn compare_exchange16(memory: const knix_execution::GuestMemory&, state: State&,
     let hi = knix_x64_user::unsigned_imm(raw[8..], 8);
     if lo == regs[knix_windows_gate::RAX] && hi == regs[knix_windows_gate::RDX] {
         let replacement: u64[2] = [regs[knix_windows_gate::RBX], regs[knix_windows_gate::RCX]];
-        knix_win::copy_native_words(address, replacement[0], 16);
+        knix_win::copy_native_word_slice(address, replacement[..], 16);
         flags |= 0x40;
     } else {
         regs[knix_windows_gate::RAX] = lo;

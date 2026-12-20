@@ -72,7 +72,7 @@ windows-x64 windows-user-mode:
 
 windows-admission-test: windows-user-mode
 	$(K) -o build/windows-user-mode/admission-test.c --standalone $(KFLAGS) tests/windows_admission.k
-	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows-user-mode/admission-test.c -lws2_32 -lbcrypt \
+	$(ZIG) cc -target x86_64-windows-gnu -O2 build/windows-user-mode/admission-test.c build/windows-user-mode/knix-windows-atomic.S -lws2_32 -lbcrypt \
 		-o build/windows-user-mode/windows-admission-test.exe
 	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
 		tests/fixtures/hello.S -o build/windows-user-mode/hello-x86-64.elf

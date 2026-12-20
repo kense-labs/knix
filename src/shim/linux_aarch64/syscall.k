@@ -179,6 +179,7 @@ let CALLS = [
     Syscall { 260, knix_abi::SYS_WAIT4 },
     Syscall { 261, knix_abi::SYS_PRLIMIT64 },
     Syscall { 267, knix_abi::SYS_SYNCFS },
+    Syscall { 269, knix_abi::SYS_SENDMMSG },
     Syscall { 274, knix_abi::SYS_SCHED_SETATTR },
     Syscall { 275, knix_abi::SYS_SCHED_GETATTR },
     Syscall { 276, knix_abi::SYS_RENAMEAT2 },

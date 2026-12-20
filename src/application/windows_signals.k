@@ -78,7 +78,7 @@ fn action(memory: const knix_execution::GuestMemory&, code: const knix_x64_code:
     let slot = number as i64;
     if output != 0 {
         let previous: u64[4] = [actions.handlers[slot], actions.flags[slot], actions.restorers[slot], actions.masks[slot]];
-        knix_win::copy_native_words(output, previous[0], 32);
+        knix_win::copy_native_word_slice(output, previous[..], 32);
     }
     if input != 0 {
         let handler = knix_elf::le64(requested[..], 0);

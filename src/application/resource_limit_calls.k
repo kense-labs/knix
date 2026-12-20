@@ -135,16 +135,16 @@ fn process_limit(grant: SchedulingGrant) -> i64 {
 fn pack_grant(grant: SchedulingGrant) -> u64 {
     let flags = if grant.deadline { DEADLINE_GRANT } else { 0 };
     return flags | ((grant.max_procs as u64) << 40) | ((grant.realtime as u64) << 32) |
-           ((grant.max_fds as u64) << 17) | ((grant.mem_limit_mb as u64) << 8) | grant.nice;
+           ((grant.max_fds as u64) << 19) | ((grant.mem_limit_mb as u64) << 8) | grant.nice;
 }
 
 fn unpack_grant(word: u64) -> SchedulingGrant, bool {
     let nice = (word & 0xff) as u32;
-    let mem_limit_mb = ((word >> 8) & 0x1ff) as u32;
-    let max_fds = ((word >> 17) & 0x1ff) as u32;
+    let mem_limit_mb = ((word >> 8) & 0x7ff) as u32;
+    let max_fds = ((word >> 19) & 0x1ff) as u32;
     let realtime = ((word >> 32) & 0xff) as u32;
     let max_procs = ((word >> 40) & 0xff) as u32;
-    let unused = word & 0x7fff0000fc000000;
+    let unused = word & 0x7fff0000f0000000;
     let grant = SchedulingGrant { nice, realtime, (word & DEADLINE_GRANT) != 0, mem_limit_mb, max_fds, max_procs };
     let ok = unused == 0 && nice <= NICE_CEILING && realtime <= knix_execution::SCHEDULING_MAX_PRIORITY &&
              mem_limit_mb <= MAX_MEM_MB && (max_fds == 0 || (max_fds >= MIN_FDS && max_fds <= MAX_FDS)) &&

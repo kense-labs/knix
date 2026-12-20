@@ -40,7 +40,7 @@ fn write_rusage(memory: const knix_execution::GuestMemory&, address: u64, cpu: k
     let record = knix_cpu_abi::rusage(cpu);
     let size = (record.len * 8) as u64;
     if !knix_threads::writable(memory, address, size) { return knix_abi::ERR_FAULT; }
-    knix_win::copy_native_words(address, record[0], size);
+    knix_win::copy_native_word_slice(address, record[..], size);
     return 0;
 }
 
@@ -59,7 +59,7 @@ fn times(memory: const knix_execution::GuestMemory&, address: u64, elapsed_ns: i
         let record = knix_cpu_abi::times(process.cpu, process.waited_cpu);
         let size = (record.len * 8) as u64;
         if !knix_threads::writable(memory, address, size) { return knix_abi::ERR_FAULT; }
-        knix_win::copy_native_words(address, record[0], size);
+        knix_win::copy_native_word_slice(address, record[..], size);
     }
     return elapsed_ns / (knix_cpu_abi::NS_PER_TICK as i64);
 }

@@ -168,6 +168,17 @@ fn controller() {
     offset("struct user_pt_regs", "pc", 32 * 8);
     size("struct stat", 128);
     offset("struct stat", "st_mode", 16);
+    offset("struct stat", "st_uid", 24);
+    expect("SYS_mkdirat", 34);
+    expect("SYS_fchmod", 52);
+    expect("SYS_renameat", 38);
+    expect("SYS_unlinkat", 35);
+    expect("SYS_geteuid", 175);
+    expect("SYS_mincore", 232);
+    expect("SYS_madvise", 233);
+    expect("SYS_read", 63);
+    expect("O_DIRECTORY", 0x4000);
+    expect("O_NOFOLLOW", 0x8000);
     write_stdout("#elif defined(__x86_64__)\n#include <sys/user.h>\n");
     controller_numbers([101, 61, 62, 234, 310, 311, 267, 109, 72, 292, 3, 13, 14, 59, 293, 271, 44, 275,
                         35, 128, 228, 257, 319, 1, 17, 5]);
@@ -178,6 +189,17 @@ fn controller() {
     for i in words.len { offset("struct user_regs_struct", registers[i], words[i] * 8); }
     size("struct stat", 144);
     offset("struct stat", "st_mode", 24);
+    offset("struct stat", "st_uid", 28);
+    expect("SYS_mkdirat", 258);
+    expect("SYS_fchmod", 91);
+    expect("SYS_renameat", 264);
+    expect("SYS_unlinkat", 263);
+    expect("SYS_geteuid", 107);
+    expect("SYS_mincore", 27);
+    expect("SYS_madvise", 28);
+    expect("SYS_read", 0);
+    expect("O_DIRECTORY", 0x10000);
+    expect("O_NOFOLLOW", 0x20000);
     write_stdout("#endif\n");
     offset("struct stat", "st_size", 48);
 }

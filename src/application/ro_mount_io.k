@@ -16,8 +16,9 @@ let SPECIAL_LEAF: i64 = 3;
 let SYMLINK_LIMIT: i64 = 40;
 let VIRTUAL_FD: i32 = -2;
 let MEMFD_MOUNT: i64 = -2;
-// shortcut: memfd_create capped at 16 MiB per fd; tie to --mem-limit when shared memfd accounting is added.
-let MEMFD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+let MEMFD_MIN_BYTES: u64 = 1024 * 1024;
+let MEMFD_DEFAULT_BYTES: u64 = 16 * 1024 * 1024;
+let MEMFD_HARD_CAP_BYTES: u64 = 128 * 1024 * 1024;
 
 root struct HostMounts {
     mounts: knix_ro_mounts::RoMounts = knix_ro_mounts::RoMounts {},
@@ -32,9 +33,22 @@ root struct HostMounts {
     open_dir_count: i64 = 0,
     owner_uid: u32 = knix_policy::GUEST_UID,
     owner_gid: u32 = knix_policy::GUEST_GID,
+    memfd_limit_bytes: u64 = MEMFD_DEFAULT_BYTES,
     dir_paths: u8[>..] = [],
     ro_files: u8[>..] = [],
     root_reserved: u8[>..] = [],
+}
+
+fn set_memfd_budget(host: HostMounts&, mem_limit_bytes: u64) {
+    if mem_limit_bytes == 0 { host.memfd_limit_bytes = MEMFD_DEFAULT_BYTES; return; }
+    let eighth = mem_limit_bytes / 8;
+    let floored = if eighth < MEMFD_MIN_BYTES { MEMFD_MIN_BYTES } else { eighth };
+    let capped = if floored > MEMFD_HARD_CAP_BYTES { MEMFD_HARD_CAP_BYTES } else { floored };
+    host.memfd_limit_bytes = if capped > mem_limit_bytes { mem_limit_bytes } else { capped };
+}
+
+fn memfd_limit(host: const HostMounts&) -> u64 {
+    return if host.memfd_limit_bytes > 0 { host.memfd_limit_bytes } else { MEMFD_DEFAULT_BYTES };
 }
 
 fn path_within_mount(path: const u8[:], mount_root: const u8[:]) -> bool {
@@ -817,8 +831,8 @@ fn metadata(host: const HostMounts&, mount_idx: i64, st: knix_linux_ro_mounts::H
             accessed: accessed, modified: modified, changed: changed, file_times: true,
         };
     }
-    let exec_bit = (st.mode & 0x49) != 0;
-    let mode = if ro { (if exec_bit { 0x816d } else { 0x8124 }) } else { 0x8000 | (st.mode & 0x1ff) };
+    let raw_perm = st.mode & 0x1ff;
+    let mode = if raw_perm != 0 { 0x8000 | raw_perm } else { 0x8124 };
     return knix_resources::FileMetadata {
         device: dev,
         inode: ino,

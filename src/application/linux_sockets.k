@@ -124,6 +124,7 @@ fn is_socket_call(call: u64) -> bool {
            call == knix_abi::SYS_CONNECT || call == knix_abi::SYS_GETSOCKNAME ||
            call == knix_abi::SYS_GETPEERNAME || call == knix_abi::SYS_SENDTO ||
            call == knix_abi::SYS_RECVFROM || call == knix_abi::SYS_SENDMSG ||
+           call == knix_abi::SYS_SENDMMSG ||
            call == knix_abi::SYS_RECVMSG || call == knix_abi::SYS_SHUTDOWN ||
            call == knix_abi::SYS_SETSOCKOPT || call == knix_abi::SYS_GETSOCKOPT;
 }

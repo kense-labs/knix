@@ -30,13 +30,13 @@ let STAT_TIMES: u64 = 1;
 let STAT_ALLOCATION: u64 = 2;
 
 extern "ntdll.dll" {
-    fn query_ea(handle: u64, status: u64&, data: u8&, length: u32, single: u8,
+    fn query_ea(handle: u64, status: u64[2]&, data: u8&, length: u32, single: u8,
                 names: const u8&, name_bytes: u32, index: u64, restart: u8) -> i32 = "NtQueryEaFile";
-    fn set_ea(handle: u64, status: u64&, data: const u8&, length: u32) -> i32 = "NtSetEaFile";
+    fn set_ea(handle: u64, status: u64[2]&, data: const u8&, length: u32) -> i32 = "NtSetEaFile";
 }
 
 extern "kernel32.dll" {
-    fn create_named_mutex(security: u64, name: const u16&, flags: u32, access: u32) -> u64 = "CreateMutexExW";
+    fn create_named_mutex(security: u64, name: u64, flags: u32, access: u32) -> u64 = "CreateMutexExW";
 }
 
 fn permission_mutex(device: u64, inode: u64) -> u64 {
@@ -46,13 +46,29 @@ fn permission_mutex(device: u64, inode: u64) -> u64 {
     for i in 8 { name[MUTEX_PREFIX.len + i] = digits[((device >> ((7 - i) * 4)) & 15) as i64]; }
     name[MUTEX_PREFIX.len + 8] = 46;
     for i in 16 { name[MUTEX_PREFIX.len + 9 + i] = digits[((inode >> ((15 - i) * 4)) & 15) as i64]; }
-    return create_named_mutex(0, name[0], 0, 0x100001);
+    return create_named_mutex(0, knix_win::wide_ptr(name[..]), 0, 0x100001);
 }
 
 struct Permissions {
     mode: u64 = NO_MODE,
     owners: u64 = protocol::DEFAULT_OWNERS,
     link_length: i64 = 0,
+}
+
+// NtQueryEaFile / NtSetEaFile probe Buffer and EaList for ULONG (4-byte) alignment.
+struct AlignedEaSelect {
+    align: u32 = 0,
+    data: u8[6 + XATTR_NAME.len] = [0; 6 + XATTR_NAME.len],
+}
+
+struct AlignedEaMode {
+    align: u32 = 0,
+    data: u8[MAX_MODE_PACKET] = [0; MAX_MODE_PACKET],
+}
+
+struct AlignedEaTime {
+    align: u32 = 0,
+    data: u8[ACCESS_TIME_PACKET] = [0; ACCESS_TIME_PACKET],
 }
 
 fn ea_header(name: const u8[:], size: i64, buffer: u8[:]) {
@@ -64,12 +80,12 @@ fn ea_header(name: const u8[:], size: i64, buffer: u8[:]) {
 }
 
 fn read_ea(handle: u64, name: const u8[:], record: u8[:]) -> i64 {
-    var selected: u8[6 + XATTR_NAME.len] = [0; 6 + XATTR_NAME.len];
-    selected[4] = name.len as u8;
-    for byte, index in name { selected[5 + index] = byte; }
+    var selected = AlignedEaSelect {};
+    selected.data[4] = name.len as u8;
+    for byte, index in name { selected.data[5 + index] = byte; }
     var status: u64[2] = [0; 2];
-    let raw = query_ea(handle, status[0], record[0], record.len as u32, 1,
-                       selected[0], (6 + name.len) as u32, 0, 1);
+    let raw = query_ea(handle, status, record[0], record.len as u32, 1,
+                       selected.data[0], (6 + name.len) as u32, 0, 1);
     let code = raw as! u32;
     if code == 0xc000004f || code == 0xc0000051 || code == 0xc0000052 || code == 0x80000012 { return 0; }
     let at = name.len + 9;
@@ -98,28 +114,28 @@ fn default_mode(attributes: u64) -> u64 {
 }
 
 fn read_permissions(handle: u64, attributes: u64, target: u8[:]) -> Permissions, i64 {
-    var record: u8[MAX_MODE_PACKET] = [0; MAX_MODE_PACKET];
-    let value_size = read_ea(handle, MODE_NAME, record[..]);
+    var buf = AlignedEaMode {};
+    let value_size = read_ea(handle, MODE_NAME, buf.data[..]);
     if value_size == 0 { return Permissions { mode: default_mode(attributes) }, 0; }
-    if value_size < 4 || record[VALUE_AT + 1] != 0 || record[VALUE_AT + 3] > (MODE_MASK >> 8) {
+    if value_size < 4 || buf.data[VALUE_AT + 1] != 0 || buf.data[VALUE_AT + 3] > (MODE_MASK >> 8) {
         return Permissions {}, protocol::FAILED;
     }
-    let mode = record[VALUE_AT + 2] | ((record[VALUE_AT + 3] as u64) << 8);
-    if value_size == 4 && record[VALUE_AT] == 1 {
+    let mode = buf.data[VALUE_AT + 2] | ((buf.data[VALUE_AT + 3] as u64) << 8);
+    if value_size == 4 && buf.data[VALUE_AT] == 1 {
         return Permissions { mode: mode }, 0;
     }
-    let is_link = record[VALUE_AT] == 3 && value_size > 12 && (attributes & protocol::DIRECTORY) == 0;
-    if !is_link && (value_size != 12 || record[VALUE_AT] != 2) {
+    let is_link = buf.data[VALUE_AT] == 3 && value_size > 12 && (attributes & protocol::DIRECTORY) == 0;
+    if !is_link && (value_size != 12 || buf.data[VALUE_AT] != 2) {
         return Permissions {}, protocol::FAILED;
     }
     var owners: u64 = 0;
-    for i in 8 { owners |= (record[VALUE_AT + 4 + i] as u64) << (8 * i); }
+    for i in 8 { owners |= (buf.data[VALUE_AT + 4 + i] as u64) << (8 * i); }
     if protocol::owner(owners) == protocol::UNCHANGED_ID || protocol::group(owners) == protocol::UNCHANGED_ID {
         return Permissions {}, protocol::FAILED;
     }
     let length = if is_link { value_size - 12 } else { 0 };
     for index in length {
-        let byte = record[MODE_PACKET_BYTES + index];
+        let byte = buf.data[MODE_PACKET_BYTES + index];
         if byte == 0 { return Permissions {}, protocol::FAILED; }
         if index < target.len { target[index] = byte; }
     }
@@ -127,26 +143,26 @@ fn read_permissions(handle: u64, attributes: u64, target: u8[:]) -> Permissions,
 }
 
 fn guest_access_time(handle: u64) -> u64, i64 {
-    var record: u8[ACCESS_TIME_PACKET] = [0; ACCESS_TIME_PACKET];
-    let size = read_ea(handle, ACCESS_TIME_NAME, record[..]);
+    var buf = AlignedEaTime {};
+    let size = read_ea(handle, ACCESS_TIME_NAME, buf.data[..]);
     if size <= 0 { return 0, size; }
-    if size != 9 || record[ACCESS_TIME_AT] != 1 { return 0, protocol::FAILED; }
+    if size != 9 || buf.data[ACCESS_TIME_AT] != 1 { return 0, protocol::FAILED; }
     var ticks: u64 = 0;
-    for i in 8 { ticks |= (record[ACCESS_TIME_AT + 1 + i] as u64) << (8 * i); }
+    for i in 8 { ticks |= (buf.data[ACCESS_TIME_AT + 1 + i] as u64) << (8 * i); }
     if ticks == 0 || ticks > MAX_FILETIME { return 0, protocol::FAILED; }
     return ticks, 0;
 }
 
 fn set_guest_access_time(handle: u64, ticks: u64) -> i32 {
-    var record: u8[ACCESS_TIME_PACKET] = [0; ACCESS_TIME_PACKET];
+    var buf = AlignedEaTime {};
     let size = if ticks == 0 { 0 } else { 9 };
-    ea_header(ACCESS_TIME_NAME, size, record[..]);
+    ea_header(ACCESS_TIME_NAME, size, buf.data[..]);
     if size != 0 {
-        record[ACCESS_TIME_AT] = 1;
-        for i in 8 { record[ACCESS_TIME_AT + 1 + i] = ((ticks >> (8 * i)) & 255) as u8; }
+        buf.data[ACCESS_TIME_AT] = 1;
+        for i in 8 { buf.data[ACCESS_TIME_AT + 1 + i] = ((ticks >> (8 * i)) & 255) as u8; }
     }
     var status: u64[2] = [0; 2];
-    return set_ea(handle, status[0], record[0], (ACCESS_TIME_AT + size) as u32);
+    return set_ea(handle, status, buf.data[0], (ACCESS_TIME_AT + size) as u32);
 }
 
 fn permissions(handle: u64, attributes: u64) -> Permissions, i64 {
@@ -155,10 +171,10 @@ fn permissions(handle: u64, attributes: u64) -> Permissions, i64 {
 }
 
 fn set_permissions(handle: u64, permissions: Permissions, target: const u8[:]) -> i32 {
-    var record: u8[MAX_MODE_PACKET] = [0; MAX_MODE_PACKET];
-    let size = mode_packet(permissions, record[..], target);
+    var buf = AlignedEaMode {};
+    let size = mode_packet(permissions, buf.data[..], target);
     var status: u64[2] = [0; 2];
-    return set_ea(handle, status[0], record[0], size as u32);
+    return set_ea(handle, status, buf.data[0], size as u32);
 }
 
 fn unix_to_filetime(seconds: i64, nanoseconds: u64) -> u64 {
@@ -182,7 +198,7 @@ fn complete_stat(handle: u64, result: protocol::Reply&) {
         result.size = permissions.link_length as u64;
     }
     var basic: u64[5] = [0; 5];
-    if knix_win::file_information_ex(handle, 0, basic[0], 40) != 0 {
+    if knix_win::file_information_ex(handle, 0, basic[..], 40) != 0 {
         let accessed, failure = guest_access_time(handle);
         if failure < 0 {
             result.result = failure;
@@ -197,7 +213,7 @@ fn complete_stat(handle: u64, result: protocol::Reply&) {
     var standard: u64[3] = [0; 3];
     if permissions.link_length != 0 {
         result.valid |= STAT_ALLOCATION;
-    } else if knix_win::file_information_ex(handle, 1, standard[0], 24) != 0 {
+    } else if knix_win::file_information_ex(handle, 1, standard[..], 24) != 0 {
         result.valid |= STAT_ALLOCATION;
         result.allocation = standard[0];
     }

@@ -105,12 +105,19 @@ fn write_le32(code: u8[:], off: i64, w: u32) {
     code[off + 3] = ((w >> 24) & 0xff) as u8;
 }
 
-// Encode AArch64 `B rel26` (PC-relative unconditional branch within +/-128 MiB).
+// Encode AArch64 `B rel26` (PC-relative unconditional branch within [-128 MiB, +128 MiB - 4]).
 fn encode_branch_rel26(from_va: u64, to_va: u64) -> u32, bool {
     if (from_va & 3) != 0 || (to_va & 3) != 0 { return 0, false; }
-    let delta = ((to_va as! i64) - (from_va as! i64)) / 4;
-    if delta < -0x02000000 || delta > 0x01ffffff { return 0, false; }
-    return 0x14000000 | ((delta as! u32) & 0x03ffffff), true;
+    if to_va >= from_va {
+        let diff = to_va - from_va;
+        if diff > 0x07fffffc { return 0, false; }
+        return 0x14000000 | (((diff >> 2) as u32) & 0x03ffffff), true;
+    }
+    let diff = from_va - to_va;
+    if diff > 0x08000000 { return 0, false; }
+    let steps = (diff >> 2) as u32;
+    let neg = (0x04000000 - steps) & 0x03ffffff;
+    return 0x14000000 | neg, true;
 }
 
 // Validate an entire AArch64 executable segment and rewrite every Linux `svc #0`

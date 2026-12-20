@@ -104,7 +104,7 @@ fn clock_stamp() -> knix_timer_descriptors::ClockStamp, bool {
     // SystemTimeOfDayInformation exposes the adjusted boot timestamp and suspension bias.
     var info: u64[6] = [0; 6];
     var length: u32 = 0;
-    let status = knix_win::query_system_information(3, info[0], 48, length);
+    let status = knix_win::query_system_information(3, info[..], 48, length);
     return knix_timer_descriptors::ClockStamp { info[0], info[5] }, status == 0 && length == 48 && info[0] != 0;
 }
 

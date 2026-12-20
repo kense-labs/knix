@@ -69,6 +69,7 @@ fn plan_program_with<ReadInterp>(image: u8[>..]&, files: const knix_resources::V
             var fallback: u8[>..] = [];
             if !read_interp(key[..], fallback) { return MISSING_INTERPRETER; }
             attach_result = attach_interpreter(image, fallback[..], machine, plan, transfer, image_limit);
+            let _ = read_interp("", fallback);
         }
         if attach_result != 0 { return attach_result; }
     }

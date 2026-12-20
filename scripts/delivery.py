@@ -48,6 +48,8 @@ def inspect_payload(data, raw, target, commit, development):
         required.update(("knix_linux.k", "knix_bootstrap.k"))
     else:
         required.add("windows_user_mode.k" if target == "windows-x64" else "knix_darwin.k")
+    compiler = pins().get("/".join(record["host"]))
+    k_ver = compiler["name"].split("-")[1] if compiler else ""
     if (not required.issubset(sources) or not any(k.startswith("src/") for k in sources)
             or not all(re.fullmatch("[0-9a-f]{64}", v) for v in sources.values())
             or record["sample"] not in modes.get(target, {"musl-gcc"})
@@ -55,11 +57,11 @@ def inspect_payload(data, raw, target, commit, development):
             or not tools.issubset(record["tools"])
             or any(not t["version"] or not re.fullmatch("[0-9a-f]{64}", t["sha256"])
                    for t in record["tools"].values())
-            or not record["tools"]["k"]["version"].startswith("k v0.4.1 ")
+            or not compiler
+            or not record["tools"]["k"]["version"].startswith(f"k {k_ver} ")
             or (target == "windows-x64" and record["tools"]["zig"]["version"] != "0.16.0")):
         raise ValueError("incomplete build provenance")
-    compiler = pins().get("/".join(record["host"]))
-    if not compiler or compiler["compiler_sha256"] != record["tools"]["k"]["sha256"]:
+    if compiler["compiler_sha256"] != record["tools"]["k"]["sha256"]:
         raise ValueError("unrecognized K compiler")
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
         manifest = json.loads(bundle.read("manifest.json"))

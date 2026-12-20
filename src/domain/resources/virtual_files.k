@@ -5,7 +5,7 @@ namespace knix_resources;
 let MAX_FILES: i64 = 256;
 let MAX_PATH: i64 = 4096;
 let MAX_FILE_BYTES: i64 = 64 * 1024 * 1024;
-let MAX_RUNTIME_FILES: i64 = 8;
+let MAX_RUNTIME_FILES: i64 = 16;
 let MAX_RUNTIME_BYTES: i64 = 8192;
 
 struct FileId {

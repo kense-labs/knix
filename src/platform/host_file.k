@@ -5,6 +5,7 @@ namespace knix_host_file;
 let TYPE_MASK: u32 = 0xf000;
 let FIFO: i32 = 0x1000;
 let CHARACTER_DEVICE: i32 = 0x2000;
+let DIRECTORY: i32 = 0x4000;
 let REGULAR: i32 = 0x8000;
 let SOCKET: i32 = 0xc000;
 let ERR_INTR: i64 = -4;
@@ -16,7 +17,8 @@ struct LinuxStat {
     mode_aarch64: u32 = 0,
     pad 4,
     mode_x86_64: u32 = 0,
-    pad 20,
+    uid_x86_64: u32 = 0,
+    pad 16,
     size: i64 = 0,
     pad 88,
 }
@@ -25,19 +27,25 @@ fn close(fd: i32) -> i32 {
     return knix_linux_kernel::invoke(knix_linux_kernel::number(3, 57), fd as! u64) as i32;
 }
 
-fn fstat(fd: i32, mode: u32&, size: i64&) -> i32 {
-    let host = knix_linux_kernel::machine();
-    if host == 0 { return knix_linux_kernel::ERR_NOSYS as i32; }
+fn fstat_uid(fd: i32, mode: u32&, uid: u32&, size: i64&) -> i32 {
+    let arch = knix_linux_kernel::machine();
+    if arch == 0 { return knix_linux_kernel::ERR_NOSYS as i32; }
 
-    let x86_64 = host == knix_linux_kernel::X86_64;
+    let x86_64 = arch == knix_linux_kernel::X86_64;
     let number: u32 = if x86_64 { 5 } else { 80 };
     var record: LinuxStat[1] = [LinuxStat {}];
     let address = knix_linux_kernel::buffer_address(bytes_of(record));
     let status = knix_linux_kernel::invoke(number, fd as! u64, address);
     if status < 0 { return status as i32; }
     mode = if x86_64 { record[0].mode_x86_64 } else { record[0].mode_aarch64 };
+    uid = if x86_64 { record[0].uid_x86_64 } else { record[0].mode_x86_64 };
     size = record[0].size;
     return 0;
+}
+
+fn fstat(fd: i32, mode: u32&, size: i64&) -> i32 {
+    var uid: u32 = 0;
+    return fstat_uid(fd, mode, uid, size);
 }
 
 fn file_type(mode: u32) -> i32 { return (mode & TYPE_MASK) as i32; }

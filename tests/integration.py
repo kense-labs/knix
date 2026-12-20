@@ -3062,6 +3062,57 @@ def check_aarch64():
     check_controller_exit(loop)
 
 
+def check_sha256_hw_abi():
+    """Verify Linux hardware SHA-256 ABI (x86-64 SHA-NI / ARM64 v8-crypto) bit-for-bit against FIPS 180-4."""
+    import hashlib
+    abi_s = BUILD / "knix-linux-abi.S"
+    if not abi_s.is_file():
+        return
+    with TemporaryDirectory(prefix="knix-sha256-abi-") as td:
+        c_src = Path(td) / "test_sha256.c"
+        exe = Path(td) / "test_sha256"
+        c_src.write_text(
+            "#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+            "extern int32_t knix_arm64_has_sha2(void);\n"
+            "extern void knix_arm64_sha256_blocks(uint32_t *state, const uint8_t *data, uint64_t blocks);\n"
+            "int main(int argc, char **argv) {\n"
+            "    int has = knix_arm64_has_sha2();\n"
+            "    if (has != 0 && has != 1) return 2;\n"
+            "    if (!has) { printf(\"NO_HW\\n\"); return 0; }\n"
+            "    uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};\n"
+            "    knix_arm64_sha256_blocks(h, (const uint8_t *)\"\", 0);\n"
+            "    if (h[0] != 0x6a09e667 || h[7] != 0x5be0cd19) return 3;\n"
+            "    FILE *f = fopen(argv[1], \"rb\"); if (!f) return 4;\n"
+            "    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);\n"
+            "    if (n <= 0 || (n % 64) != 0) return 5;\n"
+            "    uint8_t *buf = (uint8_t *)malloc((size_t)n);\n"
+            "    if (!buf || fread(buf, 1, (size_t)n, f) != (size_t)n) return 6;\n"
+            "    fclose(f);\n"
+            "    knix_arm64_sha256_blocks(h, buf, (uint64_t)(n / 64));\n"
+            "    for (int i = 0; i < 8; i++) printf(\"%08x\", h[i]);\n"
+            "    printf(\"\\n\"); free(buf); return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        subprocess.run([*CC, "-O2", "-DKNIX_LINUX_NATIVE_BUILD", str(c_src), str(abi_s), "-o", str(exe)], check=True)
+        # Test 1-block ("abc"), 2-block ("abcd..."), and 100-block payload with standard SHA-256 padding.
+        for payload in (
+            b"abc",
+            b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+            bytes((i * 131 + 17) & 0xFF for i in range(6340)),
+        ):
+            bits = len(payload) * 8
+            pad_len = (56 - (len(payload) + 1) % 64) % 64
+            padded = payload + b"\x80" + (b"\x00" * pad_len) + bits.to_bytes(8, "big")
+            pfile = Path(td) / "in.bin"
+            pfile.write_bytes(padded)
+            res = subprocess.run([str(exe), str(pfile)], capture_output=True, text=True, check=True, timeout=5)
+            out = res.stdout.strip()
+            if out == "NO_HW":
+                return
+            assert out == hashlib.sha256(payload).hexdigest(), (len(payload), out, hashlib.sha256(payload).hexdigest())
+
+
 if __name__ == "__main__":
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     FIXTURES.mkdir(parents=True, exist_ok=True)
@@ -3069,6 +3120,7 @@ if __name__ == "__main__":
         check_aarch64()
     else:
         check_x86_64()
+    check_sha256_hw_abi()
     check_entropy()
     check_static_musl()
     check_ro_dir()
