@@ -10,6 +10,7 @@ import knix_core.application.windows_exec;
 import knix_core.application.windows_directory_grants;
 import knix_core.application.windows_net;
 import knix_core.application.windows_run;
+import knix_core.application.windows_sfi;
 import knix_core.application.worker_proto;
 import knix_core.domain.execution.address_space;
 import knix_core.domain.policy.identity;
@@ -28,7 +29,7 @@ import kcli from "../kcli";
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;
-let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--net offline|loopback|online] [--block-private] [--egress-allow-domains CSV] [--egress-deny-domains CSV] [--ssh-agent [auto|PIPE]] [--timeout MS] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
+let USAGE: const u8[:] = "Usage: knix inspect [--json] ELF\n       knix version --json\n       knix doctor --json\n       knix admit ELF\n       knix run [--tty | --stdin HOST_FILE] [--uid UID] [--gid GID] [--cwd GUEST_DIR] [--env KEY=VAL]... [--ro GUEST_PATH HOST_FILE]... [--ro-dir GUEST_DIR HOST_DIR]... [--rw-dir GUEST_DIR HOST_DIR]... [--rw HOST_DIRECTORY | --rw-exclusive HOST_DIRECTORY] [--net offline|loopback|online] [--block-private] [--egress-allow-domains CSV] [--egress-deny-domains CSV] [--ssh-agent [auto|PIPE]] [--timeout MS | --no-timeout] [--output-limit MB] [--mem-limit MB] [--max-fds N] [--max-procs N] [--rlimit-nice N] [--rlimit-rtprio N] [--sched-deadline] -- ELF [ARG ...]\n";
 
 fn worker() -> i64 {
     var executable = knix_windows_exec::Executable {};
@@ -178,7 +179,8 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs: u8[:][:], s
     var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
     var output: u8[>..] = [];
     let owners = knix_workspace_transport::owners(identity.uid, identity.gid);
-    let worker_timeout_ms = knix_limit_calls::timeout_ms(scheduling, 4000) as u64;
+    let worker_timeout_ms: u64 = if scheduling.unbounded_timeout { 259_290_000 }
+                                 else { knix_limit_calls::timeout_ms(scheduling, 4000) as u64 };
     let host_timeout_ms = (worker_timeout_ms + 1000) as u32;
     let output_limit = knix_limit_calls::output_bytes(scheduling);
     var net_broker = knix_windows_net::HostNetBroker { cfg: net_cfg };
@@ -261,7 +263,14 @@ fn split_output_records(output: const u8[:], out_buf: u8[>..]&, err_buf: u8[>..]
 fn worker_loop() -> i64 {
     if !knix_windows_admission::appcontainer_token(knix_win::current_process(), 0) { return 125; }
     let stdin_h = knix_win::standard_handle(-10);
+    if !knix_windows_sfi::open_persistent() { return 125; }
+    defer knix_windows_sfi::close_persistent();
+    let persistent_output = knix_windows_admission::worker_output(false, true, knix_windows_admission::OUTPUT_LIMIT);
+    defer { if persistent_output != 0 { knix_win::unmap_view(persistent_output); } }
     var cached_image: u8[>..] = [];
+    var cached_plan_ready = false;
+    var cached_program = knix_program::ProgramImage {};
+    var cached_ranges: u64[..66] = [];
     var packed: u8[>..] = [];
     var snapshots: u8[>..] = [];
     var packed_env: u8[>..] = [];
@@ -296,6 +305,8 @@ fn worker_loop() -> i64 {
             return 125;
         }
         if size > 0 {
+            cached_plan_ready = false;
+            knix_windows_sfi::flush_cache();
             cached_image.resize(size as i64, 0);
             if !win_pipe_read_exact(stdin_h, cached_image[..]) { return 125; }
         } else if cached_image.len == 0 {
@@ -311,7 +322,14 @@ fn worker_loop() -> i64 {
         if cwd_size > 0 && !win_pipe_read_exact(stdin_h, initial_cwd[..]) { return 125; }
 
         var executable = knix_windows_exec::Executable {};
-        executable.image.append(cached_image[..]);
+        let use_cached_plan = cached_plan_ready && !knix_windows_sfi::g_code.time_slicing;
+        if use_cached_plan {
+            executable.program = cached_program;
+            executable.ranges = cached_ranges;
+        } else {
+            knix_windows_sfi::flush_cache();
+            executable.image.append(cached_image[..]);
+        }
         var files = knix_resources::VirtualFiles {};
         var input_size: i64 = -1;
         var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
@@ -324,9 +342,22 @@ fn worker_loop() -> i64 {
         let end = if input_size >= 0 { start + input_size } else { 0 };
         let workspace = knix_workspace_transport::Events { ws_req, ws_rep };
         let terminal = knix_terminal_transport::Handles {};
+        let pre_out: u64 = if output_limit == knix_windows_admission::OUTPUT_LIMIT { persistent_output } else { 0 };
+        let backing: const u8[:] = if use_cached_plan { cached_image[..] } else { "" };
         knix_windows_run::execute(executable, packed[..], files, snapshots[start..end], input_size >= 0,
                                   terminal, workspace, guest, grant, reply[..],
-                                  packed_env[..], initial_cwd[..], worker_timeout_ms, output_limit);
+                                  packed_env[..], initial_cwd[..], worker_timeout_ms, output_limit,
+                                  pre_out, use_cached_plan, backing);
+        if reply[0] == 0 && reply[3] == 0 && !knix_windows_run::g_code_mutated &&
+           !knix_windows_sfi::g_code.time_slicing &&
+           executable.program.main_segment_count == executable.program.plan.segments.len {
+            cached_program = executable.program;
+            cached_ranges = executable.ranges;
+            cached_plan_ready = true;
+        } else {
+            cached_plan_ready = false;
+            knix_windows_sfi::flush_cache();
+        }
         if !knix_windows_admission::worker_reply(reply[..]) { return 125; }
         if knix_win::signal_event(rep_done_ev) == 0 { return 125; }
     }
@@ -448,7 +479,8 @@ fn run_windows_worker() -> i64 {
         knix_file_snapshots::pack(files, stdin_view, stdin_granted, snapshots);
 
         var sched = knix_limit_calls::SchedulingGrant {};
-        if req.timeout_ms > 0 { let _ = knix_limit_calls::grant_option(sched, "--timeout", str(req.timeout_ms)[..]); }
+        if req.timeout_ms == 0 { sched.unbounded_timeout = true; }
+        else { let _ = knix_limit_calls::grant_option(sched, "--timeout", str(req.timeout_ms)[..]); }
         if req.mem_limit_mb > 0 { let _ = knix_limit_calls::grant_option(sched, "--mem-limit", str(req.mem_limit_mb)[..]); }
         if req.max_procs > 0 { let _ = knix_limit_calls::grant_option(sched, "--max-procs", str(req.max_procs)[..]); }
         if req.output_limit_mb > 0 { let _ = knix_limit_calls::grant_option(sched, "--output-limit", str(req.output_limit_mb)[..]); }
@@ -456,7 +488,8 @@ fn run_windows_worker() -> i64 {
         var reply: u64[REPLY_WORDS] = [0; REPLY_WORDS];
         raw_output.clear();
         let owners = knix_workspace_transport::owners(req.uid, req.gid);
-        let worker_timeout_ms = knix_limit_calls::timeout_ms(sched, 4000) as u64;
+        let worker_timeout_ms: u64 = if sched.unbounded_timeout { 259_290_000 }
+                                     else { knix_limit_calls::timeout_ms(sched, 4000) as u64 };
         let host_timeout_ms = (worker_timeout_ms + 1000) as u32;
         let output_limit = knix_limit_calls::output_bytes(sched);
         let cwd_view = knix_worker_proto::view(payload[..], req.cwd);
@@ -544,7 +577,8 @@ fn main() {
     let f_mem      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "mem-limit", kind: kcli::KIND_TEXT, repeatable: true, summary: "Memory limit in MB", .. });
     let f_fds      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "max-fds", kind: kcli::KIND_TEXT, repeatable: true, summary: "Maximum file descriptors", .. });
     let f_procs    = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "max-procs", kind: kcli::KIND_TEXT, repeatable: true, summary: "Maximum guest processes", .. });
-    let f_timeout  = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "timeout", kind: kcli::KIND_TEXT, repeatable: true, summary: "Timeout in milliseconds", .. });
+    let f_timeout  = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "timeout", kind: kcli::KIND_TEXT, repeatable: true, conflicts_with: "no-timeout", summary: "Timeout in milliseconds", .. });
+    let f_no_tmo   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "no-timeout", kind: kcli::KIND_SWITCH, conflicts_with: "timeout", summary: "Disable wall-clock timeout for supervised sessions", .. });
     let f_outlim   = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "output-limit", kind: kcli::KIND_TEXT, repeatable: true, summary: "Output limit in MB", .. });
     let f_uid      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "uid", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest UID", .. });
     let f_gid      = kcli::app_add_flag(app, kcli::FlagSpec { command: c_run, name: "gid", kind: kcli::KIND_TEXT, repeatable: true, summary: "Guest GID", .. });
@@ -623,6 +657,7 @@ fn main() {
         var scheduling = knix_limit_calls::SchedulingGrant {};
         var net_cfg = knix_net_config::NetConfig {};
         scheduling.deadline = kcli::resolved_active(inv, f_deadline);
+        scheduling.unbounded_timeout = kcli::resolved_active(inv, f_no_tmo);
 
         if (has_rw || has_rw_excl) && workspace.len == 0 { write_stderr(USAGE); exit(2); }
         if has_cwd && (initial_cwd.len == 0 || initial_cwd[0] != 47) { write_stderr(USAGE); exit(2); }

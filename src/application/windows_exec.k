@@ -72,6 +72,26 @@ fn unpack_strings(packed: const u8[:], strings: const u8[:][>..]&) -> bool {
     return start == packed.len;
 }
 
+fn prepare_cached_stack(executable: Executable&, packed_args: u8[:], packed_env: u8[:],
+                        credentials: knix_policy::Credentials = knix_policy::Credentials {},
+                        path: const u8[:] = "", stack_limit: u64 = knix_execution::STACK_SIZE) -> u64 {
+    let plan = executable.program.plan;
+    var argv: const u8[:][>..] = [];
+    var env: const u8[:][>..] = [];
+    if !unpack_strings(packed_args, argv) || !unpack_strings(packed_env, env) { return INVALID_ARGUMENTS; }
+    let size = knix_stack::stack_size(argv[..], env[..], path);
+    let stack_size = min(stack_limit, knix_execution::STACK_SIZE);
+    if size == 0 || (size as u64) > stack_size { return INVALID_ARGUMENTS; }
+    let pages = (stack_size + knix_execution::PAGE_SIZE - 1) & ~(knix_execution::PAGE_SIZE - 1);
+    executable.stack_base = knix_execution::STACK_TOP - pages;
+    var entropy: u8[16] = [0; 16];
+    if !random_bytes(entropy[..]) { return STACK_ENTROPY_FAILED; }
+    executable.stack.resize(size, 0);
+    executable.stack_pointer = knix_stack::build_into(argv[..], plan, entropy[..], knix_execution::STACK_TOP,
+                                                      executable.stack[..], env[..], path, credentials);
+    return if executable.stack_pointer == 0 { INVALID_ARGUMENTS } else { 0 };
+}
+
 fn prepare_with<ReadInterp>(executable: Executable&, code: knix_x64_code::CodeMap&, files: const knix_resources::VirtualFiles&,
                             packed_args: u8[:], packed_env: u8[:], read_interp: ReadInterp,
                             credentials: knix_policy::Credentials = knix_policy::Credentials {},

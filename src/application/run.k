@@ -26,6 +26,7 @@ import application.ro_mount_io;
 import application.robust_futex;
 import application.scheduling_calls;
 import application.signal_calls;
+import application.snapshot;
 import application.thread_calls;
 import application.worker_proto;
 import domain.execution.address_space;
@@ -49,6 +50,7 @@ import domain.resources.ro_mounts;
 import domain.resources.terminals;
 import domain.resources.unix_sockets;
 import domain.resources.virtual_files;
+import domain.snapshot.image;
 import platform.linux_fast;
 import platform.linux_file;
 import platform.linux_kernel;
@@ -114,7 +116,8 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
                                          rw_dirs: u8[:][:] = [],
                                          net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "",
                                          has_inline_stdin: bool = false, inline_stdin: const u8[:] = "",
-                                         preloaded_image: const u8[:] = "") -> i64 {
+                                         preloaded_image: const u8[:] = "",
+                                         checkpoint_out: const u8[:] = "") -> i64 {
     if machine == 0 { return unavailable(); }
     var files = knix_resources::VirtualFiles {};
     var contents: u8[>..] = [];
@@ -167,9 +170,12 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
     }
     var stdin_bytes: u8[>..] = [];
     var has_stdin = false;
+    var live_stdin = false;
     if has_inline_stdin {
         stdin_bytes.append(inline_stdin);
         has_stdin = true;
+    } else if !use_tty && stdin_file == "-" {
+        live_stdin = true;
     } else if stdin_file.len != 0 {
         if !read(stdin_file, knix_resources::MAX_FILE_BYTES, stdin_bytes) {
             report("invalid stdin file grant");
@@ -184,7 +190,124 @@ fn run_with_standard_streams<Read, Fork>(argv: u8[:][:], inputs: u8[:][:], ro_di
         timeout_ms: knix_limit_calls::timeout_ms(scheduling, 5000),
     };
     return launch(argv, grants, files, ro_mounts, has_stdin, stdin_bytes[..], use_tty, machine as u16, scheduling, identity,
-                  read, fork, env_vars, norm_cwd[..], net_cfg, elf_path, preloaded_image);
+                  read, fork, env_vars, norm_cwd[..], net_cfg, elf_path, preloaded_image, live_stdin, checkpoint_out);
+}
+
+fn restore_with_standard_streams<Read, Fork>(snapshot_path: const u8[:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dir: const u8[:],
+                                             machine: i32,
+                                             scheduling: knix_limit_calls::SchedulingGrant, identity: knix_identity_calls::IdentityGrant,
+                                             read: Read, fork: Fork, use_tty: bool = false,
+                                             exclusive_workspace: bool = false,
+                                             rw_dirs: u8[:][:] = [],
+                                             net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {},
+                                             checkpoint_out: const u8[:] = "") -> i64 {
+    if machine == 0 { return unavailable(); }
+    var rst = knix_snapshot::RestoredState {};
+    defer knix_snapshot::unmap_state(rst);
+    let verr = knix_snapshot::load_and_verify(snapshot_path, machine as u16, rst);
+    if verr != .Ok {
+        if verr == .ArchMismatch { report("snapshot restore rejected: architecture mismatch"); }
+        else if verr == .FeatureMismatch { report("snapshot restore rejected: CPU feature mismatch"); }
+        else if verr == .DigestMismatch { report("snapshot restore rejected: SHA-256 integrity mismatch"); }
+        else if verr == .ActiveExternalSocket { report("snapshot restore rejected: active external socket"); }
+        else if verr == .UnsafeMountPath { report("snapshot restore rejected: unsafe mount path"); }
+        else { report("snapshot restore rejected: invalid or corrupted snapshot"); }
+        return 126;
+    }
+
+    // Apply full sandbox, mount, and network policy BEFORE creating or resuming any guest process.
+    var files = knix_resources::VirtualFiles {};
+    var contents: u8[>..] = [];
+    for i in inputs.len / 2 {
+        let guest = inputs[i * 2];
+        let host = inputs[i * 2 + 1];
+        if guest.len == 0 || guest[0] != 47 ||
+           !read(host, knix_resources::remaining_bytes(files), contents) ||
+           !knix_resources::add_file(files, guest, contents) {
+            report("invalid read-only file grant");
+            return 126;
+        }
+    }
+    var ro_mounts = knix_ro_mount_io::HostMounts {
+        owner_uid: rst.uid,
+        owner_gid: rst.gid,
+    };
+    defer knix_ro_mount_io::close_all(ro_mounts);
+    for i in ro_dirs.len / 2 {
+        if !knix_ro_mount_io::add(ro_mounts, files, ro_dirs[i * 2], ro_dirs[i * 2 + 1], true) {
+            report("invalid read-only directory mount");
+            return 126;
+        }
+    }
+    if rw_dir.len != 0 && !knix_ro_mount_io::add(ro_mounts, files, "/work", rw_dir, false) {
+        report("invalid writable workspace mount");
+        return 126;
+    }
+    for i in rw_dirs.len / 2 {
+        if !knix_ro_mount_io::add(ro_mounts, files, rw_dirs[i * 2], rw_dirs[i * 2 + 1], false) {
+            report("invalid writable directory mount");
+            return 126;
+        }
+    }
+    if (rw_dir.len != 0 || rw_dirs.len != 0) && !knix_ro_mount_io::lock_workspace(ro_mounts, exclusive_workspace) {
+        report("workspace busy or locking unavailable");
+        return 126;
+    }
+    install_proc_mounts(files, ro_mounts);
+    let grants = knix_policy::GrantSet {
+        stdout: true,
+        stderr: true,
+        output_limit: knix_limit_calls::output_bytes(scheduling),
+        timeout_ms: knix_limit_calls::timeout_ms(scheduling, 5000),
+    };
+    let started = knix_platform::knix_monotonic_ms();
+    if started < 0 { return 125; }
+    let deadline = if grants.timeout_ms > 0 { started + grants.timeout_ms } else { 0x7fffffffffffffff };
+    let cpu_seconds = if grants.timeout_ms > 0 { ((grants.timeout_ms + 1999) / 1000) as u64 } else { 0xffffffff };
+
+    // Stage LoadPlan segments with saved bytes & final W^X protections via knix-bootstrap before seccomp lock.
+    var boot_prog = knix_program::ProgramImage {};
+    boot_prog.transfer = rst.memory.image.entry;
+    var boot_img: u8[>..] = [];
+    if !knix_snapshot::build_boot_image(rst, boot_prog.plan, boot_img) {
+        report("snapshot restore failed: LoadPlan exceeds boot image bounds");
+        return 126;
+    }
+    var dummy_stk: u8[64] = [0; 64];
+    var fast_base: u64 = 0;
+    var fast_map: u64 = 0;
+    let stack_size = knix_execution::STACK_TOP - rst.memory.stack_base;
+    let arena_bytes = max(knix_limit_calls::arena_bytes(scheduling), rst.memory.arena_limit) & ~4095;
+    let child = start_traced(boot_prog, boot_img[..], dummy_stk[..], knix_execution::STACK_TOP - 64,
+                             files, arena_bytes, deadline, machine as u16, fast_base, fast_map, fork,
+                             false, rst.memory.stack_base, stack_size, cpu_seconds);
+    if child < 0 {
+        report_backend("cannot spawn restore guest worker", child);
+        return 125;
+    }
+    let pid = child as i32;
+    let herr = knix_snapshot::hydrate_guest_worker(pid, machine as u16, deadline, rst, true, true);
+    knix_memory::release_pages(boot_img[..]);
+    boot_img.clear();
+    knix_snapshot::unmap_state(rst);
+    knix_memory::release_pages(rst.raw_file[..]);
+    rst.raw_file.clear();
+    if herr != .Ok {
+        knix_linux_trace::stop_task(pid);
+        report("snapshot restore failed during guest hydration");
+        return 126;
+    }
+    var cred_id = identity.identity;
+    cred_id.uid = rst.uid;
+    cred_id.gid = rst.gid;
+    let credentials = knix_policy::launch_credentials(cred_id);
+    let child_signals = knix_linux_trace::begin_child_notifications(deadline);
+    defer knix_linux_trace::end_child_notifications(child_signals);
+    let cwd_view: const u8[:] = if rst.cwd.len > 0 { rst.cwd[..] } else { "/" };
+    let exe_view: const u8[:] = if rst.exe.len > 0 { rst.exe[..] } else { "/bin/restored" };
+    return execute(pid, deadline, rst.memory.image, grants, files, ro_mounts, false, "", use_tty, exe_view,
+                   machine as u16, scheduling, credentials, child_signals, fast_base, fast_map, fork,
+                   cwd_view, net_cfg, false, checkpoint_out, true, rst);
 }
 
 fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
@@ -193,7 +316,8 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
                       identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork,
                       env_vars: u8[:][:] = [], initial_cwd: const u8[:] = "/",
                       net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}, elf_path: const u8[:] = "",
-                      preloaded_image: const u8[:] = "") -> i64 {
+                      preloaded_image: const u8[:] = "", live_stdin: bool = false,
+                      checkpoint_out: const u8[:] = "") -> i64 {
     var image: u8[>..] = [];
     if preloaded_image.len > 0 {
         image.append(preloaded_image);
@@ -203,6 +327,11 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
     }
     var program = knix_program::ProgramImage {};
     let read_interp = fn[ro_mounts: const knix_ro_mount_io::HostMounts&](path: const u8[:], out: u8[>..]&) -> bool {
+        if path.len == 0 {
+            knix_memory::release_pages(out[..]);
+            out.clear();
+            return true;
+        }
         return knix_ro_mount_io::read_whole_file(ro_mounts, path, knix_execution::MAX_IMAGE_BYTES as i64, out);
     };
     let problem = knix_program::prepare_program_with(image, files, machine, program, read_interp);
@@ -260,6 +389,8 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
        net_cfg.pod.id.len > 0 && scheduling.mem_limit_mb == 0 {
         effective.mem_limit_mb = 128;
     }
+    let child_signals = knix_linux_trace::begin_child_notifications(deadline);
+    defer knix_linux_trace::end_child_notifications(child_signals);
     let child = start_traced(program, image, stack, stack_pointer, files, knix_limit_calls::arena_bytes(effective),
                              deadline, machine, fast_base, fast_map, fork, true,
                              knix_execution::STACK_BASE, knix_execution::STACK_SIZE, cpu_seconds);
@@ -267,11 +398,14 @@ fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: cons
         report_backend("cannot prepare guest process", child);
         return 125;
     }
+    knix_memory::release_pages(image[..]);
+    image.clear();
+    knix_memory::release_pages(stack[..]);
+    stack.clear();
     let pid = child as i32;
-    let child_signals = knix_linux_trace::begin_child_notifications(deadline);
-    defer knix_linux_trace::end_child_notifications(child_signals);
+    var empty_rst = knix_snapshot::RestoredState {};
     return execute(pid, deadline, plan, grants, files, ro_mounts, has_stdin, stdin_bytes, use_tty, argv[0], machine, effective, credentials,
-                   child_signals, fast_base, fast_map, fork, initial_cwd, net_cfg);
+                   child_signals, fast_base, fast_map, fork, initial_cwd, net_cfg, live_stdin, checkpoint_out, false, empty_rst);
 }
 
 // glibc 2.19 falls back to a legacy fixed-address clock call without a
@@ -453,7 +587,17 @@ fn install_proc_mounts(files: knix_resources::VirtualFiles&, ro_mounts: const kn
     knix_resources::add_runtime_file(files, "/proc/self/mounts", mounts[..]);
     knix_resources::add_runtime_file(files, "/proc/mounts", mounts[..]);
     knix_resources::add_runtime_file(files, "/proc/self/status",
-        "Name:\tkrun-job\nState:\tR (running)\nPid:\t2\nNoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n");
+        "Name:\tkrun-job\nState:\tR (running)\nPid:\t1\nPPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmSize:\t4096 kB\nVmRSS:\t2048 kB\nNoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n");
+    knix_resources::add_runtime_file(files, "/proc/1/status",
+        "Name:\tkrun-job\nState:\tR (running)\nPid:\t1\nPPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmSize:\t4096 kB\nVmRSS:\t2048 kB\nNoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n");
+    knix_resources::add_runtime_file(files, "/proc/1/stat",
+        "1 (krun-job) R 0 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 1 4194304 512 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+    knix_resources::add_runtime_file(files, "/proc/1/cmdline", "krun-job\x00");
+    knix_resources::add_runtime_file(files, "/proc/stat",
+        "cpu  1 0 1 100 0 0 0 0 0 0\ncpu0 1 0 1 100 0 0 0 0 0 0\nbtime 1700000000\nprocesses 1\nprocs_running 1\nprocs_blocked 0\n");
+    knix_resources::add_runtime_file(files, "/proc/uptime", "10.00 10.00\n");
+    knix_resources::add_runtime_file(files, "/proc/meminfo",
+        "MemTotal:        1048576 kB\nMemFree:          900000 kB\nMemAvailable:     900000 kB\nBuffers:               0 kB\nCached:                0 kB\n");
     knix_resources::add_runtime_file(files, "/proc/sys/user/max_user_namespaces", "0\n");
     knix_resources::add_runtime_file(files, "/sys/class/net/eth0/mtu", "1500\n");
 }
@@ -618,6 +762,10 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
     if erc < 0 { return erc; }
 
     var image: u8[>..] = [];
+    defer {
+        knix_memory::release_pages(image[..]);
+        image.clear();
+    }
     var resolved: u8[>..] = [];
     let lrc = knix_linux_procs::load_exec_image(files, ro_mounts, knix_io::current_cwd(fs), raw_path[..],
                                                 arg_text, arg_starts, arg_lens, image, resolved);
@@ -625,6 +773,11 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
 
     var program = knix_program::ProgramImage {};
     let read_interp = fn[ro_mounts: const knix_ro_mount_io::HostMounts&](path: const u8[:], out: u8[>..]&) -> bool {
+        if path.len == 0 {
+            knix_memory::release_pages(out[..]);
+            out.clear();
+            return true;
+        }
         return knix_ro_mount_io::read_whole_file(ro_mounts, path, knix_execution::MAX_IMAGE_BYTES as i64, out);
     };
     let problem = knix_program::prepare_program_with(image, files, machine, program, read_interp);
@@ -638,6 +791,10 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
     var env_views: const u8[:][knix_stack::MAX_ARG_COUNT] = [env_text[0..0]; knix_stack::MAX_ARG_COUNT];
     for i in env_starts.len { env_views[i] = env_text[env_starts[i]..env_starts[i] + env_lens[i]]; }
     var stack: u8[>..] = [];
+    defer {
+        knix_memory::release_pages(stack[..]);
+        stack.clear();
+    }
     let creds = pool.entries[proc_idx].identities[slot];
     let sp = knix_stack::build_stack_env(argv_views[..arg_starts.len], env_views[..env_starts.len],
                                          resolved[..], program.plan, entropy[..], stack, creds);
@@ -692,12 +849,17 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                  use_tty: bool, exe_path: const u8[:], machine: u16,
                  scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials,
                  child_signals: bool, fast_base: u64, fast_map: u64, fork: Fork,
-                 initial_cwd: const u8[:] = "/",
-                 net_cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {}) -> i64 {
+                 initial_cwd: const u8[:],
+                 net_cfg: knix_net_config::NetConfig,
+                 live_stdin: bool,
+                 checkpoint_out: const u8[:],
+                 has_restored: bool,
+                 restored_state: const knix_snapshot::RestoredState&) -> i64 {
     var process = knix_execution::GuestProcess {};
     knix_execution::start_process(process);
     var frame: u64[7] = [0; 7];
-    var buffer: u8[65536] = [0; 65536];
+    var buffer: u8[>..] = [];
+    buffer.resize(65536, 0);
     let max_fds = knix_limit_calls::fd_limit(scheduling);
     let arena_bytes = knix_limit_calls::arena_bytes(scheduling);
     var table = knix_resources::DescriptorTable { allocation_limit: max_fds };
@@ -710,12 +872,15 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     knix_linux_timers::ensure(timer_rt, 0);
     var host_tty = knix_linux_tty::HostTty {};
     var host_tty_idx: i64 = -1;
+    var host_stdin = knix_linux_tty::HostTty {};
+    var live_stdin_pipe: i64 = -1;
     var sockets = knix_unix_sockets::UnixSockets {};
     var sock_rt = knix_linux_sockets::SocketRuntime {};
     var net_rt = knix_linux_net::NetRuntime { cfg: net_cfg };
     defer knix_linux_net::close_all(net_rt);
     var shared_maps = knix_linux_shared::SharedMapTable { machine: machine, deadline: deadline };
     defer knix_linux_shared::close_all(shared_maps);
+    var ro_map_cache = knix_pages::RoMapCache {};
     var xattr_store = knix_linux_xattrs::XattrStore {};
     var output_left = grants.output_limit;
     defer {
@@ -735,6 +900,13 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     knix_limit_calls::initialize_scheduling(init_limits, scheduling);
     var registry = knix_execution::ProcessRegistry { process_limit: proc_limit_val };
     knix_execution::start_group(registry, init_limits);
+    var gp_env: u8[>..] = [];
+    if env("KNIX_GUEST_PID", gp_env) && gp_env[..] == "2" {
+        registry.entries[0].pid = 2;
+        registry.entries[0].pgid = 2;
+        registry.entries[0].sid = 2;
+        registry.next_id = 3;
+    }
 
     var pool = knix_linux_procs::ProcessPool {};
     knix_linux_procs::ensure_slot(pool, 0);
@@ -746,7 +918,15 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     pool.entries[0].alive = true;
     pool.entries[0].host_pid = pid;
     pool.entries[0].fast_map = fast_map;
-    pool.entries[0].memory = knix_execution::GuestMemory { image: plan, arena_limit: arena_bytes };
+    if has_restored {
+        pool.entries[0].memory = restored_state.memory;
+    } else {
+        pool.entries[0].memory = knix_execution::GuestMemory { image: plan, arena_limit: arena_bytes };
+    }
+    var eff_ckpt: u8[>..] = [];
+    if checkpoint_out.len > 0 { eff_ckpt.append(checkpoint_out); }
+    else { let _ = env("KNIX_CHECKPOINT_OUT", eff_ckpt); }
+    knix_ro_mount_io::set_memfd_budget(ro_mounts, arena_bytes);
     pool.entries[0].limits = init_limits;
     pool.entries[0].identities[0] = credentials;
     knix_execution::add_thread(pool.entries[0].threads, 0, pid, 0);
@@ -754,17 +934,32 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     knix_linux_procs::sync_fs_in(pool.entries[0], fs);
     knix_io::set_cwd(fs, initial_cwd);
     knix_linux_procs::sync_fs_out(pool.entries[0], fs);
-    fs.self_pid = knix_execution::INIT_PID;
+    fs.self_pid = registry.entries[0].pid;
     if use_tty {
         host_tty_idx = knix_linux_terminals::attach_host_tty(host_tty, terminals, table, registry.entries[0]);
     } else {
-        if has_stdin { knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0, false, 0); }
+        if live_stdin {
+            let p_slot = knix_pipes::unused_slot(table);
+            if p_slot >= 0 {
+                knix_pipes::reset(pipes, p_slot);
+                pipes.buffers[p_slot].host_writer = true;
+                knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .PipeRead, p_slot, false, 0);
+                host_stdin.active = true;
+                live_stdin_pipe = p_slot;
+            }
+        } else if has_stdin {
+            knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0, false, 0);
+        }
         knix_io::install_streams(table, grants);
+    }
+    if has_restored {
+        knix_snapshot::restore_open_fds(restored_state, table, ro_mounts);
     }
     pool.entries[0].bindings = knix_resources::bindings(table);
 
     var active_proc: i64 = 0;
     var proc_cursor: i64 = 0;
+    var idle_spins: i64 = 0;
     var realtime_enabled = false;
     var deadline_enabled = false;
     var realtime_queue = knix_execution::RunQueue {};
@@ -779,6 +974,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         let snap = if knix_resources::snapshot_bytes(files).len > 0 { fast_base + knix_linux_fast::SNAPSHOT_OFFSET } else { 0 };
         knix_linux_kernel::store_u64(fast_map + knix_linux_fast::S_SNAPSHOT, snap);
     }
+    var zeros_reclaimed = false;
+    let exec_start_ms = knix_platform::knix_monotonic_ms();
 
     while process.state == knix_execution::READY {
         let now = knix_platform::knix_monotonic_ms();
@@ -786,6 +983,10 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             report_backend("cannot read monotonic clock", now);
             knix_execution::finish_process(process, 125);
             break;
+        }
+        if !zeros_reclaimed && exec_start_ms >= 0 && now - exec_start_ms >= 200 {
+            knix_memory::reclaim_zero_pages();
+            zeros_reclaimed = true;
         }
         // Each traced guest group has its own PGID. Host cancellation reaches
         // the supervisor, even when guest init is parked in wait or nanosleep.
@@ -804,6 +1005,42 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             report("guest timed out");
             knix_execution::finish_process(process, 124);
             break;
+        }
+        if eff_ckpt.len > 0 && pool.entries[0].alive {
+            let req_p = str(eff_ckpt[..], ".req");
+            if knix_snapshot::file_exists_linux(req_p[..]) {
+                knix_snapshot::unlink_linux(req_p[..]);
+                let cslot = if pool.entries[0].previous_slot >= 0 { pool.entries[0].previous_slot } else { 0 };
+                let ctid = pool.entries[0].threads.entries[cslot].kernel_id;
+                if pool.entries[0].threads.entries[cslot].reply_pending {
+                    let crst = if pool.entries[0].reply_restart[cslot] != 0 { pool.entries[0].reply_restart[cslot] }
+                               else { knix_futex::restart_call(pool.entries[0].threads.entries[cslot].reply_futex) };
+                    pool.entries[0].reply_restart[cslot] = 0;
+                    if pool.entries[0].threads.entries[cslot].reply == knix_linux_terminals::RESTART_DIRECT {
+                        let _ = knix_linux_calls::rewind(ctid, machine);
+                    } else {
+                        let _ = knix_linux_calls::reply(ctid, machine, pool.entries[0].threads.entries[cslot].reply, crst);
+                    }
+                    pool.entries[0].threads.entries[cslot].reply_pending = false;
+                }
+                let blocked_in_syscall = pool.entries[0].threads.entries[cslot].wait.order != 0 ||
+                                         knix_linux_procs::is_thread_waiting(pool.entries[0], cslot) ||
+                                         knix_linux_timers::is_thread_waiting(timer_rt, 0, cslot);
+                let cerr = knix_snapshot::capture_checkpoint(pool.entries[0].host_pid, machine,
+                                                             pool.entries[0], fs, table, ro_mounts,
+                                                             net_rt, eff_ckpt[..], blocked_in_syscall);
+                if cerr != .Ok {
+                    let msg = if cerr == .ActiveExternalSocket { "ERR:ActiveExternalSocket\n" } else { "ERR:CheckpointFailed\n" };
+                    let _ = knix_snapshot::write_file_atomic_linux(str(eff_ckpt[..], ".err"), msg);
+                } else {
+                    let pause_p = str(eff_ckpt[..], ".pause");
+                    if knix_snapshot::file_exists_linux(pause_p[..]) {
+                        knix_snapshot::unlink_linux(pause_p[..]);
+                        knix_execution::finish_process(process, 0);
+                        break;
+                    }
+                }
+            }
         }
         for p_i in pool.entries.len {
             if !pool.entries[p_i].alive || registry.entries[p_i].stopped { continue; }
@@ -846,6 +1083,21 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         if host_tty.active {
             knix_linux_terminals::service_host_tty(host_tty, terminals, registry, pool, table, pipe_rt, timer_rt, active_proc, output_left, deadline);
         }
+        if live_stdin_pipe >= 0 {
+            if !host_stdin.eof {
+                let room = min(4096, knix_pipes::CAPACITY - knix_pipes::available(pipes, live_stdin_pipe));
+                if room > 0 {
+                    var sbuf: u8[4096] = [0; 4096];
+                    let got = knix_linux_tty::poll_read_stdin(host_stdin, sbuf[..room]);
+                    if got > 0 { let _ = knix_pipes::append(pipes, live_stdin_pipe, sbuf[..got]); }
+                }
+            }
+            if host_stdin.eof || !knix_pipes::has_end(table, live_stdin_pipe, .PipeRead) {
+                pipes.buffers[live_stdin_pipe].host_writer = false;
+                host_stdin.active = false;
+                live_stdin_pipe = -1;
+            }
+        }
         for p_i in pool.entries.len {
             if !pool.entries[p_i].alive || registry.entries[p_i].stopped { continue; }
             knix_linux_timers::wake_and_deliver(timer_rt, p_i, pool.entries[p_i].host_pid, pool.entries[p_i].threads,
@@ -853,7 +1105,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         }
         let multi_proc = knix_linux_procs::active_count(pool) > 1;
         let p0_slot = if pool.entries[0].previous_slot >= 0 { pool.entries[0].previous_slot } else { 0 };
-        let single_ready = !multi_proc && !host_tty.active && pool.entries[0].alive &&
+        let single_ready = !multi_proc && !host_tty.active && live_stdin_pipe < 0 && pool.entries[0].alive &&
                            !registry.entries[0].stopped && !registry.entries[0].kill_pending &&
                            pool.entries[0].threads.active == 1 &&
                            pool.entries[0].threads.entries[p0_slot].id != 0 &&
@@ -1016,9 +1268,14 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             }
             if reserved.release_ns != knix_execution::DEADLINE_CLOCK_LIMIT {
                 knix_linux_trace::pause(false, min(1_000_000, max(1, reserved.release_ns - clock_ns())));
-            } else { sleep_ms(1); }
+            } else {
+                idle_spins += 1;
+                let pause_ns: i64 = if idle_spins <= 40 { 50_000 } else if idle_spins <= 80 { 200_000 } else { 1_000_000 };
+                knix_linux_trace::pause(false, pause_ns);
+            }
             continue;
         }
+        idle_spins = 0;
         knix_execution::advance_thread_cursor(pool.entries[proc_idx].threads, slot);
         let thread = pool.entries[proc_idx].threads.entries[slot];
         let target = thread.kernel_id;
@@ -1387,12 +1644,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             } else if frame[0] == knix_abi::SYS_ARCH_PRCTL {
                 result = arch_prctl(target, pool.entries[proc_idx].memory, frame[1], frame[2]);
             } else if frame[0] == knix_abi::SYS_GETPID {
-                var gp_env: u8[>..] = [];
-                if proc_idx == 0 && env("KNIX_GUEST_PID", gp_env) && gp_env[..] == "2" {
-                    result = 2;
-                } else {
-                    result = self_vpid as i64;
-                }
+                result = self_vpid as i64;
             } else if frame[0] == knix_abi::SYS_GETPPID {
                 result = registry.entries[proc_idx].parent as i64;
             } else if frame[0] == knix_abi::SYS_GETPGRP {
@@ -1545,7 +1797,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                         knix_execution::arena_access(pool.entries[proc_idx].memory.arena, frame[1], knix_execution::CAN_READ) == 0;
                     var page_change = knix_pages::PageChange {};
                     let response, status = knix_pages::apply(target, pool.entries[proc_idx].memory, table, ro_mounts,
-                                                             frame[..], deadline, machine, page_change);
+                                                             frame[..], deadline, machine, page_change,
+                                                             ro_map_cache, host_group);
                     result = response;
                     backend_status = status;
                     if status == 0 && response >= 0 {
@@ -1566,6 +1819,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 let response, status = knix_pages::apply_mremap(target, pool.entries[proc_idx].memory, frame[..],
                                                                 pool.entries[proc_idx].limits.address_space.soft,
                                                                 deadline, machine, is_sh);
+                knix_pages::ro_cache_clear_group(ro_map_cache, host_group);
                 result = response;
                 backend_status = status;
                 if proc_idx == 0 { fast_spans_dirty = true; }
@@ -1574,6 +1828,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                     return knix_linux_shared::has_shared_overlap(shared_maps, proc_idx, page_addr, page_addr + knix_execution::PAGE_SIZE);
                 };
                 result = knix_pages::apply_madvise(target, pool.entries[proc_idx].memory, frame[1], frame[2], frame[3] & 0xffffffff, is_sh_fn);
+                knix_pages::ro_cache_clear_group(ro_map_cache, host_group);
             } else if frame[0] == knix_abi::SYS_MSYNC {
                 result = knix_linux_shared::handle_msync(shared_maps, pool, proc_idx, frame[1], frame[2], frame[3] & 0xffffffff);
             } else if frame[0] == knix_abi::SYS_SYNC {
@@ -2094,6 +2349,7 @@ fn run_linux_worker<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
                 mem_limit_mb: req.mem_limit_mb,
                 max_procs: req.max_procs,
                 timeout_ms: req.timeout_ms,
+                unbounded_timeout: req.timeout_ms == 0,
                 output_limit_mb: req.output_limit_mb,
             };
             var ident = knix_identity_calls::IdentityGrant {};

@@ -11,6 +11,7 @@ import application.windows_event_fds;
 import application.windows_event_polls;
 import application.windows_instructions;
 import application.windows_io;
+import application.windows_net;
 import application.windows_parity;
 import application.windows_readiness;
 import application.windows_signals;
@@ -57,7 +58,7 @@ namespace process_abi = knix_process_abi;
 
 let FUTEX_THREAD_SLOTS: i64 = knix_execution::PROCESS_LIMIT * knix_execution::THREAD_LIMIT;
 
-struct Session {
+root struct Session {
     workspace: knix_workspace_files::Mount = knix_workspace_files::Mount {},
     backings: shared::Backings = shared::Backings {},
     next_futex_order: u64 = 1,
@@ -91,6 +92,7 @@ struct Session {
     groups: knix_credential_store::GroupStore = knix_credential_store::GroupStore {},
     memfds: knix_windows_parity::MemFds = knix_windows_parity::MemFds {},
     locks: knix_file_locks::FileLockTable = knix_file_locks::FileLockTable {},
+    worker_net: knix_windows_net::WorkerNet = knix_windows_net::WorkerNet {},
     futex_vectors: knix_execution::FutexVectorStorage = knix_execution::FutexVectorStorage {},
 }
 
@@ -353,11 +355,12 @@ fn abandon_readiness(request: knix_windows_readiness::Request&, table: knix_reso
 fn resume_readiness(process: Process&, memory: const knix_execution::GuestMemory&, session: Session&,
                     pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
                     sockets: const knix_unix_sockets::UnixSockets&, now: i64) -> i64 {
+    knix_windows_net::refresh_poll(session.worker_net, session.workspace.link);
     let request: knix_windows_readiness::Request& = process.readiness[process.slot];
     let interrupted = knix_windows_signals::interrupting(process.signals, process.shared_signals, process.actions) != 0;
     let pending = knix_execution::pending_mask(process.signals) | knix_execution::pending_mask(process.shared_signals);
     let result = knix_windows_readiness::resolve(request, memory, session.table, pipes, terminals, sockets, session.event_polls,
-                                                pending, now, interrupted);
+                                                pending, now, interrupted, session.worker_net.poll_events[..]);
     if result == knix_windows_readiness::WAIT { return result; }
     if request.use_mask {
         if result == knix_abi::ERR_INTR {
@@ -406,7 +409,8 @@ fn ready_threads(process: Process&, session: const Session&, pid: i32, entries: 
         } else if watch.kind != .None {
             let pending = knix_execution::pending_mask(signals) | knix_execution::pending_mask(process.shared_signals);
             ready[i] = knix_windows_readiness::ready(watch, descriptors, session.table, pipes, terminals, sockets,
-                                                     session.event_polls, pending, now, wake);
+                                                     session.event_polls, pending, now, wake, session.worker_net.poll_events[..]);
+            if !ready[i] && session.worker_net.has_active && now + 4 < wake { wake = now + 4; }
         } else if process.socket_waits[i] >= 0 {
             ready[i] = knix_windows_sockets::wait_ready(sock_rt, process.socket_waits[i], session.table, sockets, now, wake);
         } else if process.lock_waits[i].active {
@@ -493,6 +497,9 @@ fn handoff_priority(processes: const knix_execution::ProcessRegistry&, active: i
 fn refresh_event_polls(session: Session&, process: const Process&, banks: const ParkedProcess[:],
                        pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
                        sockets: const knix_unix_sockets::UnixSockets&) {
+    if session.event_polls.registrations.len > 0 && session.worker_net.has_active {
+        knix_windows_net::refresh_poll(session.worker_net, session.workspace.link);
+    }
     var signals: knix_windows_event_polls::SignalPoll[..knix_execution::PROCESS_LIMIT] = [];
     for watch in session.event_polls.registrations {
         if watch.signal_group == 0 { continue; }
@@ -504,7 +511,8 @@ fn refresh_event_polls(session: Session&, process: const Process&, banks: const 
         }
         break;
     }
-    knix_windows_event_polls::refresh(session.event_polls, session.table, pipes, terminals, sockets, signals[..]);
+    knix_windows_event_polls::refresh(session.event_polls, session.table, pipes, terminals, sockets, signals[..],
+                                      session.worker_net.poll_events[..], session.worker_net.poll_gen[..]);
 }
 
 fn service_terminal(session: Session&, process: Process&, banks: ParkedProcess[:],
@@ -559,6 +567,10 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
         let now = knix_windows_threads::monotonic_ms();
         if now >= session.deadline { return -1, -1, 124; }
         if service_timers(session, process, banks, now) { refresh_event_polls(session, process, banks, pipes, terminals, sockets); }
+        if session.worker_net.has_active {
+            knix_windows_net::refresh_poll(session.worker_net, session.workspace.link);
+            if session.event_polls.registrations.len > 0 { refresh_event_polls(session, process, banks, pipes, terminals, sockets); }
+        }
         if !service_terminal(session, process, banks, pipes, terminals, sockets, now) { return -1, -1, -1; }
         var wake = min(session.deadline, session.timer_wake);
         let wall = knix_windows_time::now(.Realtime) / knix_linux_clock::NANOS_PER_MILLISECOND;
@@ -667,7 +679,7 @@ fn select_process(gate: const knix_windows_gate::Gate&, session: Session&, proce
         let timeout = native_timeout(knix_windows_threads::monotonic_ms(), wake);
         if session.terminal.master >= 0 {
             let handles: u64[2] = [gate.thread, session.terminal.link.handles.wake];
-            let event = knix_win::wait_for_handles(2, handles[0], 0, timeout);
+            let event = knix_win::wait_for_handles(2, handles[..], 0, timeout);
             if event != 1 && event != 258 { return -1, -1, -1; }
         } else if knix_win::wait(gate.thread, timeout) != 258 { return -1, -1, -1; }
     }
@@ -981,7 +993,7 @@ fn expire_futex_waits(session: const Session&, group: knix_execution::ThreadGrou
 fn reap_shared(session: Session&, group: const knix_execution::ThreadGroup&, banks: const ParkedProcess[:]) {
     if session.backings.active == 0 { return; }
     var retained: bool[shared::LEASE_LIMIT] = [false; shared::LEASE_LIMIT];
-    for space in knix_execution::PROCESS_LIMIT {
+    for space in session.spaces.entries.len {
         if knix_execution::address_space_users(session.processes, space) == 0 { continue; }
         for binding in session.spaces.entries[space].memory.shared_ranges.entries {
             let index = shared::lease_index(session.backings, binding.lease);

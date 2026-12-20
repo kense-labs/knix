@@ -51,6 +51,7 @@ var g_ready: u64 = 0;
 var g_resume: u64 = 0;
 
 var g_flush_pending: bool = false;
+var g_persistent: bool = false;
 var g_cache_time_slicing: bool = false;
 var g_yielded: bool = false;
 var g_faulted: bool = false;
@@ -88,7 +89,7 @@ fn clear_table() {
     var offset: u64 = 0;
     while offset < TABLE_BYTES {
         let chunk = min(TABLE_BYTES - offset, 2048);
-        knix_win::copy_native_words(g_table_base + offset, zeros[0], chunk);
+        knix_win::copy_native_word_slice(g_table_base + offset, zeros[..], chunk);
         offset += chunk;
     }
 }
@@ -110,7 +111,28 @@ fn flush_cache() {
     g_flush_pending = false;
 }
 
+fn open_persistent() -> bool {
+    g_persistent = false;
+    if !open() { return false; }
+    g_persistent = true;
+    return true;
+}
+
+fn close_persistent() {
+    g_persistent = false;
+    close();
+}
+
 fn open() -> bool {
+    if g_persistent && g_cache_base != 0 && g_table_base != 0 && g_traps_base != 0 {
+        if g_flush_pending || g_cache_time_slicing != g_code.time_slicing { flush_cache(); }
+        g_yielded = false;
+        g_faulted = false;
+        g_armed = false;
+        g_steps = 0;
+        clear_fast_files();
+        return true;
+    }
     close();
     g_cache_base = knix_win::virtual_alloc(0, CACHE_BYTES, 0x2000, 1); // MEM_RESERVE, PAGE_NOACCESS
     g_table_base = knix_win::virtual_alloc(0, TABLE_BYTES, 0x3000, 4); // MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
@@ -135,6 +157,8 @@ fn open() -> bool {
 
 fn close() {
     g_armed = false;
+    clear_fast_files();
+    if g_persistent { return; }
     if g_cache_base != 0 {
         knix_win::virtual_free(g_cache_base, 0, 0x8000);
         g_cache_base = 0;
@@ -151,7 +175,6 @@ fn close() {
     g_cache_used = 0;
     g_traps_len = 0;
     g_dir_used = 0;
-    clear_fast_files();
 }
 
 fn clear_fast_files() {
@@ -248,7 +271,7 @@ fn dir_insert(guest_ip: u64, host_offset: u32) {
     let ibt_slot = ((guest_ip >> 4) ^ guest_ip) & knix_x64_sfi::CODE_TABLE_MASK;
     let entry_addr = g_table_base + ibt_slot * 16;
     let pair: u64[2] = [guest_ip, g_cache_base + host_offset];
-    knix_win::copy_native_words(entry_addr, pair[0], 16);
+    knix_win::copy_native_word_slice(entry_addr, pair[..], 16);
 }
 
 fn patch_jump_site(patch_offset: u64, target_offset: u64) {
@@ -282,7 +305,7 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
     if existing >= 0 {
         let ibt_slot = ((guest_ip >> 4) ^ guest_ip) & knix_x64_sfi::CODE_TABLE_MASK;
         let pair: u64[2] = [guest_ip, g_cache_base + (existing as u64)];
-        knix_win::copy_native_words(g_table_base + ibt_slot * 16, pair[0], 16);
+        knix_win::copy_native_word_slice(g_table_base + ibt_slot * 16, pair[..], 16);
         if patch != 0 { patch_jump_site(patch - 1, existing as u64); }
         return g_cache_base + (existing as u64);
     }
@@ -346,7 +369,7 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
         let host_off = (base_off as u32) + trap.host_offset;
         let meta = host_off | ((trap.spilled_reg as u64) << 32) | ((trap.spilled_reg2 as u64) << 40);
         let entry: u64[2] = [meta, trap.guest_ip];
-        knix_win::copy_native_words(g_traps_base + (g_traps_len as u64) * TRAP_ENTRY_BYTES, entry[0], TRAP_ENTRY_BYTES);
+        knix_win::copy_native_word_slice(g_traps_base + (g_traps_len as u64) * TRAP_ENTRY_BYTES, entry[..], TRAP_ENTRY_BYTES);
         g_traps_len += 1;
     }
     dir_insert(guest_ip, base_off as u32);
@@ -370,7 +393,7 @@ fn find_trap_site(host_offset: u32) -> i64 {
 export raw fn knix_windows_sfi_veh(packet: u64) -> i32 {
     if packet == 0 || g_cache_base == 0 || g_traps_base == 0 { return 0; }
     var pointers: u64[2] = [0; 2];
-    knix_win::read_native_words(pointers[0], packet, 16);
+    knix_win::read_native_word_slice(pointers[..], packet, 16);
     let record = pointers[0];
     let context = pointers[1];
     if record == 0 || context == 0 { return 0; }
@@ -382,7 +405,7 @@ export raw fn knix_windows_sfi_veh(packet: u64) -> i32 {
     let idx = find_trap_site((host_ip - g_cache_base) as u32);
     if idx < 0 { return 0; }
     var entry: u64[2] = [0; 2];
-    knix_win::read_native_words(entry[0], g_traps_base + (idx as u64) * TRAP_ENTRY_BYTES, TRAP_ENTRY_BYTES);
+    knix_win::read_native_word_slice(entry[..], g_traps_base + (idx as u64) * TRAP_ENTRY_BYTES, TRAP_ENTRY_BYTES);
     let spilled_reg = ((entry[0] >> 32) & 255) as u8;
     let spilled_reg2 = ((entry[0] >> 40) & 255) as u8;
     let guest_ip = entry[1];
@@ -507,7 +530,7 @@ fn park_to_main(frame: u64, guest_ip: u64, trap_code: u32, is_yield: bool) -> bo
     write_u64(frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET + 16 * 8, guest_ip);
     g_yielded = is_yield;
     let packet: u64[3] = [frame, trap_code, guest_ip];
-    knix_win::copy_native_words(g_mailbox, packet[0], 24);
+    knix_win::copy_native_word_slice(g_mailbox, packet[..], 24);
     if knix_win::signal_and_wait(g_ready, g_resume, 0xffffffff, 0) != 0 { return false; }
     if g_flush_pending { flush_cache(); }
     write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, g_state.stack_pointer);
@@ -566,7 +589,7 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
                 if (g_steps & 63) != 0 || knix_windows_threads::monotonic_ms() < g_until_ms {
                     var regs: u64[knix_windows_gate::REGISTER_WORDS] = [0; knix_windows_gate::REGISTER_WORDS];
                     var flags: u64 = 0;
-                    knix_win::read_native_words(regs[0], frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET, 136);
+                    knix_win::read_native_word_slice(regs[..], frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET, 136);
                     knix_win::read_native_words(flags, frame + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, 4);
                     let saved_sp = read_u64(frame + knix_x64_sfi::OFF_GUEST_RSP);
                     let saved_flags = flags;
@@ -583,7 +606,7 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
                         write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, new_sp);
                         write_u64(frame + knix_x64_sfi::OFF_FS_BASE, g_state.fs_base);
                         knix_win::copy_native_words(frame + knix_windows_gate::CONTEXT_EFLAGS_OFFSET, flags, 4);
-                        knix_win::copy_native_words(frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET, regs[0], 136);
+                        knix_win::copy_native_word_slice(frame + knix_windows_gate::CONTEXT_REGISTER_OFFSET, regs[..], 136);
                         let next_ip = regs[knix_windows_gate::RIP];
                         let host = resolve_block(next_ip, 0);
                         if host != 0 { return host; }

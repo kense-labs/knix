@@ -147,11 +147,12 @@ fn map_image(mappings: Mappings&, image: const u8[:], segments: const knix_execu
     return true;
 }
 
-fn load(mappings: Mappings&, executable: const knix_windows_exec::Executable&, code: const knix_x64_code::CodeMap&) -> LoadError {
+fn load(mappings: Mappings&, executable: const knix_windows_exec::Executable&, code: const knix_x64_code::CodeMap&,
+        image_override: const u8[:] = "") -> LoadError {
     let program = executable.program;
     let plan = program.plan;
     let split = program.main_segment_count;
-    let image = executable.image[..];
+    let image = if image_override.len > 0 { image_override } else { executable.image[..] };
     let span_limit = max(knix_execution::MAX_MAPPED_BYTES, knix_windows_exec::program_budget(image.len) as u64);
     if !map_image(mappings, image, plan.segments[..split], code, span_limit) ||
        (split < plan.segments.len && !map_image(mappings, image, plan.segments[split..], code, knix_execution::MAX_MAPPED_BYTES)) { return .Image; }

@@ -13,7 +13,7 @@ import shim.x86_64.code_map;
 namespace knix_windows_address_spaces;
 namespace shared = knix_windows_shared_memory;
 
-let MAX_PARKED_BYTES: u64 = 1024 * 1024 * 1024;
+let MAX_PARKED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 struct CodeBytes {
     start: i64 = 0,
@@ -31,11 +31,15 @@ struct AddressSpace {
 }
 
 struct Spaces {
-    entries: AddressSpace[knix_execution::PROCESS_LIMIT] = [AddressSpace {}; knix_execution::PROCESS_LIMIT],
     active: i64 = 0,
     // Private bytes only. Shared read-only images are charged once by plan_snapshot.
     parked_bytes: u64 = 0,
     images: knix_windows_space::ImagePool = knix_windows_space::ImagePool {},
+    entries: AddressSpace[>..] = [],
+}
+
+fn ensure(spaces: Spaces&, index: i64) {
+    while spaces.entries.len <= index { spaces.entries.push(AddressSpace {}); }
 }
 
 fn discard(spaces: Spaces&) {
@@ -111,13 +115,15 @@ fn arm_gate(_gate: const knix_windows_gate::Gate&, _memory: const knix_execution
 
 fn copy_space(spaces: Spaces&, target: i64, mappings: const knix_windows_space::Mappings&,
               code: knix_x64_code::CodeMap&, pool: slice_pool<u8>&) -> bool, bool {
+    ensure(spaces, target);
     let space: AddressSpace& = spaces.entries[target];
     let available = MAX_PARKED_BYTES - spaces.parked_bytes;
-    // Reserve the active image plus its maximum possible arena and stack.
-    // Charging every process for the largest supported executable would
-    // reduce fork capacity even for a small shell.
-    let reserve = max(knix_execution::MAX_MAPPED_BYTES, spaces.entries[spaces.active].memory.image.mapped_bytes) +
-                  knix_execution::MAX_ARENA_BYTES + knix_execution::STACK_SIZE;
+    // Reserve the active image plus its configured arena limit and stack.
+    // Charging every process for the global maximum executable or arena would
+    // reduce fork capacity (or exhaust MAX_PARKED_BYTES) even for a small shell.
+    let active_mem: const knix_execution::GuestMemory& = spaces.entries[spaces.active].memory;
+    let active_arena = if active_mem.arena_limit == 0 { knix_execution::DEFAULT_ARENA_BYTES } else { active_mem.arena_limit };
+    let reserve = active_mem.image.mapped_bytes + active_arena + knix_execution::STACK_SIZE;
     let captured, consistent = knix_windows_space::capture(mappings, space.pages, spaces.images, available, reserve);
     if !captured { return false, consistent; }
     spaces.parked_bytes += space.pages.size;
@@ -175,6 +181,7 @@ fn replace_space(spaces: Spaces&, target: i64, mappings: knix_windows_space::Map
     }
     knix_windows_exec::discard_image(executable);
     let preserved_arena = spaces.entries[spaces.active].memory.arena_limit;
+    ensure(spaces, target);
     spaces.active = target;
     spaces.entries[target].memory = knix_execution::GuestMemory {
         image: executable.program.plan, stack_base: executable.stack_base, arena_limit: preserved_arena,
