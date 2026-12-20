@@ -986,7 +986,8 @@ fn run_with_persistent_ac<ServeNet>(ac: const AppContainerEnv&, pac: PersistentA
                                     net_broker_active: bool, serve_net: ServeNet,
                                     named_dirs: u8[:][:] = [], env: const u8[:] = "", cwd: const u8[:] = "",
                                     worker_timeout_ms: u64 = 4000, output_limit: u64 = OUTPUT_LIMIT,
-                                    exclusive_workspace: bool = false, writable_roots: u64 = 0) -> i64, const u8[:] {
+                                    exclusive_workspace: bool = false, writable_roots: u64 = 0,
+                                    cancel_pipe: u64 = 0) -> i64, const u8[:] {
     if output_limit != OUTPUT_LIMIT {
         return run_with_net_env(ac, image, arguments, files, reply, output, timeout_ms, false, workspace_path, identity, scheduling,
                                 net_broker_active, serve_net, named_dirs, env, cwd, worker_timeout_ms, output_limit, exclusive_workspace, writable_roots);
@@ -1037,9 +1038,18 @@ fn run_with_persistent_ac<ServeNet>(ac: const AppContainerEnv&, pac: PersistentA
             destroy_persistent_ac(pac);
             return 1460, "waiting for persistent AC worker";
         }
-        let interval = (deadline - now) as u32;
+        var interval = (deadline - now) as u32;
+        if cancel_pipe != 0 && interval > 50 { interval = 50; }
         let waited = knix_win::wait_for_handles(nh, handles[..], 0, interval);
         if waited == 1 { ok_done = true; break; }
+        if waited == 258 && cancel_pipe != 0 {
+            var avail: u32 = 0;
+            if knix_win::peek_pipe(cancel_pipe, 0, 0, 0, avail, 0) == 0 {
+                destroy_persistent_ac(pac);
+                return 995, "cancelled by parent pipe";
+            }
+            continue;
+        }
         if waited == 2 && broker {
             let req = knix_workspace_transport::read_request(workspace_link);
             let served = if req.operation >= knix_workspace_transport::NET_OP_BASE {

@@ -60,6 +60,69 @@ struct Startup {
 
 extern fn exit_child(code: i32) = "_Exit";
 
+// Warm-worker inherited read-only caches (populated in parent run_linux_worker before fork).
+var g_cached_worker_path: u8[PATH_BYTES] = [0; PATH_BYTES];
+var g_cached_worker_path_len: i32 = 0;
+var g_prehash_valid: bool = false;
+var g_prehash_len: i64 = 0;
+var g_prehash_hex: u8[64] = [0; 64];
+var g_cache_dir_fd: i32 = -1;
+var g_cache_dir_euid: u32 = 0xffffffff;
+var g_cache_dir_exec_probed: bool = false;
+
+fn precompute_worker_path() {
+    let len = worker_path(g_cached_worker_path[..]);
+    g_cached_worker_path_len = if len > 0 { len } else { 0 };
+}
+
+fn set_prehashed_image(image: const u8[:]) {
+    if image.len <= 0 {
+        g_prehash_valid = false;
+        g_prehash_len = 0;
+        return;
+    }
+    var sha = ImgSha256 { hw: knix_linux_kernel::has_sha2() != 0 };
+    sha_update(sha, image);
+    sha_finish_hex(sha, g_prehash_hex);
+    g_prehash_len = image.len;
+    g_prehash_valid = true;
+}
+
+fn clear_prehashed_image() {
+    g_prehash_valid = false;
+    g_prehash_len = 0;
+}
+
+fn preopen_worker_cache_dir() {
+    if g_cache_dir_fd >= 0 { return; }
+    let euid = knix_linux_file::geteuid();
+    if euid == 0xffffffff { return; }
+    let prefixes = ["/dev/shm/.knix-img-", "/tmp/.knix-img-"];
+    for prefix in prefixes {
+        var dir: u8[128] = [0; 128];
+        var dpos: i64 = 0;
+        if !append_bytes(dir[..], dpos, prefix) || !append_dec(dir[..], dpos, euid) { continue; }
+        dir[dpos] = 0;
+        let _ = knix_linux_file::mkdir_at(dir[..dpos + 1], 0x1c0);
+        let dfd = knix_linux_file::open(dir[..dpos + 1],
+                                        knix_linux_kernel::CLOSE_ON_EXEC | knix_linux_file::o_directory() | knix_linux_file::o_nofollow());
+        if dfd < 0 { continue; }
+        var dmode: u32 = 0;
+        var duid: u32 = 0;
+        var dsize: i64 = 0;
+        let dir_ok = knix_host_file::fstat_uid(dfd, dmode, duid, dsize) == 0 &&
+                     knix_host_file::file_type(dmode) == knix_host_file::DIRECTORY &&
+                     duid == euid && (dmode & 0x3f) == 0;
+        if dir_ok {
+            g_cache_dir_fd = dfd;
+            g_cache_dir_euid = euid;
+            g_cache_dir_exec_probed = false;
+            return;
+        }
+        let _ = knix_host_file::close(dfd);
+    }
+}
+
 fn worker_path(path: u8[:]) -> i32 {
     let executable = knix_linux_kernel::buffer_address("/proc/self/exe\x00");
     let output = knix_linux_kernel::buffer_address(path);
@@ -286,13 +349,14 @@ fn append_bytes(dst: u8[:], pos: i64&, src: const u8[:]) -> bool {
     return true;
 }
 
-fn verify_cached_fd(fd: i32, euid: u32, expected_size: i64) -> bool {
+fn verify_cached_fd(fd: i32, euid: u32, expected_size: i64, skip_exec_probe: bool = false) -> bool {
     var mode: u32 = 0;
     var uid: u32 = 0;
     var size: i64 = 0;
     if !(knix_host_file::fstat_uid(fd, mode, uid, size) == 0 &&
          knix_host_file::file_type(mode) == knix_host_file::REGULAR &&
          uid == euid && (mode & 0x92) == 0 && size == expected_size) { return false; }
+    if skip_exec_probe { return true; }
     // Verify the backing filesystem allows PROT_EXEC (Docker mounts /dev/shm noexec).
     let probe = knix_linux_kernel::invoke(knix_linux_kernel::number(9, 222), 0, 4096, 5, 2, fd as u64, 0);
     if probe < 0 && probe >= -4095 { return false; }
@@ -420,11 +484,11 @@ fn open_cached_image_in(prefix: const u8[:], request: const Startup&, arm64: boo
 
 fn open_cached_image(request: const Startup&, arm64: bool, image: const u8[:]) -> i32 {
     if !mappings_cacheable(request, image.len as u64) { return -1; }
-    let euid = knix_linux_file::geteuid();
+    let euid = if g_cache_dir_fd >= 0 { g_cache_dir_euid } else { knix_linux_file::geteuid() };
     if euid == 0xffffffff { return -1; }
 
     var sha = ImgSha256 { hw: knix_linux_kernel::has_sha2() != 0 };
-    sha_update(sha, "KNIXIMG1");
+    sha_update(sha, if g_prehash_valid && g_prehash_len == image.len { "KNIXIMG2" } else { "KNIXIMG1" });
     sha_update_u64(sha, if arm64 { 1 } else { 0 });
     sha_update_u64(sha, request.fast_base);
     sha_update_u64(sha, request.count);
@@ -436,9 +500,29 @@ fn open_cached_image(request: const Startup&, arm64: bool, image: const u8[:]) -
         sha_update_u64(sha, m.file_size);
         sha_update_u64(sha, m.flags);
     }
-    sha_update(sha, image);
+    if g_prehash_valid && g_prehash_len == image.len {
+        sha_update(sha, g_prehash_hex[..]);
+    } else {
+        sha_update(sha, image);
+    }
     var hex: u8[64] = [0; 64];
     sha_finish_hex(sha, hex);
+
+    if g_cache_dir_fd >= 0 {
+        var rel: u8[80] = [0; 80];
+        var rpos: i64 = 0;
+        if append_bytes(rel[..], rpos, hex[..]) && append_bytes(rel[..], rpos, ".img") {
+            rel[rpos] = 0;
+            let ro_flags = knix_linux_kernel::CLOSE_ON_EXEC | knix_linux_file::o_nofollow();
+            let hit = knix_linux_file::open_at(g_cache_dir_fd, rel[..rpos + 1], ro_flags);
+            if hit >= 0 {
+                if verify_cached_fd(hit, euid, image.len, g_cache_dir_exec_probed) {
+                    return hit;
+                }
+                let _ = knix_host_file::close(hit);
+            }
+        }
+    }
 
     let shm = open_cached_image_in("/dev/shm/.knix-img-", request, arm64, image, euid, hex[..]);
     if shm >= 0 { return shm; }
@@ -509,6 +593,34 @@ fn start<Fork>(request: Startup&, arm64: bool, entry: u64, image: const u8[:], s
     request.image_bytes = image.len as u64;
     request.stack_bytes = stack.len as u64;
     request.file_bytes = files.len as u64;
+
+    if g_cached_worker_path_len > 0 {
+        let pid = spawn(g_cached_worker_path[..g_cached_worker_path_len], request, arm64, image, stack, files, fast_map, fork);
+        if pid < 0 { return pid; }
+        var status: i32 = 0;
+        var result = knix_linux_trace::wait(pid, deadline, status);
+        if result == 0 && knix_linux_trace::terminated(status) {
+            unmap_fast(fast_map);
+            fast_map = 0;
+            return ERR_NOEXEC;
+        }
+        if result == 0 {
+            if knix_linux_trace::stopped(status) && knix_linux_trace::trace_event(status) == 0 &&
+               knix_linux_trace::stop_signal(status) == knix_linux_signal::TRAP &&
+               knix_linux_signal::is_bootstrap_trap(pid, arm64) {
+                result = knix_linux_syscall::start(pid, arm64, entry, request.stack_pointer);
+            } else {
+                result = ERR_NOEXEC;
+            }
+        }
+        if result < 0 {
+            knix_linux_trace::stop(pid);
+            unmap_fast(fast_map);
+            fast_map = 0;
+            return result;
+        }
+        return pid;
+    }
 
     var path: u8[PATH_BYTES] = [0; PATH_BYTES];
     let length = worker_path(path[..]);

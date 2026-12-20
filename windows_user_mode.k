@@ -376,6 +376,8 @@ fn run_windows_worker() -> i64 {
     defer knix_windows_admission::destroy_appcontainer_env(ac);
     var pac = knix_windows_admission::PersistentAppContainer {};
     defer knix_windows_admission::destroy_persistent_ac(pac);
+    // Pre-warm the persistent AppContainer child before emitting KNIXW1 so the first warm exec runs hot.
+    let _ = knix_windows_admission::start_persistent_ac(ac, pac);
     if !win_pipe_write_all(stdout_h, "KNIXW1\n") { return 1; }
 
     var hdr: u8[4] = [0; 4];
@@ -504,7 +506,7 @@ fn run_windows_worker() -> i64 {
         let status, step = knix_windows_admission::run_with_persistent_ac(ac, pac, cached_image[..], image_gen, packed[..], snapshots[..], reply[..], raw_output,
                                                                           host_timeout_ms, workspace, owners, knix_limit_calls::pack_grant(sched),
                                                                           net_active, serve_net, dirs[..], packed_env[..], cwd_view,
-                                                                          worker_timeout_ms, output_limit, excl, writable);
+                                                                          worker_timeout_ms, output_limit, excl, writable, stdin_h);
         var exit_code: i32 = 0;
         if status == knix_windows_admission::WORKSPACE_BUSY {
             err_buf.append(str("knix: ", step, "\n")[..]);

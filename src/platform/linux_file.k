@@ -32,6 +32,11 @@ fn open(path: const u8[:], flags: u64) -> i32 {
     return knix_linux_kernel::invoke(knix_linux_kernel::number(257, 56), AT_FDCWD as! u64, address, flags) as i32;
 }
 
+fn open_at(dirfd: i32, path: const u8[:], flags: u64) -> i32 {
+    let address = knix_linux_kernel::buffer_address(path);
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(257, 56), dirfd as! u64, address, flags) as i32;
+}
+
 fn open_mode(path: const u8[:], flags: u64, mode: u64) -> i32 {
     let address = knix_linux_kernel::buffer_address(path);
     return knix_linux_kernel::invoke(knix_linux_kernel::number(257, 56), AT_FDCWD as! u64, address, flags, mode) as i32;

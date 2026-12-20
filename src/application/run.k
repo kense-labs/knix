@@ -2249,6 +2249,8 @@ fn linux_stat_host_file(path: const u8[:], out: knix_linux_ro_mounts::HostStat&)
 
 fn run_linux_worker<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
     if machine == 0 { return unavailable(); }
+    knix_linux_startup::precompute_worker_path();
+    knix_linux_startup::preopen_worker_cache_dir();
     if !linux_write_all(1, "KNIXW1\n") { return 1; }
 
     var cached_valid = false;
@@ -2314,8 +2316,11 @@ fn run_linux_worker<Read, Fork>(machine: i32, read: Read, fork: Fork) -> i64 {
                     cached_mtime_ns = st_buf.mtime_nsec;
                     cached_valid = true;
                     use_cached = true;
+                    knix_linux_startup::set_prehashed_image(cached_bytes[..]);
                 }
             }
+        } else {
+            knix_linux_startup::clear_prehashed_image();
         }
 
         var out_p: i32[2] = [-1, -1];
