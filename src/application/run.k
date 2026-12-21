@@ -947,7 +947,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 host_stdin.active = true;
                 live_stdin_pipe = p_slot;
             }
-        } else if has_stdin {
+        } else {
+            // Always reserve fd 0 (empty EOF stream when no stdin provided) so POSIX/libuv apps never receive fd 0 from socket()/epoll().
             knix_resources::install_at(table, knix_resources::GuestFd { 0 }, .Input, 0, false, 0);
         }
         knix_io::install_streams(table, grants);

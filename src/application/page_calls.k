@@ -172,13 +172,27 @@ fn apply_host_ro_map(pid: i32, memory: const knix_execution::GuestMemory&,
     }
     ro_cache_invalidate_range(ro_cache, group_pid, change.range.start, change.range.limit);
     var result: i64 = 0;
-    // Map anonymous RW inside the arena (zero child fds, strict seccomp preserved), populate, then lock down.
+    // Large read-only file reservations (e.g. bbolt/etcd 10 GiB InitialMmapSize) map directly as PROT_READ
+    // (0 overcommit on Linux) and only elevate the populated file prefix to RW during initial load.
+    let sparse_ro_init = native_protection == 1 && length > 16 * 1024 * 1024;
+    let init_prot: u64 = if sparse_ro_init { 1 } else { 3 };
+    // Map anonymous inside the arena (zero child fds, strict seccomp preserved), populate, then lock down.
     // Non-writable MAP_SHARED uses MAP_PRIVATE in the worker so controller FOLL_FORCE refreshes work on PROT_READ VMAs.
-    let status = knix_linux_calls::pages(pid, machine, MAP, change.range.start, length, 3,
-                                         -1, 0, change.replace, deadline, result, change.shared && change.writable);
+    let worker_shared = change.shared && change.writable && (change.permissions & knix_execution::CAN_WRITE) != 0;
+    let status = knix_linux_calls::pages(pid, machine, MAP, change.range.start, length, init_prot,
+                                         -1, 0, change.replace, deadline, result, worker_shared);
     if status < 0 || result < 0 { return result, status; }
+    var elevated_len: u64 = 0;
     if file_size > 0 && change.offset < (file_size as u64) {
         let to_copy = min(length, (file_size as u64) - change.offset);
+        if sparse_ro_init && to_copy > 0 {
+            elevated_len = (to_copy + knix_execution::PAGE_SIZE - 1) & ~(knix_execution::PAGE_SIZE - 1);
+            var ep_res: i64 = 0;
+            let ep_st = knix_linux_calls::pages(pid, machine, PROTECT, change.range.start, elevated_len, 3,
+                                                -1, 0, 0, deadline, ep_res);
+            if ep_st < 0 { return 0, ep_st; }
+            if ep_res < 0 { return 0, ep_res as i32; }
+        }
         var copied: u64 = 0;
         // Zero-copy host page cache -> guest arena transfer for read-only mounts (e.g. libc.so.6).
         if to_copy >= 4096 && is_ro_mount {
@@ -211,7 +225,15 @@ fn apply_host_ro_map(pid: i32, memory: const knix_execution::GuestMemory&,
             }
         }
     }
-    if native_protection != 3 {
+    if sparse_ro_init {
+        if elevated_len > 0 {
+            var prot_result: i64 = 0;
+            let prot_status = knix_linux_calls::pages(pid, machine, PROTECT, change.range.start, elevated_len,
+                                                      native_protection, -1, 0, 0, deadline, prot_result);
+            if prot_status < 0 { return 0, prot_status; }
+            if prot_result < 0 { return 0, prot_result as i32; }
+        }
+    } else if native_protection != 3 {
         var prot_result: i64 = 0;
         let prot_status = knix_linux_calls::pages(pid, machine, PROTECT, change.range.start, length,
                                                   native_protection, -1, 0, 0, deadline, prot_result);
@@ -274,7 +296,7 @@ fn apply_brk(pid: i32, memory: knix_execution::GuestMemory&, req_addr: u64,
     if new_end < memory.brk_mapped_end {
         let shrink = knix_execution::PageRange { new_end, memory.brk_mapped_end };
         var next = knix_execution::PageArena {};
-        if !knix_execution::with_page_change(memory.arena, shrink, 0, true, next) {
+        if !knix_execution::with_page_change(memory.arena, shrink, 0, true, next, limit) {
             return memory.brk_current as i64, 0;
         }
         var res: i64 = 0;
@@ -321,7 +343,7 @@ fn apply_mremap(pid: i32, memory: knix_execution::GuestMemory&, frame: const u64
     if !fixed && !dontunmap && new_len < old_len {
         let tail = knix_execution::PageRange { old_range.start + new_len, old_range.limit };
         var next = knix_execution::PageArena {};
-        if !knix_execution::with_page_change(memory.arena, tail, 0, true, next) { return knix_abi::ERR_NOMEM, 0; }
+        if !knix_execution::with_page_change(memory.arena, tail, 0, true, next, limit) { return knix_abi::ERR_NOMEM, 0; }
         var res: i64 = 0;
         let st = knix_linux_calls::pages(pid, machine, UNMAP, tail.start, tail.limit - tail.start, 0, -1, 0, 0, deadline, res, false);
         if st < 0 { return 0, st; }
@@ -367,12 +389,12 @@ fn apply_mremap(pid: i32, memory: knix_execution::GuestMemory&, frame: const u64
     var after = memory.arena;
     if !dontunmap {
         var cleared = knix_execution::PageArena {};
-        if !knix_execution::with_page_change(after, old_range, 0, true, cleared) { return knix_abi::ERR_NOMEM, 0; }
+        if !knix_execution::with_page_change(after, old_range, 0, true, cleared, limit) { return knix_abi::ERR_NOMEM, 0; }
         after = cleared;
     }
     if fixed {
         var cleared = knix_execution::PageArena {};
-        if !knix_execution::with_page_change(after, dst_range, 0, true, cleared) { return knix_abi::ERR_NOMEM, 0; }
+        if !knix_execution::with_page_change(after, dst_range, 0, true, cleared, limit) { return knix_abi::ERR_NOMEM, 0; }
         after = cleared;
     }
     var next = knix_execution::PageArena {};
@@ -430,7 +452,9 @@ fn apply_madvise<IsShared>(pid: i32, memory: const knix_execution::GuestMemory&,
     let limit = knix_execution::arena_end(memory);
     let in_arena = addr >= knix_execution::ARENA_START && addr < limit;
     if in_arena {
-        let rng = knix_execution::arena_range(addr, aligned, limit);
+        let v_len = knix_execution::virtual_region_len(memory.arena, addr, aligned);
+        let eff_aligned = if v_len > 0 { v_len } else { aligned };
+        let rng = knix_execution::arena_range(addr, eff_aligned, limit);
         if rng.limit == 0 || knix_execution::arena_access(memory.arena, rng.start, 0) < rng.limit - rng.start {
             return knix_abi::ERR_NOMEM;
         }

@@ -866,10 +866,15 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
                 return true,pod_bind(rt.slots[slot],addr[..],n);
             }
             if rt.slots[slot].port_lock < 0 {
-                let rc = pod_autobind(rt,slot);
+                let is_loop_dst = alen >= 8 && raw[0] == 2 && raw[4] == 127 && raw[5] == 0 && raw[6] == 0 && raw[7] == 1;
+                let rc = pod_autobind(rt,slot,is_loop_dst);
                 if rc < 0 { return true,rc; }
             }
-            return true,h_connect(rt.slots[slot].host_fd,addr[..n]);
+            let crc = h_connect(rt.slots[slot].host_fd,addr[..n]);
+            if crc < 0 && rt.slots[slot].stype == SOCK_DGRAM && (crc == -2 || crc == -111) {
+                return true,0;
+            }
+            return true,crc;
         }
         var is_dns = false;
         let p_rc = check_sockaddr_policy(rt, rt.slots[slot].stype, raw[..alen], call == knix_abi::SYS_BIND, is_dns);

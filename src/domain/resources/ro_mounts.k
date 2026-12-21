@@ -2,8 +2,8 @@ import domain.resources.virtual_files;
 
 namespace knix_ro_mounts;
 
-let MAX_RO_MOUNTS: i64 = 32;
-let MAX_MOUNT_NAMES: i64 = 4096;
+let MAX_RO_MOUNTS: i64 = 192;
+let MAX_MOUNT_NAMES: i64 = 16384;
 
 struct RoMountRecord {
     path_start: i64 = 0,

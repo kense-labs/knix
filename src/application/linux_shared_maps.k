@@ -262,8 +262,13 @@ fn reload_inode_mappings(maps: const SharedMapTable&, pool: const knix_linux_pro
         if r.proc_idx < 0 || r.proc_idx >= pool.entries.len || !pool.entries[r.proc_idx].alive { continue; }
         let pid = pool.entries[r.proc_idx].host_pid;
         let memory: const knix_execution::GuestMemory& = pool.entries[r.proc_idx].memory;
+        let max_sync = if r.limit - r.start > 16 * 1024 * 1024 {
+            let aligned_sz = (file_size + PAGE - 1) & ~(PAGE - 1);
+            let max_end = if aligned_sz > r.file_offset { r.start + (aligned_sz - r.file_offset) } else { r.start };
+            min(r.limit, max_end + PAGE)
+        } else { r.limit };
         var addr = r.start;
-        while addr < r.limit {
+        while addr < max_sync {
             if knix_execution::accessible(memory, knix_execution::GuestAddress { addr }, knix_execution::CAN_READ) >= PAGE {
                 for i in 4096 { page_buf[i] = 0; }
                 let foff = r.file_offset + (addr - r.start);
@@ -291,7 +296,12 @@ fn reload_region_range(maps: const SharedMapTable&, r: SharedRegion, pid: i32,
     if knix_linux_ro_mounts::fstat_fd(r.host_fd, st) < 0 { return; }
     let file_size = if st.size > 0 { st.size as u64 } else { 0 };
     let lo = max(r.start, start);
-    let hi = min(r.limit, limit);
+    var hi = min(r.limit, limit);
+    if r.limit - r.start > 16 * 1024 * 1024 {
+        let aligned_sz = (file_size + PAGE - 1) & ~(PAGE - 1);
+        let max_end = if aligned_sz > r.file_offset { r.start + (aligned_sz - r.file_offset) } else { r.start };
+        hi = min(hi, max_end + PAGE);
+    }
     var page_buf: u8[4096] = [0; 4096];
     var addr = lo;
     while addr < hi {
@@ -862,7 +872,22 @@ fn post_io_sync(maps: const SharedMapTable&, pool: const knix_linux_procs::Proce
             let slot = desc.resource;
             var st = knix_linux_ro_mounts::HostStat {};
             if knix_ro_mount_io::refresh_stat(ro_mounts, slot, st) == 0 {
-                reload_inode_mappings(maps, pool, ro_mounts.open_mounts[slot], st.inode, ro_mounts.open_fds[slot]);
+                if call == knix_abi::SYS_PWRITE64 && result > 0 {
+                    let w_start = frame[4];
+                    let w_end = w_start + (result as u64);
+                    let m_idx = ro_mounts.open_mounts[slot];
+                    for r in maps.regions {
+                        if !r.active || !r.is_file || r.mount_idx != m_idx || r.host_inode != st.inode { continue; }
+                        if r.proc_idx < 0 || r.proc_idx >= pool.entries.len || !pool.entries[r.proc_idx].alive { continue; }
+                        let r_end = r.file_offset + (r.limit - r.start);
+                        if w_end <= r.file_offset || w_start >= r_end { continue; }
+                        let lo = (r.start + (if w_start > r.file_offset { w_start - r.file_offset } else { 0 })) & ~(PAGE - 1);
+                        let hi = min(r.limit, ((r.start + (min(w_end, r_end) - r.file_offset)) + PAGE - 1) & ~(PAGE - 1));
+                        reload_region_range(maps, r, pool.entries[r.proc_idx].host_pid, pool.entries[r.proc_idx].memory, lo, hi);
+                    }
+                } else {
+                    reload_inode_mappings(maps, pool, ro_mounts.open_mounts[slot], st.inode, ro_mounts.open_fds[slot]);
+                }
             }
         }
         return;

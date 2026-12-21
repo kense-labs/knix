@@ -101,7 +101,7 @@ fn peer(scope: const Scope&, udp: bool, address: const u8[:], out: u8[:]) -> boo
     if port == 0 { return false; }
     for i in 16 { out[i]=0; }
     out[0]=2; out[2]=(port >> 8) as u8; out[3]=(port & 255) as u8;
-    if address[start..start+8] == scope.id[24..32] {
+    if (kind == 'l' || kind == 'd') && address[start..start+8] == scope.id[24..32] {
         out[4]=127; out[7]=1;
     } else {
         for i in 8 {

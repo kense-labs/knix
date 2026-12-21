@@ -192,6 +192,7 @@ fn type_code(kind: knix_unix_sockets::SocketType) -> u64 {
 
 fn create_socket(table: knix_resources::DescriptorTable&, sockets: knix_unix_sockets::UnixSockets&,
                  creds: knix_policy::Credentials, vpid: i32, domain: u64, raw_type: u64, proto: u64) -> i64 {
+    if (domain & 0xffffffff) == 16 { return knix_abi::ERR_PERM; }
     if (domain & 0xffffffff) != knix_unix_sockets::AF_UNIX { return knix_abi::ERR_AFNOSUPPORT; }
     var kind = knix_unix_sockets::SocketType.Stream;
     var nonblock = false;
