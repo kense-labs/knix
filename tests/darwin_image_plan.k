@@ -1,5 +1,5 @@
 // Exercise the production Darwin loader without starting guest threads.
-import knix_core from "../src";
+import knix_core;
 import knix_core.application.darwin_run;
 import knix_core.platform.darwin_file;
 import os;

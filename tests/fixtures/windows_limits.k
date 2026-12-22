@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import knix_core.domain.execution.address_space;
 import knix_core.platform.linux_kernel;
 import knix_core.shim.linux_resource_limits;

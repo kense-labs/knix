@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import deadline_pi_calls;
 import fair_scheduling_calls;
 import futex_waitv_calls;

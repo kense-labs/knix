@@ -1,5 +1,5 @@
 // Exercise the Windows broker's page index without calling Win32.
-import knix_core from "../src";
+import knix_core;
 import knix_core.platform.windows_workspace_cache;
 import knix_core.platform.windows_workspace_transport;
 import os;

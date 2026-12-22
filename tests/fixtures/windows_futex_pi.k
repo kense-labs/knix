@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import fixtures from ".";
 import fixtures.futex_pi_state;
 import fixtures.futex_waitv_calls;

@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import knix_core.platform.linux_kernel;
 
 let CPU_ITERATIONS: i64 = 4194304;

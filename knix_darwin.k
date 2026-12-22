@@ -1,6 +1,6 @@
-import knix_core from "./src";
+import knix_core;
 import net;
-import kcli from "../kcli";
+import kcli;
 import knix_core.adapters.darwin_cli;
 import knix_core.platform.darwin_file;
 import knix_core.application.inspect;

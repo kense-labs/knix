@@ -1,4 +1,4 @@
-import knix_core from "../src";
+import knix_core;
 import knix_core.application.windows_exec;
 import knix_core.application.windows_pages;
 import knix_core.application.windows_space;

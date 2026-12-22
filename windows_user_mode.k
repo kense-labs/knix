@@ -1,4 +1,4 @@
-import knix_core from "./src";
+import knix_core;
 import knix_core.application.file_snapshots;
 import knix_core.application.inspect;
 import knix_core.application.diagnostics;
@@ -25,7 +25,7 @@ import knix_core.shim.elf64;
 import knix_core.shim.initial_stack;
 import std;
 import os;
-import kcli from "../kcli";
+import kcli;
 
 let REPLY_WORDS: i64 = knix_windows_admission::REPLY_WORDS;
 let ADMISSION_TIMEOUT_MS: u32 = 5000;

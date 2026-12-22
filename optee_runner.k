@@ -1,4 +1,4 @@
-import knix_core from "./src";
+import knix_core;
 import knix_core.application.optee_deadline;
 import knix_core.application.optee_guest;
 import knix_core.application.optee_invocation;

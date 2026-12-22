@@ -1,6 +1,6 @@
 import std;
 import os;
-import knix_core from "../src";
+import knix_core;
 import knix_core.platform.native;
 
 fn main() {

@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import knix_core.platform.linux_kernel;
 
 extern fn knix_fixture_tls_value() -> i32;

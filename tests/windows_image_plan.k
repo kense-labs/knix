@@ -1,6 +1,6 @@
 // Exercise the Windows worker's real ELF, interpreter, code-map and initial
 // stack preparation on any build host. No guest instruction is executed.
-import knix_core from "../src";
+import knix_core;
 import knix_core.application.windows_exec;
 import knix_core.domain.resources.descriptor_table;
 import knix_core.shim.linux_x86_64.syscall;

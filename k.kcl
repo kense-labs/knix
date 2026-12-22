@@ -1,0 +1,9 @@
+package {
+    name = "knix"
+    version = "0.1.0"
+}
+toolchain { version = ">=0.8.3" }
+dependencies {
+    knix_core = { path = "src" }
+    kcli = { git = "kense-labs/kcli" ref = "main" }
+}

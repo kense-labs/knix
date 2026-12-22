@@ -1,0 +1,2 @@
+# Empty TSV fields in KLOCK path and edge records end with a required tab.
+/k.lock whitespace=-blank-at-eol

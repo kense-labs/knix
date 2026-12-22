@@ -1,5 +1,5 @@
 import os;
-import knix_core from "../../src";
+import knix_core;
 import knix_core.platform.native;
 import knix_core.platform.snp_crypto;
 

@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import futex_waitv_calls;
 import pthread_api;
 import knix_core.shim.linux_clock;

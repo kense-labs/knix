@@ -1,6 +1,6 @@
 import os;
 import std;
-import knix_core from "../../src";
+import knix_core;
 import knix_core.platform.darwin_file;
 import knix_core.platform.host_file;
 import knix_core.platform.linux_audit;

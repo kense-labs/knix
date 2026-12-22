@@ -1,5 +1,5 @@
-import knix_core from "./src";
-import kcli from "../kcli";
+import knix_core;
+import kcli;
 import knix_core.adapters.cli;
 import knix_core.platform.linux_file;
 import knix_core.platform.linux_kernel;

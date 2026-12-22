@@ -1,5 +1,5 @@
 K ?= k
-KFLAGS ?= --offline
+KFLAGS ?= --offline --locked
 ZIG ?= zig
 WINDOWS_LDFLAGS ?=
 BENCH_CC ?= musl-gcc

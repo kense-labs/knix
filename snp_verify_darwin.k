@@ -1,5 +1,5 @@
-import knix_core from "./src";
-import kcli from "../kcli";
+import knix_core;
+import kcli;
 import knix_core.adapters.snp_verify;
 import knix_core.platform.darwin_file;
 

@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import futex_waitv_calls;
 import knix_core.shim.linux_x86_64.syscall;
 

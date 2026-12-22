@@ -1,4 +1,4 @@
-import knix_core from "../../src";
+import knix_core;
 import knix_core.shim.elf64;
 import knix_core.shim.linux_x86_64.syscall;
 import fixtures from ".";
