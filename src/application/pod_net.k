@@ -7,15 +7,28 @@ import os;
 struct Scope {
     id: u8[..64] = "",
     hostname: u8[..64] = "knix",
+    host_net: bool = false,
 }
 
 fn parse(mode: const u8[:], scope: Scope&) -> bool {
-    if mode.len != 68 || mode[..4] != "pod:" { return false; }
-    for b in mode[4..] {
+    var off: i64 = 0;
+    var is_host = false;
+    if mode.len == 68 && mode[..4] == "pod:" { off = 4; }
+    else if mode.len == 72 && mode[..8] == "hostpod:" { off = 8; is_host = true; }
+    else { return false; }
+    for b in mode[off..] {
         if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { return false; }
     }
-    scope.id = mode[4..];
+    scope.id = mode[off..];
+    scope.host_net = is_host;
     return true;
+}
+
+fn endpoint_exists(scope: const Scope&, udp: bool, raw: const u8[:]) -> bool {
+    var addr: u8[128] = [0; 128];
+    let n = endpoint(scope, udp, raw, false, addr[..], false);
+    if n <= 3 { return false; }
+    return stat_mode(addr[2..n - 1], false) >= 0;
 }
 
 fn network(scope: const Scope&) -> u8[>..] {

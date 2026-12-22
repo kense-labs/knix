@@ -1,6 +1,7 @@
 import std;
 import domain.policy.identity;
 import domain.resources.descriptor_table;
+import domain.resources.device_nodes;
 import domain.resources.file_locks;
 import domain.resources.file_metadata;
 import domain.resources.ro_mounts;
@@ -56,6 +57,17 @@ fn path_within_mount(path: const u8[:], mount_root: const u8[:]) -> bool {
     if path[..mount_root.len] != mount_root { return false; }
     if mount_root == "/" { return true; }
     return path.len == mount_root.len || path[mount_root.len] == 47;
+}
+
+fn is_virtual_guest_device(path: const u8[:]) -> bool {
+    if path == "/dev/null" || path == "/dev/zero" || path == "/dev/full" ||
+       path == "/dev/random" || path == "/dev/urandom" || path == "/dev/tty" ||
+       path == "/dev/stdin" || path == "/dev/stdout" || path == "/dev/stderr" {
+        return true;
+    }
+    if path.len > 8 && path[..8] == "/dev/fd/" { return true; }
+    if path.len > 14 && path[..14] == "/proc/self/fd/" { return true; }
+    return false;
 }
 
 fn is_ro_file(host: const HostMounts&, guest_path: const u8[:]) -> bool {
@@ -317,6 +329,15 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                 cur_fd = knix_linux_ro_mounts::reopen_dir(host.root_fds[cur_mount]);
                 if cur_fd < 0 { return cur_fd; }
             }
+            if cur_fd < 0 && resolved[..] == "/dev" && host.mounts.root_layer >= 0 &&
+               comp != "shm" && comp != "pts" && comp != "ptmx" && comp != "tty" &&
+               knix_devices::find(comp) < 0 {
+                let dev_fd = knix_linux_ro_mounts::open_component(host.root_fds[host.mounts.root_layer], "dev", true);
+                if dev_fd >= 0 {
+                    cur_mount = host.mounts.root_layer;
+                    cur_fd = dev_fd;
+                }
+            }
             if cur_fd >= 0 {
                 if resolved.len + 1 + comp.len >= knix_resources::MAX_PATH {
                     knix_linux_ro_mounts::close_fd(cur_fd);
@@ -383,7 +404,7 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                                 let base_t: const u8[:] = if target[0] == 47 { "/" } else if resolved.len == 0 { "/" } else { resolved[..] };
                                 let mpath = knix_ro_mounts::mount_path(host.mounts, cur_mount);
                                 if !join_and_normalize(base_t, target[..link_len], norm_t) ||
-                                   !path_within_mount(norm_t[..], mpath) {
+                                   (!path_within_mount(norm_t[..], mpath) && !is_virtual_guest_device(norm_t[..])) {
                                     knix_linux_ro_mounts::close_fd(cur_fd);
                                     return knix_abi::ERR_ACCES;
                                 }
@@ -432,6 +453,9 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                     cur_fd = dup_fd;
                     cur_mount = mount_idx;
                 } else if !knix_ro_mounts::is_ancestor_dir(host.mounts, resolved[..]) {
+                    out_guest_path.clear();
+                    out_guest_path.append(resolved[..]);
+                    if pos < work.len { out_guest_path.append(work[pos..]); }
                     return NOT_MOUNTED;
                 }
             }
@@ -444,6 +468,8 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                 out_guest_path.append(final_path);
                 return VIRTUAL_ANCESTOR;
             }
+            out_guest_path.clear();
+            out_guest_path.append(final_path);
             return NOT_MOUNTED;
         }
         var st = knix_linux_ro_mounts::HostStat {};
@@ -550,6 +576,17 @@ fn resolve_parent_leaf_path(host: const HostMounts&, base_path: const u8[:], raw
         if out_dir_fd < 0 { return out_dir_fd; }
         out_leaf.append(leaf);
         return 0;
+    }
+    if rc == VIRTUAL_ANCESTOR && out_parent_path == "/dev" && host.mounts.root_layer >= 0 &&
+       leaf != "shm" && leaf != "pts" && leaf != "ptmx" && leaf != "tty" &&
+       knix_devices::find(leaf) < 0 {
+        let dev_fd = knix_linux_ro_mounts::open_component(host.root_fds[host.mounts.root_layer], "dev", true);
+        if dev_fd >= 0 {
+            out_mount = host.mounts.root_layer;
+            out_dir_fd = dev_fd;
+            out_leaf.append(leaf);
+            return 0;
+        }
     }
     if rc == 0 || rc == VIRTUAL_ANCESTOR {
         out_leaf.append(leaf);
@@ -683,6 +720,14 @@ fn stat_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8
                 out_guest_path.append(full[..]);
                 return VIRTUAL_ANCESTOR;
             }
+            out_guest_path.clear();
+            out_guest_path.append(full[..]);
+            return NOT_MOUNTED;
+        }
+        if p_rc == NOT_MOUNTED {
+            out_guest_path.clear();
+            if resolved_parent.len > 0 && resolved_parent != "/" { out_guest_path.append(resolved_parent[..]); }
+            if leaf.len > 0 { out_guest_path.push(47); out_guest_path.append(leaf[..]); }
             return NOT_MOUNTED;
         }
         if p_rc != 0 { return p_rc; }
@@ -698,7 +743,7 @@ fn stat_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8
                 let base_t: const u8[:] = if target[0] == 47 { "/" } else { resolved_parent[..] };
                 let mpath = knix_ro_mounts::mount_path(host.mounts, parent_mount);
                 if !join_and_normalize(base_t, target[..link_len], norm_t) ||
-                   !path_within_mount(norm_t[..], mpath) {
+                   (!path_within_mount(norm_t[..], mpath) && !is_virtual_guest_device(norm_t[..])) {
                     return knix_abi::ERR_ACCES;
                 }
             }

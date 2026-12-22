@@ -293,6 +293,28 @@ fn resolve_device_path(base: const u8[:], path: const u8[:],
     return false;
 }
 
+fn match_dev_fd_path(base: const u8[:], path: const u8[:], out_fd: i64&) -> bool {
+    out_fd = -1;
+    var norm: u8[>..] = [];
+    if !knix_ro_mount_io::join_and_normalize(base, path, norm) { return false; }
+    let p = norm[..];
+    if p == "/dev/stdin" { out_fd = 0; return true; }
+    if p == "/dev/stdout" { out_fd = 1; return true; }
+    if p == "/dev/stderr" { out_fd = 2; return true; }
+    if p.len > 8 && p[..8] == "/dev/fd/" {
+        let digits = p[8..];
+        if digits.len == 0 || digits.len > 6 { return false; }
+        var num: i64 = 0;
+        for b in digits {
+            if b < 48 || b > 57 { return false; }
+            num = num * 10 + (b - 48);
+        }
+        out_fd = num;
+        return true;
+    }
+    return false;
+}
+
 // Match /proc, /proc/self, /proc/<self_pid>, /proc/self/exe, /proc/self/fd, /proc/self/fd/N.
 // Returns: 0 = not proc, 1 = dir (/proc or /proc/self), 2 = /proc/self/fd dir, 3 = exe symlink, 4 = fd/N symlink (out_fd = N).
 fn match_proc_path(base: const u8[:], path: const u8[:], self_pid: i32, out_fd: i64&) -> i64 {
@@ -1369,17 +1391,34 @@ fn open_at_path(files: const knix_resources::VirtualFiles&,
             return opened;
         }
         if rc < 0 { return rc; }
+        let eff_base: const u8[:] = if resolved.len > 0 { "/" } else { base };
+        let eff_path: const u8[:] = if resolved.len > 0 { resolved[..] } else { path };
         var dev_kind = knix_resources::ResourceKind.File;
         var dev_res: i64 = 0;
-        if resolve_device_path(base, path, terminals, dev_kind, dev_res) {
-            return open_device_entry(table, terminals, caller, dev_kind, dev_res, path, flags, require_directory, create, excl, want_write, cloexec, status_flags);
+        if resolve_device_path(eff_base, eff_path, terminals, dev_kind, dev_res) {
+            return open_device_entry(table, terminals, caller, dev_kind, dev_res, eff_path, flags, require_directory, create, excl, want_write, cloexec, status_flags);
+        }
+        var dev_fd: i64 = -1;
+        if match_dev_fd_path(eff_base, eff_path, dev_fd) {
+            if (flags & require_directory) != 0 { return knix_abi::ERR_NOTDIR; }
+            if create && excl { return knix_abi::ERR_EXIST; }
+            let dup_rc = knix_resources::duplicate(table, knix_resources::GuestFd { value: dev_fd }, 0, cloexec);
+            if dup_rc == knix_resources::INVALID_FD { return knix_abi::ERR_NOENT; }
+            return fd_result(dup_rc);
         }
         var proc_fd: i64 = -1;
-        let proc_kind = match_proc_path(base, path, fs.self_pid, proc_fd);
+        let proc_kind = match_proc_path(eff_base, eff_path, fs.self_pid, proc_fd);
         if proc_kind == 1 || proc_kind == 2 || proc_kind == 5 {
             if want_write { return knix_abi::ERR_ROFS; }
             let pres = if proc_kind == 2 { PROC_FD_DIR } else if proc_kind == 5 { PROC_ROOT_DIR } else { PROC_DIR };
             return fd_result(knix_resources::open_resource(table, .DeviceDirectory, pres, cloexec, status_flags));
+        }
+        if proc_kind == 4 {
+            if (flags & require_directory) != 0 { return knix_abi::ERR_NOTDIR; }
+            if create && excl { return knix_abi::ERR_EXIST; }
+            let dup_rc = knix_resources::duplicate(table, knix_resources::GuestFd { value: proc_fd }, 0, cloexec);
+            if dup_rc == knix_resources::INVALID_FD { return knix_abi::ERR_NOENT; }
+            return fd_result(dup_rc);
         }
         if want_write { return knix_abi::ERR_ROFS; }
         if from_host {
@@ -1399,12 +1438,27 @@ fn open_at_path(files: const knix_resources::VirtualFiles&,
         if resolve_device_path(base_no_mount, path, terminals, dev_kind, dev_res) {
             return open_device_entry(table, terminals, caller, dev_kind, dev_res, path, flags, require_directory, create, excl, want_write, cloexec, status_flags);
         }
+        var dev_fd_nm: i64 = -1;
+        if match_dev_fd_path(base_no_mount, path, dev_fd_nm) {
+            if (flags & require_directory) != 0 { return knix_abi::ERR_NOTDIR; }
+            if create && excl { return knix_abi::ERR_EXIST; }
+            let dup_rc = knix_resources::duplicate(table, knix_resources::GuestFd { value: dev_fd_nm }, 0, cloexec);
+            if dup_rc == knix_resources::INVALID_FD { return knix_abi::ERR_NOENT; }
+            return fd_result(dup_rc);
+        }
         var proc_fd: i64 = -1;
         let proc_kind = match_proc_path(base_no_mount, path, fs.self_pid, proc_fd);
         if proc_kind == 1 || proc_kind == 2 || proc_kind == 5 {
             if want_write { return knix_abi::ERR_ROFS; }
             let pres = if proc_kind == 2 { PROC_FD_DIR } else if proc_kind == 5 { PROC_ROOT_DIR } else { PROC_DIR };
             return fd_result(knix_resources::open_resource(table, .DeviceDirectory, pres, cloexec, status_flags));
+        }
+        if proc_kind == 4 {
+            if (flags & require_directory) != 0 { return knix_abi::ERR_NOTDIR; }
+            if create && excl { return knix_abi::ERR_EXIST; }
+            let dup_rc = knix_resources::duplicate(table, knix_resources::GuestFd { value: proc_fd }, 0, cloexec);
+            if dup_rc == knix_resources::INVALID_FD { return knix_abi::ERR_NOENT; }
+            return fd_result(dup_rc);
         }
     }
     if want_write { return knix_abi::ERR_ROFS; }
@@ -2592,17 +2646,26 @@ fn resolve_stat_meta(files: const knix_resources::VirtualFiles&, ro_mounts: cons
             return 0;
         }
         if rc < 0 { return rc; }
+        let eff_base: const u8[:] = if resolved.len > 0 { "/" } else { base };
+        let eff_path: const u8[:] = if resolved.len > 0 { resolved[..] } else { target_path };
         var dev_kind = knix_resources::ResourceKind.File;
         var dev_res: i64 = 0;
-        if resolve_device_path(base, target_path, terminals, dev_kind, dev_res) {
-            if dev_kind != .DeviceDirectory && target_path.len > 0 && target_path[target_path.len - 1] == 47 {
+        if resolve_device_path(eff_base, eff_path, terminals, dev_kind, dev_res) {
+            if dev_kind != .DeviceDirectory && eff_path.len > 0 && eff_path[eff_path.len - 1] == 47 {
                 return knix_abi::ERR_NOTDIR;
             }
             out_meta = metadata(files, knix_resources::OpenFileDescription { kind: dev_kind, resource: dev_res });
             return 0;
         }
+        var dev_fd_s: i64 = -1;
+        if match_dev_fd_path(eff_base, eff_path, dev_fd_s) {
+            let desc_s, exists_s = knix_resources::describe(table, knix_resources::GuestFd { value: dev_fd_s });
+            if !exists_s { return knix_abi::ERR_NOENT; }
+            out_meta = metadata(files, desc_s);
+            return 0;
+        }
         var proc_fd: i64 = -1;
-        let proc_kind = match_proc_path(base, target_path, fs.self_pid, proc_fd);
+        let proc_kind = match_proc_path(eff_base, eff_path, fs.self_pid, proc_fd);
         if proc_kind != 0 {
             if proc_kind == 1 || proc_kind == 2 || proc_kind == 5 {
                 let pres = if proc_kind == 2 { PROC_FD_DIR } else if proc_kind == 5 { PROC_ROOT_DIR } else { PROC_DIR };

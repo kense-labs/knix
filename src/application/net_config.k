@@ -70,7 +70,7 @@ fn parse_net_option(cfg: NetConfig&, argv: const u8[:][:], i: i64&, is_windows: 
         if i + 1 >= argv.len { return -1; }
         let v = argv[i + 1];
         cfg.pod = knix_pod_net::Scope {};
-        if !is_windows && knix_pod_net::parse(v,cfg.pod) { cfg.mode = .Loopback; }
+        if !is_windows && knix_pod_net::parse(v,cfg.pod) { cfg.mode = if cfg.pod.host_net { .Online } else { .Loopback }; }
         else if v == "offline" || v == "none" { cfg.mode = .Offline; }
         else if v == "loopback" { cfg.mode = .Loopback; }
         else if v == "online" { cfg.mode = .Online; }

@@ -17,7 +17,7 @@ import shim.linux_x86_64.syscall;
 
 namespace knix_linux_net;
 
-let MAX_NET_SOCKETS: i64 = 64;
+let MAX_NET_SOCKETS: i64 = 256;
 let AF_UNIX: u64 = 1;
 let AF_INET: u64 = 2;
 let AF_INET6: u64 = 10;
@@ -36,6 +36,8 @@ struct NetSlot {
     stype: u64 = 0,
     listening: bool = false,
     proto: u64 = 0,
+    nonblock: bool = false,
+    use_host_inet: bool = false,
     dns_peer: bool = false,
     ssh_proxy: bool = false,
     ssh_host_fd: i32 = -1,
@@ -773,8 +775,21 @@ fn pod_autobind(rt: NetRuntime&, slot: i64, local: bool = false) -> i64 {
     return -98;
 }
 
+fn switch_slot_to_host_inet(rt: NetRuntime&, slot: i64) -> i64 {
+    if rt.slots[slot].use_host_inet { return 0; }
+    let htype = rt.slots[slot].stype | SOCK_CLOEXEC | (if rt.slots[slot].nonblock { SOCK_NONBLOCK } else { 0 });
+    let nfd = h_socket(rt.slots[slot].domain, htype, rt.slots[slot].proto);
+    if nfd < 0 { return nfd; }
+    h_close(rt.slots[slot].host_fd);
+    h_close(rt.slots[slot].port_lock);
+    rt.slots[slot].host_fd = nfd as i32;
+    rt.slots[slot].port_lock = -1;
+    rt.slots[slot].use_host_inet = true;
+    return 0;
+}
+
 fn pod_address(rt: const NetRuntime&, slot: i64, bytes: u8[:], len: u32&) {
-    if rt.cfg.pod.id.len == 0 { return; }
+    if rt.cfg.pod.id.len == 0 || rt.slots[slot].use_host_inet { return; }
     var inet: u8[16] = [0;16];
     inet[0] = 2; inet[4] = 127; inet[7] = 1;
     if len <= 128 {
@@ -812,7 +827,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
             rt.slots[slot] = NetSlot {};
             return true, knix_io::fd_result(gfd);
         }
-        rt.slots[slot] = NetSlot { active: true, host_fd: hfd as i32, domain: dom, stype: base_t, proto: frame[3] & 0xffffffff };
+        rt.slots[slot] = NetSlot { active: true, host_fd: hfd as i32, domain: dom, stype: base_t, proto: frame[3] & 0xffffffff, nonblock: nonblock };
         return true, gfd;
     }
 
@@ -857,7 +872,13 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
         if alen < 2 || alen > 128 || frame[2] == 0 { return true, knix_abi::ERR_INVAL; }
         var raw: u8[128] = [0; 128];
         if knix_memory::read(pid, frame[2], raw[..alen]) != alen { return true, knix_abi::ERR_FAULT; }
-        if rt.cfg.pod.id.len > 0 {
+        if rt.cfg.pod.id.len > 0 && !rt.slots[slot].use_host_inet {
+            if rt.cfg.pod.host_net && (call == knix_abi::SYS_BIND || !knix_pod_net::endpoint_exists(rt.cfg.pod, rt.slots[slot].stype == SOCK_DGRAM, raw[..alen])) {
+                let sw = switch_slot_to_host_inet(rt, slot);
+                if sw < 0 { return true, sw; }
+            }
+        }
+        if rt.cfg.pod.id.len > 0 && !rt.slots[slot].use_host_inet {
             var addr: u8[128] = [0;128];
             let n = knix_pod_net::endpoint(rt.cfg.pod,rt.slots[slot].stype == SOCK_DGRAM,raw[..alen],false,addr[..],call == knix_abi::SYS_BIND);
             if n < 0 { return true,n; }
@@ -963,7 +984,13 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
                 if knix_memory::read(pid, name, raw[..alen]) != alen {
                     return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_FAULT };
                 }
-                if rt.cfg.pod.id.len > 0 {
+                if rt.cfg.pod.id.len > 0 && !rt.slots[slot].use_host_inet {
+                    if rt.cfg.pod.host_net && !knix_pod_net::endpoint_exists(rt.cfg.pod, true, raw[..alen]) {
+                        let sw = switch_slot_to_host_inet(rt, slot);
+                        if sw < 0 { return true, if sent_cnt > 0 { sent_cnt } else { sw }; }
+                    }
+                }
+                if rt.cfg.pod.id.len > 0 && !rt.slots[slot].use_host_inet {
                     if rt.slots[slot].stype != SOCK_DGRAM { return true, if sent_cnt > 0 { sent_cnt } else { knix_abi::ERR_INVAL }; }
                     var addr: u8[128] = [0; 128];
                     let size = knix_pod_net::endpoint(rt.cfg.pod, true, raw[..alen], false, addr[..]);
@@ -1034,7 +1061,13 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
             if alen < 2 || alen > 128 { return true, knix_abi::ERR_INVAL; }
             var raw: u8[128] = [0; 128];
             if knix_memory::read(pid, name, raw[..alen]) != alen { return true, knix_abi::ERR_FAULT; }
-            if rt.cfg.pod.id.len > 0 {
+            if rt.cfg.pod.id.len > 0 && !rt.slots[slot].use_host_inet {
+                if rt.cfg.pod.host_net && !knix_pod_net::endpoint_exists(rt.cfg.pod, true, raw[..alen]) {
+                    let sw = switch_slot_to_host_inet(rt, slot);
+                    if sw < 0 { return true, sw; }
+                }
+            }
+            if rt.cfg.pod.id.len > 0 && !rt.slots[slot].use_host_inet {
                 if rt.slots[slot].stype != SOCK_DGRAM { return true,knix_abi::ERR_INVAL; }
                 var addr: u8[128] = [0;128];
                 let size = knix_pod_net::endpoint(rt.cfg.pod,true,raw[..alen],false,addr[..]);
