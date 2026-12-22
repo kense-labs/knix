@@ -284,3 +284,8 @@ snp-verify:
 	$(K) -o build/snp_verify.c --standalone $(KFLAGS) "$$entry" && \
 	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -pthread build/snp_verify.c "$$@" \
 		$(LDFLAGS) -lcrypto -lm -o build/knix-snp-verify
+
+.PHONY: check-darwin-parent-death
+check-darwin-parent-death:
+	$(ZIG) cc -target aarch64-linux-musl -mcpu=generic+reserve_x18 -static -fPIE -pie -O2 tests/fixtures/parent_death.c -o build/parent-death
+	build/knix run -- ./build/parent-death

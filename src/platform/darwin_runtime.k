@@ -249,6 +249,7 @@ extern fn sys_fast_exit(code: i32) = "knix_darwin_fast_exit";
 extern fn sys_waitpid(pid: i32, status: i32&, options: i32) -> i32 = "knix_darwin_waitpid";
 extern fn sys_kill(pid: i32, sig: i32) -> i32 = "knix_darwin_kill";
 extern fn sys_geteuid() -> u32 = "knix_darwin_geteuid";
+extern fn sys_getppid() -> i32 = "knix_darwin_getppid";
 extern fn sys_getpid() -> i32 = "knix_darwin_getpid";
 extern fn task_audit(token: u8&, count: u32&) -> i32 = "knix_darwin_task_audit";
 extern fn sys_alarm(secs: u32) -> u32 = "knix_darwin_alarm";

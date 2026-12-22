@@ -130,6 +130,7 @@ jobs:
       - name: Run Darwin ARM64 guest execution E2E suite
         if: runner.os == 'macOS'
         run: |
+          make check-darwin-parent-death
           python3 tests/darwin_e2e.py
           python3 tests/darwin_events.py
           python3 tests/darwin_locks.py

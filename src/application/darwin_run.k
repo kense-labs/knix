@@ -522,6 +522,8 @@ root struct GuestState {
     family: u64 = 0,
     inbox: u64 = 0,
     alarm: Alarm = Alarm {},
+    death_parent: i32 = 0,
+    death_signal: i32 = 0,
     child_pid: i32 = 0,
     child_status: i32 = 0,
     child_pending: bool = false,
@@ -2036,6 +2038,13 @@ fn routed_signal(sig: i64) -> bool {
 
 fn incoming(st: GuestState&) -> i64 {
     if st.inbox == 0 { return 0; }
+    // Host fork gives each guest its own parent. Reparenting queues the
+    // configured Linux signal once, including while the guest blocks it.
+    if st.death_parent > 0 && knix_darwin_rt::sys_getppid() != st.death_parent {
+        st.death_parent = 0;
+        var mark: u8 = 1;
+        let _ = knix_darwin_rt::knix_darwin_write_mem(st.inbox + (st.death_signal as u64),mark,1);
+    }
     var pending: u8[SIGNAL_SLOTS] = [0;SIGNAL_SLOTS];
     let _ = knix_darwin_rt::knix_darwin_read_mem(pending[0],st.inbox,SIGNAL_SLOTS as u64);
     let blocked = st.threads.slots[st.threads.current].blocked;
@@ -3224,6 +3233,7 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
             if vfork { let _ = knix_darwin_rt::sys_close(sync[0]); }
             st.vfork_notify = sync[1];
             st.share_fs = shared_fs;
+            st.death_parent = 0; st.death_signal = 0;
             st.child_pid = 0; st.child_pending = false;
             st.alarm.expires = 0;
             st.alarm.delivery_tid = 0;
@@ -3410,6 +3420,22 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         return alarm_syscall(st.alarm,nr == 103,a1,if nr == 103 { a2 } else { a1 });
     }
     if nr == 167 {
+        // PR_SET_PDEATHSIG and PR_GET_PDEATHSIG. Restrict registration to
+        // signals supported by guest delivery, including Linux SIGPWR.
+        if a0 == 1 {
+            if a1 >= SIGNAL_SLOTS as u64 { return EINVAL; }
+            if a1 != 0 && a1 != 9 && a1 != 30 && !routed_signal(a1 as i64) { return EINVAL; }
+            st.death_signal = a1 as i32;
+            st.death_parent = if a1 == 0 { 0 } else { knix_darwin_rt::sys_getppid() };
+            return 0;
+        }
+        if a0 == 2 {
+            if !guest_ptr_ok(a1,4) { return EFAULT; }
+            var sig: u8[4] = [0;4];
+            knix_darwin_fs::put_le32(sig[..],0,st.death_signal as u64);
+            let _ = knix_darwin_rt::knix_darwin_write_mem(a1,sig[0],4);
+            return 0;
+        }
         if a0 == 21 { return if head == 0 { 0 } else { 2 }; }
         if a0 == 22 && a1 == 2 { return install_filter(st,0,a2); }
         if a0 == 15 || a0 == 16 {
@@ -3671,6 +3697,10 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
         // No credential change can introduce an ID outside a single-ID map.
         if fs.scope.owner != 0 && (next.user != st.creds.user || next.group != st.creds.group) {
             return if change.operation == .SetFilesystem { prev } else { EPERM };
+        }
+        if next.user.effective != st.creds.user.effective || next.group.effective != st.creds.group.effective ||
+           next.user.filesystem != st.creds.user.filesystem || next.group.filesystem != st.creds.group.filesystem {
+            st.death_parent = 0; st.death_signal = 0;
         }
         st.creds = next;
         return if change.operation == .SetFilesystem { prev } else { 0 };
