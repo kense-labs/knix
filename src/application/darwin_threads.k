@@ -18,6 +18,7 @@ struct Context {
     rights: knix_user_ns::Rights = knix_user_ns::Rights {},
     name: u8[16] = [0;16],
     polling: bool = false, poll_end: i64 = -1,
+    sleep_until: i64 = 0, sleep_realtime: bool = false,
     futex_expected: u32 = 0,
 }
 struct TrapFrame {
@@ -44,6 +45,7 @@ fn reset(s: State&, pid: i32) {
     s.clock_reads = 0;
     s.poll_seen = 0;
     s.slots[0].polling = false;
+    s.slots[0].sleep_until = 0;
     s.group = knix_execution::ThreadGroup { next_id:pid };
     let _ = knix_execution::add_thread(s.group,0,pid,0);
 }
@@ -83,6 +85,7 @@ fn clone_thread(s: State&, r: const knix_darwin_rt::DarwinRegs&) -> i64 {
     child.rights = s.slots[s.current].rights;
     child.name = s.slots[s.current].name;
     child.polling = false;
+    child.sleep_until = 0;
     child.x[0] = 0;
     child.sp = r.x[1];
     if (f & 0x80000) != 0 { child.tls = r.x[3]; }
@@ -104,6 +107,18 @@ fn now(real: bool) -> i64 {
     var ts = knix_darwin_rt::DarwinTimespec {};
     let _ = knix_darwin_rt::sys_clock_gettime(if real { knix_darwin_rt::D_CLOCK_REALTIME } else { knix_darwin_rt::D_CLOCK_MONOTONIC },ts);
     return ts.sec*1000000000+ts.nsec;
+}
+
+// A blocking host sleep would stop every guest sharing this signal gate.
+// Relative waits always use monotonic time, including CLOCK_REALTIME.
+fn park_sleep(s: State&, sec: i64, nsec: i64, absolute: bool, realtime: bool) {
+    let limit: i64 = 9223372036854775807;
+    let origin = if absolute { 0 } else { now(false) };
+    let seconds = min(sec, limit / 1000000000) * 1000000000;
+    let duration = if sec > limit / 1000000000 { limit } else { seconds + min(nsec, limit - seconds) };
+    let c: Context& = s.slots[s.current];
+    c.sleep_realtime = absolute && realtime;
+    c.sleep_until = origin + min(duration, limit - origin);
 }
 
 fn futex(s: State&, addr: u64, op: u64, value: u64, timeout: u64, mask: u64) -> i64 {
@@ -143,7 +158,8 @@ fn schedule(s: State&, r: knix_darwin_rt::DarwinRegs&, deadline: i64, clock_read
         if s.clock_reads < 16 && t < s.clock_until { return true; }
     }
     s.clock_reads = 0;
-    if s.group.active == 1 && s.group.entries[s.current].id != 0 && s.group.entries[s.current].wait.order == 0 { return true; }
+    if s.group.active == 1 && s.group.entries[s.current].id != 0 && s.group.entries[s.current].wait.order == 0 &&
+       s.slots[s.current].sleep_until == 0 { return true; }
     if s.group.entries[s.current].id != 0 { save(s.slots[s.current],r); }
     while s.group.active > 0 {
         // Process-shared futexes (e.g. musl sem_t) may be woken by another forked process.
@@ -159,10 +175,18 @@ fn schedule(s: State&, r: knix_darwin_rt::DarwinRegs&, deadline: i64, clock_read
                 }
             }
         }
-        knix_execution::expire_futex(s.group,now(false),-110,now(true));
-        let next = knix_execution::next_thread(s.group);
+        let mono = now(false);
+        let real = now(true);
+        knix_execution::expire_futex(s.group,mono,-110,real);
+        let slots = s.slots[..];
+        let awake = fn[slots: const Context[:], mono: i64, real: i64](slot: i64) -> bool {
+            let current = if slots[slot].sleep_realtime { real } else { mono };
+            return slots[slot].sleep_until <= current;
+        };
+        let next = knix_execution::next_ready_thread(s.group,awake);
         if next >= 0 {
             s.current = next;
+            s.slots[next].sleep_until = 0;
             let c: const Context& = s.slots[next];
             r.x = c.x; r.q = c.q; r.pc = c.pc; r.sp = c.sp;
             r.tpidr = c.tls; r.nzcv = c.flags; r.wide[3] = c.x18;

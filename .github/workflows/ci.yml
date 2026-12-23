@@ -72,6 +72,11 @@ jobs:
         run: |
           curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           TLA2TOOLS_JAR=/tmp/tla2tools.jar bash tests/formal/verify_tla.sh
+      - name: Verify Darwin guest sleep deadlines and scheduling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          TLA2TOOLS_JAR=/tmp/tla2tools.jar make check-darwin-sleep
 
   contracts:
     strategy:

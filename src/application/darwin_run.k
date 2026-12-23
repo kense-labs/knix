@@ -3393,11 +3393,12 @@ fn dispatch_syscall(st: GuestState&, fs: knix_darwin_fs::DarwinFs&, files: const
     }
     if nr == 101 || nr == 115 {
         let req_va = if nr == 101 { a0 } else { a2 };
+        if !guest_ptr_ok(req_va,16) { return EFAULT; }
         var raw: u8[16] = [0; 16];
         let _ = knix_darwin_rt::knix_darwin_read_mem(raw[0], req_va, 16);
         var ts = knix_darwin_rt::DarwinTimespec { sec: read_le64(raw[..], 0) as! i64, nsec: read_le64(raw[..], 8) as! i64 };
         if ts.sec < 0 || ts.nsec < 0 || ts.nsec >= 1000000000 { return EINVAL; }
-        let _ = knix_darwin_rt::sys_nanosleep(ts, 0);
+        knix_darwin_threads::park_sleep(st.threads,ts.sec,ts.nsec,nr == 115 && (a1 & 1) != 0,nr == 115 && a0 == 0);
         return 0;
     }
     if nr == 278 {

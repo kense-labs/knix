@@ -289,3 +289,7 @@ snp-verify:
 check-darwin-parent-death:
 	$(ZIG) cc -target aarch64-linux-musl -mcpu=generic+reserve_x18 -static -fPIE -pie -O2 tests/fixtures/parent_death.c -o build/parent-death
 	build/knix run -- ./build/parent-death
+
+.PHONY: check-darwin-sleep
+check-darwin-sleep:
+	python3 -B tests/formal/darwin_sleep.py

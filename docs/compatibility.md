@@ -97,6 +97,21 @@ robust mutex recovery, and interrupted and restarted untimed futex waits.
 The common thread creation profile, scheduler limits and unsupported futex
 modes also apply.
 
+### Darwin arm64 guest sleep scheduling
+
+On the single Darwin signal gate, a guest nanosleep records a deadline on
+the calling thread. Other runnable threads can run at syscall boundaries.
+Relative sleeps use monotonic time. Absolute monotonic and realtime sleeps
+compare against their corresponding clocks. A deadline beyond the signed
+64-bit nanosecond range saturates. Thread reuse clears the previous deadline.
+
+Run `make check-darwin-sleep` with Java 21, TLA2TOOLS_JAR and Z3. The model
+abstracts one ready peer at the scheduling boundary and assumes fair steps.
+The source-bound arithmetic check covers nonnegative timestamps and valid
+timespec fractions. The tests do not establish general preemption, signal
+interruption semantics or real-time latency guarantees. Run
+`python3 tests/darwin_e2e.py build/knix` on Apple silicon for the guest test.
+
 ### Darwin arm64 guest metadata and file events
 
 The Darwin worker derives the affinity mask, `/proc/cpuinfo` and read-only

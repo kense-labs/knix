@@ -265,6 +265,11 @@ int main(void) {
         assert r.returncode == 0, r
         print(f"[T-MAC-THREAD] PASS ({dt:.2f}ms) gettimeofday, procfs, pthread TLS, join, poll and local messages")
 
+        sleeper = compile_c((ROOT / "tests/fixtures/darwin_sleep.c").read_text(), tmp / "sleep.elf", ["-pthread"])
+        dt, r = run_knix(["run", "--net", "offline", "--", str(sleeper)])
+        assert r.returncode == 0, r
+        print(f"[T-MAC-SLEEP] PASS ({dt:.2f}ms) sibling progress, invalid interval and absolute clock")
+
         events = compile_c((ROOT / "tests/fixtures/guest_events.c").read_text(), tmp / "events.elf")
         dt, r = run_knix(["run", "--net", "offline", "--", str(events)])
         assert r.returncode == 0 and b"PASS event loop" in r.stdout, r
