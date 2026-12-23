@@ -1,8 +1,8 @@
 KLOCK	1
 project	knix	.	0.1.0	c1e8cc1c059a855f66c0b76e3838ba8bfa262f1f206011525504387dd84ef63d
-path	knix_core	src	0.1.0		9943be4d2f2e57dfcef4d83028e79ce205b59e2ccbd80aa3a23bf2d7a74faadb	
+path	knix_core	src	0.1.0		7b5ba74714ce66bfd6f322b8f488760ff92f1cbee2e638298172a56f437ec49b	
 git	kcli	https://github.com/kense-labs/kcli	1.0.0	f7355ccf3bf32b8cc5c7d9aeb06212e4e58de4fe	00f2331b65ebcc6d4ed2144deca8f9deb8753b79e008d8ef83995415b2aacabb	main
 edge	0	1	run	
 edge	0	2	run	main
 edge	1	2	run	main
-checksum	b9b29353aae5a5d2079013314ec0b0794de2c758342d4a602d8d5b126c152682
+checksum	1691d1583c5ec6b7bf3f31240f7995875233af1b6e6beaec92bf6a61295d907b
