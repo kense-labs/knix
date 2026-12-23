@@ -371,8 +371,18 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
                     knix_linux_ro_mounts::close_fd(cur_fd);
                     return knix_abi::ERR_ISDIR;
                 }
+                // Preserve writes to pre-created termination logs without
+                // passing O_CREAT through the virtual /dev fallback.
+                let allow_create = knix_ro_mounts::allow_leaf_creation(create,
+                    cur_mount == host.mounts.root_layer, resolved[..] == "/dev");
+                if final_write && create && !allow_create && excl {
+                    var existing = knix_linux_ro_mounts::HostStat {};
+                    let found = knix_linux_ro_mounts::fstatat_component(cur_fd, comp, existing);
+                    knix_linux_ro_mounts::close_fd(cur_fd);
+                    return if found == 0 { knix_abi::ERR_EXIST } else { knix_abi::ERR_ROFS };
+                }
                 let next_fd = if final_write && !ro_mount {
-                    knix_linux_ro_mounts::open_component_rw(cur_fd, comp, accmode, create, excl, trunc, need_dir, mode)
+                    knix_linux_ro_mounts::open_component_rw(cur_fd, comp, accmode, allow_create, excl, trunc, need_dir, mode)
                 } else {
                     knix_linux_ro_mounts::open_component(cur_fd, comp, need_dir)
                 };
@@ -582,6 +592,11 @@ fn resolve_parent_leaf_path(host: const HostMounts&, base_path: const u8[:], raw
        knix_devices::find(leaf) < 0 {
         let dev_fd = knix_linux_ro_mounts::open_component(host.root_fds[host.mounts.root_layer], "dev", true);
         if dev_fd >= 0 {
+            var existing = knix_linux_ro_mounts::HostStat {};
+            if knix_linux_ro_mounts::fstatat_component(dev_fd, leaf, existing) != 0 || !existing.is_reg {
+                knix_linux_ro_mounts::close_fd(dev_fd);
+                return knix_abi::ERR_ROFS;
+            }
             out_mount = host.mounts.root_layer;
             out_dir_fd = dev_fd;
             out_leaf.append(leaf);

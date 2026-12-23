@@ -1652,6 +1652,10 @@ fn check_windows_mounts() {
 }
 
 fn check_ro_mounts() {
+    assert(!knix_ro_mounts::allow_leaf_creation(true,true,true));
+    assert(!knix_ro_mounts::allow_leaf_creation(false,false,false));
+    assert(knix_ro_mounts::allow_leaf_creation(true,false,true));
+    assert(knix_ro_mounts::allow_leaf_creation(true,true,false));
     check_windows_mounts();
     var layered = knix_ro_mounts::RoMounts {};
     assert(knix_ro_mounts::add_mount(layered, "/", false) == 0);
@@ -2193,6 +2197,11 @@ fn check_domain_modules() {
     assert(!knix_workspace::ends_in_dot("/a/..") && !knix_workspace::ends_in_dot("/a/b.") && !knix_workspace::ends_in_dot(""));
 
     // domain.policy.net_policy
+    assert(knix_net_policy::pod_connect_result(true,-2) == -111);
+    assert(knix_net_policy::pod_connect_result(true,-111) == -111);
+    assert(knix_net_policy::pod_connect_result(true,0) == 0);
+    assert(knix_net_policy::pod_connect_result(true,-13) == -13);
+    assert(knix_net_policy::pod_connect_result(false,-2) == -2);
     assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(127, 0, 0, 1)));
     assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(10, 0, 0, 1)));
     assert(knix_net_policy::is_blocked_egress_ipv4(knix_net_policy::ipv4_be(172, 16, 0, 1)));

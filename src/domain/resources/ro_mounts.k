@@ -186,3 +186,12 @@ fn next_child_component(mounts: const RoMounts&, normalized_dir: const u8[:], st
     }
     return mounts.names[..0], mounts.records.len;
 }
+
+// A writable root can hold an existing termination log. It does not grant
+// creation in the virtual device directory. Explicit mounts own their policy.
+fn allow_leaf_creation(requested: bool, root_layer: bool, device_parent: bool) -> bool
+    ensures authorized: result == (requested && !(root_layer && device_parent))
+{
+    if !requested { return false; }
+    return !root_layer || !device_parent;
+}

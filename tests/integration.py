@@ -47,6 +47,22 @@ def invoke(*args):
     return subprocess.run([BUILD / "knix", *args], capture_output=True, timeout=12)
 
 
+def check_device_projection():
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        fixture = build_k_fixture(ROOT / "tests/fixtures/device_projection.k",
+                                  root / "device-projection", K, CC, KFLAGS)
+        upper, shm = root / "upper", root / "shm"
+        (upper / "dev").mkdir(parents=True)
+        shm.mkdir()
+        log = upper / "dev/termination-log"
+        log.write_bytes(b"prior")
+        guest = invoke("run", "--rw-dir", "/dev/shm", shm, "--rw-dir", "/", upper, "--", fixture)
+        assert guest.returncode == 42, guest
+        assert not (upper / "dev/new").exists()
+        assert log.read_bytes() == b"ok" and (shm / "shared").is_file()
+
+
 def check_entropy():
     fixture = build_k_fixture(ROOT / "tests" / "fixtures" / "entropy.k", FIXTURES / "entropy", K, CC, KFLAGS)
     native = subprocess.run([fixture], capture_output=True, timeout=5)
@@ -3121,6 +3137,7 @@ if __name__ == "__main__":
     else:
         check_x86_64()
     check_sha256_hw_abi()
+    check_device_projection()
     check_entropy()
     check_static_musl()
     check_ro_dir()

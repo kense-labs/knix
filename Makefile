@@ -293,3 +293,8 @@ check-darwin-parent-death:
 .PHONY: check-darwin-sleep
 check-darwin-sleep:
 	python3 -B tests/formal/darwin_sleep.py
+
+.PHONY: verify-isolation
+verify-isolation:
+	$(K) verify verify_isolation.k $(KFLAGS) --solver builtin --stats --no-cache --only knix_ro_mounts::allow_leaf_creation --check-freeze specs/allow_leaf_creation.lock
+	$(K) verify verify_isolation.k $(KFLAGS) --solver builtin --stats --no-cache --only knix_net_policy::pod_connect_result --check-freeze specs/pod_connect_result.lock

@@ -244,3 +244,14 @@ fn wsapoll_revents_to_linux(rev: u64) -> u64 {
     if (rev & 0x0004) != 0 { lev |= 0x020; } // POLLNVAL
     return lev;
 }
+
+// The Pod transport uses Unix sockets. A missing datagram route is
+// connection refusal and must never be reported as a connected socket.
+fn pod_connect_result(datagram: bool, status: i64) -> i64
+    ensures success: (result == 0) == (status == 0)
+    ensures refused: !(datagram && status == -2) || result == -111
+    ensures preserved: (datagram && status == -2) || result == status
+{
+    if datagram && status == -2 { return -111; }
+    return status;
+}
