@@ -892,10 +892,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
                 if rc < 0 { return true,rc; }
             }
             let crc = h_connect(rt.slots[slot].host_fd,addr[..n]);
-            if crc < 0 && rt.slots[slot].stype == SOCK_DGRAM && (crc == -2 || crc == -111) {
-                return true,0;
-            }
-            return true,crc;
+            return true,knix_net_policy::pod_connect_result(rt.slots[slot].stype == SOCK_DGRAM,crc);
         }
         var is_dns = false;
         let p_rc = check_sockaddr_policy(rt, rt.slots[slot].stype, raw[..alen], call == knix_abi::SYS_BIND, is_dns);

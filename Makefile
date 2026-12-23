@@ -289,3 +289,8 @@ snp-verify:
 check-darwin-parent-death:
 	$(ZIG) cc -target aarch64-linux-musl -mcpu=generic+reserve_x18 -static -fPIE -pie -O2 tests/fixtures/parent_death.c -o build/parent-death
 	build/knix run -- ./build/parent-death
+
+.PHONY: verify-isolation
+verify-isolation:
+	$(K) verify verify_isolation.k $(KFLAGS) --solver builtin --stats --no-cache --only knix_ro_mounts::allow_leaf_creation --check-freeze specs/allow_leaf_creation.lock
+	$(K) verify verify_isolation.k $(KFLAGS) --solver builtin --stats --no-cache --only knix_net_policy::pod_connect_result --check-freeze specs/pod_connect_result.lock
