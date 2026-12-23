@@ -273,7 +273,7 @@ fn resolve_device_path(base: const u8[:], path: const u8[:],
     if p.len > 9 && p[..9] == "/dev/pts/" {
         let sub = p[9..];
         let num = parse_pts_number(sub);
-        if num >= 0 && terminals.entries[num].allocated && !terminals.entries[num].hung_up {
+        if num >= 0 && num < terminals.entries.len && terminals.entries[num].allocated && !terminals.entries[num].hung_up {
             out_kind = .TerminalSlave;
             out_res = num;
             return true;
@@ -1491,7 +1491,7 @@ fn open_device_entry(table: knix_resources::DescriptorTable&, terminals: knix_te
             idx = caller.controlling_terminal;
             if idx < 0 { return knix_abi::ERR_NXIO; }
         }
-        if idx < 0 || idx >= knix_resources::FD_LIMIT { return knix_abi::ERR_NOENT; }
+        if idx < 0 || idx >= terminals.entries.len { return knix_abi::ERR_NOENT; }
         let tty: knix_terminals::Terminal& = terminals.entries[idx];
         if !tty.allocated || tty.hung_up { return knix_abi::ERR_NOENT; }
         if tty.locked { return knix_abi::ERR_IO; }
@@ -1594,7 +1594,7 @@ fn read_device_directory(pid: i32, table: knix_resources::DescriptorTable&,
             } else {
                 let idx = (offset - 2) as i64;
                 if is_pts {
-                    if !terminals.entries[idx].allocated || terminals.entries[idx].hung_up { offset += 1; continue; }
+                    if idx >= terminals.entries.len || !terminals.entries[idx].allocated || terminals.entries[idx].hung_up { offset += 1; continue; }
                     nlen = format_u64_dec(idx as u64, num_buf);
                     ino = knix_resources::inode(.TerminalSlave, idx);
                     kind = 2;

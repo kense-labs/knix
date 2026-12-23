@@ -399,6 +399,7 @@ fn device_member(terminals: const knix_terminals::Terminals&, directory: i64, in
         return knix_devices::name(knix_devices::MINORS[index - 3]);
     }
     let number = index - 1;
+    if number < 0 || number >= terminals.entries.len { return ""; }
     let tty: const knix_terminals::Terminal& = terminals.entries[number];
     if !tty.allocated || tty.hung_up { return ""; }
     var start = digits.len - 1;

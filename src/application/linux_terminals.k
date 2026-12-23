@@ -159,6 +159,7 @@ fn open_slave_peer(terminals: knix_terminals::Terminals&, table: knix_resources:
     if (flags & dir_flag) != 0 { return knix_abi::ERR_NOTDIR; }
     let allowed = knix_io::O_NONBLOCK | knix_io::O_CLOEXEC | knix_tty_abi::O_NOCTTY | largefile | nofollow | 0x200 | 3;
     if (flags & ~allowed) != 0 || (flags & 3) == 3 { return knix_abi::ERR_INVAL; }
+    if index < 0 || index >= terminals.entries.len { return knix_abi::ERR_NOENT; }
     let tty: knix_terminals::Terminal& = terminals.entries[index];
     if !tty.allocated || tty.hung_up { return knix_abi::ERR_NOENT; }
     if tty.locked { return knix_abi::ERR_IO; }
@@ -304,7 +305,7 @@ fn reap_terminals(terminals: knix_terminals::Terminals&, table: const knix_resou
                   registry: knix_execution::ProcessRegistry&, pool: const knix_linux_procs::ProcessPool&,
                   pipe_rt: knix_linux_pipes::PipeRuntime&, timer_rt: knix_linux_timers::TimerSignalRuntime&,
                   active_idx: i64, host_tty_idx: i64) {
-    for index in knix_resources::FD_LIMIT {
+    for index in terminals.entries.len {
         if index == host_tty_idx { continue; }
         let tty: knix_terminals::Terminal& = terminals.entries[index];
         if !tty.allocated { continue; }

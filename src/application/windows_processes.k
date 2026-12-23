@@ -1322,7 +1322,7 @@ fn terminal_event(session: Session&, process: Process&, banks: ParkedProcess[:],
 }
 
 fn reap_terminals(terminals: knix_terminals::Terminals&, session: Session&, process: Process&, banks: ParkedProcess[:]) {
-    for index in knix_resources::FD_LIMIT {
+    for index in terminals.entries.len {
         let tty: knix_terminals::Terminal& = terminals.entries[index];
         if !tty.allocated { continue; }
         let master, slave = knix_terminals::ends(session.table, index);

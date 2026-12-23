@@ -89,7 +89,7 @@ struct SocketWait {
 }
 
 root struct SocketRuntime {
-    waits: SocketWait[knix_execution::THREAD_LIMIT] = [SocketWait {}; knix_execution::THREAD_LIMIT],
+    waits: SocketWait[>..] = [],
     vectors: SocketSpan[>..] = [],
     reply_restart: u64[knix_execution::THREAD_LIMIT] = [0; knix_execution::THREAD_LIMIT],
     active_waits: i64 = 0,
@@ -100,7 +100,7 @@ fn has_waits(rt: const SocketRuntime&) -> bool { return rt.active_waits > 0; }
 fn next_wakeup_ns(rt: const SocketRuntime&, now_ns: i64) -> i64 {
     if rt.active_waits == 0 { return 0; }
     var best: i64 = 0;
-    for i in knix_execution::THREAD_LIMIT {
+    for i in rt.waits.len {
         if rt.waits[i].op != .None && rt.waits[i].deadline_ns > 0 {
             let rem = max(1, rt.waits[i].deadline_ns - now_ns);
             if best == 0 || rem < best { best = rem; }
@@ -109,10 +109,14 @@ fn next_wakeup_ns(rt: const SocketRuntime&, now_ns: i64) -> i64 {
     return best;
 }
 
-fn alloc_wait(rt: const SocketRuntime&, preferred: i64) -> i64 {
-    if preferred >= 0 && preferred < knix_execution::THREAD_LIMIT && rt.waits[preferred].op == .None { return preferred; }
-    for i in knix_execution::THREAD_LIMIT {
+fn alloc_wait(rt: SocketRuntime&, preferred: i64) -> i64 {
+    if preferred >= 0 && preferred < rt.waits.len && rt.waits[preferred].op == .None { return preferred; }
+    for i in rt.waits.len {
         if rt.waits[i].op == .None { return i; }
+    }
+    if rt.waits.len < knix_execution::THREAD_LIMIT {
+        rt.waits.push(SocketWait {});
+        return rt.waits.len - 1;
     }
     return -1;
 }
@@ -1410,7 +1414,7 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
         var shared_t: i64 = -1;
         var shared_sig: i64 = 0;
         var now_ns: i64 = 0;
-        for wslot in knix_execution::THREAD_LIMIT {
+        for wslot in rt.waits.len {
             if rt.waits[wslot].op == .None || rt.waits[wslot].proc_idx != proc_idx { continue; }
             let tslot = rt.waits[wslot].thread_slot;
             if threads.entries[tslot].id == 0 { continue; }
@@ -1462,5 +1466,5 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
 
 fn cancel_wait(rt: SocketRuntime&, table: knix_resources::DescriptorTable&,
                ro_mounts: knix_ro_mount_io::HostMounts&, sockets: knix_unix_sockets::UnixSockets&, wslot: i64) {
-    if wslot >= 0 && rt.waits[wslot].op != .None { finish_wait(rt, wslot, table, ro_mounts, sockets); }
+    if wslot >= 0 && wslot < rt.waits.len && rt.waits[wslot].op != .None { finish_wait(rt, wslot, table, ro_mounts, sockets); }
 }

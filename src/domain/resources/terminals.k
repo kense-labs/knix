@@ -74,17 +74,19 @@ struct Terminal {
 }
 
 root struct Terminals {
-    entries: Terminal[knix_resources::FD_LIMIT] = [Terminal {}; knix_resources::FD_LIMIT],
+    entries: Terminal[>..] = [],
     input: u16[>..] = [],
     output: u16[>..] = [],
 }
 
 fn free_slot(terminals: const Terminals&) -> i64 {
     for tty, index in terminals.entries { if !tty.allocated { return index; } }
+    if terminals.entries.len < knix_resources::FD_LIMIT { return terminals.entries.len; }
     return -1;
 }
 
 fn allocate(terminals: Terminals&, index: i64) {
+    while terminals.entries.len <= index { terminals.entries.push(Terminal {}); }
     let limit = (index + 1) * CAPACITY;
     if terminals.input.len < limit {
         terminals.input.resize(limit, 0);

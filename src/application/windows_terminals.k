@@ -80,6 +80,7 @@ fn open_device(terminals: knix_terminals::Terminals&, table: knix_resources::Des
         index = caller.controlling_terminal;
         if index < 0 { return knix_abi::ERR_NXIO; }
     }
+    if index < 0 || index >= terminals.entries.len { return knix_abi::ERR_NOENT; }
     let tty: knix_terminals::Terminal& = terminals.entries[index];
     if !tty.allocated || tty.hung_up { return knix_abi::ERR_NOENT; }
     if tty.locked { return knix_abi::ERR_IO; }
@@ -95,7 +96,7 @@ fn open_device(terminals: knix_terminals::Terminals&, table: knix_resources::Des
 }
 
 fn stat_device(terminals: const knix_terminals::Terminals&, device: i64) -> knix_resources::OpenFileDescription, i64 {
-    if device >= 0 && (!terminals.entries[device].allocated || terminals.entries[device].hung_up) {
+    if device >= 0 && (device >= terminals.entries.len || !terminals.entries[device].allocated || terminals.entries[device].hung_up) {
         return knix_resources::OpenFileDescription {}, knix_abi::ERR_NOENT;
     }
     let kind = if device == knix_tty_abi::PTMX { knix_resources::ResourceKind.TerminalMaster }

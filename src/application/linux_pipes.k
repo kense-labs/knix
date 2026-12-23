@@ -108,9 +108,9 @@ root struct PipeRuntime {
         [knix_timer_descriptors::Timer {}; knix_resources::FD_LIMIT],
     sigfds: SignalFdBox[knix_execution::PROCESS_LIMIT] = [SignalFdBox {}; knix_execution::PROCESS_LIMIT],
     tty_notices: TtySignalNotice[..16] = [],
-    waits: PipeWait[knix_execution::THREAD_LIMIT] = [PipeWait {}; knix_execution::THREAD_LIMIT],
+    waits: PipeWait[>..] = [],
     vectors: PipeSpan[>..] = [],
-    ready_waits: ReadyWait[knix_execution::THREAD_LIMIT] = [ReadyWait {}; knix_execution::THREAD_LIMIT],
+    ready_waits: ReadyWait[>..] = [],
     reply_restart: u64[knix_execution::THREAD_LIMIT] = [0; knix_execution::THREAD_LIMIT],
     active_waits: i64 = 0,
     active_ready: i64 = 0,
@@ -120,18 +120,26 @@ fn has_waits(rt: const PipeRuntime&) -> bool {
     return rt.active_waits > 0 || rt.active_ready > 0;
 }
 
-fn alloc_pipe_wait(rt: const PipeRuntime&, preferred: i64) -> i64 {
-    if preferred >= 0 && preferred < knix_execution::THREAD_LIMIT && !rt.waits[preferred].active { return preferred; }
-    for i in knix_execution::THREAD_LIMIT {
+fn alloc_pipe_wait(rt: PipeRuntime&, preferred: i64) -> i64 {
+    if preferred >= 0 && preferred < rt.waits.len && !rt.waits[preferred].active { return preferred; }
+    for i in rt.waits.len {
         if !rt.waits[i].active { return i; }
+    }
+    if rt.waits.len < knix_execution::THREAD_LIMIT {
+        rt.waits.push(PipeWait {});
+        return rt.waits.len - 1;
     }
     return -1;
 }
 
-fn alloc_ready_wait(rt: const PipeRuntime&, preferred: i64) -> i64 {
-    if preferred >= 0 && preferred < knix_execution::THREAD_LIMIT && rt.ready_waits[preferred].kind == .None { return preferred; }
-    for i in knix_execution::THREAD_LIMIT {
+fn alloc_ready_wait(rt: PipeRuntime&, preferred: i64) -> i64 {
+    if preferred >= 0 && preferred < rt.ready_waits.len && rt.ready_waits[preferred].kind == .None { return preferred; }
+    for i in rt.ready_waits.len {
         if rt.ready_waits[i].kind == .None { return i; }
+    }
+    if rt.ready_waits.len < knix_execution::THREAD_LIMIT {
+        rt.ready_waits.push(ReadyWait {});
+        return rt.ready_waits.len - 1;
     }
     return -1;
 }
@@ -1413,7 +1421,7 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
     var shared_is_pipe = false;
     var shared_sig: i64 = 0;
 
-    for wslot in knix_execution::THREAD_LIMIT {
+    for wslot in rt.waits.len {
         if rt.waits[wslot].active && rt.waits[wslot].proc_idx == proc_idx {
             let tslot = rt.waits[wslot].thread_slot;
             if threads.entries[tslot].id == 0 { continue; }
@@ -1449,6 +1457,8 @@ fn wake_waiters(proc_idx: i64, group_pid: i32, threads: knix_execution::ThreadGr
                 if ssig != 0 { shared_t = tslot; shared_w = wslot; shared_is_pipe = true; shared_sig = ssig; }
             }
         }
+    }
+    for wslot in rt.ready_waits.len {
         if rt.ready_waits[wslot].kind != .None && rt.ready_waits[wslot].proc_idx == proc_idx {
             let tslot = rt.ready_waits[wslot].thread_slot;
             if threads.entries[tslot].id == 0 { continue; }
@@ -1538,8 +1548,8 @@ fn interrupt_pipe(threads: knix_execution::ThreadGroup&, actions: const knix_exe
 }
 
 fn cancel_waits(rt: PipeRuntime&, table: knix_resources::DescriptorTable&, pipe_wslot: i64, ready_wslot: i64) {
-    if pipe_wslot >= 0 && rt.waits[pipe_wslot].active { finish_pipe(rt, pipe_wslot, table); }
-    if ready_wslot >= 0 && rt.ready_waits[ready_wslot].kind != .None {
+    if pipe_wslot >= 0 && pipe_wslot < rt.waits.len && rt.waits[pipe_wslot].active { finish_pipe(rt, pipe_wslot, table); }
+    if ready_wslot >= 0 && ready_wslot < rt.ready_waits.len && rt.ready_waits[ready_wslot].kind != .None {
         rt.ready_waits[ready_wslot] = ReadyWait {};
         rt.active_ready -= 1;
     }
