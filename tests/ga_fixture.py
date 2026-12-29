@@ -1,5 +1,6 @@
 """Synthetic offline decision fixture. Only use under TemporaryDirectory in tests."""
 import json
+from pathlib import Path
 import shutil
 import struct
 import subprocess
@@ -18,7 +19,8 @@ from stability import audit
 from stability_pair import bind
 from test_stability import metrics, periodic, sample, StabilityTests
 
-DATA = ga.ROOT / "docs/evidence/ga-dev"
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "docs/evidence/ga-dev"
 
 
 def synthetic_zip(root):
@@ -35,7 +37,7 @@ def synthetic_zip(root):
                     ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                      "commit", "--no-gpg-sign", "-qm", "synthetic test data"]):
         subprocess.run(command, cwd=tree, check=True)
-    subprocess.run([sys.executable, ga.ROOT / "scripts/package.py", ".", "--target", ga.TARGET,
+    subprocess.run([sys.executable, ROOT / "scripts/package.py", ".", "--target", ga.TARGET,
                     "--sample", "example.elf"], cwd=tree, check=True, capture_output=True)
     archive, = (tree / "build/packages").glob("*.zip")
     raw = archive.read_bytes()

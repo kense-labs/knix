@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ga_check as ga
+from archive_inputs import archive_proofs
 from delivery import encode, sha
 
 DATA = ROOT / "docs/evidence/ga-dev"
@@ -272,6 +273,7 @@ class Decisions(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "absent"):
                     verify_fixes(tmp, first, {invalid})
 
+    @archive_proofs()
     def test_signed_owner_mismatch(self):
         from ga_fixture import prepare, sign
         from ga_manifest import prepare as inventory
@@ -302,6 +304,7 @@ class Decisions(unittest.TestCase):
                 path.write_bytes(original)
                 manifest["files"][path.name] = sha(original)
 
+    @archive_proofs()
     def test_signed_checkpoint_omission(self):
         from ga_archive import replay
         from ga_fixture import prepare, sign
@@ -458,6 +461,7 @@ class Decisions(unittest.TestCase):
             self.assertEqual(result["status"], "HOLD")
             self.assertEqual(set(result["gates"]), set(ga.GATES))
 
+    @archive_proofs()
     def test_signed_end_to_end(self):
         from ga_fixture import prepare
         with tempfile.TemporaryDirectory() as tmp:
@@ -467,7 +471,7 @@ class Decisions(unittest.TestCase):
             def run(label, code, source=root / "synthetic"):
                 out = root / label
                 self.assertFalse(out.exists(), label)
-                p = subprocess.run([sys.executable, ga.__file__, "--manifest", root / "rc.json",
+                p = subprocess.run([sys.executable, ga.ROOT / "scripts/ga_check.py", "--manifest", root / "rc.json",
                                     "--evidence", root, "--trust", root / "trust", "--out", out,
                                     "--source", source],
                                    capture_output=True)
@@ -603,6 +607,7 @@ class Decisions(unittest.TestCase):
                 preflight(work, source, commit, repo)
             path.write_bytes(old)
 
+    @archive_proofs()
     def test_review_collection(self):
         from ga_collect import collect
         from ga_fixture import prepare

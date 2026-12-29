@@ -1,4 +1,5 @@
 """Validate quota models, solver logs and shared stdout/stderr behavior."""
+from archive_inputs import archived
 from output_proof.guest import CASES, expected, summary
 import gzip
 import hashlib
@@ -132,9 +133,9 @@ class SnapshotProof(unittest.TestCase):
         native = load(self.directory / "native.json")["files"]
         key = "src/application/guest_io.k"
         self.assertEqual(native[key], load(DATA / "writev/rebuild.json")["sources"][key])
-        current = load(DATA / "ga-check/linux-x64/rebuild.json")
-        self.assertEqual(current["sources"][key], checksum(ROOT / key))
-        self.assertEqual(current["matches"]["knix"], load(DATA / "host-vectors/after.json")["controller"])
+        recorded = load(DATA / "ga-check/linux-x64/rebuild.json")
+        self.assertEqual(recorded["sources"][key], hashlib.sha256(archived(key)).hexdigest())
+        self.assertEqual(recorded["matches"]["knix"], load(DATA / "host-vectors/after.json")["controller"])
         for cls in (OutputProof, VectorProof, TableProof):
             test = cls()
             folder = self.directory / Path(test.model).stem
@@ -153,7 +154,7 @@ class SnapshotProof(unittest.TestCase):
         native = load(self.directory / "native.json")
         inputs = load(self.directory / "inputs.json")
         for file in ("guest.py", "quota.k", "quota_abi.k"):
-            self.assertEqual(inputs[file], checksum(ROOT / "tests/output_proof" / file))
+            self.assertEqual(inputs[file], hashlib.sha256(archived("tests/output_proof/" + file)).hexdigest())
         self.assertEqual(inputs["x86_64.elf"], native["files"]["x86_64.elf"])
         self.assertEqual(native["results"], {case: dict(exit=42, stdout="", stderr="Z" if case == "table-last" else "")
                                              for case in CASES if case.startswith("table-")})

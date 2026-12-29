@@ -142,6 +142,11 @@ to typecheck every fixture, including the inputs used by other hosts.
 Builds vendor the locked dependencies offline in the project directory so
 embedded diagnostic paths are independent of the location of the K cache.
 
+The GA, delivery-state and output-proof archive tests require Git history
+including the evidence import at `d6ae87eadc84b67cfa1d8728080d97c3f311626a`.
+Use a full checkout for these tests. Replay reads historical inputs as data.
+Candidate checks still compare the submitted evidence with the candidate source.
+
 Run `make check K="$(sh scripts/toolchain.sh)"` on macOS or Linux for the
 portable K and architecture contracts. On supported Linux hosts it also
 runs the local guest suite, including the static musl fixtures when

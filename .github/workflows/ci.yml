@@ -91,6 +91,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Archived proof inputs are read from their original Git revision.
+          fetch-depth: 0
       - name: Prepare locked K dependencies
         run: make deps K="$(sh scripts/toolchain.sh)"
       - name: Install the Linux ABI fixture toolchain
@@ -612,6 +615,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Read archived delivery-state inputs from Git.
       - uses: actions/download-artifact@v4
         with:
           name: windows-user-mode-suite

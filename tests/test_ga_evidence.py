@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests/benchmark"))
+from archive_inputs import archive_proofs
 from audit_phases import phases
 from audit_workspace import audit, package_header, repeat64
 from ga_check import TRIALS, applications, encode, proofs, recovery, runtime, runtime_logs, sha, validate_pilot
@@ -215,6 +216,14 @@ class Evidence(unittest.TestCase):
         for row in decision["gates"].values():
             self.assertEqual((row["status"], row["reason"]), ("HOLD", "unapproved development build"))
 
+    def test_archive_does_not_identify_the_current_checkout(self):
+        # The same archived record must still fail the production input check.
+        def blob(name):
+            return (X / name).read_bytes()
+        with self.assertRaisesRegex(ValueError, "proof inputs differ"):
+            proofs(lambda name: json.loads(blob(name)), blob, {}, {}, development=True)
+
+    @archive_proofs()
     def test_proof_archive(self):
         def blob(name):
             if "/" in name:
@@ -230,6 +239,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(report["packages"]["windows-x64"]["binding"]["zip_sha256"],
                          read(RUN / "windows-x64/dependencies.json")["zip_sha256"])
 
+    @archive_proofs()
     def test_changed_solver_verdict(self):
         from ga_models import validate
         base = read(X / "release-proofs.json")
@@ -817,10 +827,12 @@ class Evidence(unittest.TestCase):
             path = "rate-proof.json" if name == "rate" else f"rehearsal/verified/{name}-proof.json"
             self.assertEqual(read(root / f"arithmetic/{name}-proof.json"), read(RUN / path))
 
+    @archive_proofs()
     def test_rehearsal_proofs(self):
         root = RUN / "rehearsal"
         self.check_proofs(root, root / "linux-x64")
 
+    @archive_proofs()
     def test_clean_proofs(self):
         root = RUN / "clean-1213"
         self.assertEqual(self.check_proofs(root, root), read(root / "bindings.json"))

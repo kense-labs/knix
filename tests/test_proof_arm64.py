@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from archive_inputs import archived
 from compare_solver_logs import compare, read
 from proof_arm64 import audit, bind
 from proof_bundle import checksum, digest
@@ -24,8 +25,7 @@ class ArmProof(unittest.TestCase):
         self.assertEqual(compare(original, logs), 924)
         self.assertEqual(report["arch"], "arm64")
         self.assertEqual(report["target"], "linux-arm64")
-        self.assertEqual(report["auditor_sha256"], digest(Path(__file__).with_name(
-            "proof_arm64.py").read_bytes().replace(b"\r\n", b"\n")))
+        self.assertEqual(report["auditor_sha256"], digest(archived("tests/proof_arm64.py")))
         self.assertEqual(report["baseline_sha256"], checksum(DATA / "release-proofs.json"))
         self.assertEqual(report["controller_c"], base["proof_bundle"]["generated"]["linux"])
         self.assertEqual(report["reports"], base["proof_bundle"]["reports"])

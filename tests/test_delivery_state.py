@@ -12,6 +12,8 @@ import tempfile
 import time
 import unittest
 
+from archive_inputs import archived
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from delivery_state import initialize, advance, permitted
@@ -101,7 +103,7 @@ class DeliveryState(unittest.TestCase):
         self.assertEqual(linux["ignored_sync"], "counterexample")
         for file in ("scripts/delivery.py", "scripts/delivery_state.py", "tests/delivery_proof/verify.py",
                      "tests/delivery_proof/publication.c", "tests/delivery_proof/publication.py"):
-            content = (ROOT / file).read_bytes().replace(b"\r\n", b"\n")
+            content = archived(file).replace(b"\r\n", b"\n")
             self.assertEqual(linux["sha256"][Path(file).name], hashlib.sha256(content).hexdigest())
         state = json.loads((base / "linux.json").read_bytes())
         self.assertEqual(linux["sha256"]["decision.h"], state["sha256"]["decision.h"])
