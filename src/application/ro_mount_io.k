@@ -603,7 +603,8 @@ fn resolve_parent_leaf_path(host: const HostMounts&, base_path: const u8[:], raw
             return 0;
         }
     }
-    if rc == 0 || rc == VIRTUAL_ANCESTOR {
+    // The device and virtual file resolvers also need the final component.
+    if rc == 0 || rc == VIRTUAL_ANCESTOR || rc == NOT_MOUNTED {
         out_leaf.append(leaf);
     }
     return rc;
@@ -743,6 +744,7 @@ fn stat_path(host: const HostMounts&, base_path: const u8[:], raw_path: const u8
             out_guest_path.clear();
             if resolved_parent.len > 0 && resolved_parent != "/" { out_guest_path.append(resolved_parent[..]); }
             if leaf.len > 0 { out_guest_path.push(47); out_guest_path.append(leaf[..]); }
+            if trailing { out_guest_path.push(47); }
             return NOT_MOUNTED;
         }
         if p_rc != 0 { return p_rc; }
@@ -891,8 +893,7 @@ fn metadata(host: const HostMounts&, mount_idx: i64, st: knix_linux_ro_mounts::H
             accessed: accessed, modified: modified, changed: changed, file_times: true,
         };
     }
-    let raw_perm = st.mode & 0x1ff;
-    let mode = if raw_perm != 0 { 0x8000 | raw_perm } else { 0x8124 };
+    let mode = 0x8000 | (st.mode & 0x1ff);
     return knix_resources::FileMetadata {
         device: dev,
         inode: ino,

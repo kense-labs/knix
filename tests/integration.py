@@ -574,9 +574,16 @@ def check_rw_workspace():
         "    close(fd);\n"
         "    CHECK(truncate(\"/work/f1\", 10) == 0 && stat(\"f1\", &st) == 0 && st.st_size == 10, 30);\n"
         "\n"
-        "    // chmod including 0000 -> 0644 recovery + utimensat.\n"
+        "    // chmod including 0600 -> 0000 -> 0644 recovery + utimensat.\n"
+        "    int held = open(\"f1\", O_RDONLY); CHECK(held >= 0, 101);\n"
+        "    CHECK(chmod(\"f1\", 0600) == 0 && stat(\"f1\", &st) == 0 && (st.st_mode & 0777) == 0600, 104);\n"
+        "    CHECK(fstat(held, &st) == 0 && (st.st_mode & 0777) == 0600, 105);\n"
         "    CHECK(chmod(\"f1\", 0000) == 0 && stat(\"f1\", &st) == 0 && (st.st_mode & 0777) == 0000, 31);\n"
+        "    CHECK(fstat(held, &st) == 0 && (st.st_mode & 0777) == 0000, 102);\n"
         "    CHECK(chmod(\"f1\", 0644) == 0 && stat(\"f1\", &st) == 0 && (st.st_mode & 0777) == 0644, 32);\n"
+        "    CHECK(fstat(held, &st) == 0 && (st.st_mode & 0777) == 0644 && close(held) == 0, 103);\n"
+        "    held = open(\"f1\", O_RDONLY); CHECK(held >= 0, 106);\n"
+        "    CHECK(fstat(held, &st) == 0 && (st.st_mode & 0777) == 0644 && close(held) == 0, 107);\n"
         "    struct timespec ts[2] = { { 1700000000, 0 }, { 1700000000, 0 } };\n"
         "    CHECK(utimensat(AT_FDCWD, \"f1\", ts, 0) == 0 && stat(\"f1\", &st) == 0 && st.st_mtim.tv_sec == 1700000000, 33);\n"
         "    CHECK(access(\"f1\", W_OK) == 0, 34);\n"
@@ -659,6 +666,7 @@ def check_rw_workspace():
             "--", binary,
         )
         assert guest.returncode == 0 and guest.stdout == b"rw workspace passed\n" and guest.stderr == b"", guest
+        assert (work_dir / "f1").stat().st_mode & 0o777 == 0o644
         assert (work_dir / "f1").read_bytes() == b"hello\x00\x00\x00\x00\x00"
         assert (work_dir / "created_via_link").read_bytes() == b"two"
         assert os.readlink(work_dir / "f1_sym") == "f1"
@@ -2116,6 +2124,26 @@ static void test_pty_basic(void) {
 
     int slave = open(spath, O_RDWR | O_NOCTTY);
     if (slave < 0 || isatty(slave) != 1) fail(9);
+    struct stat by_path, by_fd;
+    if (stat(spath, &by_path) || fstat(slave, &by_fd) || !S_ISCHR(by_path.st_mode) ||
+        by_path.st_dev != by_fd.st_dev || by_path.st_ino != by_fd.st_ino ||
+        by_path.st_rdev != by_fd.st_rdev) fail(101);
+    if (stat("/dev/pts", &by_path) || !S_ISDIR(by_path.st_mode)) fail(102);
+    if (stat("/dev/pts/0/", &by_path) != -1 || errno != ENOTDIR) fail(103);
+    int pts = open("/dev/pts", O_RDONLY | O_DIRECTORY);
+    if (pts < 0 || fstatat(pts, "0", &by_path, 0) || by_path.st_ino != by_fd.st_ino) fail(104);
+    close(pts);
+    close(slave);
+    slave = open(spath, O_RDWR | O_NOCTTY);
+    if (slave < 0 || fstat(slave, &by_path) || by_path.st_rdev != by_fd.st_rdev) fail(105);
+    int other = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+    if (other < 0 || ioctl(other, TIOCSPTLCK, &lck)) fail(106);
+    int next = open("/dev/pts/1", O_RDWR | O_NOCTTY);
+    if (next < 0 || stat("/dev/pts/1", &by_path) || by_path.st_rdev == by_fd.st_rdev) fail(107);
+    const char *second = ttyname(next);
+    if (!second || strcmp(second, "/dev/pts/1")) fail(108);
+    close(next);
+    close(other);
     const char *tn = ttyname(slave);
     if (!tn || strcmp(tn, "/dev/pts/0") != 0) fail(10);
     struct statfs sfs;
