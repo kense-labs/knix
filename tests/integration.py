@@ -437,6 +437,16 @@ def check_real_workloads():
                         "--ro-dir", "/data", root, "--", tool, "/data/sample.txt",
                     )
                     assert guest.returncode == 0 and guest.stdout == payload and guest.stderr == b"", guest
+                    # Rebind /data/sub to the parent. The longest prefix must win in either order.
+                    child = root / "sub"
+                    child.mkdir()
+                    (child / "sample.txt").write_bytes(b"nested\n")
+                    parent_grant = ("--ro-dir", "/data", root)
+                    child_grant = ("--ro-dir", "/data/sub", root)
+                    for mounts in (parent_grant + child_grant, child_grant + parent_grant):
+                        result = invoke("run", "--mem-limit", "128", *dir_grants, *mounts,
+                                        "--", tool, "/data/sample.txt", "/data/sub/sample.txt")
+                        assert result.returncode == 0 and result.stdout == payload * 2 and not result.stderr, result
 
     # 2. Run a real dynamic glibc C workload (16 MiB malloc, qsort, stdio fseek/fread, opendir/readdir,
     #    clock_gettime, getuid/getgid) purely via --ro-dir + --mem-limit 128.
@@ -2964,11 +2974,14 @@ def check_ro_dir():
             mapped = invoke("run", "--ro-dir", "/mnt", root, "--", file_pages, "/mnt/top")
             assert mapped.returncode == 0 and mapped.stdout == b"private file mapping passed\n", mapped
             assert (root / "top").read_bytes() == b"abcdef"
-            # Reject invalid or overlapping --ro-dir grants cleanly.
+            nested = invoke("run", "--ro-dir", "/mnt", root, "--ro-dir", "/mnt/sub", root / "sub",
+                            "--", files, "/mnt/sub/one")
+            assert nested.returncode == 0 and nested.stdout == b"file contracts passed\n", nested
+            # Duplicate mount points and collisions with file grants are still invalid.
             for bad in (
                 ("--ro-dir", "/", root),
                 ("--ro-dir", "/mnt", root / "missing"),
-                ("--ro-dir", "/mnt", root, "--ro-dir", "/mnt/sub", root / "sub"),
+                ("--ro-dir", "/mnt", root, "--ro-dir", "/mnt", root / "sub"),
                 ("--ro", "/mnt/top", root / "top", "--ro-dir", "/mnt", root),
             ):
                 rejected = invoke("run", *bad, "--", files, "/mnt/top")
