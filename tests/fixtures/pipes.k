@@ -59,12 +59,17 @@ fn fill_and_block(writer: u64) -> i32 {
     return 62;
 }
 
-export fn knix_fixture_main(argc: i32) -> i32 {
+extern fn knix_fixture_compare(argument: u64, expected: const u8&) -> i32;
+
+export fn knix_fixture_main(argc: i32, argv: const u64[2]&) -> i32 {
     var endpoints: u32[2] = [55, 56];
     let pair = address(bytes_of(endpoints));
     var scratch: u8[2] = [0; 2];
     let buffer = address(scratch[..]);
-    if argc > 1 {
+    // Linux reserves fd 0 for an EOF stream. Windows leaves it available.
+    let reserved = "reserved-stdin\0";
+    let has_stdin = argc == 2 && knix_fixture_compare(argv[1], reserved[0]) == 0;
+    if argc > 1 && !has_stdin {
         if call(knix_abi::SYS_PIPE, pair) != 0 { return 61; }
         if argc == 2 { call(knix_abi::SYS_READ, endpoints[0], buffer, 1); }
         else if argc == 3 {
@@ -79,7 +84,9 @@ export fn knix_fixture_main(argc: i32) -> i32 {
        call(knix_abi::SYS_PIPE2, pair, NONBLOCK | CLOEXEC) != 0 { return 63; }
     let reader = endpoints[0] as u64;
     let writer = endpoints[1] as u64;
-    if reader != 0 || writer != 3 || call(knix_abi::SYS_FCNTL, reader, 1) != 1 ||
+    let first: u64 = if has_stdin { 3 } else { 0 };
+    let second: u64 = if has_stdin { 4 } else { 3 };
+    if reader != first || writer != second || call(knix_abi::SYS_FCNTL, reader, 1) != 1 ||
        call(knix_abi::SYS_FCNTL, writer, 3) != (NONBLOCK | 1) as i64 { return 64; }
     let copy = call(knix_abi::SYS_DUP, writer);
     if copy < 0 { return 65; }

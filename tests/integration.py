@@ -932,14 +932,19 @@ def check_pipes_and_readiness():
 
                 stdin_bin = FIXTURES / "musl-stdin"
                 compile_libc_fixture("stdin.k", stdin_bin, shlex.split(compiler), (), "static")
-                assert invoke("run", "--", stdin_bin).returncode == 42
-                assert invoke("run", "--stdin", empty_in, "--", stdin_bin, "empty").returncode == 42
-                assert invoke("run", "--stdin", data_in, "--ro", "/input", data_in, "--", stdin_bin, "a", "b").returncode == 42
+                # Both implicit and explicitly empty Linux stdin are open EOF
+                # streams. The no-argument fixture checks Windows' closed fd 0.
+                for grants, mode in (((), ("default",)), (("--stdin", empty_in), ("empty",)),
+                                     (("--stdin", data_in, "--ro", "/input", data_in), ("a", "b"))):
+                    res = invoke("run", *grants, "--", stdin_bin, *mode)
+                    assert res.returncode == 42, res
 
                 pipes_bin = FIXTURES / "musl-pipes"
                 compile_libc_fixture("pipes.k", pipes_bin, shlex.split(compiler), (), "static")
-                assert invoke("run", "--", pipes_bin).returncode == 42
-                assert invoke("run", "--", pipes_bin, "a", "b").returncode == 128 + signal.SIGPIPE
+                res = invoke("run", "--", pipes_bin, "reserved-stdin")
+                assert res.returncode == 42, res
+                res = invoke("run", "--", pipes_bin, "a", "b")
+                assert res.returncode == 128 + signal.SIGPIPE, res
 
                 pt_bin = FIXTURES / "musl-pipe-threads"
                 compile_libc_fixture("pipe_threads.k", pt_bin, shlex.split(compiler), (), "static")
