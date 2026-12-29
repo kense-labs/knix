@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 
 from delivery import encode, sha
-from linux_inventory import closure, HOSTS
+from linux_inventory import closure, closure_for_roots, HOSTS
 from runtime_inventory import require
 from operator_linux import source_paths
 
@@ -22,8 +22,7 @@ def validate(read, inventory):
             and native["operator_inventory_sha256"] == sha(encode(operator)), "mixed host inventories")
     files = inventory["files"]
     require(host["roots"] == {name: files[name] for name in ("knix", "knix-bootstrap")}, "different binaries")
-    for root in host["roots"].values():
-        closure(root, host["libraries"], loader)
+    closure_for_roots(host["roots"].values(), host["libraries"], loader)
     collector = Path(__file__).resolve().parents[1] / "tests/operator_inventory.py"
     require(operator["collector_sha256"] == sha(collector.read_bytes().replace(b"\r\n", b"\n"))
             and operator["operator_sha256"] == files["knixctl.py"]["sha256"], "different operator")

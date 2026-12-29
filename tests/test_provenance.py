@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from compiler_inventory import parse_pins, pins, sha
 from delivery import encode
 from windows_inventory import classify, public_modules
-from linux_inventory import HOSTS, closure, resolved
+from linux_inventory import HOSTS, closure, closure_for_roots, resolved
 from runtime_inventory import elf, macho, mapped, pe, region
 
 DATA = ROOT / "docs/evidence/ga-dev/provenance"
@@ -158,6 +158,20 @@ class Provenance(unittest.TestCase):
             for name, root in record["roots"].items():
                 self.assertEqual(root, json.loads(direct)["files"][name])
                 closure(root, libs, loader)
+
+    def test_linux_controller_only_library(self):
+        record = load("host-x64.json")
+        controller, worker = (record["roots"][n] for n in ("knix", "knix-bootstrap"))
+        loader = controller["loader"]
+        controller = dict(controller, imports=controller["imports"] + ["libm.so.6"])
+        libs = dict(record["libraries"], **{"libm.so.6": dict(imports=["libc.so.6"], loader=None)})
+        closure_for_roots([controller, worker], libs, loader)
+        with self.assertRaisesRegex(ValueError, "missing transitive dependency"):
+            closure_for_roots([controller, worker], record["libraries"], loader)
+        with self.assertRaisesRegex(ValueError, "unexplained loaded library"):
+            closure_for_roots([controller, worker], dict(libs, extra=libs["libc.so.6"]), loader)
+        with self.assertRaisesRegex(ValueError, "unexplained loaded library"):
+            closure(worker, libs, loader)
 
     def test_linux_dependency_mismatch(self):
         record = load("host-x64.json")

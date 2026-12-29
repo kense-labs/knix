@@ -47,7 +47,12 @@ def resolved(output, loader):
 
 
 def closure(root, libs, loader):
-    pending, visited = [root], set()
+    closure_for_roots([root], libs, loader)
+
+
+def closure_for_roots(roots, libs, loader):
+    """Require the exact union of dependencies reachable from the supplied ELFs."""
+    pending, visited = list(roots), set()
     while pending:
         node = pending.pop()
         names = set(node["imports"])
@@ -101,8 +106,10 @@ def collect(directory, inventory):
             content = checked(lib)
             current[key] = dict(elf(content, machine), path=lib, sha256=sha(content))
         closure(root, current, loader)
-        require(not libs or libs == current, "different libc installations")
-        libs = current
+        # The controller may import libm while the bootstrap only uses libc.
+        # Every shared SONAME must still resolve to the very same file.
+        for key, node in current.items():
+            require(libs.setdefault(key, node) == node, "inconsistent library resolution")
         roots[name] = root
     return dict(schema=1, kind="knix-linux-host-elf", target=target, direct_sha256=sha(inventory),
                 package=dict(name=package, source=source, version=version, notice=notice,
