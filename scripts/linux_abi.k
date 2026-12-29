@@ -186,11 +186,12 @@ fn emit_aarch64() {
 }
 
 fn main() {
+    // Both architectures emit local symbols. Give the assembler a stable
+    // source name so the linker never records a temporary object filename.
+    write_stdout(".file \"linux_abi.S\"\n");
     write_stdout(".text\n#if defined(__x86_64__)\n");
     emit_x86_64();
     write_stdout("#elif defined(__aarch64__)\n");
-    // Keep the assembler's temporary object name out of the ELF symbol table.
-    write_stdout(".file \"linux_abi.S\"\n");
     emit_aarch64();
     write_stdout("#else\n#error Knix Linux requires AArch64 or x86-64\n#endif\n.section .note.GNU-stack,\"\",%progbits\n");
 }
