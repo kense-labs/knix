@@ -23,11 +23,13 @@ build:
 		$(CC) -O2 -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD build/knix.c build/knix-linux-abi.S \
 			-lm -o build/knix ;; \
 	Darwin/arm64|Darwin/x86_64) \
+		set -- knix_darwin.k; \
+		if [ "$$(uname -m)" = x86_64 ]; then set -- knix_darwin_x64.k scripts/darwin_x64.S; fi; \
 		$(K) run tests/abi/layout.k $(KFLAGS) -- darwin > build/darwin-file-abi-check.c && \
 		$(CC) -Wall -Wextra -Werror -c build/darwin-file-abi-check.c -o build/darwin-file-abi-check.o && \
 		$(K) run scripts/darwin_abi.k $(KFLAGS) > build/knix-darwin-abi.S && \
-		$(K) -o build/knix.c --standalone $(KFLAGS) knix_darwin.k && \
-		$(CC) -O2 build/knix.c build/knix-darwin-abi.S -o build/knix ;; \
+		$(K) -o build/knix.c --standalone $(KFLAGS) "$$1" && shift && \
+		$(CC) -O2 build/knix.c build/knix-darwin-abi.S "$$@" -o build/knix ;; \
 	*) printf '%s\n' 'No native build for this host. Use windows-x64 for a Windows x64 executable.' >&2; exit 1 ;; \
 	esac
 
@@ -312,3 +314,36 @@ verify-kx86: kx86 kx86-linux-arm64
 	$(K) verify src/domain/execution/x86_64_decode_ctx.k --solver builtin --stats --no-cache
 	python3 -B tests/architecture.py
 	python3 -B tests/x86_64_pure_k_e2e.py
+
+# Identical x86-64 Linux executables for the native reference and both SFI hosts.
+.PHONY: native-x64-fixtures
+native-x64-fixtures:
+	mkdir -p build/native-x64
+	$(ZIG) cc -target x86_64-linux-musl -mcpu=x86_64 -static -no-pie -O1 \
+		tests/fixtures/code_replace_x86_64.c -o build/native-x64/code_replace.elf
+	$(ZIG) cc -target x86_64-linux-musl -mcpu=x86_64 -static -no-pie -O1 \
+		tests/fixtures/fork_futex_x86_64.c -o build/native-x64/fork_futex.elf
+	$(ZIG) cc -target x86_64-linux-musl -mcpu=x86_64 -static -no-pie -O1 \
+		tests/fixtures/unix_msg_x86_64.c -o build/native-x64/unix_msg.elf
+	$(ZIG) cc -target x86_64-linux-musl -mcpu=x86_64 -static -no-pie -O1 \
+		tests/fixtures/process_signal_x86_64.c -o build/native-x64/process_signal.elf
+	$(ZIG) cc -target x86_64-linux-musl -mcpu=x86_64 -static -no-pie -O1 \
+		tests/fixtures/interval_x86_64.c -o build/native-x64/interval.elf
+	$(ZIG) cc -target x86_64-linux-musl -mcpu=x86_64 -static -no-pie -O1 \
+		tests/fixtures/threads_x86_64.c -o build/native-x64/threads.elf
+	$(ZIG) cc -target x86_64-linux-musl -mcpu=x86_64 -static -no-pie -O1 \
+		tests/fixtures/signal_fd_x86_64.c -o build/native-x64/signal_fd.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -static -no-pie -Wl,-e,_start \
+		tests/fixtures/hello.S -o build/native-x64/low.elf
+	$(ZIG) cc -target x86_64-linux-musl -nostdlib -fPIE -pie -Wl,--no-dynamic-linker,-e,_start \
+		tests/fixtures/packed_words_x86_64.S -o build/native-x64/words.elf
+	$(ZIG) cc -target x86_64-linux-musl -static -O2 -fPIE -pie -Wl,--no-dynamic-linker \
+		tests/fixtures/sysv_shm_x86_64.c -o build/native-x64/shm.elf
+	$(ZIG) cc -target x86_64-linux-musl -static -O2 -fPIE -pie -Wl,--no-dynamic-linker \
+		tests/fixtures/socket_flags_x86_64.c -o build/native-x64/sockets.elf
+	$(ZIG) cc -target x86_64-linux-musl -static -O2 -fPIE -pie -Wl,--no-dynamic-linker \
+		tests/fixtures/events_x86_64.c -o build/native-x64/events.elf
+	$(ZIG) cc -target x86_64-linux-musl -static -O2 -fPIE -pie -Wl,--no-dynamic-linker \
+		tests/fixtures/sync_range_x86_64.c -o build/native-x64/sync-range.elf
+	$(ZIG) cc -target x86_64-linux-musl -static -O2 -fPIE -pie -Wl,--no-dynamic-linker \
+		tests/fixtures/loopback_x86_64.c -o build/native-x64/loopback.elf

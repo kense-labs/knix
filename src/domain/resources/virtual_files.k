@@ -36,6 +36,7 @@ root struct VirtualFiles {
     storage: u8[>..] = [],
     grants: i64 = 0,
     grant_bytes: i64 = 0,
+    grant_limit: i64 = MAX_FILE_BYTES,
 }
 
 fn path_key_into(path: const u8[:], out: u8[:]) -> i64 {
@@ -211,7 +212,7 @@ fn file_size(files: const VirtualFiles&, id: FileId) -> i64 {
 }
 
 fn remaining_bytes(files: const VirtualFiles&) -> i64 {
-    return MAX_FILE_BYTES - files.grant_bytes;
+    return files.grant_limit - files.grant_bytes;
 }
 
 fn snapshot_count(files: const VirtualFiles&) -> i64 { return files.grants; }

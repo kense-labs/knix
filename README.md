@@ -10,6 +10,8 @@ a dynamically linked fixture ran with an explicitly granted glibc interpreter
 and exercised thread-local storage. Knix builds, runs, and tests directly on
 the host.
 
+The experimental Intel Mac backend now supports writable directory grants, guest processes, cooperative threads and loopback services. Its latest x86-64 regression run used Rosetta on Apple Silicon. Native Intel Mac validation is still pending. See the [test matrix and reproduction instructions](docs/native-x64-validation.zh-CN.md) (Chinese).
+
 ## Test candidates
 
 On Linux, use `--rw-exclusive HOST_DIRECTORY` for single-writer data. Ordinary `--rw` mounts do not coordinate SQLite locks across controllers. See the [workspace limitations](docs/candidate.md).

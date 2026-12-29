@@ -19,10 +19,11 @@ struct ProgramImage {
 
 fn attach_interpreter(image: u8[>..]&, file: const u8[:], machine: u16,
                       plan: knix_execution::LoadPlan&, transfer: knix_execution::GuestAddress&,
-                      image_limit: i64 = knix_execution::MAX_IMAGE_BYTES) -> i64 {
+                      image_limit: i64 = knix_execution::MAX_IMAGE_BYTES,
+                      interpreter_bias: u64 = knix_elf::INTERPRETER_BIAS) -> i64 {
     var loader = knix_execution::LoadPlan {};
     var loader_link = knix_elf::LinkInfo {};
-    let loader_result = knix_elf::plan_elf(file, loader, loader_link, knix_elf::INTERPRETER_BIAS);
+    let loader_result = knix_elf::plan_elf(file, loader, loader_link, interpreter_bias);
     if loader_result != 0 || loader_link.machine != machine ||
        loader_link.interpreter_length != 0 || loader_link.load_bias == 0 {
         return INVALID_INTERPRETER;
@@ -47,7 +48,8 @@ fn attach_interpreter(image: u8[>..]&, file: const u8[:], machine: u16,
 
 fn plan_program_with<ReadInterp>(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
                                  machine: u16, program: ProgramImage&, read_interp: ReadInterp,
-                                 image_limit: i64 = knix_execution::MAX_IMAGE_BYTES) -> i64 {
+                                 image_limit: i64 = knix_execution::MAX_IMAGE_BYTES,
+                      interpreter_bias: u64 = knix_elf::INTERPRETER_BIAS) -> i64 {
     var plan = knix_execution::LoadPlan {};
     var link = knix_elf::LinkInfo {};
     let result = knix_elf::plan_elf(image, plan, link, knix_elf::EXECUTABLE_BIAS, false, image_limit);
@@ -64,11 +66,11 @@ fn plan_program_with<ReadInterp>(image: u8[>..]&, files: const knix_resources::V
         var attach_result: i64 = 0;
         if id.value >= 0 {
             let file = knix_resources::file_bytes(files, id, 0, knix_execution::MAX_IMAGE_BYTES);
-            attach_result = attach_interpreter(image, file, machine, plan, transfer, image_limit);
+            attach_result = attach_interpreter(image, file, machine, plan, transfer, image_limit, interpreter_bias);
         } else {
             var fallback: u8[>..] = [];
             if !read_interp(key[..], fallback) { return MISSING_INTERPRETER; }
-            attach_result = attach_interpreter(image, fallback[..], machine, plan, transfer, image_limit);
+            attach_result = attach_interpreter(image, fallback[..], machine, plan, transfer, image_limit, interpreter_bias);
             let _ = read_interp("", fallback);
         }
         if attach_result != 0 { return attach_result; }
@@ -79,9 +81,10 @@ fn plan_program_with<ReadInterp>(image: u8[>..]&, files: const knix_resources::V
 }
 
 fn plan_program(image: u8[>..]&, files: const knix_resources::VirtualFiles&,
-                machine: u16, program: ProgramImage&) -> i64 {
+                machine: u16, program: ProgramImage&, interpreter_bias: u64 = knix_elf::INTERPRETER_BIAS) -> i64 {
     return plan_program_with(image, files, machine, program,
-                             fn(_path: const u8[:], _out: u8[>..]&) -> bool { return false; });
+                             fn(_path: const u8[:], _out: u8[>..]&) -> bool { return false; },
+                             knix_execution::MAX_IMAGE_BYTES, interpreter_bias);
 }
 
 fn reason(problem: i64) -> const u8[:] {

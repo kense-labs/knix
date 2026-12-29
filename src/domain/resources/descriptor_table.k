@@ -61,6 +61,8 @@ struct OpenFileDescription {
     timer_ready: bool = false,
     timer_notifications: u64 = 0,
     pid_state: PidFdState = .Running,
+    async_pid: i32 = 0,
+    async_ready: u32 = 0,
 }
 
 struct DescriptorTable {

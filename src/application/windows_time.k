@@ -60,6 +60,19 @@ fn clock_getres(memory: const knix_execution::GuestMemory&, clock: u64, address:
     return write_time(memory, address, 100);
 }
 
+// x86-64 glibc uses time(2) when the guest has no Linux vDSO.
+fn time_seconds(memory: const knix_execution::GuestMemory&, address: u64) -> i64 {
+    let wall = now(.Realtime);
+    if wall < 0 { return knix_abi::ERR_IO; }
+    let seconds = wall / abi::NANOS_PER_SECOND;
+    if address != 0 {
+        if !knix_threads::writable(memory, address, 8) { return knix_abi::ERR_FAULT; }
+        let value = seconds as u64;
+        knix_win::copy_native_words(address, value, 8);
+    }
+    return seconds;
+}
+
 fn gettimeofday(memory: const knix_execution::GuestMemory&, timeval: u64, timezone: u64) -> i64 {
     if timeval != 0 {
         let time = now(.Realtime);

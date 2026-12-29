@@ -1,0 +1,12 @@
+{"case":"version","pipes":true,"spawn_ms":180.4,"waited_ms":3245.23,"total_ms":3247.05}
+{"case":"version","pipes":false,"spawn_ms":25.1,"waited_ms":2073.16,"total_ms":2073.19}
+{"case":"cmd","pipes":true,"spawn_ms":38.18,"waited_ms":89.14,"total_ms":89.87}
+{"case":"cmd","pipes":false,"spawn_ms":38.78,"waited_ms":107.67,"total_ms":107.69}
+{"case":"version","pipes":true,"spawn_ms":31.85,"waited_ms":2084.57,"total_ms":2085.39}
+{"case":"version","pipes":false,"spawn_ms":27.59,"waited_ms":2105.33,"total_ms":2105.35}
+{"case":"cmd","pipes":true,"spawn_ms":30.79,"waited_ms":77.67,"total_ms":78.34}
+{"case":"cmd","pipes":false,"spawn_ms":26.29,"waited_ms":69.11,"total_ms":69.12}
+{"case":"version","pipes":true,"spawn_ms":199.96,"waited_ms":2247.42,"total_ms":2248.12}
+{"case":"version","pipes":false,"spawn_ms":189.03,"waited_ms":2229.44,"total_ms":2229.46}
+{"case":"cmd","pipes":true,"spawn_ms":44.7,"waited_ms":89.3,"total_ms":89.99}
+{"case":"cmd","pipes":false,"spawn_ms":51.33,"waited_ms":94.62,"total_ms":94.63}

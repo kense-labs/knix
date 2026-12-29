@@ -63,7 +63,17 @@ fn control(polls: knix_event_polls::EventPolls&, table: const knix_resources::De
     var bytes: u8[knix_ready_abi::EPOLL_EVENT_BYTES] = [0; knix_ready_abi::EPOLL_EVENT_BYTES];
     knix_windows_code::read(code, address, bytes[..]);
     let interest = knix_elf::le32(bytes[..], 0);
-    if (interest & knix_ready_abi::EPOLL_EXCLUSIVE) != 0 { return knix_abi::ERR_INVAL; }
+    let exclusive = (interest & knix_ready_abi::EPOLL_EXCLUSIVE) != 0;
+    if exclusive {
+        let allowed = knix_ready_abi::EPOLL_EXCLUSIVE | knix_ready_abi::EPOLL_EDGE |
+                      knix_ready_abi::POLLIN | knix_ready_abi::POLLOUT | knix_ready_abi::POLLERR | knix_ready_abi::POLLHUP;
+        if operation != knix_ready_abi::EPOLL_CTL_ADD || kind != .NetSocket || (interest & ~allowed) != 0 {
+            return knix_abi::ERR_INVAL;
+        }
+    }
+    if operation == knix_ready_abi::EPOLL_CTL_MOD && index >= 0 && polls.registrations[index].exclusive {
+        return knix_abi::ERR_INVAL;
+    }
     let nested = kind == .EventPoll;
     var watch = knix_event_polls::Registration {
         owner: owner, owner_identity: table.descriptions[owner].identity,
@@ -71,7 +81,7 @@ fn control(polls: knix_event_polls::EventPolls&, table: const knix_resources::De
         interest: interest | knix_ready_abi::POLLERR | knix_ready_abi::POLLHUP,
         edge: (interest & knix_ready_abi::EPOLL_EDGE) != 0,
         oneshot: (interest & knix_ready_abi::EPOLL_ONESHOT) != 0,
-        data: knix_elf::le64(bytes[..], 4),
+        data: knix_elf::le64(bytes[..], 4), exclusive: exclusive,
     };
     if kind == .SignalFd {
         watch.signal_group = signals.pid;

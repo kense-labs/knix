@@ -32,3 +32,34 @@ fn prepare(mounts: knix_ro_mounts::RoMounts&, dirs: u8[:][>..]&, ro: u8[:][:], r
     }
     return true;
 }
+
+// Map the CLI's input filename back to the mounted Linux name. This only
+// affects argv[0] and the initial /proc/self/exe, never host file selection.
+// Respect CLI order when the host has aliases, e.g. /usr/lib also
+// mounted as /lib. Programs use the first guest prefix to locate resources.
+fn guest_executable(host: const u8[:], dirs: const u8[:][:], out: u8[>..]&) {
+    out.clear();
+    for i in dirs.len / 2 {
+        let root = dirs[2 * i + 1];
+        var n = root.len;
+        while n > 0 && (root[n - 1] == 92 || root[n - 1] == 47) { n -= 1; }
+        if n == 0 || host.len <= n + 1 || (host[n] != 92 && host[n] != 47) { continue; }
+        var matches = true;
+        for j in n {
+            if host[j] == root[j] { continue; }
+            if (host[j] != 47 && host[j] != 92) || (root[j] != 47 && root[j] != 92) {
+                matches = false;
+                break;
+            }
+        }
+        if !matches { continue; }
+        var path: u8[>..] = [];
+        path.append(dirs[2 * i]);
+        for b in host[n..] { path.push(if b == 92 { 47 } else { b }); }
+        var normalized: u8[>..] = [];
+        if !knix_ro_mounts::normalize_absolute(path[..], normalized) || path[..] != normalized[..] { continue; }
+        out.append(path[..]);
+        return;
+    }
+    out.append(host);
+}

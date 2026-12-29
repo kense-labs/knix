@@ -1,0 +1,10 @@
+{
+  "test": "sync-range",
+  "passed": true,
+  "host": "Windows",
+  "rc": 0,
+  "out": "b'sync range ok\\n'",
+  "err": "b''",
+  "host_readback": "6b6565702d3432",
+  "sha256": "13f546dc64b04976fb05812ee2a41b075d2d55b1b8e4711c478e666f7e9b9039"
+}

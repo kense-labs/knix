@@ -115,6 +115,7 @@ let SSH_READ: u64 = 55;
 let SSH_CLOSE: u64 = 56;
 let NET_INTERFACES: u64 = 57;
 let NET_POLL: u64 = 58;
+let NET_NONBLOCK: u64 = 59;
 let GROUP_LIMIT: u64 = 65536;
 let NOT_PERMITTED: i64 = -19;
 let TOO_MANY_LINKS: i64 = -20;

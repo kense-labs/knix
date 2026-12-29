@@ -75,6 +75,12 @@ fn install(files: knix_resources::VirtualFiles&, mount: const knix_workspace_fil
         append(mountinfo, mounts, Entry { WORK_ID + 1 + (i as u64), if mpath == "/dev/shm" { 2 } else { 1 },
                id, mpath, kind, if named_rw { "rw-dir" } else { "ro-dir" }, options, if writable { "rw" } else { "ro" } });
     }
+    // This launch snapshot describes the guest identity only.
+    let uid = mount.identity.uid;
+    let gid = mount.identity.gid;
+    knix_resources::add_runtime_file(files, "/proc/self/status",
+        str("Name:\tkrun-job\nUid:\t", uid, "\t", uid, "\t", uid, "\t", uid,
+            "\nGid:\t", gid, "\t", gid, "\t", gid, "\t", gid, "\n"));
     knix_resources::add_runtime_file(files, "/proc/self/mountinfo", mountinfo[..]);
     knix_resources::add_runtime_file(files, "/proc/self/mounts", mounts[..]);
     knix_resources::add_runtime_file(files, "/proc/mounts", mounts[..]);

@@ -17,13 +17,15 @@ import shim.x86_64.user_mode;
 
 namespace knix_windows_sfi;
 
-let CACHE_BYTES: u64 = 4 * 1024 * 1024;
+// Keep the loader and busy application paths resident together. Reserve
+// address space up front, but charge code and trap metadata in 64 KiB chunks.
+let CACHE_BYTES: u64 = 32 * 1024 * 1024;
 let COMMIT_CHUNK: u64 = 65536;
 let TABLE_BYTES: u64 = (knix_x64_sfi::CODE_TABLE_ENTRIES as u64) * 16;
-let DIR_SLOTS: i64 = 8192;
-let DIR_MASK: u64 = 8191;
-let DIR_LIMIT: i64 = 6000;
-let MAX_TRAPS: i64 = 65536;
+let DIR_SLOTS: i64 = 65536;
+let DIR_MASK: u64 = (DIR_SLOTS - 1) as u64;
+let DIR_LIMIT: i64 = DIR_SLOTS * 3 / 4;
+let MAX_TRAPS: i64 = 262144;
 let TRAP_ENTRY_BYTES: u64 = 16;
 let TRAP_TABLE_BYTES: u64 = (MAX_TRAPS as u64) * TRAP_ENTRY_BYTES;
 let SLICE_QUANTUM: i64 = 4096;
@@ -68,6 +70,7 @@ var g_state = knix_windows_instructions::State {};
 var g_code = knix_x64_code::CodeMap {};
 
 var g_traps_base: u64 = 0;
+var g_traps_committed: u64 = 0;
 var g_traps_len: i64 = 0;
 var g_dir_guest: u64[DIR_SLOTS] = [0; DIR_SLOTS];
 var g_dir_host: u32[DIR_SLOTS] = [0; DIR_SLOTS];
@@ -136,7 +139,8 @@ fn open() -> bool {
     close();
     g_cache_base = knix_win::virtual_alloc(0, CACHE_BYTES, 0x2000, 1); // MEM_RESERVE, PAGE_NOACCESS
     g_table_base = knix_win::virtual_alloc(0, TABLE_BYTES, 0x3000, 4); // MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
-    g_traps_base = knix_win::virtual_alloc(0, TRAP_TABLE_BYTES, 0x3000, 4); // MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
+    g_traps_base = knix_win::virtual_alloc(0, TRAP_TABLE_BYTES, 0x2000, 1); // MEM_RESERVE, PAGE_NOACCESS
+    g_traps_committed = 0;
     if g_cache_base == 0 || g_table_base == 0 || g_traps_base == 0 {
         close();
         return false;
@@ -331,6 +335,13 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
         if !blk.ok || blk.code.len == 0 { return 0; }
     }
 
+    let trap_bytes = ((g_traps_len + blk.traps.len) as u64) * TRAP_ENTRY_BYTES;
+    if trap_bytes > TRAP_TABLE_BYTES { return 0; }
+    while g_traps_committed < trap_bytes {
+        let chunk = min(COMMIT_CHUNK, TRAP_TABLE_BYTES - g_traps_committed);
+        if knix_win::virtual_alloc(g_traps_base + g_traps_committed, chunk, 0x1000, 4) == 0 { return 0; }
+        g_traps_committed += chunk;
+    }
     let base_off = g_cache_used;
     let needed = base_off + (blk.code.len as u64);
     while g_cache_committed < needed {
@@ -339,7 +350,7 @@ fn resolve_block(guest_ip: u64, patch_arg: u64) -> u64 {
             return 0;
         }
         var dummy: u32 = 0;
-        knix_win::virtual_protect(g_cache_base + g_cache_committed, chunk, 0x20, dummy);
+        if knix_win::virtual_protect(g_cache_base + g_cache_committed, chunk, 0x20, dummy) == 0 { return 0; }
         g_cache_committed += chunk;
     }
 
@@ -570,7 +581,7 @@ export raw fn knix_windows_sfi_step(frame: u64) -> u64 {
                 let insn = knix_x64_code::instruction_at(g_code, guest_ip);
                 if insn.flow == .Return {
                     let sp = read_u64(frame + knix_x64_sfi::OFF_GUEST_RSP);
-                    write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, sp - 8);
+                    write_u64(frame + knix_x64_sfi::OFF_GUEST_RSP, sp - 8 - insn.immediate);
                 }
                 if !park_to_main(frame, guest_ip, trap_code_for(guest_ip, reason, 0), false) { return 0; }
             }

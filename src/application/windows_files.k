@@ -366,11 +366,16 @@ fn descriptor_control(table: knix_resources::DescriptorTable&, fd: knix_resource
         return 0;
     }
     if knix_resources::is_pipe(description.kind) || knix_resources::is_terminal(description.kind) ||
-       description.kind == .UnixSocket {
+       description.kind == .UnixSocket || description.kind == .NetSocket {
         if command == F_GETPIPE_SZ && knix_resources::is_pipe(description.kind) { return knix_pipes::CAPACITY; }
         if command == F_SETFL {
-            if (argument & ~(knix_io::O_NONBLOCK | 3)) != 0 { return knix_abi::ERR_INVAL; }
-            let flags = (description.status_flags & ~knix_io::O_NONBLOCK) | (argument & knix_io::O_NONBLOCK);
+            let mutable = if description.kind == .UnixSocket { knix_io::O_NONBLOCK | 0x2000 } else { knix_io::O_NONBLOCK };
+            // musl adds O_LARGEFILE to F_SETFL, including on sockets.
+            // Linux ignores it and the access mode for status updates.
+            if (argument & 0xffffffff & ~(mutable | knix_workspace_abi::O_LARGEFILE | 3)) != 0 {
+                return knix_abi::ERR_INVAL;
+            }
+            let flags = (description.status_flags & ~mutable) | (argument & mutable);
             knix_resources::set_status_flags(table, fd, flags);
             return 0;
         }
@@ -699,7 +704,7 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     }
     let data_io = operation == knix_abi::SYS_READ || operation == knix_abi::SYS_PREAD64 ||
                   operation == knix_abi::SYS_PWRITE64 || operation == knix_abi::SYS_READV;
-    let control = operation == knix_abi::SYS_LSEEK ||
+    let control = operation == knix_abi::SYS_LSEEK || operation == knix_abi::SYS_SYNC_FILE_RANGE ||
                   operation == knix_abi::SYS_FSYNC || operation == knix_abi::SYS_FDATASYNC ||
                   operation == knix_abi::SYS_FTRUNCATE || operation == knix_abi::SYS_GETDENTS64;
     if !data_io && !control && operation != knix_abi::SYS_FCNTL { return knix_abi::ERR_NOSYS; }
@@ -707,6 +712,19 @@ fn dispatch(memory: const knix_execution::GuestMemory&, code: const knix_x64_cod
     if !found { return knix_abi::ERR_BADF; }
     if operation == knix_abi::SYS_FCNTL { return descriptor_control(table, fd, description, arg1 & 0xffffffff, arg2); }
     if (description.status_flags & knix_workspace_abi::O_PATH) != 0 { return knix_abi::ERR_BADF; }
+    if operation == knix_abi::SYS_SYNC_FILE_RANGE {
+        let flags = arg3 & 0xffffffff;
+        if (flags & ~7) != 0 || arg1 > 0x7fffffffffffffff || arg2 > 0x7fffffffffffffff - arg1 {
+            return knix_abi::ERR_INVAL;
+        }
+        // The broker has a whole-file flush primitive. It also drains dirty
+        // shared mappings. Snapshot and memory files have no disk writeback.
+        if description.kind == .File || description.kind == .MemFd { return 0; }
+        if description.kind != .WorkspaceFile { return knix_abi::ERR_SPIPE; }
+        if flags == 0 { return 0; }
+        return workspace::control(mount, memory, table, fd, description, knix_abi::SYS_FDATASYNC,
+                                  0, 0, caller.limits.file_size.soft);
+    }
     if description.kind == .UnixSocket {
         if operation == knix_abi::SYS_LSEEK || operation == knix_abi::SYS_PREAD64 || operation == knix_abi::SYS_PWRITE64 {
             return knix_abi::ERR_SPIPE;

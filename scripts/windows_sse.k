@@ -20,6 +20,7 @@ fn main() {
     for prefix in prefixes {
         let key = (prefix as u64) << 8;
         for operation in operations { select(key | operation); }
+        for predicate in 8 { select(key | 0xc2 | ((predicate as u64) << 17)); }
         for operation in integer_operations { select(key | operation); select(0x10000 | key | operation); }
     }
     for prefix in [0, 0x66] {
@@ -29,6 +30,11 @@ fn main() {
     print("    ldmxcsr 20(%rdx)\n    xorl %eax, %eax\n    retq");
     for prefix in prefixes {
         let key = (prefix as u64) << 8;
+        for predicate in 8 {
+            print(str(".Lscalar", key | 0xc2 | ((predicate as u64) << 17), ":"));
+            opcode(prefix, 0, 0xc2, 0xc1);
+            print(str("    .byte ", predicate, "\n    jmp .Lfloat_result"));
+        }
         for operation in operations {
             print(str(".Lscalar", key | operation, ":"));
             opcode(prefix, 0, operation, 0xc1);
