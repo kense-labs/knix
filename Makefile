@@ -74,8 +74,9 @@ check: build
 	$(K) -o build/portable-file-test.c --standalone $(KFLAGS) --debug tests/portable_files.k
 	$(CC) -O2 -pthread build/portable-file-test.c build/portable-abi.S -lm -o build/portable-file-test
 	python3 tests/portable_files.py ./build/portable-file-test ./build/knix
+	# Importing fixtures.build must not add bytecode to the locked fixture package.
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
-		CC="$(CC)" K="$(K)" KFLAGS="$(KFLAGS)" python3 tests/integration.py ;; \
+		CC="$(CC)" K="$(K)" KFLAGS="$(KFLAGS)" python3 -B tests/integration.py ;; \
 	esac
 
 benchmark: build
