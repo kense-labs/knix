@@ -103,6 +103,9 @@ def rebuild(archive, work, zig, sample):
         source = build / name
     else:
         tools["cc"] = version("cc", "--version")
+        if target == "linux-arm64" and env.get("KNIX_X64_CLOCK") == "1":
+            for tool in ("x86_64-linux-gnu-as", "x86_64-linux-gnu-ld"):
+                tools[tool] = version(tool, "--version")
     subprocess.run(command, cwd=work, env=env, check=True)
     binaries = ["knix.exe" if windows else "knix"]
     if linux:

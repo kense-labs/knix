@@ -48,8 +48,7 @@ def inspect_payload(data, raw, target, commit, development):
     if target.startswith("linux-"):
         tools.add("musl-gcc")
         required.update(("knix_linux.k", "knix_bootstrap.k"))
-        if target == "linux-x64":
-            required.update(("scripts/linux_clock.S", "scripts/linux_clock.ld"))
+        required.update(("scripts/linux_clock.S", "scripts/linux_clock.ld"))
     else:
         required.add("windows_user_mode.k" if target == "windows-x64" else "knix_darwin.k")
     compiler = pins().get("/".join(record["host"]))

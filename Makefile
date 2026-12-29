@@ -47,7 +47,12 @@ build-inputs: vendor-deps
 	@case "$$(uname -s)/$$(uname -m)" in \
 	Linux/x86_64) $(CC) -nostdlib -shared -Wl,--hash-style=sysv,--build-id=none,-soname,linux-vdso.so.1,-T,scripts/linux_clock.ld \
 		scripts/linux_clock.S -o build/clock.so ;; \
-	Linux/aarch64) printf 'unused' >build/clock.so ;; \
+	Linux/aarch64) \
+		if [ "$(KNIX_X64_CLOCK)" = 1 ]; then \
+			x86_64-linux-gnu-as scripts/linux_clock.S -o build/clock.o && \
+			x86_64-linux-gnu-ld -shared --hash-style=sysv --build-id=none -soname linux-vdso.so.1 \
+				-T scripts/linux_clock.ld build/clock.o -o build/clock.so; \
+		else printf 'unused' >build/clock.so; fi ;; \
 	esac
 
 check-fixtures:

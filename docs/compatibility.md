@@ -153,6 +153,12 @@ runs the local guest suite, including the static musl fixtures when
 `musl-gcc` is installed. Use an x86-64 Linux host for x86-64 and an AArch64
 Linux host with 4 KiB pages for AArch64. The Linux suite discovers the host
 glibc interpreter and C library for dynamic fixtures.
+For cross-architecture release proofs on Linux AArch64, install
+`binutils-x86-64-linux-gnu` and export `KNIX_X64_CLOCK=1` for the build and
+rebuild. The x86-64 guest clock is then assembled from the same sources
+as on Linux x64, so both controllers have identical generated C. An
+ordinary AArch64 build does not need the cross assembler.
+
 The pinned native AArch64 K bundle requires glibc 2.38 and a C++ runtime that
 provides `GLIBCXX_3.4.31`.
 

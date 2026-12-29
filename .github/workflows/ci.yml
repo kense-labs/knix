@@ -99,6 +99,11 @@ jobs:
       - name: Install the Linux ABI fixture toolchain
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools libssl-dev sqlite3 git gcc python3 coreutils dash
+      - name: Assemble the same embedded clock for both Linux proof inputs
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        run: |
+          sudo apt-get install -y binutils-x86-64-linux-gnu
+          echo "KNIX_X64_CLOCK=1" >> "$GITHUB_ENV"
       - uses: mlugg/setup-zig@v2
         if: runner.os == 'macOS'
         with:
