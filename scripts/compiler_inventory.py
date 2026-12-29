@@ -12,15 +12,22 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def pins():
-    source = Path(__file__).with_name("toolchain.sh").read_text()
+def parse_pins(source):
     version, = re.findall(r"^version=([0-9.]+)$", source, re.M)
     variants = re.findall(r"^ +([\w]+/[\w]+)\)\n +target=([\w-]+)\n +compiler_digest=([a-f0-9]{64})\n"
                           r" +digest=([a-f0-9]{64})$", source, re.M)
-    if len(variants) != 3:
-        raise ValueError("missing toolchain pins")
+    hosts = re.findall(r"^ +([\w]+/[\w]+)\)$", source, re.M)
+    if not hosts or len(hosts) != len(set(hosts)) or [row[0] for row in variants] != hosts:
+        raise ValueError("missing or duplicate toolchain pins")
+    for column in (1, 2, 3):
+        if len({row[column] for row in variants}) != len(variants):
+            raise ValueError("duplicate compiler target or digest")
     return {host: dict(name=f"klang-v{version}-{target}", compiler_sha256=exe, archive_sha256=archive)
             for host, target, exe, archive in variants}
+
+
+def pins():
+    return parse_pins(Path(__file__).with_name("toolchain.sh").read_text())
 
 
 def audit(path):

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from compiler_inventory import pins, sha
+from compiler_inventory import parse_pins, pins, sha
 from delivery import encode
 from windows_inventory import classify, public_modules
 from linux_inventory import HOSTS, closure, resolved
@@ -24,6 +24,18 @@ def load(name):
 
 
 class Provenance(unittest.TestCase):
+    def test_current_pins(self):
+        source = (ROOT / "scripts/toolchain.sh").read_text()
+        current = pins()
+        self.assertEqual(set(current), {"Darwin/arm64", "Darwin/x86_64", "Linux/aarch64", "Linux/x86_64"})
+        self.assertTrue(current["Darwin/x86_64"]["name"].endswith("-macos-x64"))
+        for bad in (source.replace("Darwin/x86_64)", "Darwin/arm64)"),
+                    source.replace("compiler_digest=", "missing=", 1),
+                    source.replace(current["Darwin/x86_64"]["archive_sha256"],
+                                   current["Linux/aarch64"]["archive_sha256"])):
+            with self.assertRaises(ValueError):
+                parse_pins(bad)
+
     def test_compiler_cache(self):
         name = pins()[platform.system() + "/" + platform.machine()]["name"]
         with tempfile.TemporaryDirectory() as tmp:
@@ -53,14 +65,17 @@ class Provenance(unittest.TestCase):
         self.assertEqual([k for k, v in records["sources"].items() if earlier["sources"][k] != v],
                          ["scripts/toolchain.sh"])
         compilers = load("compiler.json")
-        self.assertEqual(set(compilers), set(pins()))
+        # These archived builds used the three K 0.4.1 distributions.
+        self.assertEqual(set(compilers), {"Darwin/arm64", "Linux/aarch64", "Linux/x86_64"})
+        self.assertTrue(all(pin["name"].startswith("klang-v0.4.1-") for pin in compilers.values()))
         for target, row in records["targets"].items():
             deps = load(target + ".json")
             self.assertEqual(deps["target"], target)
             self.assertEqual(row["zip_sha256"], earlier["targets"][target]["zip_sha256"])
             self.assertEqual(row["matches"], earlier["targets"][target]["matches"])
             host = "/".join(row["host"])
-            self.assertEqual(deps["compiler"], pins()[host])
+            self.assertEqual(deps["compiler"], {key: compilers[host][key]
+                                                for key in ("name", "compiler_sha256", "archive_sha256")})
             self.assertEqual(compilers[host]["compiler_sha256"], row["tools"]["k"]["sha256"])
             self.assertEqual(compilers[host]["archive_sha256"], deps["compiler"]["archive_sha256"])
             self.assertTrue({"LICENSE", "NOTICE"} <= compilers[host]["notices"].keys())
