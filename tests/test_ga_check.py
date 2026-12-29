@@ -161,6 +161,10 @@ class Decisions(unittest.TestCase):
             commit = binding["commit"]
             check_source(tree, commit)
             record = json.loads((root / "rebuild.json").read_bytes())
+            required = {"k.kcl", "k.lock", "src/k.kcl", "src/k.lock", "tests/fixtures/k.kcl",
+                        "tests/fixtures/k.lock", "scripts/linux_clock.S", "scripts/linux_clock.ld",
+                        "scripts/darwin_x64.S", "scripts/compiler_inventory.py", "tests/fixtures/proc_status.c"}
+            self.assertFalse(required - record["sources"].keys())
             result = ga.source_identity(record, tree)
             self.assertEqual(result["source_sha256"], record["source_sha256"])
             self.assertEqual(result["tree"], subprocess.check_output(

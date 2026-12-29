@@ -11,6 +11,8 @@ import sys
 import tempfile
 import zipfile
 
+from compiler_inventory import pins
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,9 +30,15 @@ def encode(obj):
 
 def snapshot(work):
     paths = set()
-    for pattern in ("*.k", "Makefile", "src/**/*.k", "scripts/*.k", "scripts/toolchain.sh",
+    # Path dependencies are locked as packages, including their native
+    # inputs. Also capture the assembly selected only on x86-64 hosts.
+    for pattern in ("*.k", "Makefile", "k.kcl", "k.lock", "src/**/*.k", "src/k.kcl", "src/k.lock",
+                    "src/platform/optee/Makefile", "src/platform/optee/**/sub.mk",
+                    "scripts/*.k", "scripts/toolchain.sh", "scripts/compiler_inventory.py",
+                    "scripts/linux_clock.S", "scripts/linux_clock.ld", "scripts/darwin_x64.S",
                     "scripts/package.py", "scripts/knixctl.py", "scripts/rebuild.py", "docs/candidate.md",
-                    "tests/abi/*.k", "tests/fixtures/*.k", "tests/fixtures/build.py"):
+                    "tests/abi/*.k", "tests/fixtures/*.k", "tests/fixtures/k.kcl", "tests/fixtures/k.lock",
+                    "tests/fixtures/*.c", "tests/fixtures/*.S", "tests/fixtures/*.sh", "tests/fixtures/build.py"):
         paths.update(ROOT.glob(pattern))
     inputs = {}
     for path in sorted(paths):
@@ -77,8 +85,12 @@ def rebuild(archive, work, zig, sample):
     compiler = subprocess.check_output(["sh", "scripts/toolchain.sh"], cwd=ROOT, text=True, env=env).strip()
     tools = dict(k=version(compiler, "version"), make=version("make", "--version"),
                  python=version(sys.executable, "--version"))
-    if not tools["k"]["version"].startswith("k v0.4.1 "):
-        raise ValueError("unexpected K version")
+    pin = pins()["/".join(machine)]
+    expected = pin["name"].split("-")[1]
+    if (tools["k"]["sha256"] != pin["compiler_sha256"]
+            or not tools["k"]["version"].startswith(f"k {expected} ")):
+        raise ValueError("unexpected K compiler or version")
+    subprocess.run([compiler, "tree", "--offline", "--locked"], cwd=work, env=env, check=True)
     name = "windows-user-mode" if windows else "build"
     command = ["make", name, "K=" + compiler]
     build = work / "build"

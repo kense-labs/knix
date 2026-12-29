@@ -12,9 +12,12 @@ from runtime_inventory import require
 
 ROOT = Path(__file__).resolve().parents[1]
 # Independent description of the files copied by rebuild.snapshot.
-INPUT = re.compile(r"(?:[^/]*\.k|Makefile|src/.*\.k|scripts/(?:[^/]*\.k|toolchain\.sh|"
-                   r"package\.py|knixctl\.py|rebuild\.py)|docs/candidate\.md|"
-                   r"tests/(?:abi|fixtures)/[^/]*\.k|tests/fixtures/build\.py)")
+INPUT = re.compile(
+    r"(?:[^/]*\.k|Makefile|(?:src/|tests/fixtures/)?k\.(?:kcl|lock)|src/.*\.k|"
+    r"src/platform/optee/(?:Makefile|(?:runner/)?sub\.mk)|"
+    r"scripts/(?:[^/]*\.k|toolchain\.sh|linux_clock\.(?:S|ld)|darwin_x64\.S|"
+    r"(?:package|knixctl|rebuild|compiler_inventory)\.py)|docs/candidate\.md|"
+    r"tests/abi/[^/]*\.k|tests/fixtures/(?:[^/]*\.(?:k|c|S|sh)|build\.py))")
 
 
 def git_environment():

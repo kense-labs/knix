@@ -38,7 +38,9 @@ def inspect_payload(data, raw, target, commit, development):
         raise ValueError("rebuild identity mismatch")
     sources = record["sources"]
     required = {"Makefile", "scripts/rebuild.py", "scripts/toolchain.sh", "scripts/package.py",
-                "scripts/knixctl.py", "docs/candidate.md", "tests/fixtures/rc_sample.k"}
+                "scripts/knixctl.py", "scripts/compiler_inventory.py", "docs/candidate.md",
+                "k.kcl", "k.lock", "src/k.kcl", "src/k.lock", "tests/fixtures/k.kcl",
+                "tests/fixtures/k.lock", "tests/fixtures/rc_sample.k"}
     native = {"linux-x64": ["Linux", "x86_64"], "linux-arm64": ["Linux", "aarch64"],
               "macos-arm64": ["Darwin", "arm64"]}
     tools = {"make", "python", "k", "zig" if target == "windows-x64" else "cc"}
@@ -46,6 +48,8 @@ def inspect_payload(data, raw, target, commit, development):
     if target.startswith("linux-"):
         tools.add("musl-gcc")
         required.update(("knix_linux.k", "knix_bootstrap.k"))
+        if target == "linux-x64":
+            required.update(("scripts/linux_clock.S", "scripts/linux_clock.ld"))
     else:
         required.add("windows_user_mode.k" if target == "windows-x64" else "knix_darwin.k")
     compiler = pins().get("/".join(record["host"]))

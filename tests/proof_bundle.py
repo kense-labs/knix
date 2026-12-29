@@ -50,12 +50,13 @@ def verify(record, target, compiler, *, workspace_logs=None):
         contracts = Path("tests/contracts.k")
         (root / contracts).write_bytes(contracts.read_bytes())
         contract_hash = checksum(root / contracts)
+        subprocess.run(["make", "build-inputs", f"K={compiler}"], cwd=root, check=True)
         models = {}
         for platform, main in (("check", "check.k"), ("linux", "knix_linux.k"),
                                ("windows", "windows_user_mode.k")):
             generated = root / (platform + ".c")
             flags = ["--debug"] if platform == "check" else []
-            subprocess.run([compiler, "-o", generated, "--standalone", "--offline", *flags, main],
+            subprocess.run([compiler, "-o", generated, "--standalone", "--offline", "--locked", *flags, main],
                            cwd=root, check=True)
             models[platform] = checksum(generated)
             if platform == "check":

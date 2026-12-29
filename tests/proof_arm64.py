@@ -56,6 +56,7 @@ def run(args, work):
     wrapper.chmod(0o700)
     solver = Path(shutil.which(os.environ.get("CBMC", "cbmc"))).resolve()
     compiler = Path(os.environ["K"]).resolve(strict=True)
+    subprocess.run(["make", "build-inputs", f"K={compiler}"], cwd=work, check=True)
     env = dict(os.environ, REAL_CBMC=str(solver), CBMC=str(wrapper), K=str(compiler))
     for suite in ("formal", "entry_proof"):
         subprocess.run(["sh", f"tests/{suite}/check.sh"], cwd=work, env=env, check=True)
