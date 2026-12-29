@@ -1,4 +1,5 @@
 """Replay package and early stability evidence for the writev snapshot revision."""
+from archive_inputs import archived
 import json
 from pathlib import Path
 import unittest
@@ -150,7 +151,7 @@ class WritevRebuild(unittest.TestCase):
                     # Linux snapshot edits moved shared checks in the C harness.
                     # Accept relocated lines only if their full source text is identical.
                     old = (DATA / "output/baseline/table.c.txt").read_text().splitlines()
-                    new = (Path(__file__).parent / "output_proof/table.c").read_text().splitlines()
+                    new = archived("tests/output_proof/table.c").decode().splitlines()
                     self.assertEqual(len(actual), len(prior))
                     for i, (a, b) in enumerate(zip(prior, actual)):
                         if a == b:

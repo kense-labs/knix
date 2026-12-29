@@ -730,6 +730,31 @@ class Decisions(unittest.TestCase):
                 collect(work, source, work / "partial", rc["commit"], previous, source=repo)
             self.assertFalse((work / "partial").exists())
 
+    def test_release_model_inputs(self):
+        import ga_models
+        self.assertFalse(ga_models.archived_suite())
+        self.assertEqual(ga_models.property_count(), 1237 + 74 + 120)
+        with archive_proofs():
+            self.assertEqual(ga_models.property_count(), 924)
+        for suite, count in (("decimal", 10), ("grants", 18), ("output", 12),
+                             ("output/vector", 12), ("output/table", 12)):
+            reference = ga_models.model_reference(suite)
+            self.assertEqual(len(reference["properties"]), count)
+            folder = {"decimal": "decimal_proof", "grants": "grant_proof"}.get(suite, "output_proof")
+            for name, digest in reference["files"].items():
+                path = ROOT / "tests" / ("formal" if name == "decimal.py" else folder) / name
+                self.assertEqual(sha(path.read_bytes()), digest, path)
+
+    def test_property_identity(self):
+        from ga_models import property_digests
+        text = ("Adding CPROVER library (x86_64)\n"
+                "[entry.assertion.1] line 9 entry: SUCCESS\nVERIFICATION SUCCESSFUL\n")
+        reference = property_digests({"proof": text})
+        self.assertEqual(property_digests({"proof": "timing\n" + text}), reference)
+        for change in (text.replace("SUCCESS", "FAILURE", 1), text.replace("line 9", "line 8")):
+            self.assertNotEqual(property_digests({"proof": change}), reference)
+
+    @archive_proofs()
     def test_solver_suite(self):
         import gzip
         logs = json.loads(gzip.decompress((DATA / "writev/solver-logs.json.gz").read_bytes()))

@@ -71,7 +71,7 @@ def collect(args):
             arm["baseline_sha256"] != decimal["baseline_sha256"]):
         raise ValueError("mixed proof inputs")
     for arch in ("x86_64", "arm64"):
-        for name, expected in (("coverage", 6), ("proof", 89), ("digit", "counterexample"),
+        for name, expected in (("coverage", 6), ("proof", 91), ("digit", "counterexample"),
                                ("upper", "counterexample"), ("lower", "counterexample")):
             if decimal["results"][arch + "/" + name] != expected:
                 raise ValueError("unverified parser summary")

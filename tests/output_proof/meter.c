@@ -17,8 +17,16 @@ typedef struct { k_u64 value_g; } knix_execution_GuestAddress_g14;
 typedef void *r_knix_execution_GuestMemory_g14, *r_knix_x64_code_CodeMap_g13;
 static k_u64 readable, header_at, header_fd, header_size, bytes_at, bytes_size;
 static unsigned headers, copies;
-#define knix_execution_accessible_g14_431(m,a,p,s) (readable)
-static k_u64 k_dl23_memcpy_call(k_u64 address, const k_u64 *words, k_u64 n) {
+#define knix_execution_accessible_g14_564(m,a,p) (readable)
+typedef struct { k_u64 *data; k_i64 len; } sl_u64;
+typedef struct { uint8_t *data; k_i64 len; } sl_u8;
+typedef uint8_t *r_u8;
+#define k_is_le() 1
+#define k_abort(...) CHECK(0, "little endian host")
+#define K_IDX(i,n,...) (CHECK((i) >= 0 && (i) < (n), "header index"), (i))
+#define knix_windows_byte_address(p) ((k_u64)(uintptr_t)(p))
+static k_u64 k_dl22_memcpy_call(k_u64 address, k_u64 source, k_u64 n) {
+    const k_u64 *words = (const k_u64 *)(uintptr_t)source;
     CHECK(n == 16, "header size");
     ++headers;
     header_at = address;
@@ -26,7 +34,7 @@ static k_u64 k_dl23_memcpy_call(k_u64 address, const k_u64 *words, k_u64 n) {
     header_size = words[1];
     return address;
 }
-#define knix_windows_code_copy_to_native_g17(code,src,dest,n,sp) \
+#define knix_windows_code_copy_to_native_g17(code,src,dest,n) \
     do { ++copies; bytes_at = (dest); bytes_size = (n); } while (0)
 #else
 static int64_t response;
@@ -49,7 +57,7 @@ void meter(void) {
     __CPROVER_assume(base <= UINT64_MAX - limit);
     readable = accessible;
     uint64_t final = used;
-    int64_t result = knix_windows_run_write_guest_stream_g16(0, 0, base, &final, fd, 0, length, limit, 0);
+    int64_t result = knix_windows_run_write_guest_stream_g16(0, 0, base, &final, fd, 0, length, limit);
     int valid_fd = fd == 1 || fd == 2;
     uint64_t budget = remaining > 16 ? remaining - 16 : 0;
     uint64_t possible = length < accessible ? length : accessible;

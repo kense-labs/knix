@@ -55,7 +55,7 @@ void grants(void) {
 #endif
     OPTION("--rlimit-nice", nice_g, 0, 40);
     OPTION("--rlimit-rtprio", realtime_g, 0, 99);
-    OPTION("--mem-limit", mem_limit_mb_g, 1, 256);
+    OPTION("--mem-limit", mem_limit_mb_g, 1, 2047);
     OPTION("--max-fds", max_fds_g, 8, 256);
     OPTION("--max-procs", max_procs_g, 1, 64);
     OPTION("--timeout", timeout_ms_g, 100, 259290000);

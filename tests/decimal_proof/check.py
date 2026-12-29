@@ -29,7 +29,7 @@ def once(text, old, new):
 def model(header):
     # Bind the reviewed loop shape, including all its exits and the absence of
     # other reads from the slice or uses of the index inside the transition.
-    if sha(header) != "137c97c20b575f3085801d130cc360767efad45acb20ee11ccef657d8b630520":
+    if sha(header) != "96dfa59b84553a7421da126c66d2d4cbe9ad3e2a6d2e7f8a89ef00b7ae2786d2":
         raise ValueError("review optimized parser before reapplying loop cut")
     text = header.decode()
     body = text[text.index("static k_u32 knix_limit_calls_parse_bounded_u32_"):]
@@ -37,7 +37,7 @@ def model(header):
     body = once(body, "value_g = 0;", "value_g = seed;")
     body = once(body, "int64_t t2 = 0;", "int64_t t2 = index0;")
     body = once(body, "text_g.data[t2]", "text_g.data[0]")
-    body = once(body, "t11 = value_g;", "continued = 1; t11 = value_g;")
+    body = once(body, "t10 = value_g;", "continued = 1; t10 = value_g;")
     return text + body
 
 
@@ -54,9 +54,17 @@ def inputs(paths, baseline, arm):
         if sha(data) != expected[name]:
             raise ValueError("different generated controller")
         calls = re.findall(rb" = knix_limit_calls_parse_bounded_u32_g\d+\([^\n]+?, (\d+), (\d+), &", data)
-        if [(int(a), int(b)) for a, b in calls] != list(LIMITS.values()):
+        # Windows emits two dispatchers. Check every call in both copies.
+        copies = 2 if name == "windows" else 1
+        if [(int(a), int(b)) for a, b in calls] != list(LIMITS.values()) * copies:
             raise ValueError("unexpected parser limits")
-        headers.append(subprocess.check_output([sys.executable, EXTRACT, path]))
+        header = subprocess.check_output([sys.executable, EXTRACT, path])
+        if name == "windows":
+            # The input byte and output flag are distinct in the harness.
+            # Only the pointer qualifier and unreachable diagnostic ID differ.
+            header = once(header, b"void *text_g_data", b"void *__restrict text_g_data")
+            header = once(header, b"K_UNREACHABLE(k_file15, 38)", b"K_UNREACHABLE(k_file28, 38)")
+        headers.append(header)
     if len(set(headers)) != 1:
         raise ValueError("different parser implementations")
     return model(headers[0])
@@ -70,7 +78,7 @@ def run(args):
         for name, before, after in (("proof", "", ""), ("coverage", "", ""),
                                     ("upper", "> (k_u32)(high_g)", ">= (k_u32)(high_g)"),
                                     ("lower", ">= (k_u32)(low_g)", "> (k_u32)(low_g)"),
-                                    ("digit", "> (uint8_t)(57)", "> (uint8_t)(58)")):
+                                    ("digit", "k_sub_u8(byte_g, 48) > 9", "k_sub_u8(byte_g, 48) > 10")):
             changed = source
             if before:
                 base, step = source.split("static k_u32 transition(")

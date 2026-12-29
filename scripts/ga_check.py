@@ -20,7 +20,7 @@ from stability import SAMPLING, matrix
 from ga_reproduce import validate as reproduction
 from ga_source import verify as source_identity, verify_fixes
 from ga_dependencies import validate_complete as dependencies
-from ga_models import validate as extended_models
+from ga_models import archived_suite, property_count, validate as extended_models
 from ga_operator import replay as replay_operator
 from package_vectors import check as vectors
 from ga_pilot import timing_summary, validate as validate_pilot, validate_release
@@ -373,11 +373,20 @@ def solver_suite(logs):
 
     passed = "VERIFICATION SUCCESSFUL"
     failed = "VERIFICATION FAILED"
-    for directory, models in (("formal", "bounds credentials grants limits rounding segments streams"),
-                              ("formal/linux", "bounds credentials decimal rounding segments")):
+    legacy = archived_suite()
+    controllers = "bounds credentials decimal rounding segments"
+    contracts = "bounds credentials grants limits rounding segments streams"
+    groups = {"formal": contracts, "formal/linux": controllers}
+    coverage = dict(grants=3, decimal=3, limits=3, segments=3)
+    if not legacy:
+        groups["formal"] += " snapshot"
+        groups["formal/windows"] = controllers
+        coverage.update(grants=5, segments=4, snapshot=6)
+        suite("formal", "negative_snap", failed)
+    for directory, models in groups.items():
         suite(directory, models, passed)
         for name in models.split():
-            n = 3 if name in ("grants", "decimal", "limits", "segments") else 2
+            n = coverage.get(name, 2)
             suite(directory, name + ".cover", f"** {n} of {n} covered (100.0%)")
     suite("formal", "negative", failed)
     for group in ("entry-proof/windows", "entry-proof/linux", "workspace-proof"):
@@ -393,7 +402,7 @@ def solver_suite(logs):
     suite("delivery-proof", "negative lost-withdrawal publication-negative publication-sync-negative", failed)
     require(logs.keys() == expected.keys(), "incomplete release proof suite")
     counts = {name: solver_result(logs[name], ending) for name, ending in expected.items()}
-    require(sum(v for k, v in counts.items() if not k.startswith("delivery-proof/")) == 924
+    require(sum(v for k, v in counts.items() if not k.startswith("delivery-proof/")) == property_count()
             and sum(v for k, v in counts.items() if k.startswith("delivery-proof/")) == 75,
             "release property set changed")
 

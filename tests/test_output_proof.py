@@ -23,16 +23,20 @@ def checksum(path):
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def baseline_file(name):
+def archived_hash(name):
+    return hashlib.sha256(archived("tests/output_proof/" + name)).hexdigest()
+
+
+def baseline_hash(name):
     old = EVIDENCE / "baseline" / (name + ".txt")
-    return old if old.exists() else ROOT / "tests/output_proof" / name
+    return checksum(old) if old.exists() else archived_hash(name)
 
 
 class OutputGuest(unittest.TestCase):
     def test_packages(self):
         fixtures = load(EVIDENCE / "fixtures.json")
         for file in ("guest.py", "quota.k", "quota_abi.k"):
-            self.assertEqual(checksum(baseline_file(file)), fixtures[file])
+            self.assertEqual(baseline_hash(file), fixtures[file])
         for name in TARGETS:
             windows = name == "windows-x64"
             direct = load(DATA / "provenance" / (name + ".json"))["files"]
@@ -60,7 +64,7 @@ class OutputProof(unittest.TestCase):
         self.assertEqual(record["schema"], 1)
         self.assertEqual(record["release_sha256"], checksum(DATA / "provenance/release-proofs.json"))
         self.assertEqual(record["arm_sha256"], checksum(DATA / "provenance/linux-arm64-proof/report.json"))
-        self.assertEqual(record["files"], {name: checksum(baseline_file(name))
+        self.assertEqual(record["files"], {name: baseline_hash(name)
                                            for name in (self.model, "check.py", "extract.py")})
         baseline = load(DATA / "provenance/release-proofs.json")
         arm = load(DATA / "provenance/linux-arm64-proof/report.json")
@@ -141,7 +145,7 @@ class SnapshotProof(unittest.TestCase):
             folder = self.directory / Path(test.model).stem
             record = load(folder / "report.json")
             self.assertEqual(record["kind"], "development")
-            self.assertEqual(record["files"], {name: checksum(ROOT / "tests/output_proof" / name)
+            self.assertEqual(record["files"], {name: archived_hash(name)
                                                for name in (test.model, "check.py", "extract.py")})
             self.assertEqual(set(record["targets"]), set(TARGETS[:2]))
             for target, info in record["targets"].items():

@@ -13,10 +13,10 @@ typedef struct { uint8_t *base; k_i64 len; } k_rhdr;
 #else
 #define COVER(x) ((void)0)
 #endif
-#define k_file5 0
-#define k_file7 0
-#define k_file56 0
-#define k_file59 0
+#define k_file11 0
+#define k_file12 0
+#define k_file64 0
+#define k_file71 0
 #define k_abort(...) CHECK(0, "valid snapshot slice")
 #define k_ovf(...) CHECK(0, "no arithmetic overflow")
 #define K_UNREACHABLE(...) CHECK(0, "unreachable")
@@ -32,8 +32,8 @@ static k_u64 accessible(k_u64 addr, int mode) {
     ++checked;
     return available;
 }
-#define knix_execution_accessible_g14_431(m,a,p,s) accessible((a).value_g,p)
-#define knix_execution_accessible_g14_332(m,a,p,s) accessible((a).value_g,p)
+#define knix_execution_accessible_g14_564(m,a,p) accessible((a).value_g,p)
+#define knix_execution_accessible_g14_603(m,a,p) accessible((a).value_g,p)
 #define knix_memory_read_g11(pid,a,p,n) read_row(a,p,n)
 static k_i64 read_row(k_u64 addr, uint8_t *data, k_i64 size) {
     CHECK(size > 0 && size <= 16384 && data == raw.e, "snapshot capacity");

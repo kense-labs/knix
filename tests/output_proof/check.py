@@ -36,7 +36,7 @@ def check(target, source, directory, logs, model):
         ("record" if windows else "offer", limit, replacement,
          "record metadata: FAILURE" if windows else "exact relay extent: FAILURE")]
     if model == "vector":
-        site = "goto L4;" if windows else "goto L25;"
+        site = "goto L4;" if windows else "goto L26;"
         mutations = [
             ("sum", "total_g = k_add_i64(total_g,", "total_g = k_add_i64(0,", "partial total: FAILURE"),
             ("short", site, "(void)0;", "continue only on full span: FAILURE")]

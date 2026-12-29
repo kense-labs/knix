@@ -40,7 +40,10 @@ def archive_proofs():
         for folder in ("docs", "src"):
             (tree / folder).symlink_to(ROOT / folder, target_is_directory=True)
         for name in ("contracts.k", "proof_bundle.py", "proof_release.py", "proof_arm64.py",
-                     "grant_proof/dispatch.c", "grant_proof/extract.py"):
+                     "decimal_proof/check.py", "decimal_proof/cli.py",
+                     "grant_proof/check.py", "grant_proof/dispatch.c", "grant_proof/extract.py",
+                     "output_proof/check.py", "output_proof/extract.py",
+                     "output_proof/meter.c", "output_proof/vector.c", "output_proof/table.c"):
             (tree / "tests" / name).write_bytes(archived("tests/" + name))
         with patch.object(ga_check, "ROOT", tree), patch.object(ga_models, "ROOT", tree):
             yield

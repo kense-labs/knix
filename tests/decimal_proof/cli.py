@@ -9,14 +9,14 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from package_smoke import stage
 
-LIMITS = {"--rlimit-nice": (0, 40), "--rlimit-rtprio": (0, 99), "--mem-limit": (1, 256),
-          "--max-fds": (8, 256), "--max-procs": (1, 16), "--timeout": (100, 259290000),
+LIMITS = {"--rlimit-nice": (0, 40), "--rlimit-rtprio": (0, 99), "--mem-limit": (1, 2047),
+          "--max-fds": (8, 256), "--max-procs": (1, 64), "--timeout": (100, 259290000),
           "--output-limit": (1, 64)}
 
 
-def cases():
+def cases(limits=LIMITS):
     zeros = "0" * 4096
-    for option, (low, high) in LIMITS.items():
+    for option, (low, high) in limits.items():
         for value in (low, high, high + 1):
             yield option, zeros + str(value), value <= high
         if low:

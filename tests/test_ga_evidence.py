@@ -259,6 +259,7 @@ class Evidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different CBMC verdicts"):
             validate(lambda n: json.loads(blob(n)), blob, base, baseline, json.loads)
 
+    @archive_proofs()
     def test_second_solver_environment(self):
         from compare_solver_logs import compare, properties, read as solver_logs
         from ga_check import solver_suite

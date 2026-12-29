@@ -5,8 +5,8 @@ typedef int64_t k_i64;
 #define K_RANGE_U(v, ...) (v)
 #define CHECK(x, label) __CPROVER_assert(x, label)
 #define k_ovf(...) CHECK(0, "sum fits")
-#define k_file59 0
-#define k_file10 0
+#define k_file71 0
+#define k_file16 0
 #ifdef WITNESSES
 #define COVER(x) __CPROVER_cover(x)
 #else
@@ -19,8 +19,16 @@ typedef struct { k_u64 value_g; } knix_execution_GuestAddress_g14;
 typedef void *r_knix_execution_GuestMemory_g14;
 static k_u64 readable, head, stream, record, dest, bytes;
 static unsigned headers, copies;
-#define knix_execution_accessible_g14_431(m,a,p,s) readable
-static k_u64 k_dl23_memcpy_call(k_u64 address, const k_u64 *words, k_u64 n) {
+#define knix_execution_accessible_g14_564(m,a,p) readable
+typedef struct { k_u64 *data; k_i64 len; } sl_u64;
+typedef struct { uint8_t *data; k_i64 len; } sl_u8;
+typedef uint8_t *r_u8;
+#define k_is_le() 1
+#define k_abort(...) CHECK(0, "little endian host")
+#define K_IDX(i,n,...) (CHECK((i) >= 0 && (i) < (n), "header index"), (i))
+#define knix_windows_byte_address(p) ((k_u64)(uintptr_t)(p))
+static k_u64 k_dl22_memcpy_call(k_u64 address, k_u64 source, k_u64 n) {
+    const k_u64 *words = (const k_u64 *)(uintptr_t)source;
     CHECK(n == 16, "header size");
     ++headers;
     head = address;
