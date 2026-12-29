@@ -14,6 +14,7 @@ fn emit_arm64_runtime() {
         "unlinkat", "mkdirat", "renameat", "symlinkat", "linkat", "readlinkat",
         "fchmod", "fchmodat", "fsync", "flock", "dup", "dup2", "pipe",
         "fdopendir", "readdir", "closedir",
+        "tcgetattr", "tcsetattr", "tcgetpgrp", "tcsetpgrp", "getsid", "getpgrp", "setpgid", "sigprocmask",
         "fork", "waitpid", "kill", "getpid", "getppid", "geteuid", "alarm", "clock_gettime", "nanosleep", "getentropy", "sysctlbyname",
         "inet_pton", "socket", "socketpair", "bind", "listen", "accept", "connect",
         "getsockname", "getpeername", "send", "recv", "sendto", "recvfrom", "shutdown",

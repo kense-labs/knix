@@ -24,7 +24,7 @@ fn encode(fs: const knix_darwin_fs::DarwinFs&, addr: u64, len: u64, control: kni
         if fd >= knix_darwin_fs::MAX_FDS { return -9; }
         let entry: const knix_darwin_fs::FdEntry& = fs.fds[fd];
         if entry.host_fd < 0 { return -9; }
-        if entry.kind != .HostFile && entry.kind != .HostDir && entry.kind != .Pipe && !entry.local_pair { return -95; }
+        if entry.kind != .HostFile && entry.kind != .Memfd && entry.kind != .HostDir && entry.kind != .Pipe && !entry.local_pair { return -95; }
         knix_darwin_fs::put_le32(control.bytes[..],16+i*4,entry.host_fd as u64);
     }
     return 0;

@@ -42,6 +42,7 @@ enum FdKind {
     Epoll,
     Counter,
     Notify,
+    Memfd,
 }
 
 struct FixedStr {
@@ -112,6 +113,7 @@ struct FdEntry {
     sock_dns_peer: bool = false,
     ssh_connected: bool = false,
     ssh_broken: bool = false,
+    memfd_id: i32 = -1,
 }
 
 struct NetConfig {
@@ -129,6 +131,16 @@ struct InFlight {
 }
 
 let WATCHES: i64 = 256;
+let MAX_MEMFDS: i64 = 32;
+let MAX_MEMFD_BYTES: i64 = 8 * 1024 * 1024;
+let MAX_MEMFD_POOL: i64 = 32 * 1024 * 1024;
+struct MemfdSlot {
+    active: bool = false,
+    refs: i32 = 0,
+    off: i64 = 0,
+    len: i64 = 0,
+    cap: i64 = 0,
+}
 struct FileWatch {
     owner: i64 = -1,
     wd: u32 = 0,
@@ -164,6 +176,94 @@ root struct DarwinFs {
     ssh_rx_pos: i64 = 0,
     ssh_tx: u8[>..] = [],
     ssh_tx_pos: i64 = 0,
+    memfd_slots: MemfdSlot[MAX_MEMFDS] = [MemfdSlot {}; MAX_MEMFDS],
+    memfd_pool: u8[>..] = [],
+}
+
+fn shared_range(offset: u64, length: u64, size: u64) -> bool
+    requires length > 0
+    ensures inside: result == (offset < size && length <= size - offset)
+{
+    if offset >= size { return false; }
+    return length <= size - offset;
+}
+
+// Back shared memory only inside the session's writable runtime grant.
+// Never use the guest's display name as a pathname. Unlink before exposure.
+fn anonymous_file(fs: const DarwinFs&) -> i32 {
+    let index = fs.runtime_mount;
+    if index < 0 || index >= fs.mount_count || fs.mounts[index].read_only { return -1; }
+    var salt: u8[16] = [0;16];
+    if knix_darwin_rt::sys_getentropy(salt[0],16) != 0 { return -1; }
+    var name: u8[>..] = [];
+    name.append(".knix-shm-");
+    let digits = "0123456789abcdef";
+    for byte in salt {
+        name.push(digits[byte >> 4]);
+        name.push(digits[byte & 15]);
+    }
+    name.push(0);
+    let root = fs.mounts[index].root_fd;
+    let flags = knix_darwin_rt::D_O_RDWR | knix_darwin_rt::D_O_CREAT | knix_darwin_rt::D_O_EXCL |
+                knix_darwin_rt::D_O_CLOEXEC | knix_darwin_rt::D_O_NOFOLLOW;
+    let fd = knix_darwin_rt::knix_darwin_openat(root,name[0],flags,0x180);
+    if fd < 0 { return -1; }
+    if knix_darwin_rt::sys_unlinkat(root,name[0],0) != 0 {
+        let _ = knix_darwin_rt::sys_close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+fn memfd_alloc(fs: DarwinFs&) -> i32 {
+    for i in MAX_MEMFDS {
+        if !fs.memfd_slots[i].active {
+            fs.memfd_slots[i] = MemfdSlot { active: true, refs: 1, off: 0, len: 0, cap: 0 };
+            return i as i32;
+        }
+    }
+    return -1;
+}
+
+fn memfd_retain(fs: DarwinFs&, id: i32) {
+    if id >= 0 && (id as i64) < MAX_MEMFDS && fs.memfd_slots[id].active {
+        fs.memfd_slots[id].refs += 1;
+    }
+}
+
+fn memfd_release(fs: DarwinFs&, id: i32) {
+    if id < 0 || (id as i64) >= MAX_MEMFDS || !fs.memfd_slots[id].active { return; }
+    fs.memfd_slots[id].refs -= 1;
+    if fs.memfd_slots[id].refs <= 0 {
+        fs.memfd_slots[id] = MemfdSlot {};
+        var any = false;
+        for i in MAX_MEMFDS { if fs.memfd_slots[i].active { any = true; break; } }
+        if !any { fs.memfd_pool.clear(); }
+    }
+}
+
+fn memfd_resize(fs: DarwinFs&, id: i32, new_len: i64) -> bool {
+    if id < 0 || (id as i64) >= MAX_MEMFDS || !fs.memfd_slots[id].active { return false; }
+    if new_len < 0 || new_len > MAX_MEMFD_BYTES { return false; }
+    let s: MemfdSlot& = fs.memfd_slots[id];
+    if new_len <= s.cap {
+        if new_len > s.len {
+            for i in (new_len - s.len) { fs.memfd_pool[s.off + s.len + i] = 0; }
+        }
+        s.len = new_len;
+        return true;
+    }
+    var ncap: i64 = if s.cap > 0 { s.cap * 2 } else { 4096 };
+    while ncap < new_len { ncap *= 2; }
+    if ncap > MAX_MEMFD_BYTES { ncap = MAX_MEMFD_BYTES; }
+    if fs.memfd_pool.len + ncap > MAX_MEMFD_POOL { return false; }
+    let noff = fs.memfd_pool.len;
+    fs.memfd_pool.resize(noff + ncap, 0);
+    for i in s.len { fs.memfd_pool[noff + i] = fs.memfd_pool[s.off + i]; }
+    s.off = noff;
+    s.cap = ncap;
+    s.len = new_len;
+    return true;
 }
 
 fn parse_net_mode(m: const u8[:], cfg: NetConfig&) -> bool {
@@ -358,7 +458,7 @@ fn close_all_mounts(fs: DarwinFs&) {
         }
         if fs.fds[i].host_fd >= 0 &&
                   (fs.fds[i].kind == .HostDir || fs.fds[i].kind == .HostFile || fs.fds[i].kind == .Pipe ||
-                   fs.fds[i].kind == .Notify || fs.fds[i].kind == .Socket || fs.fds[i].kind == .SshAgentProxy) {
+                   fs.fds[i].kind == .Memfd || fs.fds[i].kind == .Notify || fs.fds[i].kind == .Socket || fs.fds[i].kind == .SshAgentProxy) {
             let _ = knix_darwin_rt::sys_close(fs.fds[i].host_fd);
             fs.fds[i].host_fd = -1;
             if fs.fds[i].socket_aux >= 0 {

@@ -495,6 +495,17 @@ fn install_pool(pool: u64, helpers: u8[:]) -> bool {
 // Some Linux libraries contain feature probes for optional CPU extensions.
 // The guest advertises no such extensions. If one of those instructions is
 // reached, raise an undefined-instruction fault, never read a host register.
+// Darwin can trap MRS CTR_EL0. KNix enforces W^X and synchronizes the
+// instruction cache on every transition to executable pages. Advertise
+// IDC/DIC to guest cache maintenance code via MOVZ Wt,#0x3000,LSL #16.
+fn cache_type_move(rt: u32) -> u32
+    requires rt <= 31
+    ensures encoding: result == 0x52a60000 + rt
+    ensures bounded: result >= 0x52a60000 && result <= 0x52a6001f
+{
+    return 0x52a60000 + rt;
+}
+
 fn lower_optional_cpu_ops(code: u8[:]) {
     for i in code.len/4 {
         // All optional operations below have a D4 or D5 high byte.
@@ -502,6 +513,10 @@ fn lower_optional_cpu_ops(code: u8[:]) {
         if (code[i*4+3]&0xfe) != 0xd4 { continue; }
         let w = knix_arm64_user::read_le32(code,i*4);
         let op = w & 0xffffffe0;
+        if op == 0xd53b0020 {
+            knix_arm64_user::write_le32(code,i*4,cache_type_move(w & 31));
+            continue;
+        }
         // LLVM emits HLT #0 in unreachable blocks. Retain a fatal guest fault
         // without ever installing a host HLT instruction.
         if w == 0xd4400000 ||
@@ -668,6 +683,7 @@ fn protect_text(image: const u8[:], bias: u64, va: u64, len: u64, stub: u64, hel
 
 fn install_text(buf: u8[:], start: u64, stub: u64, helper_base: u64, helpers: u8[>..]&, wide: knix_wide::Builder&, skip: i64 = 0) -> bool {
     let size = buf.len as u64;
+    if skip < 0 || skip > buf.len || (skip & 3) != 0 || (start & 3) != 0 { return false; }
     let _, ok = knix_arm64_user::validate_and_patch_segment(buf[..],start,stub);
     if !ok || !patch_virtual_register(buf[skip..],start+(skip as u64),helper_base,helpers,wide) { return false; }
     if knix_darwin_rt::sys_mprotect(start,size,WRITE_PAGE) != 0 { return false; }
