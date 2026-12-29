@@ -792,6 +792,16 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
     let erc = knix_linux_procs::read_cstr_list(target, pool.entries[proc_idx].memory, envp_addr, env_text, env_starts, env_lens);
     if erc < 0 { return erc; }
 
+    // Re-exec the current guest image (the interpreter after a shebang).
+    // Resolve the link through the same guest grants as any other executable.
+    var proc_fd: i64 = -1;
+    if knix_io::match_proc_path(knix_io::current_cwd(fs), raw_path[..], registry.entries[proc_idx].pid, proc_fd) == 3 {
+        if is_execveat && (exec_flags & 0x100) != 0 { return knix_abi::ERR_LOOP; }
+        if fs.exe_path.len == 0 || fs.exe_path[0] != '/' { return knix_abi::ERR_NOENT; }
+        raw_path.clear();
+        raw_path.append(fs.exe_path[..]);
+    }
+
     var image: u8[>..] = [];
     defer {
         knix_memory::release_pages(image[..]);

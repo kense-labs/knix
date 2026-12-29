@@ -1409,6 +1409,62 @@ def check_unix_sockets():
         assert (work_dir / "fd_pass.txt").read_bytes() == b"passed-fd-ok"
 
 
+def check_script_reexec():
+    # The script's interpreter becomes the new /proc/self/exe. Exercise both
+    # execveat with AT_SYMLINK_NOFOLLOW and the subsequent ordinary execve.
+    source = FIXTURES / "script_reexec.c"
+    binary = FIXTURES / "script_reexec"
+    script = FIXTURES / "script.sh"
+    script.write_text("#!/tools/interpreter marker\n")
+    source.write_text(r"""
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    char *env[] = {NULL};
+    if (argc == 1) {
+        pid_t child = fork();
+        if (child < 0) return 70;
+        if (!child) {
+            char *args[] = {"/tools/script", "tail", NULL};
+            execve(args[0], args, env);
+            _exit(71);
+        }
+        int status = 0;
+        if (waitpid(child, &status, 0) != child || !WIFEXITED(status)) return 72;
+        return WEXITSTATUS(status);
+    }
+    if (argc == 4) {
+        if (strcmp(argv[0], "/tools/interpreter") || strcmp(argv[1], "marker") ||
+            strcmp(argv[2], "/tools/script") || strcmp(argv[3], "tail")) return 73;
+        char path[128] = {0};
+        ssize_t size = readlink("/proc/self/exe", path, sizeof(path));
+        if (size <= 0 || size >= (ssize_t)sizeof(path) || strcmp(path, argv[0])) return 77;
+        char *next[] = {"/proc/self/exe", argv[0], NULL};
+        if (syscall(SYS_execveat, AT_FDCWD, next[0], next, env, AT_SYMLINK_NOFOLLOW) != -1 ||
+            errno != ELOOP) return 74;
+        execve(next[0], next, env);
+        return 75;
+    }
+    char target[128] = {0};
+    ssize_t n = readlink("/proc/self/exe", target, sizeof(target));
+    return argc == 2 && n > 0 && n < (ssize_t)sizeof(target) && !strcmp(argv[1], target) ? 42 : 76;
+}
+""")
+    subprocess.run([*CC, "-O2", source, "-o", binary], check=True)
+    mounts = collect_ro_dir_grants(binary)
+    if mounts is None:
+        return
+    result = invoke("run", *mounts, "--ro", "/tools/interpreter", binary,
+                    "--ro", "/tools/script", script, "--", binary)
+    assert result.returncode == 42 and not result.stdout and not result.stderr, result
+
+
 def check_multiprocess():
     source = FIXTURES / "multiprocess.c"
     binary = FIXTURES / "multiprocess"
@@ -3217,6 +3273,7 @@ if __name__ == "__main__":
     check_python_and_runtime()
     check_unix_sockets()
     check_multiprocess()
+    check_script_reexec()
     check_git_and_toolchains()
     check_wave_o12()
     check_wave_o13()

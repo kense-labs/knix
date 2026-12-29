@@ -312,9 +312,10 @@ fn read_exec_bytes(files: const knix_resources::VirtualFiles&, ro_mounts: const 
         if rc == knix_ro_mount_io::VIRTUAL_ANCESTOR { return knix_abi::ERR_ACCES; }
         if rc < 0 { return rc; }
     }
-    var norm: u8[>..] = [];
-    if !knix_ro_mount_io::join_and_normalize(cwd, raw_path, norm) { return knix_abi::ERR_NOENT; }
-    let entry, status = knix_resources::resolve_path(files, knix_resources::DirectoryId { 0 }, norm[..]);
+    // NOT_MOUNTED may leave a path in out_resolved. Normalize into the same
+    // buffer so the snapshot fallback records the executable exactly once.
+    if !knix_ro_mount_io::join_and_normalize(cwd, raw_path, out_resolved) { return knix_abi::ERR_NOENT; }
+    let entry, status = knix_resources::resolve_path(files, knix_resources::DirectoryId { 0 }, out_resolved[..]);
     if status == .Missing { return knix_abi::ERR_NOENT; }
     if status == .NotDirectory { return knix_abi::ERR_NOTDIR; }
     if entry.kind != .File { return knix_abi::ERR_ACCES; }
@@ -322,7 +323,6 @@ fn read_exec_bytes(files: const knix_resources::VirtualFiles&, ro_mounts: const 
     let sz = knix_resources::file_size(files, id);
     if sz <= 0 || sz > knix_execution::MAX_IMAGE_BYTES { return knix_abi::ERR_NOEXEC; }
     out_image.append(knix_resources::file_bytes(files, id, 0, sz));
-    out_resolved.append(norm[..]);
     return 0;
 }
 
