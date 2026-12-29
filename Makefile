@@ -294,7 +294,21 @@ check-darwin-parent-death:
 check-darwin-sleep:
 	python3 -B tests/formal/darwin_sleep.py
 
-.PHONY: verify-isolation
+.PHONY: verify-isolation kx86 kx86-linux-arm64 verify-kx86
 verify-isolation:
 	$(K) verify verify_isolation.k $(KFLAGS) --solver builtin --stats --no-cache --only knix_ro_mounts::allow_leaf_creation --check-freeze specs/allow_leaf_creation.lock
 	$(K) verify verify_isolation.k $(KFLAGS) --solver builtin --stats --no-cache --only knix_net_policy::pod_connect_result --check-freeze specs/pod_connect_result.lock
+
+kx86:
+	mkdir -p build
+	$(K) build kx86.k -O2 $(KFLAGS) -o build/kx86
+
+kx86-linux-arm64:
+	mkdir -p build
+	$(K) -o build/kx86.c --standalone $(KFLAGS) kx86.k
+	$(ZIG) cc -target aarch64-linux-musl -static -O2 build/kx86.c -lm -o build/kx86-linux-arm64
+
+verify-kx86: kx86 kx86-linux-arm64
+	$(K) verify src/domain/execution/x86_64_decode_ctx.k --solver builtin --stats --no-cache
+	python3 -B tests/architecture.py
+	python3 -B tests/x86_64_pure_k_e2e.py

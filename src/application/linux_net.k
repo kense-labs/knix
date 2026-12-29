@@ -48,7 +48,7 @@ struct NetSlot {
 
 root struct NetRuntime {
     cfg: knix_net_config::NetConfig = knix_net_config::NetConfig {},
-    slots: NetSlot[MAX_NET_SOCKETS] = [NetSlot {}; MAX_NET_SOCKETS],
+    slots: NetSlot[>..] = [],
     ssh_active_conns: i64 = 0,
     ssh_tx: u8[>..] = [],
     ssh_rx: u8[>..] = [],
@@ -176,7 +176,7 @@ fn fionread_ioctl(pid: i32, memory: const knix_execution::GuestMemory&, table: c
         return knix_abi::ERR_FAULT, true;
     }
     let slot = table.descriptions[desc_idx].resource;
-    if slot < 0 || slot >= MAX_NET_SOCKETS || !rt.slots[slot].active { return knix_abi::ERR_BADF, true; }
+    if slot < 0 || slot >= rt.slots.len || !rt.slots[slot].active { return knix_abi::ERR_BADF, true; }
     var avail: u32 = 0;
     if rt.slots[slot].dns_reply_len > 0 {
         avail = rt.slots[slot].dns_reply_len as u32;
@@ -216,7 +216,7 @@ fn pending_accept(table: const knix_resources::DescriptorTable&, rt: const NetRu
     let desc, ok = knix_resources::describe(table,knix_resources::GuestFd { (frame[1] & 0xffffffff) as i64 });
     if !ok || desc.kind != .NetSocket || (desc.status_flags & knix_io::O_NONBLOCK) != 0 { return -1; }
     let idx = desc.resource;
-    if idx < 0 || idx >= MAX_NET_SOCKETS || !rt.slots[idx].active || !rt.slots[idx].listening { return -1; }
+    if idx < 0 || idx >= rt.slots.len || !rt.slots[idx].active || !rt.slots[idx].listening { return -1; }
     return if h_poll_in(rt.slots[idx].host_fd,0) == 0 { idx } else { -1 };
 }
 
@@ -224,7 +224,7 @@ fn sync_nonblock(table: const knix_resources::DescriptorTable&, rt: const NetRun
     let desc_idx = knix_resources::slot(table, knix_resources::GuestFd { (fd_raw & 0xffffffff) as i64 });
     if desc_idx < 0 || table.descriptions[desc_idx].kind != .NetSocket { return; }
     let slot = table.descriptions[desc_idx].resource;
-    if slot < 0 || slot >= MAX_NET_SOCKETS || !rt.slots[slot].active || rt.slots[slot].host_fd < 0 { return; }
+    if slot < 0 || slot >= rt.slots.len || !rt.slots[slot].active || rt.slots[slot].host_fd < 0 { return; }
     let nb: u64 = if (table.descriptions[desc_idx].status_flags & knix_io::O_NONBLOCK) != 0 { SOCK_NONBLOCK } else { 0 };
     let _ = knix_linux_kernel::invoke(knix_linux_kernel::number(72, 25), rt.slots[slot].host_fd as u64, 4, nb);
 }
@@ -235,7 +235,7 @@ fn sample_events(rt: const NetRuntime&, events: u32[:]) {
     var fds: u8[MAX_NET_SOCKETS*8] = [0;MAX_NET_SOCKETS*8];
     var slots: i64[MAX_NET_SOCKETS] = [0;MAX_NET_SOCKETS];
     var count: i64 = 0;
-    for i in MAX_NET_SOCKETS {
+    for i in rt.slots.len {
         events[i] = 0;
         if !rt.slots[i].active || rt.slots[i].host_fd < 0 { continue; }
         if rt.slots[i].dns_reply_len > 0 { events[i] = knix_ready_abi::READABLE; }
@@ -257,17 +257,21 @@ fn sample_events(rt: const NetRuntime&, events: u32[:]) {
 }
 
 fn alloc_slot(rt: NetRuntime&) -> i64 {
-    for i in MAX_NET_SOCKETS {
+    for i in rt.slots.len {
         if !rt.slots[i].active {
             rt.slots[i] = NetSlot { active: true };
             return i;
         }
     }
+    if rt.slots.len < MAX_NET_SOCKETS {
+        rt.slots.push(NetSlot { active: true });
+        return rt.slots.len - 1;
+    }
     return -1;
 }
 
 fn release_slot(rt: NetRuntime&, idx: i64) {
-    if idx < 0 || idx >= MAX_NET_SOCKETS || !rt.slots[idx].active { return; }
+    if idx < 0 || idx >= rt.slots.len || !rt.slots[idx].active { return; }
     if rt.slots[idx].host_fd >= 0 { h_close(rt.slots[idx].host_fd); }
     h_close(rt.slots[idx].port_lock);
     if rt.slots[idx].ssh_host_fd >= 0 { h_close(rt.slots[idx].ssh_host_fd); }
@@ -375,7 +379,7 @@ fn emit_ssh_audit(blocked_cnt: i64) {
 
 fn close_all(rt: NetRuntime&) {
     flush_net_audit(rt);
-    for i in MAX_NET_SOCKETS {
+    for i in rt.slots.len {
         if rt.slots[i].active { release_slot(rt, i); }
     }
 }
@@ -384,11 +388,11 @@ fn reap_unused(rt: NetRuntime&, table: const knix_resources::DescriptorTable&) {
     var live: bool[MAX_NET_SOCKETS] = [false; MAX_NET_SOCKETS];
     for desc in table.descriptions {
         if desc.references > 0 && (desc.kind == .NetSocket || desc.kind == .SshAgentProxy) &&
-           desc.resource >= 0 && desc.resource < MAX_NET_SOCKETS {
+           desc.resource >= 0 && desc.resource < rt.slots.len {
             live[desc.resource] = true;
         }
     }
-    for i in MAX_NET_SOCKETS {
+    for i in rt.slots.len {
         if rt.slots[i].active && !live[i] { release_slot(rt, i); }
     }
 }
@@ -654,7 +658,7 @@ fn net_io_endpoint(table: const knix_resources::DescriptorTable&, call: u64, fd_
 fn handle_io(pid: i32, memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
              rt: NetRuntime&, desc_idx: i64, call: u64, a1: u64, a2: u64) -> i64 {
     let slot = table.descriptions[desc_idx].resource;
-    if slot < 0 || slot >= MAX_NET_SOCKETS || !rt.slots[slot].active { return knix_abi::ERR_BADF; }
+    if slot < 0 || slot >= rt.slots.len || !rt.slots[slot].active { return knix_abi::ERR_BADF; }
     let is_ssh = table.descriptions[desc_idx].kind == .SshAgentProxy;
     if call == knix_abi::SYS_READ || call == knix_abi::SYS_WRITE {
         let n = min(a2, 65536) as i64;
@@ -863,7 +867,7 @@ fn try_dispatch(pid: i32, memory: const knix_execution::GuestMemory&, table: kni
 
     if kind != .NetSocket && kind != .SshAgentProxy { return false, 0; }
     let slot = table.descriptions[desc_idx].resource;
-    if slot < 0 || slot >= MAX_NET_SOCKETS || !rt.slots[slot].active { return true, knix_abi::ERR_BADF; }
+    if slot < 0 || slot >= rt.slots.len || !rt.slots[slot].active { return true, knix_abi::ERR_BADF; }
     let is_ssh = kind == .SshAgentProxy;
 
     if call == knix_abi::SYS_CONNECT || call == knix_abi::SYS_BIND {

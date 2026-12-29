@@ -114,7 +114,10 @@ fn process_maps_line(line: const u8[:]) {
         while pos < line.len && line[pos] != 32 { pos += 1; }
     }
     while pos < line.len && line[pos] == 32 { pos += 1; }
-    if pos < line.len { return; }
+    if pos < line.len {
+        let name = line[pos..];
+        if name != "[heap]" && name != "[stack]" { return; }
+    }
     if end <= start || (start & 4095) != 0 || (end & 4095) != 0 { return; }
     let size = end - start;
     if size < 8192 || size > 64 * 1024 * 1024 { return; }

@@ -1,11 +1,35 @@
 // Exercise the production Darwin loader without starting guest threads.
 import knix_core;
 import knix_core.application.darwin_run;
+import knix_core.application.darwin_text;
+import knix_core.application.darwin_fs;
 import knix_core.platform.darwin_file;
 import os;
 import std;
 
 fn main() {
+    assert(knix_darwin_run::terminal_join(41,41,0));
+    assert(knix_darwin_run::terminal_join(42,41,41));
+    assert(!knix_darwin_run::terminal_join(42,41,0));
+    assert(!knix_darwin_run::terminal_join(42,0,0));
+    assert(!knix_darwin_run::terminal_join(-1,41,41));
+    assert(knix_darwin_run::terminal_target(41,41,0));
+    assert(knix_darwin_run::terminal_target(42,41,42));
+    assert(!knix_darwin_run::terminal_target(42,41,0));
+    assert(!knix_darwin_run::terminal_target(0,41,0));
+    assert(!knix_darwin_run::terminal_target(-1,41,42));
+    assert(!knix_darwin_run::needs_wide_image(1048576,true));
+    assert(knix_darwin_run::needs_wide_image(1048577,true));
+    assert(!knix_darwin_run::needs_wide_image(67108864,false));
+    assert(knix_darwin_run::needs_wide_image(67108865,false));
+    assert(knix_darwin_fs::shared_range(0,2457600,2457600));
+    assert(!knix_darwin_fs::shared_range(1,2457600,2457600));
+    assert(!knix_darwin_fs::shared_range(0xffffffffffffffff,1,2457600));
+    // libgcc __clear_cache reads CTR_EL0 into X2. Other MRS must survive.
+    var code: u8[8] = [0x22,0x00,0x3b,0xd5,0x40,0xd0,0x3b,0xd5];
+    knix_darwin_text::lower_optional_cpu_ops(code[..]);
+    assert(code[0] == 2 && code[1] == 0 && code[2] == 0xa6 && code[3] == 0x52);
+    assert(code[4] == 0x40 && code[5] == 0xd0 && code[6] == 0x3b && code[7] == 0xd5);
     let argv = args();
     if argv.len != 2 { write_stderr("usage: darwin-image-plan PROGRAM\n"); exit(2); }
     var image: u8[>..] = [];

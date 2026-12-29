@@ -247,6 +247,14 @@ extern fn sys_closedir(dirp: u64) -> i32 = "knix_darwin_closedir";
 extern fn sys_fork() -> i32 = "knix_darwin_fork";
 extern fn sys_fast_exit(code: i32) = "knix_darwin_fast_exit";
 extern fn sys_waitpid(pid: i32, status: i32&, options: i32) -> i32 = "knix_darwin_waitpid";
+extern fn sys_tcgetattr(fd: i32, buf: u8&) -> i32 = "knix_darwin_tcgetattr";
+extern fn sys_tcsetattr(fd: i32, how: i32, buf: u8&) -> i32 = "knix_darwin_tcsetattr";
+extern fn sys_tcgetpgrp(fd: i32) -> i32 = "knix_darwin_tcgetpgrp";
+extern fn sys_tcsetpgrp(fd: i32, group: i32) -> i32 = "knix_darwin_tcsetpgrp";
+extern fn sys_getsid(pid: i32) -> i32 = "knix_darwin_getsid";
+extern fn sys_getpgrp() -> i32 = "knix_darwin_getpgrp";
+extern fn sys_setpgid(pid: i32, group: i32) -> i32 = "knix_darwin_setpgid";
+extern fn sys_sigprocmask(how: i32, mask: u32&, old: u32&) -> i32 = "knix_darwin_sigprocmask";
 extern fn sys_kill(pid: i32, sig: i32) -> i32 = "knix_darwin_kill";
 extern fn sys_geteuid() -> u32 = "knix_darwin_geteuid";
 extern fn sys_getppid() -> i32 = "knix_darwin_getppid";
@@ -376,6 +384,22 @@ fn apply_seatbelt(ro_dirs: const u8[:][:], rw_dirs: const u8[:][:], net_mode: i3
     prof.append("(allow process-fork)(allow signal (target self))(allow signal (target same-sandbox))");
     prof.append("(allow sysctl-read)(allow file-read-metadata)");
     prof.append("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/random\") (literal \"/dev/urandom\") (literal \"/dev/tty\"))");
+    // ioctl only for the inherited controlling slave of this private session.
+    // Never derive a terminal path or request number from guest input.
+    if sys_getsid(0) == sys_getpid() && sys_tcgetpgrp(0) == sys_getpid() {
+        var tty: u8[1024] = [0;1024];
+        if knix_darwin_fcntl_buffer(0,D_F_GETPATH,tty[0]) == 0 && tty[..9] == "/dev/ttys" {
+            var end: i64 = 9;
+            while end < 1024 && tty[end] >= 48 && tty[end] <= 57
+                invariant 9 <= end && end <= 1024
+            { end++; }
+            if end > 9 && end < 1024 && tty[end] == 0 {
+                prof.append("(allow file-ioctl (literal \"");
+                prof.append(tty[..end]);
+                prof.append("\"))");
+            }
+        }
+    }
     var canon: u8[>..] = [];
     for p in ro_dirs {
         if canonical_path(p, canon) {

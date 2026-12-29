@@ -986,6 +986,7 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
             break;
         }
         if !zeros_reclaimed && exec_start_ms >= 0 && now - exec_start_ms >= 200 {
+            let _ = trim_memory();
             knix_memory::reclaim_zero_pages();
             zeros_reclaimed = true;
         }
@@ -1271,6 +1272,11 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
                 knix_linux_trace::pause(false, min(1_000_000, max(1, reserved.release_ns - clock_ns())));
             } else {
                 idle_spins += 1;
+                if !zeros_reclaimed && idle_spins == 1 {
+                    let _ = trim_memory();
+                    knix_memory::reclaim_zero_pages();
+                    zeros_reclaimed = true;
+                }
                 let pause_ns: i64 = if idle_spins <= 40 { 50_000 } else if idle_spins <= 80 { 200_000 } else { 1_000_000 };
                 knix_linux_trace::pause(false, pause_ns);
             }
