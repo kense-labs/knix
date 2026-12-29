@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.exec_state;
+import .exec_state;
 
 struct Action {
     handler: u64,

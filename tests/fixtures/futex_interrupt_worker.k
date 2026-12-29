@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
-import fixtures from ".";
-import fixtures.futex_interrupt_state;
-import fixtures.pthread_api;
+import .futex_interrupt_state;
+import .pthread_api;
 
 export fn knix_fixture_worker(state: u64) -> u64 {
     while knix_pthread::knix_fixture_read_word(state + knix_futex_interrupt::READY) == 0 {}

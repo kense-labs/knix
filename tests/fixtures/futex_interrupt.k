@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
-import fixtures from ".";
-import fixtures.futex_interrupt_state;
-import fixtures.pthread_api;
+import .futex_interrupt_state;
+import .pthread_api;
 
 struct SignalAction {
     handler: u64 = 0,

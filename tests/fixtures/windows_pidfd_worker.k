@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.pthread_api;
+import .pthread_api;
 
 fn call(operation: u64, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0) -> i64 {
     return knix_linux_kernel::knix_linux_syscall(operation as u32, a, b, c, d, 0, 0);

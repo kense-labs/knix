@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.pthread_api;
+import .pthread_api;
 
 export fn knix_fixture_worker(mapped: u64) -> u64 {
     let timeout: u64[2] = [0, 750000000];

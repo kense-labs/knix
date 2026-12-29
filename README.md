@@ -189,8 +189,12 @@ and the trusted computing base (TCB).
 
 ## Quick start
 
+Prepare the locked dependencies once with network access. Subsequent builds use the offline cache.
+
 ```sh
-make check K="$(sh scripts/toolchain.sh)"
+K="$(sh scripts/toolchain.sh)"
+make deps K="$K"
+make check K="$K"
 ./build/knix inspect /path/to/program
 ./build/knix run -- /path/to/program
 ./build/knix run --ro /input /path/to/data -- /path/to/reader /input

@@ -46,6 +46,7 @@ def build(output, commit):
         run("git", "checkout", "--quiet", "--detach", commit)
         check_source(tree, commit)
         env["K"] = subprocess.check_output(["sh", "scripts/toolchain.sh"], cwd=tree, env=env, text=True).strip()
+        run("make", "deps", "K=" + env["K"])
         run("make", "build", "K=" + env["K"])
         run(sys.executable, "tests/fixtures/build.py", "tests/fixtures/rc_sample.k",
             "build/example.elf", CC="musl-gcc")

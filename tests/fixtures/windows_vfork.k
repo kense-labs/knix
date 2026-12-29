@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.pthread_api;
+import .pthread_api;
 
 let PAGE_SIZE: u64 = 4096;
 let CHILD_SETTID: u64 = 0x01000000;

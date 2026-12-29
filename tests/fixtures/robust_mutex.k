@@ -1,9 +1,8 @@
 import knix_core;
 import knix_core.platform.linux_file;
 import knix_core.platform.linux_kernel;
-import fixtures from ".";
-import fixtures.pthread_api;
-import fixtures.robust_state;
+import .pthread_api;
+import .robust_state;
 
 extern fn knix_fixture_compare(argument: u64, expected: const u8&) -> i32;
 

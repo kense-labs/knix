@@ -1,6 +1,5 @@
-import fixtures from ".";
-import fixtures.pthread_api;
-import fixtures.condition_state;
+import .pthread_api;
+import .condition_state;
 
 export fn knix_fixture_worker(mutex: u64) -> u64 {
     let condition = mutex + condition_state::CONDITION;

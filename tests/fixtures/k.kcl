@@ -1,0 +1,7 @@
+package {
+    name = "knix_fixtures"
+    version = "0.1.0"
+}
+dependencies {
+    knix_core = { path = "../../src" }
+}

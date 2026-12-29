@@ -4,8 +4,7 @@ import knix_core.shim.linux_statfs;
 import knix_core.shim.linux_x86_64.process;
 import knix_core.shim.linux_x86_64.readiness;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.pthread_api;
+import .pthread_api;
 
 namespace abi = knix_process_abi;
 

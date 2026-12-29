@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_file;
-import fixtures from ".";
-import fixtures.pthread_api;
-import fixtures.condition_state;
+import .pthread_api;
+import .condition_state;
 
 export fn knix_fixture_main(argc: i32) -> i32 {
     let mutex = knix_pthread::knix_fixture_thread_state();

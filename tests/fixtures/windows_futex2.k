@@ -1,8 +1,7 @@
 import knix_core;
-import fixtures from ".";
-import fixtures.futex2_calls;
-import fixtures.futex_waitv_calls;
-import fixtures.pthread_api;
+import .futex2_calls;
+import .futex_waitv_calls;
+import .pthread_api;
 
 namespace futex2 = knix_fixture_futex2;
 namespace raw = knix_fixture_waitv;

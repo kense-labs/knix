@@ -6,13 +6,8 @@ BENCH_CC ?= musl-gcc
 
 .PHONY: build check benchmark windows-inspect windows-x64 windows-user-mode windows-admission-test optee-ta-source optee-runner-source snp-verify
 
-build:
-	mkdir -p build
+build: build-inputs
 	@case "$$(uname -s)/$$(uname -m)" in Linux/x86_64|Linux/aarch64) \
-		if [ "$$(uname -m)" = x86_64 ]; then \
-			$(CC) -nostdlib -shared -Wl,--hash-style=sysv,--build-id=none,-soname,linux-vdso.so.1,-T,scripts/linux_clock.ld \
-				scripts/linux_clock.S -o build/clock.so; \
-		else printf 'unused' >build/clock.so; fi && \
 		$(K) run tests/abi/layout.k $(KFLAGS) -- linux > build/bootstrap-abi-check.c && \
 		$(CC) -Wall -Wextra -Werror -c build/bootstrap-abi-check.c -o build/bootstrap-abi-check.o && \
 		$(K) run scripts/linux_abi.k $(KFLAGS) > build/knix-linux-abi.S && \
@@ -32,6 +27,33 @@ build:
 		$(CC) -O2 build/knix.c build/knix-darwin-abi.S "$$@" -o build/knix ;; \
 	*) printf '%s\n' 'No native build for this host. Use windows-x64 for a Windows x64 executable.' >&2; exit 1 ;; \
 	esac
+
+.PHONY: deps vendor-deps build-inputs check-fixtures
+# A previous build may already have a root vendor directory. Resolve the
+# fixture package separately so a new K_HOME also works in fresh rebuilds.
+deps:
+	cd tests/fixtures && $(if $(findstring /,$(K)),$(abspath $(K)),$(K)) install --locked
+	$(K) install --locked
+	$(K) tree --offline --locked
+
+# K emits source paths into diagnostics. Keep dependency paths relative to
+# the project so a fresh rebuild is independent of the location of K_HOME.
+vendor-deps:
+	$(K) vendor --offline --locked
+
+# Direct C generation for proof replay needs the same embedded input.
+build-inputs: vendor-deps
+	mkdir -p build
+	@case "$$(uname -s)/$$(uname -m)" in \
+	Linux/x86_64) $(CC) -nostdlib -shared -Wl,--hash-style=sysv,--build-id=none,-soname,linux-vdso.so.1,-T,scripts/linux_clock.ld \
+		scripts/linux_clock.S -o build/clock.so ;; \
+	Linux/aarch64) printf 'unused' >build/clock.so ;; \
+	esac
+
+check-fixtures:
+	@set -e; for src in tests/fixtures/*.k tests/benchmark/writev.k tests/output_proof/quota.k tests/windows_admission.k; do \
+		$(K) check $(KFLAGS) "$$src"; \
+	done
 
 .PHONY: darwin-image-plan
 darwin-image-plan:
@@ -63,7 +85,7 @@ windows-inspect: windows-x64
 	mkdir -p build/windows
 	cp build/windows-x64/knix.exe build/windows/knix.exe
 
-windows-x64 windows-user-mode:
+windows-x64 windows-user-mode: vendor-deps
 	mkdir -p build/$@
 	$(K) run scripts/windows_sse.k $(KFLAGS) > build/$@/knix-windows-sse.S
 	$(K) run scripts/windows_atomic.k $(KFLAGS) > build/$@/knix-windows-atomic.S

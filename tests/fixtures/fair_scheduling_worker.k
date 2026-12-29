@@ -1,7 +1,6 @@
 import knix_core;
-import fixtures from ".";
-import fixtures.fair_scheduling_calls;
-import fixtures.futex_waitv_calls;
+import .fair_scheduling_calls;
+import .futex_waitv_calls;
 import knix_core.shim.linux_scheduling;
 
 namespace fair = knix_fixture_fair;

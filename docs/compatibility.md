@@ -131,6 +131,13 @@ coverage.
 
 ## Run verification
 
+With an empty K cache, run `make deps K="$(sh scripts/toolchain.sh)"` once
+with network access. It installs the locked graph and verifies offline
+resolution. The build remains offline. Run `make check-fixtures K="$(sh scripts/toolchain.sh)"`
+to typecheck every fixture, including the inputs used by other hosts.
+Builds vendor the locked dependencies offline in the project directory so
+embedded diagnostic paths are independent of the location of the K cache.
+
 Run `make check K="$(sh scripts/toolchain.sh)"` on macOS or Linux for the
 portable K and architecture contracts. On supported Linux hosts it also
 runs the local guest suite, including the static musl fixtures when

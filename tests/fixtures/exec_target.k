@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.exec_state;
+import .exec_state;
 
 extern fn getauxval(kind: u64) -> u64;
 extern fn knix_fixture_getenv(key: const u8&) -> u64;

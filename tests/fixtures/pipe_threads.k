@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.pipe_threads_state;
-import fixtures.pthread_api;
+import .pipe_threads_state;
+import .pthread_api;
 
 struct Action {
     handler: u64,

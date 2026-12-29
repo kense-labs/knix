@@ -1,8 +1,7 @@
 import knix_core;
 import knix_core.platform.linux_kernel;
-import fixtures from ".";
-import fixtures.pthread_api;
-import fixtures.robust_state;
+import .pthread_api;
+import .robust_state;
 
 export fn knix_fixture_worker(mutex: u64) -> u64 {
     let tid = knix_linux_kernel::invoke(knix_linux_kernel::number(186, 178), 0) as u32;

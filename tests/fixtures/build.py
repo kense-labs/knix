@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests" / "fixtures"
 
 
-def build(source, executable, compiler, cc, kflags=("--offline",), *, libc=None):
+def build(source, executable, compiler, cc, kflags=("--offline", "--locked"), *, libc=None):
     work = executable.parent / f"{executable.name}.k-build"
     work.mkdir(parents=True, exist_ok=True)
     if "-target" in cc:
@@ -71,5 +71,5 @@ def build(source, executable, compiler, cc, kflags=("--offline",), *, libc=None)
 if __name__ == "__main__":
     fixture, output, *link = sys.argv[1:]
     build(Path(fixture), Path(output), os.environ.get("K", "k"),
-          shlex.split(os.environ.get("CC", "cc")), shlex.split(os.environ.get("KFLAGS", "--offline")),
+          shlex.split(os.environ.get("CC", "cc")), shlex.split(os.environ.get("KFLAGS", "--offline --locked")),
           libc=link[0] if link else None)

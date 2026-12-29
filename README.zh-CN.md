@@ -51,8 +51,12 @@ Ubuntu Bash 的 `times` 和 `time` 使用来宾 CPU 用量统计。来宾可查�
 
 ## 快速开始
 
+首次构建先联网准备锁定的依赖，后续构建使用离线缓存。
+
 ```sh
-make check K="$(sh scripts/toolchain.sh)"
+K="$(sh scripts/toolchain.sh)"
+make deps K="$K"
+make check K="$K"
 ./build/knix inspect /path/to/program
 ./build/knix run -- /path/to/program
 ./build/knix run --ro /input /path/to/data -- /path/to/reader /input

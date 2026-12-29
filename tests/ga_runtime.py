@@ -63,6 +63,8 @@ def run(args, tmp):
     execute("O39", "rollback", args.previous, args.package)
     execute("delivery", "test_delivery", archive, rebuild, "--native")
     # Reuse integration.py's ordinary build layout without touching a developer build.
+    for name in ("k.kcl", "k.lock"):
+        shutil.copyfile(ROOT / name, tmp / name)
     for name in ("tests", "src", "scripts"):
         shutil.copytree(ROOT / name, tmp / name, ignore=shutil.ignore_patterns("__pycache__"))
     execute("integration", "integration", cwd=tmp)

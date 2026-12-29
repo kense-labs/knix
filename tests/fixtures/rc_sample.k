@@ -1,7 +1,6 @@
 import knix_core;
 import knix_core.shim.linux_x86_64.syscall;
-import fixtures from ".";
-import fixtures.linux_regression_abi;
+import .linux_regression_abi;
 
 namespace abi = knix_regression_abi;
 

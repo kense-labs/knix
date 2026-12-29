@@ -4,6 +4,7 @@ package {
 }
 toolchain { version = ">=0.8.3" }
 dependencies {
+    knix_fixtures = { path = "tests/fixtures" }
     knix_core = { path = "src" }
     kcli = { git = "kense-labs/kcli" ref = "main" }
 }

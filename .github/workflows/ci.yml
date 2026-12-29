@@ -26,6 +26,11 @@ jobs:
         suite: [formal, entry_proof, security_proof]
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare locked K dependencies
+        run: |
+          K="$(sh scripts/toolchain.sh)"
+          make deps K="$K"
+          make build-inputs K="$K"
       - name: Verify generated policy and ELF functions
         run: |
           curl -fsSL --retry 3 https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb -o cbmc.deb
@@ -86,6 +91,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare locked K dependencies
+        run: make deps K="$(sh scripts/toolchain.sh)"
       - name: Install the Linux ABI fixture toolchain
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools libssl-dev sqlite3 git gcc python3 coreutils dash
@@ -118,6 +125,7 @@ jobs:
           python3 tests/test_delivery_state.py
           python3 tests/benchmark/test_launch.py
           python3 tests/benchmark/test_windows_evidence.py
+          make check-fixtures K="$(sh scripts/toolchain.sh)"
           make check K="$(sh scripts/toolchain.sh)"
           python3 tests/diagnostics.py build/knix
           python3 tests/entry_proof/inspect_entry.py build/knix
@@ -465,6 +473,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare locked K dependencies
+        run: make deps K="$(sh scripts/toolchain.sh)"
       - name: Build Windows user-mode executables and ELF fixtures
         shell: bash
         run: |
@@ -523,6 +533,8 @@ jobs:
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare locked K dependencies
+        run: make deps K="$(sh scripts/toolchain.sh)"
       - uses: actions/download-artifact@v4
         with:
           name: candidate-ubuntu-24.04
@@ -783,6 +795,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare locked K dependencies
+        run: make deps K="$(sh scripts/toolchain.sh)"
       - uses: actions/checkout@v4
         with:
           ref: 94c194f3245b13b3fd8b508b6ad20ecb82a2da9c
