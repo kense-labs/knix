@@ -239,7 +239,8 @@ jobs:
           printf '012345knix-range-tail' > "$temp/o16-granted.txt"
           printf '#!/tools/parity-o16 shebang-ok\n' > "$temp/o16-run.sh"
           printf '#!/tools/loop-shebang\n' > "$temp/o16-loop.sh"
-          timeout 15s ./build/knix run --rw "$temp" --cwd /work --env KNIX_O18=verified --timeout 12000 --output-limit 8 --ro /granted.txt "$temp/o16-granted.txt" --ro /tools/parity-o16 ./build/linux-parity-o16-x86-64.elf --ro /tools/run-shebang "$temp/o16-run.sh" --ro /tools/loop-shebang "$temp/o16-loop.sh" -- ./build/linux-parity-o16-x86-64.elf linux
+          # Match the Windows fixture's 16 MiB per-memfd budget (one eighth of 128 MiB).
+          timeout 15s ./build/knix run --mem-limit 128 --rw "$temp" --cwd /work --env KNIX_O18=verified --timeout 12000 --output-limit 8 --ro /granted.txt "$temp/o16-granted.txt" --ro /tools/parity-o16 ./build/linux-parity-o16-x86-64.elf --ro /tools/run-shebang "$temp/o16-run.sh" --ro /tools/loop-shebang "$temp/o16-loop.sh" -- ./build/linux-parity-o16-x86-64.elf linux
           rc=0
           timeout 10s ./build/knix run --cwd /no-such-dir -- ./build/linux-parity-o16-x86-64.elf || rc=$?
           [ "$rc" -eq 126 ]

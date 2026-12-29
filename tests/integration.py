@@ -1778,7 +1778,7 @@ static void on_usr1(int sig) { (void)sig; got_usr1 = 1; }
 
 static void fail(int code) { _exit(code); }
 
-static void test_memfd(void) {
+static void test_memfd(off_t limit) {
     int mfd = (int)syscall(SYS_memfd_create, "knix-test", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (mfd < 0) fail(1);
     if ((fcntl(mfd, F_GETFD) & FD_CLOEXEC) == 0) fail(2);
@@ -1800,7 +1800,10 @@ static void test_memfd(void) {
     errno = 0;
     if (syscall(SYS_memfd_create, "bad-exec", 0x10U) != -1 || errno != EPERM) fail(10);
     errno = 0;
-    if (ftruncate(mfd, 20L * 1024L * 1024L) != -1 || errno != EFBIG) fail(11);
+    if (ftruncate(mfd, limit) != 0) fail(11);
+    errno = 0;
+    if (ftruncate(mfd, limit + 1) != -1 || errno != EFBIG) fail(11);
+    if (ftruncate(mfd, 11) != 0) fail(11);
 
     int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL;
     if (fcntl(mfd, F_ADD_SEALS, seals) != 0) fail(12);
@@ -2056,8 +2059,12 @@ static void test_job_control(void) {
     if (waitpid(c2, &st, 0) != c2 || !WIFSIGNALED(st) || WTERMSIG(st) != SIGKILL) fail(95);
 }
 
-int main(void) {
-    test_memfd();
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "default-budget")) {
+        test_memfd(32L * 1024 * 1024);
+        return 0;
+    }
+    test_memfd(16L * 1024 * 1024);
     test_pidfd();
     test_signalfd();
     test_job_control();
@@ -2074,6 +2081,8 @@ int main(void) {
         for d in ("/lib", "/lib64", "/bin"):
             if os.path.isdir(d):
                 mounts.extend(("--ro-dir", d, d))
+        default = invoke("run", *mounts, "--", bin_path, "default-budget")
+        assert default.returncode == 0 and not default.stdout and not default.stderr, default
         res = invoke("run", "--mem-limit", "128", "--max-fds", "64", "--max-procs", "16",
                      *mounts, "--", bin_path)
         assert res.returncode == 0 and res.stdout == b"wave o12 passed\n" and res.stderr == b"", res
