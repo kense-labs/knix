@@ -85,8 +85,17 @@ def trace(text, binary, identity):
     return paths
 
 
+def load_missing(paths, loaded, in_cache, open_image):
+    # The controller can use frameworks that the Python interpreter never
+    # loads. Only open traced system images confirmed by the host dyld cache.
+    missing = sorted(paths.keys() - loaded)
+    for name in missing:
+        require(SYSTEM_IMAGE.fullmatch(name) and ".." not in Path(name).parts
+                and in_cache(name.encode()), f"not a system cache image: {name}")
+    return [open_image(name) for name in missing]
+
+
 def cached(paths):
-    # Inspect only this Python process's own already loaded Mach-O headers.
     dyld = c.CDLL(None)
     dyld._dyld_image_count.restype = c.c_uint32
     dyld._dyld_get_image_name.restype = c.c_char_p
@@ -96,6 +105,10 @@ def cached(paths):
     dyld._dyld_get_shared_cache_uuid.restype = c.c_bool
     cache = c.create_string_buffer(16)
     require(dyld._dyld_get_shared_cache_uuid(cache), "no shared cache")
+    loaded = {raw.decode() for i in range(dyld._dyld_image_count())
+              if (raw := dyld._dyld_get_image_name(i))}
+    # Retain the handles until the second enumeration and all UUID checks finish.
+    handles = load_missing(paths, loaded, dyld._dyld_shared_cache_contains_path, c.CDLL)
     libraries = {}
     for i in range(dyld._dyld_image_count()):
         raw = dyld._dyld_get_image_name(i)
@@ -109,9 +122,11 @@ def cached(paths):
         size, = fields(header, 20, "I")
         require(size <= 1024 * 1024, "oversized header")
         row = image(header + c.string_at(ptr + 32, size), 6)
-        require(row["uuid"] == paths[name] and row["install"]["name"] == name, "cache identity mismatch")
+        require(row["uuid"] == paths[name] and row["install"]["name"] == name,
+                f"cache identity mismatch: {name}")
         libraries[name] = row
-    require(libraries.keys() == paths.keys(), "incomplete cache inventory")
+    require(libraries.keys() == paths.keys(), f"incomplete cache inventory: {sorted(paths.keys() - libraries.keys())}")
+    del handles
     return str(uuid.UUID(bytes=cache.raw)).upper(), libraries
 
 

@@ -8,7 +8,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from macos_inventory import closure, image, sha, trace
+from macos_inventory import closure, image, load_missing, sha, trace
 
 DATA = ROOT / "docs/evidence/ga-dev/provenance"
 
@@ -84,6 +84,20 @@ class MacInventory(unittest.TestCase):
                       [first, framework.replace("PrivateFrameworks", "Other")]):
             with self.assertRaises(ValueError):
                 parse(lines)
+
+    def test_missing_images(self):
+        system = "/usr/lib/libSystem.B.dylib"
+        framework = "/System/Library/PrivateFrameworks/XPCSupport.framework/Versions/A/XPCSupport"
+        paths = {system: "a", framework: "b"}
+        cache = {name.encode() for name in paths}
+        opened = []
+        handles = load_missing(paths, {system}, cache.__contains__, lambda name: opened.append(name) or name)
+        self.assertEqual(opened, [framework])
+        self.assertEqual(handles, [framework])
+        for extra in ("/usr/lib/not-cached.dylib", "/tmp/other.dylib", "/usr/lib/../other.dylib"):
+            with self.assertRaisesRegex(ValueError, "not a system cache image"):
+                load_missing({**paths, extra: "c"}, set(), cache.__contains__, opened.append)
+        self.assertEqual(opened, [framework])
 
     def test_load_commands(self):
         uid = uuid.uuid4()
