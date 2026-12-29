@@ -67,6 +67,8 @@ check: build
 	./build/contracts
 	$(K) build tests/windows_display_cache.k $(KFLAGS) -o build/display-cache
 	./build/display-cache
+	$(K) run tests/diagnostic_matrix.k $(KFLAGS) > build/diagnostic-matrix.jsonl
+	python3 tests/diagnostics.py --matrix build/diagnostic-matrix.jsonl
 	python3 tests/architecture.py
 	$(K) run scripts/portable_abi.k $(KFLAGS) > build/portable-abi.S
 	$(K) -o build/portable-file-test.c --standalone $(KFLAGS) --debug tests/portable_files.k

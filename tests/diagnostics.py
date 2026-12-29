@@ -8,8 +8,6 @@ import subprocess
 import sys
 import tempfile
 
-binary = Path(sys.argv[1]).resolve(strict=True)
-system = platform.system()
 
 
 def invoke(*args, status=0):
@@ -26,15 +24,47 @@ def data(*args, status=0):
     return result
 
 
+def check_macos(doctor, machine):
+    assert doctor["schema"] == 1 and doctor["host"] == "macos"
+    if machine == 0:
+        assert doctor["backend"] == "inspect-only" and doctor["execution"] is False
+        return
+    assert doctor["machine"] == machine and doctor["execution"] is True
+    assert doctor["runtime_probe"] is False
+    if machine == 62:
+        assert doctor["experimental"] is True and doctor["backend"] == "seatbelt-x86_64-sfi"
+        assert doctor["page_size"] == 4096 and doctor["interpreter"] is True and doctor["network"] is False
+    else:
+        assert machine == 183 and doctor["backend"] == "seatbelt-aarch64"
+        assert doctor["page_size"] == 16384 and doctor["exact_host_pins"] is True
+        assert doctor.get("experimental", False) is False
+
+
 if not __debug__:
     raise RuntimeError("diagnostics tests require assertions")
+if sys.argv[1] == "--matrix":
+    intel, arm, inspect = map(json.loads, Path(sys.argv[2]).read_bytes().splitlines())
+    check_macos(intel, 62)
+    check_macos(arm, 183)
+    check_macos(inspect, 0)
+    print("macOS diagnostics matrix passed")
+    sys.exit(0)
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+system = platform.system()
 version = data("version", "--json")
 assert version["name"] == "knix" and version["version"]
 doctor = data("doctor", "--json")
 assert doctor["host"] == {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}[system]
-assert doctor["execution"] == (system != "Darwin" or platform.machine() == "arm64")
-if doctor["execution"]:
-    assert doctor["machine"] == (183 if platform.machine() in ("aarch64", "arm64") else 62)
+if system == "Darwin":
+    # The thin Mach-O built by Make can run under Rosetta with native Python.
+    with binary.open("rb") as stream:
+        magic, cpu = struct.unpack("<II", stream.read(8))
+    assert magic == 0xFEEDFACF
+    check_macos(doctor, {0x01000007: 62, 0x0100000C: 183}[cpu])
+else:
+    assert doctor["execution"] is True
+    assert doctor["machine"] == (183 if system == "Linux" and platform.machine() in ("aarch64", "arm64") else 62)
     assert doctor["runtime_probe"] is False
 with tempfile.TemporaryDirectory(prefix="private-test ") as tmp:
     path = Path(tmp) / "private-test.elf"
