@@ -244,6 +244,23 @@ struct AlignedPollFds {
     data: u8[1024] = [0; 1024],
 }
 
+fn set_nonblock(socket: u64, enabled: bool) -> i64 {
+    var value: u32 = if enabled { 1 } else { 0 };
+    // Winsock FIONBIO is 0x8004667e, independent of Linux ioctl numbers.
+    if knix_win::wsa_ioctlsocket(socket, -2147195266, value) != 0 {
+        return wsa_to_linux_errno(knix_win::wsa_last_error());
+    }
+    return 0;
+}
+
+fn update_nonblock(link: proto::Link, slot: i64, flags: u64) -> i64 {
+    if link.base == 0 || slot < 0 || slot >= MAX_SOCKETS { return knix_abi::ERR_BADF; }
+    var empty: u8[0] = [];
+    let request = proto::Request { operation: proto::NET_NONBLOCK, token: slot as u64, flags: flags & SOCK_NONBLOCK };
+    let reply = proto::call(link, request, empty[..], empty[..]);
+    return reply.result;
+}
+
 fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
     let req = proto::read_request(link);
     let data_addr = link.base + proto::HEADER_BYTES;
@@ -309,8 +326,11 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         let s = knix_win::wsa_socket(af, base_t as i32, req.extra as i32);
         if s == INVALID_SOCKET { return proto::send_reply(link, proto::Reply { result: wsa_to_linux_errno(knix_win::wsa_last_error()) }); }
         if (req.target & SOCK_NONBLOCK) != 0 {
-            var nb: u32 = 1;
-            let _ = knix_win::wsa_ioctlsocket(s, -2147195266, nb);
+            let error = set_nonblock(s, true);
+            if error < 0 {
+                let _ = knix_win::wsa_closesocket(s);
+                return proto::send_reply(link, proto::Reply { result: error });
+            }
         }
         let slot = alloc_host_slot(b);
         if slot < 0 { let _ = knix_win::wsa_closesocket(s); return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_MFILE }); }
@@ -356,6 +376,12 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         return proto::send_reply(link, proto::Reply { result: take });
     }
     let s = b.slots[slot].sock;
+    if op == proto::NET_NONBLOCK {
+        if s == INVALID_SOCKET || (req.flags & ~SOCK_NONBLOCK) != 0 {
+            return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_INVAL });
+        }
+        return proto::send_reply(link, proto::Reply { result: set_nonblock(s, req.flags != 0) });
+    }
     if op == proto::NET_CONNECT || op == proto::NET_BIND {
         let alen = min(req.count, 128) as i64;
         var raw: u8[128] = [0; 128];
@@ -390,9 +416,11 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         var plen: i32 = 128;
         let cs = knix_win::wsa_accept(s, peer[0], plen);
         if cs == INVALID_SOCKET { return proto::send_reply(link, proto::Reply { result: wsa_to_linux_errno(knix_win::wsa_last_error()) }); }
-        if (req.flags & SOCK_NONBLOCK) != 0 {
-            var nb: u32 = 1;
-            let _ = knix_win::wsa_ioctlsocket(cs, -2147195266, nb);
+        // Unlike Winsock, Linux accept does not inherit O_NONBLOCK.
+        let error = set_nonblock(cs, (req.flags & SOCK_NONBLOCK) != 0);
+        if error < 0 {
+            let _ = knix_win::wsa_closesocket(cs);
+            return proto::send_reply(link, proto::Reply { result: error });
         }
         let nslot = alloc_host_slot(b);
         if nslot < 0 { let _ = knix_win::wsa_closesocket(cs); return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_MFILE }); }

@@ -404,18 +404,26 @@ fn lock_first_rw(fs: const DarwinFs&, exclusive: bool) -> bool {
 
 // Report the mounted Linux name to programs that locate sibling resources
 // via /proc/self/exe. Nested mounts take precedence over their parents.
-fn set_executable(fs: DarwinFs&, path: const u8[:]) {
+fn set_executable(fs: DarwinFs&, path: const u8[:], prefer_layout: bool = false) {
     fstr_set(fs.exe_path,path);
     var longest: i64 = 0;
+    var matched = false;
     for i in fs.mount_count {
         let root = fstr_view(fs.mounts[i].host_root);
-        if root.len <= longest || path.len <= root.len || path[root.len] != 47 || path[..root.len] != root { continue; }
+        if path.len <= root.len || path[root.len] != 47 || path[..root.len] != root { continue; }
         let guest = fstr_view(fs.mounts[i].guest_prefix);
         var name: u8[>..] = [];
         if guest != "/" { name.append(guest); }
         name.append(path[root.len..]);
         var norm: u8[>..] = [];
+        // A merged /usr installation also grants /usr/lib as /lib. Keep
+        // the actual installation prefix for resource lookup via argv[0].
+        let exact = prefer_layout && path.len >= name.len && path[path.len-name.len..] == name[..];
+        if matched {
+            if !exact || name.len <= fstr_view(fs.exe_path).len { continue; }
+        } else if !exact && root.len <= longest { continue; }
         if name.len <= MAX_PATH_LEN && normalize_guest_path("/",name[..],norm) && norm[..] == name[..] {
+            matched = exact;
             fstr_set(fs.exe_path,name[..]);
             longest = root.len;
         }

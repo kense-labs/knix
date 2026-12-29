@@ -1,0 +1,20 @@
+{
+  "sha256": "d2f2afa9b350e3fc5157314f89730bab5ef3d87c48dfca746f02cba0e3c1bb1b",
+  "zorin": [
+    "tcp4 ok",
+    "udp4 ok",
+    "tcp6 ok",
+    "udp6 ok"
+  ],
+  "4090": [
+    "tcp4 ok",
+    "udp4 ok",
+    "tcp6 ok",
+    "udp6 ok"
+  ],
+  "macpro": [
+    "Usage: knix inspect [--json] ELF",
+    "       knix version|doctor --json",
+    "       knix run [--timeout MS] [--env KEY=VALUE]... [--ro GUEST_PATH HOST_FILE]... -- ELF [ARG...]"
+  ]
+}

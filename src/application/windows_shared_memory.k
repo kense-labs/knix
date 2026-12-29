@@ -5,6 +5,7 @@ import domain.execution.thread_group;
 import platform.windows_api;
 import platform.windows_workspace_transport;
 import shim.elf64;
+import shim.linux_stat;
 import shim.linux_x86_64.syscall;
 
 namespace knix_windows_shared_memory;
@@ -15,7 +16,24 @@ let LEASE_LIMIT: i64 = wire::SHARED_LEASES;
 let LOCAL_ID_BASE: u64 = 0x4000000000000000;
 let PAGE: u64 = knix_execution::PAGE_SIZE;
 
+// SysV objects have a session-local key namespace and survive shmdt
+// until IPC_RMID. A removed object stays mapped until the last detach.
+struct Segment {
+    key: u64 = 0,
+    size: u64 = 0,
+    mode: u64 = 0,
+    uid: u32 = 0,
+    gid: u32 = 0,
+    creator: i32 = 0,
+    last: i32 = 0,
+    created: i64 = 0,
+    attached: i64 = 0,
+    detached: i64 = 0,
+    removed: bool = false,
+}
+
 struct Lease {
+    ipc: Segment = Segment {},
     token: u64 = 0,
     identity: u64 = 0,
     file: u64 = 0,
@@ -166,4 +184,67 @@ fn futex_location(backings: const Backings&, memory: const knix_execution::Guest
     }
     let key = knix_execution::FutexKey { address: address, process_private: private, address_space_id: address_space_id };
     return knix_execution::FutexLocation { key: key };
+}
+
+fn segment_id(lease: Lease) -> u64 {
+    return lease.token - LOCAL_ID_BASE + 1;
+}
+
+fn segment_index(backings: const Backings&, id: u64) -> i64 {
+    if id == 0 || id > 0x7fffffff { return -1; }
+    let slot = lease_index(backings, LOCAL_ID_BASE + id - 1);
+    if slot < 0 || backings.leases[slot].ipc.size == 0 { return -1; }
+    return slot;
+}
+
+fn permits(seg: Segment, uid: u32, gid: u32, needs: u64) -> bool {
+    let mask = if uid == seg.uid { seg.mode >> 6 } else if gid == seg.gid { seg.mode >> 3 } else { seg.mode };
+    return (mask & needs) == needs;
+}
+
+fn shmget(backings: Backings&, key: u64, size: u64, flags: u64, uid: u32, gid: u32, pid: i32,
+          now: i64, budget: u64) -> i64 {
+    if (flags & ~0x7ff) != 0 { return knix_abi::ERR_INVAL; }
+    var allocated: u64 = 0;
+    for lease in backings.leases {
+        let seg = lease.ipc;
+        if seg.size == 0 { continue; }
+        allocated += lease.pages * PAGE;
+        if key != 0 && key == seg.key && !seg.removed {
+            if (flags & 0x600) == 0x600 { return knix_abi::ERR_EXIST; }
+            if size > seg.size { return knix_abi::ERR_INVAL; }
+            let needs = (flags | (flags >> 3) | (flags >> 6)) & 7;
+            if !permits(seg, uid, gid, needs) { return knix_abi::ERR_ACCES; }
+            return segment_id(lease) as i64;
+        }
+    }
+    if key != 0 && (flags & 0x200) == 0 { return knix_abi::ERR_NOENT; }
+    if size == 0 || size > knix_execution::MAX_MAPPED_BYTES { return knix_abi::ERR_INVAL; }
+    let bytes = (size + PAGE - 1) & ~(PAGE - 1);
+    if bytes > budget || allocated > budget - bytes || backings.next_local >= LOCAL_ID_BASE + 0x7fffffff {
+        return knix_abi::ERR_NOSPC;
+    }
+    let token = map_anonymous(backings, bytes, true);
+    if token < 0 { return token; }
+    let slot = lease_index(backings, token as u64);
+    backings.leases[slot].ipc = Segment { key: key, size: size, mode: flags & 0x1ff,
+        uid: uid, gid: gid, creator: pid, created: now };
+    return segment_id(backings.leases[slot]) as i64;
+}
+
+// x86-64 Linux shmid_ds. Padding and unused fields must remain zero.
+fn encode_segment(seg: Segment, count: u64, bytes: u8[:]) {
+    knix_stat::put_field(bytes, 0, if seg.removed { 0 } else { seg.key }, 4);
+    knix_stat::put_field(bytes, 4, seg.uid, 4);
+    knix_stat::put_field(bytes, 8, seg.gid, 4);
+    knix_stat::put_field(bytes, 12, seg.uid, 4);
+    knix_stat::put_field(bytes, 16, seg.gid, 4);
+    knix_stat::put_field(bytes, 20, seg.mode | (if seg.removed { 0x200 } else { 0 }), 4);
+    knix_stat::put_field(bytes, 48, seg.size, 8);
+    knix_stat::put_field(bytes, 56, seg.attached as u64, 8);
+    knix_stat::put_field(bytes, 64, seg.detached as u64, 8);
+    knix_stat::put_field(bytes, 72, seg.created as u64, 8);
+    knix_stat::put_field(bytes, 80, seg.creator as u64, 4);
+    knix_stat::put_field(bytes, 84, seg.last as u64, 4);
+    knix_stat::put_field(bytes, 88, count, 8);
 }

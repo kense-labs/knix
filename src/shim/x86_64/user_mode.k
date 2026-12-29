@@ -10,7 +10,8 @@ enum Op {
     None, Move, Extend, Address, Add, AddCarry, Subtract, SubtractBorrow, And, Or, Xor, Compare, Test, Not, Negate, Multiply, MultiplyImmediate,
     WideMultiply, SignedWideMultiply, Divide, SignedDivide, Exchange, ExchangeAdd, CompareExchange, CompareExchange16, Increment, Decrement,
     BitTest, BitSet, BitReset, BitComplement, BitScan, CountZeros, PopCount, MoveBigEndian, Crc32,
-    ConditionalMove, SetCondition, VectorMove, VectorScalar, VectorCompareBytes, VectorMinBytes, VectorAnd,
+    ConditionalMove, SetCondition, Shift, Prefetch, VectorMove, VectorScalar, VectorInsertWord, VectorExtractWord, VectorUnpack, VectorFloatMath, VectorCompareBytes, VectorCompareWords, VectorCompareDwords,
+    VectorMinBytes, VectorMaxBytes, VectorAddWords, VectorAnd,
     VectorAndNot, VectorOr, VectorXor, VectorAddDwords, VectorAddQwords, VectorSubtractQwords,
     ScalarFloatMove, ScalarFloatMath, ScalarFloatCompare, ScalarFromInteger, ScalarToInteger,
     Push, Pop, Leave, LoadString, MoveString, StoreString,
@@ -142,7 +143,8 @@ fn scalar_float(code: const u8[:], offset: i64&, second: u8, repeat: u8, word: b
     let move = scalar_prefix && (second == 0x10 || second == 0x11);
     let from_integer = scalar_prefix && second == 0x2a;
     let to_integer = scalar_prefix && (second == 0x2c || second == 0x2d);
-    let math = scalar_prefix && (second == 0x51 || (second >= 0x58 && second <= 0x5a) || (second >= 0x5c && second <= 0x5f));
+    let predicate = scalar_prefix && second == 0xc2;
+    let math = predicate || scalar_prefix && (second == 0x51 || (second >= 0x58 && second <= 0x5a) || (second >= 0x5c && second <= 0x5f));
     if !compare && !move && !from_integer && !to_integer && !math { return Instruction {}; }
     let width: u64 = if repeat == 0xf2 || (compare && word) { 8 } else { 4 };
     let integer_width: u64 = if (rex & 8) != 0 { 8 } else { 4 };
@@ -151,6 +153,12 @@ fn scalar_float(code: const u8[:], offset: i64&, second: u8, repeat: u8, word: b
     let reg = register(group + (((rex >> 2) & 1) as i64) * 8, destination_width, true);
     let rm = next_operand(code, offset, rex, if from_integer { integer_width } else { width }, fs);
     if rm.location == .None { return Instruction {}; }
+    var comparison: u64 = 0;
+    if predicate {
+        if offset == code.len { return Instruction {}; }
+        comparison = ((code[offset] & 7) as u64) << 17;
+        offset += 1;
+    }
     let store = move && second == 0x11;
     if rm.location == .Register && !(from_integer && touches_stack(rm)) && !(to_integer && touches_stack(reg)) {
         return Instruction { length: offset };
@@ -160,18 +168,28 @@ fn scalar_float(code: const u8[:], offset: i64&, second: u8, repeat: u8, word: b
     let prefix = if compare && word { 0x66 } else { repeat as u64 };
     let wide: u64 = if (from_integer || to_integer) && integer_width == 8 { 0x10000 } else { 0 };
     return Instruction { length: offset, op: op, dst: if store { rm } else { reg }, src: if store { reg } else { rm },
-                         immediate: wide | (prefix << 8) | second, intercept: true, store: store };
+                         immediate: comparison | wide | (prefix << 8) | second, intercept: true, store: store };
 }
 
 fn packed_operation(second: u8, word: bool) -> Op {
+    if second == 0x14 || second == 0x15 { return .VectorUnpack; }
+    if second == 0x51 || second == 0x58 || second == 0x59 || (second >= 0x5c && second <= 0x5f) {
+        return .VectorFloatMath;
+    }
     if second == 0x54 || (word && second == 0xdb) { return .VectorAnd; }
     if second == 0x55 || (word && second == 0xdf) { return .VectorAndNot; }
     if second == 0x56 || (word && second == 0xeb) { return .VectorOr; }
     if second == 0x57 || (word && second == 0xef) { return .VectorXor; }
     if !word { return .None; }
+    if (second >= 0x60 && second <= 0x62) || (second >= 0x68 && second <= 0x6a) ||
+       second == 0x6c || second == 0x6d { return .VectorUnpack; }
     if second == 0x74 { return .VectorCompareBytes; }
+    if second == 0x75 { return .VectorCompareWords; }
+    if second == 0x76 { return .VectorCompareDwords; }
     if second == 0xda { return .VectorMinBytes; }
-    if second == 0xfe { return .VectorAddDwords; }
+    if second == 0xde { return .VectorMaxBytes; }
+    if second == 0xfd || second == 0xf9 { return .VectorAddWords; }
+    if second == 0xfe || second == 0xfa { return .VectorAddDwords; }
     if second == 0xd4 { return .VectorAddQwords; }
     if second == 0xfb { return .VectorSubtractQwords; }
     return .None;
@@ -247,6 +265,18 @@ fn decode(input: const u8[:]) -> Instruction {
         return Instruction {};
     }
     var width: u64 = if (rex & 8) != 0 { 8 } else if word { 2 } else { 4 };
+    // MOV moffs uses an absolute address instead of ModR/M. Represent
+    // it as a checked memory operand, including FS-relative addresses.
+    if opcode >= 0xa0 && opcode <= 0xa3 && repeat == 0 && !notrack {
+        if offset + 8 > code.len { return Instruction {}; }
+        let size: u64 = if (opcode & 1) == 0 {1} else {width};
+        let absolute = Operand { location: .Memory, width: size,
+                                 displacement: unsigned_imm(code[offset..],8) as! i64, fs_relative: fs };
+        let acc = register(0,size,true);
+        let store = (opcode & 2) != 0;
+        return Instruction { length: offset+8, op: .Move, dst: if store {absolute} else {acc},
+                             src: if store {acc} else {absolute}, intercept: true };
+    }
     var instruction = Instruction {};
 
     if opcode == 0xac || opcode == 0xad || opcode == 0xa4 || opcode == 0xa5 || opcode == 0xaa || opcode == 0xab {
@@ -264,10 +294,19 @@ fn decode(input: const u8[:]) -> Instruction {
                       (code[offset] == 0xbc || code[offset] == 0xbd || code[offset] == 0xb8);
     let crc32_prefix = repeat == 0xf2 && opcode == 0x0f && offset + 1 < code.len &&
                        code[offset] == 0x38 && (code[offset + 1] == 0xf0 || code[offset + 1] == 0xf1);
+    // The branch hint on REP RET does not change the near return semantics.
+    if repeat == 0xf3 && opcode == 0xc3 && !word && !fs && rex == 0 {
+        return Instruction { length: offset, flow: .Return, intercept: true };
+    }
     if repeat != 0 && (opcode != 0x0f || ((word || fs) && !count_zeros && !crc32_prefix)) { return Instruction {}; }
     if !fs && repeat == 0 && (opcode == 0x98 || opcode == 0x99) { return Instruction { length: offset }; }
     if !fs && !word && repeat == 0 && rex == 0 && (opcode == 0xfc || opcode == 0xfd) {
         return Instruction { length: 1, op: .StringDirection, intercept: true, store: opcode == 0xfd };
+    }
+    // The AMD64 TLS general-dynamic call sequence uses data16 padding
+    // followed by REX.W. Its displacement is still relative to the full call.
+    if word && rex == 0x48 && opcode == 0xe8 && !fs && repeat == 0 {
+        return relative(code, offset, 4, .Call);
     }
     if !fs && !word && rex == 0 {
         if opcode >= 0x70 && opcode <= 0x7f { return relative(code, offset, 1, .Branch); }
@@ -275,6 +314,10 @@ fn decode(input: const u8[:]) -> Instruction {
         if opcode == 0xe9 { return relative(code, offset, 4, .Jump); }
         if opcode == 0xe8 { return relative(code, offset, 4, .Call); }
         if opcode == 0xc3 { return Instruction { length: offset, flow: .Return, intercept: true }; }
+        if opcode == 0xc2 && offset + 2 <= code.len {
+            return Instruction { length: offset + 2, flow: .Return,
+                                 immediate: unsigned_imm(code[offset..], 2), intercept: true };
+        }
         if opcode == 0xc9 { return Instruction { length: offset, op: .Leave, intercept: true }; }
         if opcode == 0xcc { return Instruction { length: offset, flow: .Fault, op: .Breakpoint, intercept: true }; }
         if opcode == 0xf4 { return Instruction { length: offset, flow: .Fault, op: .Halt, intercept: true }; }
@@ -368,15 +411,35 @@ fn decode(input: const u8[:]) -> Instruction {
         let decoded = scalar_float(code, end, second, repeat, word, fs, rex);
         if decoded.length != 0 { return decoded; }
     }
+    if opcode == 0x0f && !fs && !word && repeat == 0 && rex == 0 && second == 0xae &&
+       (code[offset] == 0xe8 || code[offset] == 0xf0 || code[offset] == 0xf8) {
+        return Instruction { length: offset + 1 }; // LFENCE, MFENCE, SFENCE
+    }
+    if opcode == 0x0f && !fs && repeat == 0 && (code[offset] & 0xc0) == 0xc0 &&
+       (second == 0x51 || second == 0x58 || second == 0x59 || (second >= 0x5c && second <= 0x5f)) {
+        return Instruction { length: offset + 1 }; // packed XMM arithmetic
+    }
+    if opcode == 0x0f && second == 0x5b && (repeat == 0 || repeat == 0xf3) && !fs &&
+       (code[offset] & 0xc0) == 0xc0 {
+        return Instruction { length: offset + 1 }; // CVTDQ2PS, CVTPS2DQ, CVTTPS2DQ
+    }
     let group = (code[offset] >> 3) & 7;
     if repeat == 0xf3 && opcode == 0x0f && second == 0x1e && (code[offset] & 0xf8) == 0xc8 {
         return Instruction { length: offset + 1, op: .ReadShadowStack, intercept: true };
+    }
+    if !fs && !word && repeat == 0 && opcode == 0x0f && second == 0x18 && group <= 3 {
+        let operand = next_operand(code, offset, rex, 1, false);
+        if operand.location != .Memory { return Instruction {}; }
+        // A prefetch is a hint. Consume the entire address encoding without
+        // passing a guest-selected pointer to the host.
+        return Instruction { length: offset, op: .Prefetch, intercept: true };
     }
     if !fs && repeat == 0 && opcode == 0x0f && second == 0x1f && group == 0 {
         let operand = next_operand(code, offset, rex, 4, false);
         return if operand.location != .None { Instruction { length: offset } } else { Instruction {} };
     }
-    let vector = opcode == 0x0f &&
+    let streaming = opcode == 0x0f && repeat == 0 && (second == 0x2b || (word && second == 0xe7));
+    let vector = streaming || opcode == 0x0f &&
         ((repeat == 0 && (second == 0x10 || second == 0x11 || second == 0x28 || second == 0x29)) ||
          ((word || repeat == 0xf3) && (second == 0x6f || second == 0x7f)));
     let scalar = opcode == 0x0f && word && (second == 0x6e || second == 0x7e);
@@ -391,12 +454,13 @@ fn decode(input: const u8[:]) -> Instruction {
     let exchange_add = opcode == 0x0f && (second == 0xc0 || second == 0xc1);
     let fx_state = opcode == 0x0f && second == 0xae && group <= 1 && !word && (rex & 8) == 0;
     let fpu_control = opcode == 0xd9 && !word && (group == 5 || group == 7);
+    let stack_pop = opcode == 0x8f && group == 0 && !word && !locked && repeat == 0;
     let stack_push = opcode == 0xff && group == 6;
     let transfer = opcode == 0xff && (group == 2 || group == 4);
     let byte_shift = opcode == 0xc0 || opcode == 0xd0 || opcode == 0xd2;
     if notrack && !transfer { return Instruction {}; }
     if vector || packed != .None { width = 16; }
-    else if transfer || stack_push || qword_load || qword_store || lane { width = 8; }
+    else if transfer || stack_pop || stack_push || qword_load || qword_store || lane { width = 8; }
     else if fpu_control { width = 2; }
     else if set_condition || byte_shift || opcode == 0x80 || opcode == 0x84 || opcode == 0x86 || opcode == 0x88 ||
             opcode == 0x8a || opcode == 0xc6 || opcode == 0xf6 || opcode == 0xfe || (compare_exchange && second == 0xb0) ||
@@ -408,6 +472,22 @@ fn decode(input: const u8[:]) -> Instruction {
     var rm = next_operand(code, offset, rex, width, fs);
     if rm.location == .None { return Instruction {}; }
     if locked && rm.location != .Memory { return Instruction {}; }
+    if stack_pop { return Instruction { length: offset, op: .Pop, dst: rm, intercept: true }; }
+    if opcode == 0x0f && word && !fs && second == 0xc5 {
+        if offset >= code.len || rm.location != .Register { return Instruction {}; }
+        reg.width = 4;
+        rm.width = 16;
+        return Instruction { length: offset + 1, op: .VectorExtractWord, dst: reg, src: rm,
+                             intercept: reg.reg == RSP, lane: ((code[offset] as u64) & 7) * 2 };
+    }
+    if opcode == 0x0f && word && !fs && second == 0xc4 {
+        // PINSRW reads the low word of a GPR or exactly two bytes of memory.
+        if offset >= code.len { return Instruction {}; }
+        rm.width = 2;
+        reg.width = 16;
+        return Instruction { length: offset + 1, op: .VectorInsertWord, dst: reg, src: rm,
+                             intercept: memory_or_stack(rm), lane: ((code[offset] as u64) & 7) * 2 };
+    }
     if shuffle_low_words {
         return if rm.location == .Register && offset < code.len { Instruction { length: offset + 1 } }
                else { Instruction {} };
@@ -493,21 +573,25 @@ fn decode(input: const u8[:]) -> Instruction {
     }
     let shift_group = group == 0 || group == 1 || group == 4 || group == 5 || group == 7;
     if !fs && (byte_shift || opcode == 0xc1 || opcode == 0xd1 || opcode == 0xd3) && shift_group {
-        if memory_or_stack(rm) { return Instruction {}; }
+        var count = Operand { location: .Immediate, width: 1, value: 1 };
         if opcode == 0xc0 || opcode == 0xc1 {
             if offset == code.len { return Instruction {}; }
+            count.value = code[offset];
             offset += 1;
+        } else if opcode == 0xd2 || opcode == 0xd3 {
+            count = register(1, 1, true);
         }
-        return Instruction { length: offset };
+        return Instruction { length: offset, op: .Shift, dst: rm, src: count, condition: group,
+                             intercept: memory_or_stack(rm) };
     }
 
     var to_register = false;
     var size: u64 = 0;
     if vector || lane || qword_store {
-        if fs { return Instruction {}; }
+        if fs || (streaming && rm.location != .Memory) { return Instruction {}; }
         if lane && rm.location == .Register && (word || (second & 1) != 0) { return Instruction {}; }
         instruction.op = .VectorMove;
-        instruction.aligned = second == 0x28 || second == 0x29 || (word && (second == 0x6f || second == 0x7f));
+        instruction.aligned = streaming || second == 0x28 || second == 0x29 || (word && (second == 0x6f || second == 0x7f));
         if lane && (second & 4) != 0 { instruction.lane = 8; }
         to_register = second == 0x6f || (!qword_store && second != 0x7f && (second & 1) == 0);
     } else if scalar || qword_load {
@@ -516,18 +600,25 @@ fn decode(input: const u8[:]) -> Instruction {
         instruction.store = scalar && second == 0x7e;
         to_register = !instruction.store;
     } else if packed != .None && !fs {
-        return Instruction { length: offset, op: packed, dst: reg, src: rm, aligned: true,
+        // UNPCKL/HPS and UNPCKL/HPD interleave the same bit lanes as
+        // PUNPCKL/HDQ and PUNPCKL/HQDQ respectively.
+        let lanes: u8 = if second == 0x14 { if word { 0x6c } else { 0x62 } }
+                        else if second == 0x15 { if word { 0x6d } else { 0x6a } }
+                        else { second };
+        let key: u64 = if packed == .VectorFloatMath { (if word { 0xf200 } else { 0xf300 }) | (second as u64) }
+                       else { lanes };
+        return Instruction { length: offset, op: packed, dst: reg, src: rm, immediate: key, aligned: true,
                              intercept: rm.location == .Memory };
     } else if !fs && word && opcode == 0x0f && rm.location == .Register &&
-              ((second >= 0x60 && second <= 0x62) || (second >= 0x64 && second <= 0x67) ||
-               (second >= 0x68 && second <= 0x6a) || second == 0x6c || second == 0x6d || second == 0x75 || second == 0x76 ||
-               second == 0xf8 || second == 0xfc) {
+              ((second >= 0x64 && second <= 0x67) || second == 0xf8 || second == 0xfc) {
         // Both operands are XMM registers for these packed integer operations.
         return Instruction { length: offset };
     } else if !fs && word && opcode == 0x0f && second == 0xd7 && rm.location == .Register && !touches_stack(reg) {
         return Instruction { length: offset };
     } else if !fs && opcode == 0x0f && rm.location == .Register && offset < code.len &&
-              (second == 0xc6 || (word && (second == 0x70 || (second == 0x73 && (group == 3 || group == 7))))) {
+              (second == 0xc6 || (word && (second == 0x70 || ((second == 0x71 || second == 0x72) &&
+               (group == 2 || group == 4 || group == 6)) ||
+               (second == 0x73 && (group == 2 || group == 3 || group == 6 || group == 7))))) {
         return Instruction { length: offset + 1 };
     } else if opcode == 0x0f && second >= 0x40 && second <= 0x4f {
         instruction.op = .ConditionalMove;
@@ -704,6 +795,36 @@ fn condition(code: u8, flags: u64) -> bool {
     return value != ((code & 1) != 0);
 }
 
+// ROL, ROR, SHL, SHR and SAR. A masked count of zero preserves every flag.
+// Iterating at most 63 bits also covers shifts wider than a byte or word.
+fn shift(group: u8, width: u64, operand: u64, amount: u64, flags: u64&) -> u64 {
+    let bits = mask(width);
+    let count = amount & (if width == 8 { 63 as u64 } else { 31 as u64 });
+    let sign = (1 as u64) << (width * 8 - 1);
+    var value = operand & bits;
+    if count == 0 { return value; }
+    var carry: u64 = 0;
+    for _ in count as i64 {
+        if group == 0 || group == 4 {
+            carry = value >> (width * 8 - 1);
+            value = ((value << 1) & bits) | (if group == 0 { carry } else { 0 });
+        } else {
+            carry = value & 1;
+            let high: u64 = if group == 1 { carry * sign } else if group == 7 { value & sign } else { 0 };
+            value = (value >> 1) | high;
+        }
+    }
+    if group >= 4 { let _ = evaluate(.Test, width, value, value, flags); }
+    flags = (flags & ~1) | carry;
+    if count == 1 {
+        let overflow = if group == 0 || group == 4 { ((value & sign) != 0) != (carry != 0) }
+                       else if group == 1 { ((value ^ (value << 1)) & sign) != 0 }
+                       else { group == 5 && (operand & sign) != 0 };
+        flags = (flags & ~0x800) | (if overflow { 0x800 } else { 0 });
+    }
+    return value;
+}
+
 fn evaluate(operation: Op, width: u64, lhs: u64, rhs: u64, flags: u64&) -> u64 {
     let bits = mask(width);
     let left = lhs & bits;
@@ -741,4 +862,34 @@ fn evaluate(operation: Op, width: u64, lhs: u64, rhs: u64, flags: u64&) -> u64 {
         if (((if subtract { different } else { ~different }) & (left ^ result)) & sign) != 0 { flags |= 2048; }
     }
     return result;
+}
+
+// BSF and BSR leave the destination unchanged on a zero input in this model.
+fn scan_bits(insn: Instruction, source: u64, flags: u64&) -> u64, bool {
+    if insn.op == .BitScan || insn.op == .CountZeros {
+        let bits = insn.src.width * 8;
+        var count = bits;
+        for offset in bits as i64 {
+            let index = if insn.store { bits - 1 - (offset as u64) } else { offset as u64 };
+            if ((source >> index) & 1) != 0 { count = offset as u64; break; }
+        }
+        if insn.op == .CountZeros {
+            flags = (flags & ~0x41) | (if source == 0 { 1 } else { 0 }) | (if count == 0 { 0x40 } else { 0 });
+            return count, true;
+        }
+        if source == 0 { flags |= 0x40; return 0, false; }
+        flags &= ~0x40;
+        return if insn.store { bits - 1 - count } else { count }, true;
+    }
+    if insn.op == .PopCount {
+        let bits = insn.src.width * 8;
+        let masked = source & mask(insn.src.width);
+        var count: u64 = 0;
+        for b in bits as i64 {
+            if ((masked >> b) & 1) != 0 { count += 1; }
+        }
+        flags = (flags & ~0x8d5) | (if masked == 0 { 0x40 } else { 0 });
+        return count, true;
+    }
+    return 0, false;
 }

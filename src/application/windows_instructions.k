@@ -149,6 +149,7 @@ fn transfer(memory: const knix_execution::GuestMemory&, state: State&, insn: kni
     if !knix_x64_code::permits_entry(code, target) ||
        knix_execution::accessible(memory, knix_execution::GuestAddress { target }, knix_execution::CAN_EXEC) == 0 { return false; }
     if (insn.flow == .Call || insn.flow == .IndirectCall) && !stack_push(memory, state, regs, next_ip) { return false; }
+    if insn.flow == .Return { regs[knix_windows_gate::RSP] += insn.immediate; }
     regs[knix_windows_gate::RIP] = target;
     return true;
 }
@@ -173,7 +174,44 @@ fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code
         var destination: u8[16] = [0; 16];
         knix_windows_code::read(code, address, source[..]);
         knix_win::read_native_bytes(destination[0], xmm, 16);
-        if insn.op == .VectorAddQwords || insn.op == .VectorSubtractQwords {
+        if insn.op == .VectorFloatMath {
+            // Use the existing scalar SSE adapter on each lane. Commit no
+            // destination lanes when an unmasked exception occurs.
+            var control: u64 = 0;
+            knix_win::read_native_words(control, context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, 4);
+            let width: u64 = if insn.immediate >> 8 == 0xf2 { 8 } else { 4 };
+            var raised: u64 = 0;
+            for lane in (16 / width) as i64 {
+                let start = lane * (width as i64);
+                let left = knix_x64_user::unsigned_imm(destination[start..], width);
+                let right = knix_x64_user::unsigned_imm(source[start..], width);
+                var operands: u64[3] = [left, right, (control & (FX_MXCSR_MASK & ~MXCSR_EXCEPTIONS)) | MXCSR_MASK_ALL];
+                if knix_windows_gate::knix_windows_sse_scalar(insn.immediate as u32, operands) == 0 {
+                    state.fault = knix_execution::SynchronousFault { number: 4 };
+                    return false;
+                }
+                raised |= operands[2] & MXCSR_EXCEPTIONS;
+                for i in width as i64 { destination[start + i] = (operands[0] >> (8 * i)) as! u8; }
+            }
+            let updated = control | raised;
+            knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_MXCSR_OFFSET, updated, 4);
+            knix_win::copy_native_words(context + knix_windows_gate::CONTEXT_SAVED_MXCSR_OFFSET, updated, 4);
+            if (raised & ~(control >> 7)) != 0 {
+                state.fault = knix_execution::SynchronousFault { 8, floating_code(raised & ~(control >> 7)),
+                                                               next_ip - (insn.length as u64), 19 };
+                return false;
+            }
+        } else if insn.op == .VectorUnpack {
+            let opcode = insn.immediate;
+            let width: i64 = if opcode >= 0x6c { 8 } else { 1 << (opcode & 3) };
+            let start: i64 = if (opcode >= 0x68 && opcode <= 0x6a) || opcode == 0x6d { 8 } else { 0 };
+            let previous = destination;
+            for i in 8 {
+                let offset = (i / width) * 2 * width + i % width;
+                destination[offset] = previous[start + i];
+                destination[offset + width] = source[start + i];
+            }
+        } else if insn.op == .VectorAddQwords || insn.op == .VectorSubtractQwords {
             var lanes: u64[2] = [0; 2];
             for i in 2 {
                 let offset = i * 8;
@@ -183,13 +221,21 @@ fn vector_memory(memory: const knix_execution::GuestMemory&, state: State&, code
             }
             knix_win::copy_native_word_slice(xmm, lanes[..], 16);
             return true;
-        } else if insn.op == .VectorAddDwords {
-            for i in 4 {
-                let offset = i * 4;
-                let sum = knix_x64_user::unsigned_imm(destination[offset..], 4) +
-                          knix_x64_user::unsigned_imm(source[offset..], 4);
-                for j in 4 { destination[offset + j] = (sum >> (8 * j)) as! u8; }
+        } else if insn.op == .VectorAddDwords || insn.op == .VectorAddWords ||
+                  insn.op == .VectorCompareDwords || insn.op == .VectorCompareWords {
+            let width: u64 = if insn.op == .VectorAddWords || insn.op == .VectorCompareWords { 2 } else { 4 };
+            let compare = insn.op == .VectorCompareWords || insn.op == .VectorCompareDwords;
+            for i in (16 / width) as i64 {
+                let offset = i * (width as i64);
+                let left = knix_x64_user::unsigned_imm(destination[offset..], width);
+                let right = knix_x64_user::unsigned_imm(source[offset..], width);
+                let subtract = insn.immediate == 0xf9 || insn.immediate == 0xfa;
+                let result: u64 = if subtract { left - right } else if !compare { left + right }
+                                  else if left == right { 0xffffffff } else { 0 };
+                for j in width as i64 { destination[offset + j] = (result >> (8 * j)) as! u8; }
             }
+        } else if insn.op == .VectorMaxBytes {
+            for i in 16 { destination[i] = max(destination[i], source[i]); }
         } else if insn.op == .VectorMinBytes {
             for i in 16 { destination[i] = min(destination[i], source[i]); }
         } else if insn.op == .VectorAnd {
@@ -221,6 +267,10 @@ fn vector_scalar(memory: const knix_execution::GuestMemory&, state: State&, code
     }
     let value, ok = read(memory, state, code, insn.src, regs, next_ip);
     if !ok { return false; }
+    if insn.op == .VectorInsertWord {
+        knix_win::copy_native_words(xmm + insn.lane, value, 2);
+        return true;
+    }
     let packed: u64[2] = [value, 0];
     knix_win::copy_native_word_slice(xmm, packed[..], 16);
     return true;
@@ -472,13 +522,29 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
              regs: u64[:], next_ip: u64, context: u64, flags: u64&) -> bool {
     if insn.op == .CpuId { cpu_id(regs); return true; }
     // Guest shadow stacks are disabled, so RDSSP leaves the guest registers and flags intact.
-    if insn.op == .ReadShadowStack { return true; }
+    if insn.op == .ReadShadowStack || insn.op == .Prefetch { return true; }
     if insn.op == .StringDirection { state.backward = insn.store; return true; }
     if insn.op == .Exchange || insn.op == .ExchangeAdd || insn.op == .CompareExchange {
         return exchange(memory, state, code, insn, regs, next_ip, flags);
     }
     if insn.op == .CompareExchange16 {
         return compare_exchange16(memory, state, code, insn, regs, next_ip, flags);
+    }
+    if insn.op == .VectorExtractWord {
+        let xmm = context + knix_windows_gate::CONTEXT_XMM_OFFSET + (insn.src.reg as u64) * 16;
+        var value: u64 = 0;
+        knix_win::read_native_words(value, xmm + insn.lane, 2);
+        return move_to(memory, state, insn.dst, regs, next_ip, value);
+    }
+    if insn.op == .Shift {
+        let operand, ok = read(memory, state, code, insn.dst, regs, next_ip);
+        if !ok { return false; }
+        let amount = if insn.src.location == .Immediate { insn.src.value } else { regs[knix_windows_gate::RCX] };
+        var updated = flags;
+        let result = knix_x64_user::shift(insn.condition, insn.dst.width, operand, amount, updated);
+        if !move_to(memory, state, insn.dst, regs, next_ip, result) { return false; }
+        flags = updated;
+        return true;
     }
     if insn.op == .FxState { return fx_state(memory, state, code, insn, regs, next_ip, context); }
     if insn.op == .FpuControl && insn.store {
@@ -506,12 +572,14 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
         let value, ok = stack_pop(memory, state, code, regs);
         return ok && move_to(memory, state, insn.dst, regs, next_ip, value);
     }
-    if insn.op == .VectorMove || insn.op == .VectorCompareBytes || insn.op == .VectorMinBytes || insn.op == .VectorAnd ||
+    if insn.op == .VectorMove || insn.op == .VectorUnpack || insn.op == .VectorFloatMath || insn.op == .VectorCompareBytes || insn.op == .VectorCompareWords ||
+       insn.op == .VectorCompareDwords || insn.op == .VectorAddWords || insn.op == .VectorMaxBytes ||
+       insn.op == .VectorMinBytes || insn.op == .VectorAnd ||
        insn.op == .VectorAndNot || insn.op == .VectorOr || insn.op == .VectorXor ||
        insn.op == .VectorAddDwords || insn.op == .VectorAddQwords || insn.op == .VectorSubtractQwords {
         return vector_memory(memory, state, code, insn, regs, next_ip, context);
     }
-    if insn.op == .VectorScalar { return vector_scalar(memory, state, code, insn, regs, next_ip, context); }
+    if insn.op == .VectorScalar || insn.op == .VectorInsertWord { return vector_scalar(memory, state, code, insn, regs, next_ip, context); }
     if insn.op == .ScalarFloatMove || insn.op == .ScalarFloatMath || insn.op == .ScalarFloatCompare ||
        insn.op == .ScalarFromInteger || insn.op == .ScalarToInteger { return scalar_float(memory, state, code, insn, regs, next_ip, context, flags); }
     if insn.op == .Address {
@@ -529,30 +597,9 @@ fn operation(memory: const knix_execution::GuestMemory&, state: State&, code: co
         state.legacy_fx[1] = ((source >> 8) & 0x1f) as u8;
         return true;
     }
-    if insn.op == .BitScan || insn.op == .CountZeros {
-        let bits = insn.src.width * 8;
-        var count = bits;
-        for offset in bits as i64 {
-            let index = if insn.store { bits - 1 - (offset as u64) } else { offset as u64 };
-            if ((source >> index) & 1) != 0 { count = offset as u64; break; }
-        }
-        if insn.op == .CountZeros {
-            flags = (flags & ~0x41) | (if source == 0 { 1 } else { 0 }) | (if count == 0 { 0x40 } else { 0 });
-            return move_to(memory, state, insn.dst, regs, next_ip, count);
-        }
-        if source == 0 { flags |= 0x40; return true; }
-        flags &= ~0x40;
-        return move_to(memory, state, insn.dst, regs, next_ip, if insn.store { bits - 1 - count } else { count });
-    }
-    if insn.op == .PopCount {
-        let bits = insn.src.width * 8;
-        let masked = source & knix_x64_user::mask(insn.src.width);
-        var count: u64 = 0;
-        for b in bits as i64 {
-            if ((masked >> b) & 1) != 0 { count += 1; }
-        }
-        flags = (flags & ~0x8d5) | (if masked == 0 { 0x40 } else { 0 });
-        return move_to(memory, state, insn.dst, regs, next_ip, count);
+    if insn.op == .BitScan || insn.op == .CountZeros || insn.op == .PopCount {
+        let value, store = knix_x64_user::scan_bits(insn, source, flags);
+        return !store || move_to(memory, state, insn.dst, regs, next_ip, value);
     }
     if insn.op == .MoveBigEndian {
         let swapped = knix_x64_user::byte_swap(source, insn.src.width);

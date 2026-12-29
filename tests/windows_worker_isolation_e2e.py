@@ -206,14 +206,9 @@ def main() -> int:
     knix_bin = str(Path(args.knix).resolve())
     assert Path(knix_bin).is_file(), f"knix not found: {knix_bin}"
 
-    def list_ac_artifacts() -> tuple[set[str], set[str]]:
-        pkg_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Packages"
-        tmp_dir = Path(os.environ.get("TEMP", ""))
-        pkgs = {p.name for p in pkg_dir.iterdir() if p.name.lower().startswith("knix.admit.")} if pkg_dir.is_dir() else set()
-        tmps = {p.name for p in tmp_dir.iterdir() if p.name.lower().startswith("knix.admit.")} if tmp_dir.is_dir() else set()
-        return pkgs, tmps
-
-    before_pkgs, before_tmps = list_ac_artifacts()
+    # A second Knix controller can legitimately create a profile while
+    # this test runs. Identify our worker via its own staging directory.
+    packages = Path(os.environ["LOCALAPPDATA"]) / "Packages"
     with tempfile.TemporaryDirectory(prefix="knix-win-iso-") as td:
         src = Path(td) / "iso.c"
         elf = Path(td) / "iso.elf"
@@ -225,8 +220,11 @@ def main() -> int:
         )
         assert r.returncode == 0, f"zig cc failed: {r.stderr}"
 
+        stage = Path(td) / "stage"
+        stage.mkdir()
         proc = subprocess.Popen(
             [knix_bin, "worker"],
+            env=dict(os.environ, TMP=str(stage), TEMP=str(stage)),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -234,6 +232,11 @@ def main() -> int:
         try:
             hello = proc.stdout.readline()
             assert hello == b"KNIXW1\n", f"bad worker handshake: {hello!r}"
+
+            staged = list(stage.glob("knix.admit.*"))
+            assert len(staged) == 1 and staged[0].is_dir(), "missing or ambiguous worker directory"
+            profile = packages / staged[0].name
+            assert profile.is_dir(), "missing worker AppContainer profile"
 
             seen_rnd: set[str] = set()
             steps = [
@@ -273,12 +276,9 @@ def main() -> int:
                 proc.terminate()
                 proc.wait(timeout=5)
 
-    after_pkgs, after_tmps = list_ac_artifacts()
-    leaked_pkgs = sorted(after_pkgs - before_pkgs)
-    leaked_tmps = sorted(after_tmps - before_tmps)
-    assert not leaked_pkgs and not leaked_tmps, (
-        f"AppContainer/TEMP leak detected: pkgs={leaked_pkgs} tmps={leaked_tmps}"
-    )
+        assert proc.returncode == 0, f"worker shutdown failed: {proc.returncode}"
+        assert not profile.exists(), f"AppContainer profile still present: {profile.name}"
+        assert not list(stage.glob("knix.admit.*")), "worker staging directory still present"
     print(f"[WIN-WORKER-ISO] PASS {len(seen_rnd)} warm invocations (data/bss/mmap/fd/env/AT_RANDOM/fork/mprotect/interleave, 0 AC/TEMP leaks)")
     return 0
 

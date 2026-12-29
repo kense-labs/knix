@@ -7,22 +7,27 @@ if [ -n "${KNIX_K:-}" ]; then
     printf '%s\n' "$KNIX_K"
     exit 0
 fi
-version=0.8.3
+version=0.9.3
 case "$(uname -s)/$(uname -m)" in
     Darwin/arm64)
         target=macos-arm64-core
-        compiler_digest=b1aab89eae083523efe3b0a2ac04912fd1b786e3c7c22d42a8c516bfa0f0f7c5
-        digest=006050e44d5a1a729a3da52ae12bd4560f5e88c4573c25bb13040137d58b088e
+        compiler_digest=c70f0a82525b1261c842d4f8a9dc2d38d457d4502e54b0aecd73ff571b87660d
+        digest=a5f6520a0a7b632710cbf24269aa861618ad2ee3dd96ff7da4af0e20e16a1ded
+        ;;
+    Darwin/x86_64)
+        target=macos-x64
+        compiler_digest=cdeed6fa7e9743408803a1b1ba9fe3e13cd4a833d42aefa68198071fb50de5d8
+        digest=00fead41106d7e7e1239ae71e0fff054a2dbbe0d5c6e51e532a5de50615aaf80
         ;;
     Linux/x86_64)
         target=linux-x64
-        compiler_digest=5d2d0a6025e41c30c262a932ba0029d1fca8e977b5e386fea7bc41473b16331e
-        digest=e14d868ac432f4f6ad74ab97cee197c2bb3ca20fbca2fe8409323cc31e270bec
+        compiler_digest=bccc82cf3c6a7f0b529ac9bca78a0863b3a47e58daf1786881d9de8e216909fc
+        digest=24896a7236b79b36f4057c403b727989a39152d675a0a26289f5a1866cb8e264
         ;;
     Linux/aarch64)
         target=linux-arm64-cloud
-        compiler_digest=69982bde9679d8cea9328ad58c03fbb4f6b5ce9b5f87731a586e3e31653d7234
-        digest=38e0f7b5dd0f8082669fb24554feb8126c6d2d0b2c710ee6ce81057417db9c0c
+        compiler_digest=85648f22e44b9bd1fc3d3c97cc243266942bed2b1bac50db8b61caa55d844238
+        digest=b22d88987ba652363268f08ac37eca05b755223fa61106c260dd3b473ee80fd1
         ;;
     *)
         printf 'No pinned K bundle for %s/%s\n' "$(uname -s)" "$(uname -m)" >&2

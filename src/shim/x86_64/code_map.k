@@ -142,6 +142,17 @@ fn instruction_at(map: const CodeMap&, address: u64) -> knix_x64_user::Instructi
     return instruction;
 }
 
+// Generated text can contain embedded literals and metadata. Decode reached
+// blocks with the same bounds and instruction checks as deferred ELF text.
+fn index_generated(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
+    if code.len == 0 || map.regions.len == MAX_CODE_REGIONS || map.prepared.len != 0 { return false; }
+    let begin = map.original.len;
+    resize_marks(map, begin + code.len);
+    map.original.append(code);
+    map.regions.push(Region { address, begin, code.len, true });
+    return true;
+}
+
 fn index(map: CodeMap&, address: u64, code: const u8[:]) -> bool {
     if code.len == 0 || map.regions.len == MAX_CODE_REGIONS { return false; }
     let begin = map.original.len;
@@ -190,7 +201,12 @@ fn seal(map: CodeMap&, patch_text: bool = true) -> bool {
             if insn.flow == .Jump || insn.flow == .Branch || insn.flow == .Call {
                 if mark_at(map, next + (insn.displacement as! u64)) == 0 { return false; }
             }
-            if offset + insn.length == end && falls_through(insn.flow) && mark_at(map, next) == 0 { return false; }
+            // An SFI syscall always exits the translated block. A returning
+            // call has its next IP independently checked by the dispatcher.
+            let returns_to_host = !patch_text && insn.flow == .Syscall;
+            if offset + insn.length == end && !returns_to_host && falls_through(insn.flow) && mark_at(map, next) == 0 {
+                return false;
+            }
             offset += insn.length;
         }
     }

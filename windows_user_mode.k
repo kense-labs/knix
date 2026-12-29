@@ -129,8 +129,17 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs: u8[:][:], s
         write_stderr("knix: cannot read ELF image\n");
         return 126;
     }
+    var ro_mounts = knix_ro_mounts::RoMounts {};
+    var dirs: u8[:][>..] = [];
+    var writable: u64 = 0;
+    if !knix_windows_grants::prepare(ro_mounts, dirs, ro_dirs, rw_dirs, workspace.len != 0, writable) {
+        write_stderr("knix: invalid directory mount\n");
+        return 126;
+    }
     var packed: u8[>..] = [];
-    for arg in argv {
+    knix_windows_grants::guest_executable(argv[0], dirs[..], packed);
+    packed.push(0);
+    for arg in argv[1..] {
         packed.append(arg);
         packed.push(0);
     }
@@ -146,13 +155,6 @@ fn run(argv: u8[:][:], inputs: u8[:][:], ro_dirs: u8[:][:], rw_dirs: u8[:][:], s
     if packed.len > knix_stack::MAX_ARG_BYTES || packed_env.len > knix_stack::MAX_ARG_BYTES ||
        knix_stack::stack_size(argv) == 0 {
         write_stderr("knix: guest arguments exceed the initial stack limits\n");
-        return 126;
-    }
-    var ro_mounts = knix_ro_mounts::RoMounts {};
-    var dirs: u8[:][>..] = [];
-    var writable: u64 = 0;
-    if !knix_windows_grants::prepare(ro_mounts, dirs, ro_dirs, rw_dirs, workspace.len != 0, writable) {
-        write_stderr("knix: invalid directory mount\n");
         return 126;
     }
     var files = knix_resources::VirtualFiles {};

@@ -4,6 +4,8 @@
 
 Knix 是使用 K 语言独立实现的库操作系统，可在 **Linux（x86-64 / AArch64）**、**macOS Apple Silicon（AArch64，Seatbelt + AArch64 SFI）** 与 **Windows x64（AppContainer + Win32 用户态 API）** 宿主上零硬件虚拟化原生运行标准 Linux ELF 程序。Windows 11 和 Windows Server 2025 上均已验证动态链接样例、显式授权的 glibc 解释器和线程局部存储。Knix 直接在宿主上构建、运行和测试。
 
+实验性的 Intel Mac 后端已支持目录读写授权、来宾进程、协作式线程和回环服务。新版的 x86-64 回归在 Apple Silicon 上通过 Rosetta 运行，Intel Mac 实机仍待复测。详见[测试记录与复跑方法](docs/native-x64-validation.zh-CN.md)。
+
 ## 测试候选版
 
 Linux 上多个控制器访问同一 SQLite 数据库时，使用 `--rw-exclusive HOST_DIRECTORY` 保护工作区。普通 `--rw` 不提供跨控制器的数据库写锁。请先阅读[独占范围与限制](docs/operator-policy.zh-CN.md#工作区独占)。

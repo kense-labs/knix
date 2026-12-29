@@ -1,0 +1,182 @@
+{
+  "base": "99c1cba",
+  "release_accepted": false,
+  "linux_reference": {
+    "file": "zorin.jsonl",
+    "knix_sha256": null,
+    "passed": 70,
+    "total": 70,
+    "groups": {
+      "basic": [
+        21,
+        21
+      ],
+      "workflows": [
+        45,
+        45
+      ],
+      "services": [
+        4,
+        4
+      ]
+    },
+    "failed": [],
+    "arch_recorded": false
+  },
+  "windows_4090": {
+    "file": "4090.jsonl",
+    "knix_sha256": "5d0a482de6c0c7cfcd4daefa03cf116aa74b9362c0ac34c032ca7a7e1e7af6b1",
+    "passed": 70,
+    "total": 70,
+    "groups": {
+      "basic": [
+        21,
+        21
+      ],
+      "workflows": [
+        45,
+        45
+      ],
+      "services": [
+        4,
+        4
+      ]
+    },
+    "failed": []
+  },
+  "macpro": null,
+  "rosetta_arm64_local": {
+    "file": "rosetta.jsonl",
+    "knix_sha256": "3b7606e56cb44249b5bdccf67768325068234d7d9cb6535c0e6b417ade4da3c9",
+    "passed": 70,
+    "total": 70,
+    "groups": {
+      "basic": [
+        21,
+        21
+      ],
+      "workflows": [
+        45,
+        45
+      ],
+      "services": [
+        4,
+        4
+      ]
+    },
+    "failed": []
+  },
+  "worker": {
+    "file": "4090-worker.jsonl",
+    "host": "Windows",
+    "mode": "worker",
+    "knix_sha256": "5d0a482de6c0c7cfcd4daefa03cf116aa74b9362c0ac34c032ca7a7e1e7af6b1",
+    "startup_ms": 573.985,
+    "warmups": 1,
+    "repeat": 20,
+    "limit_ms": 20,
+    "p95_ms": {
+      "true": 45.766,
+      "false": 47.227,
+      "echo": 53.052,
+      "printf": 56.732,
+      "cat": 55.462,
+      "wc": 57.032,
+      "head": 55.015,
+      "sort": 64.823,
+      "uniq": 56.909,
+      "uname": 54.717
+    },
+    "passed": false
+  },
+  "standalone": {
+    "file": "4090-standalone.jsonl",
+    "host": "Windows",
+    "mode": "standalone",
+    "knix_sha256": "5d0a482de6c0c7cfcd4daefa03cf116aa74b9362c0ac34c032ca7a7e1e7af6b1",
+    "startup_ms": null,
+    "warmups": 1,
+    "repeat": 20,
+    "limit_ms": 250,
+    "p95_ms": {
+      "true": 4427.622,
+      "false": 4437.781,
+      "echo": 4470.098,
+      "printf": 4945.2,
+      "cat": 2842.0,
+      "wc": 2897.943,
+      "head": 2850.286,
+      "sort": 2884.478,
+      "uniq": 2858.195,
+      "uname": 2907.243
+    },
+    "passed": false
+  },
+  "diagnostics": {
+    "phases": {
+      "file": "4090-phases.jsonl",
+      "count": 16
+    },
+    "exit": {
+      "file": "4090-exit.jsonl",
+      "count": 12
+    },
+    "ticks": {
+      "file": "4090-ticks.jsonl",
+      "count": 10
+    },
+    "instrumented_binary_sha256": "896a58d83c09da7afdb8685486a68e274c7bbecf6469e1b0fb3d10efbbfcc522",
+    "base_binary_sha256": "0b4f39efe5aa3da357311493b40855274e5483c720098c02d8b42d9d7d169cb0"
+  },
+  "rosetta_first_run": {
+    "file": "rosetta-first.jsonl",
+    "knix_sha256": "3b7606e56cb44249b5bdccf67768325068234d7d9cb6535c0e6b417ade4da3c9",
+    "passed": 69,
+    "total": 70,
+    "groups": {
+      "basic": [
+        20,
+        21
+      ],
+      "workflows": [
+        45,
+        45
+      ],
+      "services": [
+        4,
+        4
+      ]
+    },
+    "failed": [
+      "python-json"
+    ]
+  },
+  "supplementary": {
+    "4090": {
+      "file": "4090-extras.jsonl",
+      "passed": 9,
+      "total": 9
+    },
+    "rosetta": {
+      "file": "rosetta-extras.jsonl",
+      "passed": 9,
+      "total": 9
+    }
+  },
+  "worker_isolation": {
+    "file": "4090-worker-isolation.txt",
+    "rounds": 3,
+    "checks_per_round": 27,
+    "binary_sha256": "5d0a482de6c0c7cfcd4daefa03cf116aa74b9362c0ac34c032ca7a7e1e7af6b1"
+  },
+  "strict_native_pair": false,
+  "release_blockers": [
+    "missing Intel Mac run",
+    "missing new Linux host metadata",
+    "performance",
+    "service lifetime",
+    "networking",
+    "package management",
+    "sustained load"
+  ]
+}

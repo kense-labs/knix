@@ -270,6 +270,11 @@ fn operate(memory: const knix_execution::GuestMemory&, files: const knix_resourc
            query.operation == protocol::SET_OWNER { return 0; }
         file = knix_windows_parity::memfd_metadata(memfds, entry.resource, mount.identity.uid, mount.identity.gid);
     } else if workspace::mounted(entry.kind) {
+        // A colon is valid in a Linux name but cannot name a projected
+        // directory entry. Never pass it to NT as an alternate data stream.
+        if by_path && (query.operation == protocol::STAT || query.operation == protocol::ACCESS) {
+            for byte in path { if byte == 58 { return knix_abi::ERR_NOENT; } }
+        }
         let native = workspace::query(mount, query.operation, entry.resource as u64, path, by_path,
                                       location.require_directory, query.argument, query.extra);
         if native.result == knix_abi::ERR_NOENT && by_path && !location.require_directory &&

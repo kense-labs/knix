@@ -228,26 +228,40 @@ fn sync(memory: const knix_execution::GuestMemory&, mount: const knix_workspace_
 fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
          table: const knix_resources::DescriptorTable&, files: const knix_resources::VirtualFiles&,
          frame: const u64[:], mount: const knix_workspace_files::Mount&, backings: shared::Backings&,
-         memfds: knix_windows_parity::MemFds&) -> i64, bool {
+         memfds: knix_windows_parity::MemFds&, existing: u64 = 0) -> i64, bool {
     var proposed = knix_execution::GuestMemory {};
     let ws_exec = knix_workspace_files::installed(mount) && mount.ro_mounts.records.len > 0;
-    let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount), true, ws_exec);
+    let change, validation = knix_pages::plan_change(memory, table, frame, proposed, knix_workspace_files::installed(mount), true, ws_exec, true);
     if validation < 0 || change.range.limit == 0 { return validation, true; }
 
     let range = change.range;
     let length = range.limit - range.start;
     let executable = (change.permissions & knix_execution::CAN_EXEC) != 0;
-    let removes_code = change.action != knix_pages::PROTECT || !executable;
-    if change.action == knix_pages::PROTECT && executable &&
-       knix_execution::arena_access(memory.arena, range.start, knix_execution::CAN_EXEC) < length {
-        return knix_abi::ERR_ACCES, true;
-    }
-
+    let sealing = change.action == knix_pages::PROTECT && executable &&
+        knix_execution::arena_access(memory.arena, range.start, knix_execution::CAN_EXEC) < length;
+    let removes_code = change.action != knix_pages::PROTECT || !executable || sealing;
     var addition = knix_x64_code::CodeMap { time_slicing: code.time_slicing };
+    if sealing {
+        // All guest threads are parked. Only read committed private data.
+        // Host pages remain non-executable, including after the RX transition.
+        if change.permissions != (knix_execution::CAN_READ | knix_execution::CAN_EXEC) ||
+           !knix_execution::private_anonymous(memory.arena, range) ||
+           knix_execution::arena_access(memory.arena, range.start, knix_execution::CAN_READ) < length {
+            return knix_abi::ERR_ACCES, true;
+        }
+        if length > (knix_execution::MAX_IMAGE_BYTES as u64) { return knix_abi::ERR_NOMEM, true; }
+        var bytes: u8[>..] = [];
+        bytes.resize(length as i64, 0);
+        knix_win::read_native_bytes(bytes[0], range.start, length);
+        if !knix_x64_code::index_generated(addition, range.start, bytes[..]) {
+            return knix_abi::ERR_ACCES, true;
+        }
+    }
     var remaining = code.regions.len;
     if removes_code {
         remaining = knix_x64_code::count_after_removal(code, range);
         if remaining < 0 { return knix_abi::ERR_ACCES, true; }
+        if remaining + addition.regions.len > knix_x64_code::MAX_CODE_REGIONS { return knix_abi::ERR_NOMEM, true; }
     }
 
     if change.action == knix_pages::PROTECT && (change.permissions & knix_execution::CAN_WRITE) != 0 {
@@ -255,7 +269,7 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
             if !knix_execution::overlaps(binding.pages, range) { continue; }
             let index = shared::lease_index(backings, binding.lease);
             if index < 0 { return 0, false; }
-            if !backings.leases[index].writable { return knix_abi::ERR_ACCES, true; }
+            if binding.read_only || !backings.leases[index].writable { return knix_abi::ERR_ACCES, true; }
         }
     }
     if change.replace != 0 || change.action == knix_pages::UNMAP {
@@ -269,7 +283,12 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
         if proposed.shared_ranges.entries.len == 128 { return knix_abi::ERR_NOMEM, true; }
         var lease_first: u64 = 0;
         var result: i64 = 0;
-        if change.memfd >= 0 {
+        if existing != 0 {
+            let index = shared::lease_index(backings, existing);
+            if index < 0 || backings.leases[index].ipc.size == 0 ||
+               backings.leases[index].pages * shared::PAGE != length { return knix_abi::ERR_INVAL, true; }
+            result = existing as i64;
+        } else if change.memfd >= 0 {
             result = knix_windows_parity::memfd_ensure_shared(memfds, backings, change.memfd, change.offset + length,
                                                               (change.permissions & knix_execution::CAN_WRITE) != 0);
             lease_first = change.offset / knix_execution::PAGE_SIZE;
@@ -280,7 +299,8 @@ fn apply(memory: knix_execution::GuestMemory&, code: knix_x64_code::CodeMap&,
                                       length / knix_execution::PAGE_SIZE, change.writable);
         }
         if result < 0 { return result, true; }
-        proposed.shared_ranges.entries.push(knix_execution::SharedRange { range, result as u64, lease_first });
+        let read_only = existing != 0 && (change.permissions & knix_execution::CAN_WRITE) == 0;
+        proposed.shared_ranges.entries.push(knix_execution::SharedRange { range, result as u64, lease_first, read_only });
         if (change.replace != 0 && !knix_windows_page_reservation::clear(range.start, range.limit)) ||
            !refresh_shared(proposed, backings, true) { return 0, false; }
     } else if change.action == knix_pages::MAP {

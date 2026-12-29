@@ -22,6 +22,8 @@ struct Registration {
     seen_reads: u64 = 0,
     seen_writes: u64 = 0,
     signal_group: i32 = 0,
+    exclusive: bool = false,
+    last_grant: u64 = 0,
 }
 
 struct EventPolls {
@@ -91,10 +93,26 @@ fn permits_nesting(polls: const EventPolls&, owner: i64, target: i64) -> bool {
     return above + 1 + below <= MAX_LINKS;
 }
 
+// A shared listener may belong to several independent worker epolls.
+// Keep the selected watch through a readiness interval, then prefer the
+// least recently selected owner when the next connection arrives.
+fn exclusive_owner(polls: const EventPolls&, index: i64, events: u32) -> bool {
+    let watch = polls.registrations[index];
+    if !watch.exclusive || (events & watch.interest) == 0 { return true; }
+    var chosen: i64 = -1;
+    for other, i in polls.registrations {
+        if !other.exclusive || !other.enabled || other.target != watch.target ||
+           other.target_identity != watch.target_identity || (other.interest & events) == 0 { continue; }
+        if (other.current & events) != 0 { return i == index; }
+        if chosen < 0 || other.last_grant < polls.registrations[chosen].last_grant { chosen = i; }
+    }
+    return chosen == index;
+}
+
 fn refresh(polls: EventPolls&, index: i64, events: u32, readable: u32, writable: u32, reads: u64, writes: u64, wake: u32 = 0) {
     let watch: Registration& = polls.registrations[index];
     if !watch.enabled { return; }
-    let reported = events & watch.interest;
+    let reported = if exclusive_owner(polls, index, events) { events & watch.interest } else { 0 as u32 };
     let arrived = (reported & ~watch.current) != 0 ||
                   (wake & watch.interest) != 0 ||
                   ((reported & readable) != 0 && reads != watch.seen_reads) ||
@@ -108,6 +126,7 @@ fn refresh(polls: EventPolls&, index: i64, events: u32, readable: u32, writable:
     }
     if arrived { polls.notifications[watch.owner] += 1; }
     if !watch.edge || arrived { enqueue(polls, index); }
+    if watch.exclusive && arrived { watch.last_grant = polls.sequence; }
 }
 
 fn enqueue(polls: EventPolls&, index: i64) {

@@ -1,0 +1,16 @@
+{"case":"version","spawn_ms":237.12,"total_ms":2304.67}
+{"case":"standalone","spawn_ms":214.25,"total_ms":2862.06,"first_profile_end_ms":291.93,"cleanup_end_ms":844.11,"after_cleanup_ms":2017.95}
+{"case":"version","spawn_ms":260.77,"total_ms":2317.06}
+{"case":"standalone","spawn_ms":282.18,"total_ms":3144.05,"first_profile_end_ms":355.52,"cleanup_end_ms":1129.22,"after_cleanup_ms":2014.83}
+{"case":"version","spawn_ms":247.24,"total_ms":2291.56}
+{"case":"standalone","spawn_ms":300.1,"total_ms":3050.38,"first_profile_end_ms":414.45,"cleanup_end_ms":1030.85,"after_cleanup_ms":2019.54}
+{"case":"version","spawn_ms":231.73,"total_ms":2274.44}
+{"case":"standalone","spawn_ms":203.56,"total_ms":2851.08,"first_profile_end_ms":266.99,"cleanup_end_ms":817.78,"after_cleanup_ms":2033.3}
+{"case":"version","spawn_ms":237.4,"total_ms":2296.15}
+{"case":"standalone","spawn_ms":667.18,"total_ms":3401.25,"first_profile_end_ms":754.45,"cleanup_end_ms":1389.27,"after_cleanup_ms":2011.99}
+{"case":"version","spawn_ms":215.61,"total_ms":2262.44}
+{"case":"standalone","spawn_ms":256.39,"total_ms":3148.06,"first_profile_end_ms":327.61,"cleanup_end_ms":1136.57,"after_cleanup_ms":2011.49}
+{"case":"version","spawn_ms":247.63,"total_ms":2295.75}
+{"case":"standalone","spawn_ms":257.35,"total_ms":3164.35,"first_profile_end_ms":355.74,"cleanup_end_ms":1143.02,"after_cleanup_ms":2021.34}
+{"case":"version","spawn_ms":369.2,"total_ms":3435.79}
+{"case":"standalone","spawn_ms":223.94,"total_ms":856.09,"first_profile_end_ms":295.36,"cleanup_end_ms":848.3,"after_cleanup_ms":7.79}

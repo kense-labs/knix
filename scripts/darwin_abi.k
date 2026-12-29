@@ -571,7 +571,73 @@ fn main() {
     // open is variadic and takes no vector arguments in this call.
     emit("knix_darwin_open", "xorl %eax, %eax\njmp _open");
     emit("knix_darwin_fstat", "jmp _fstat$INODE64");
+    emit("knix_darwin_fstatfs", "jmp _fstatfs$INODE64");
+    emit("knix_darwin_clock_getres", "jmp _clock_getres");
     emit("knix_darwin_pread", "jmp _pread");
     emit("knix_darwin_errno", "subq $8, %rsp\ncallq ___error\nmovl (%rax), %eax\naddq $8, %rsp\nretq");
+    let intel_syms = [
+        "mmap", "mprotect", "munmap", "clock_gettime", "nanosleep", "getentropy", "getpid", "getppid", "getsid", "tcgetpgrp",
+        "sandbox_init", "sandbox_free_error", "realpath", "fork", "waitpid", "setitimer", "write", "read", "pwrite", "lseek",
+        "close", "ftruncate", "fchmod", "fsync", "mkdirat", "unlinkat", "renameat",
+        "readlinkat", "dup", "closedir", "poll", "flock", "linkat", "pipe", "setpgid", "kill",
+        "socket", "socketpair", "connect", "bind", "listen", "accept", "getsockname", "getpeername",
+        "send", "recv", "sendto", "recvfrom", "shutdown", "setsockopt", "getsockopt"
+    ];
+    for sym in intel_syms { emit(str("knix_darwin_", sym), str("jmp _", sym)); }
+    emit("knix_darwin_geteuid", "jmp _geteuid");
+    emit("knix_darwin_fstatat", "jmp _fstatat$INODE64");
+    emit("knix_darwin_fstat_full", "jmp _fstat$INODE64");
+    emit("knix_darwin_fdopendir", "jmp _fdopendir$INODE64");
+    emit("knix_darwin_readdir", "jmp _readdir$INODE64");
+    emit("knix_darwin_openat", "xorl %eax, %eax\njmp _openat");
+    emit("knix_darwin_self_port", "movq _mach_task_self_@GOTPCREL(%rip), %rax\nmovl (%rax), %eax\nretq");
+    emit("knix_darwin_remap", "jmp _mach_vm_remap");
+    emit("knix_darwin_pipe_bytes", "xorl %eax, %eax\njmp _ioctl");
+    emit("knix_darwin_wait_child", "jmp _wait4");
+    emit("knix_darwin_child_event", "jmp _waitid");
+    // Darwin msghdr at rsp, iovec at rsp+48, caller control at rsp+64.
+    emit("knix_darwin_unix_msg", """
+    subq $72, %rsp
+    movq %r8, 64(%rsp)
+    movq %rsi, 48(%rsp)
+    movq %rdx, 56(%rsp)
+    movq $0, (%rsp)
+    movq $0, 8(%rsp)
+    leaq 48(%rsp), %rax
+    movq %rax, 16(%rsp)
+    movq $1, 24(%rsp)
+    xorl %eax, %eax
+    cmpl $0, (%r8)
+    je 3f
+    leaq 8(%r8), %rax
+    3:
+    movq %rax, 32(%rsp)
+    movl (%r8), %eax
+    movq %rax, 40(%rsp)
+    movq %rsp, %rsi
+    movl %ecx, %edx
+    testl %r9d, %r9d
+    jz 1f
+    callq _sendmsg
+    jmp 2f
+    1:
+    callq _recvmsg
+    movq 64(%rsp), %r8
+    movq 40(%rsp), %rcx
+    movq %rcx, (%r8)
+    2:
+    addq $72, %rsp
+    retq
+    """);
+    emit("knix_darwin_compare_exchange", "movq %rsi, %rax\nlock cmpxchgq %rdx, (%rdi)\nretq");
+    emit("knix_darwin_load_word", "movq (%rdi), %rax\nretq");
+    emit("knix_darwin_adjust_quota", "movq %rsi, %rax\nlock xaddq %rax, (%rdi)\nretq");
+    emit("knix_darwin_fcntl_arg", "xorl %eax, %eax\njmp _fcntl");
+    emit("knix_darwin_fcntl_lock", "xorl %eax, %eax\njmp _fcntl");
+    emit("knix_darwin_fcntl_buffer", "xorl %eax, %eax\njmp _fcntl");
+    emit("knix_darwin_zero_mem", "movq %rsi, %rdx\nxorl %esi, %esi\njmp _memset");
+    emit("knix_darwin_write_mem", "jmp _memcpy");
+    emit("knix_darwin_read_mem", "jmp _memcpy");
+    emit("knix_darwin_fast_exit", "jmp __exit");
     write_stdout("#else\n#error Knix macOS inspection requires arm64 or x86-64\n#endif\n");
 }

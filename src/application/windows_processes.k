@@ -14,6 +14,8 @@ import application.windows_io;
 import application.windows_net;
 import application.windows_parity;
 import application.windows_readiness;
+import application.windows_ready_sources;
+import shim.linux_x86_64.readiness;
 import application.windows_signals;
 import application.windows_signal_fds;
 import application.windows_shared_memory;
@@ -62,6 +64,7 @@ root struct Session {
     workspace: knix_workspace_files::Mount = knix_workspace_files::Mount {},
     backings: shared::Backings = shared::Backings {},
     next_futex_order: u64 = 1,
+    async_sockets: bool = false,
     realtime_scheduling: bool = false,
     realtime_queue: knix_execution::RunQueue = knix_execution::RunQueue {},
     realtime_check_at: i64 = 0,
@@ -491,6 +494,43 @@ fn handoff_priority(processes: const knix_execution::ProcessRegistry&, active: i
         if process.pid == 0 || process.exited { continue; }
         let threads: knix_execution::ThreadGroup& = if slot == active { group } else { banks[slot].process.threads.group };
         knix_execution::handoff_priority_wait(threads, key, successor, status);
+    }
+}
+
+// F_SETOWN and O_ASYNC belong to the open description, including copies
+// inherited across fork. Only Unix sockets have local peer transitions.
+fn socket_owner(session: Session&, process: const Process&, banks: const ParkedProcess[:],
+                number: u64, command: u64, argument: u64) -> i64 {
+    let fd = knix_resources::GuestFd { (number & 0xffffffff) as i64 };
+    let index = knix_resources::slot(session.table, fd);
+    if index < 0 { return knix_abi::ERR_BADF; }
+    if session.table.descriptions[index].kind != .UnixSocket { return knix_abi::ERR_INVAL; }
+    if command == 9 { return session.table.descriptions[index].async_pid; }
+    if (argument & 0xffffffff) > 0x7fffffff { return knix_abi::ERR_INVAL; }
+    let pid = (argument & 0xffffffff) as i32;
+    if pid != 0 && process_slot(session, process, banks, pid) < 0 { return knix_abi::ERR_SRCH; }
+    session.table.descriptions[index].async_pid = pid;
+    session.table.descriptions[index].async_ready = 0;
+    if pid != 0 { session.async_sockets = true; }
+    return 0;
+}
+
+fn notify_async_sockets(session: Session&, process: Process&, banks: ParkedProcess[:],
+                        pipes: const knix_pipes::Pipes&, terminals: const knix_terminals::Terminals&,
+                        sockets: const knix_unix_sockets::UnixSockets&) {
+    session.async_sockets = false;
+    for index in knix_resources::FD_LIMIT {
+        let file = session.table.descriptions[index];
+        if file.references == 0 || file.async_pid == 0 || file.kind != .UnixSocket { continue; }
+        session.async_sockets = true;
+        let events = knix_windows_ready_sources::events(session.table, pipes, terminals, sockets, session.event_polls, index);
+        let ready = events & (knix_ready_abi::POLLIN | knix_ready_abi::POLLHUP | knix_ready_abi::POLLERR);
+        session.table.descriptions[index].async_ready = ready;
+        if (file.status_flags & 0x2000) == 0 || (ready & ~file.async_ready) == 0 { continue; }
+        let owner = process_slot(session, process, banks, file.async_pid);
+        if owner >= 0 {
+            let _ = send_signal(session, process, banks, owner, 0, knix_execution::PendingSignal { number: 29 });
+        }
     }
 }
 
@@ -1023,7 +1063,10 @@ fn reap_shared(session: Session&, group: const knix_execution::ThreadGroup&, ban
         }
     }
     for i in retained.len {
-        if !retained[i] { shared::release(session.backings, session.workspace, i); }
+        let ipc = session.backings.leases[i].ipc;
+        if !retained[i] && (ipc.size == 0 || ipc.removed) {
+            shared::release(session.backings, session.workspace, i);
+        }
     }
 }
 

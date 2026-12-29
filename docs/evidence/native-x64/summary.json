@@ -1,0 +1,116 @@
+{
+  "base": "99c1cba",
+  "compiler": "K 0.9.3",
+  "inputs_sha256": "f9f4ffe576cba6e117b1084104a75f95a62233039d8c0cb04ace4dadf440d880",
+  "hosts": {
+    "zorin": {
+      "rows": 70,
+      "passed": 70,
+      "by_group": {
+        "basic_21": 21,
+        "workflows_45": 45,
+        "services_4": 4
+      },
+      "gate": true,
+      "errors": {},
+      "coreutils": {
+        "n": 30,
+        "median_ms": 0.7885,
+        "min_ms": 0.436,
+        "max_ms": 1.752
+      }
+    },
+    "macpro": {
+      "rows": 70,
+      "passed": 19,
+      "by_group": {
+        "basic_21": 19,
+        "workflows_45": 0,
+        "services_4": 0
+      },
+      "gate": false,
+      "errors": {
+        "compiler/assemble": "failed",
+        "compiler/compile": "failed",
+        "compiler/compile-two": "failed",
+        "compiler/link-from-assembled": "failed",
+        "compiler/link-object": "failed",
+        "compiler/link-two": "failed",
+        "compiler/preprocess": "failed",
+        "compiler/run-built": "failed",
+        "compiler/run-combined": "failed",
+        "compiler/run-from-as": "failed",
+        "compiler/run-linked": "failed",
+        "compiler/run-native-result": "failed",
+        "git/archive": "failed",
+        "git/clone": "failed",
+        "git/clone-local": "failed",
+        "git/fsck": "failed",
+        "git/push": "failed",
+        "git/restore": "failed",
+        "git/show": "failed",
+        "git/show-disambiguated": "failed",
+        "git/walk": "failed",
+        "nginx": "failed",
+        "node": "failed",
+        "pg/control": "failed",
+        "pg/psql-version": "failed",
+        "pg/single-sql": "failed",
+        "postgres": "failed",
+        "python/async": "failed",
+        "python/sqlite-extension": "failed",
+        "python/startup": "failed",
+        "python/subprocess": "failed",
+        "python/thread": "failed",
+        "redis": "failed",
+        "shell/background": "failed",
+        "shell/count": "failed",
+        "shell/env": "failed",
+        "shell/expand": "failed",
+        "shell/head": "failed",
+        "shell/ls": "failed",
+        "shell/pipeline": "failed",
+        "shell/sort": "failed",
+        "shell/stat": "failed",
+        "shell/uniq": "failed",
+        "shm": "failed",
+        "sockets": "failed",
+        "sqlite/commit": "failed",
+        "sqlite/expression": "failed",
+        "sqlite/integrity": "failed",
+        "sqlite/reopen": "failed",
+        "sqlite/rollback": "failed",
+        "sqlite/verify-commit": "failed"
+      },
+      "coreutils": {
+        "n": 30,
+        "median_ms": 66.8315,
+        "min_ms": 54.651,
+        "max_ms": 77.034
+      }
+    },
+    "4090": {
+      "rows": 70,
+      "passed": 69,
+      "by_group": {
+        "basic_21": 21,
+        "workflows_45": 45,
+        "services_4": 3
+      },
+      "gate": false,
+      "errors": {
+        "node": "failed"
+      },
+      "coreutils": {
+        "n": 30,
+        "median_ms": 1366.5,
+        "min_ms": 422.0,
+        "max_ms": 5985.0
+      }
+    }
+  },
+  "binaries": {
+    "4090": "34f0359c57bddaf4f267b2006105f71981cdeaff67c983439ba2e0cc2409abdf",
+    "macpro": "e11c9412be4c605705b39cf4aba84d23e5ff5782433127418d9adbc4e7629da6"
+  }
+}

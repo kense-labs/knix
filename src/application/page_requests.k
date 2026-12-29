@@ -27,7 +27,7 @@ struct PageChange {
 
 fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_resources::DescriptorTable&,
                frame: const u64[:], proposed: knix_execution::GuestMemory&, workspace_files: bool = false,
-               anonymous_shared: bool = false, workspace_exec: bool = false) -> PageChange, i64 {
+               anonymous_shared: bool = false, workspace_exec: bool = false, staged_code: bool = false) -> PageChange, i64 {
     proposed = memory;
     let address = frame[1];
     let length = frame[2];
@@ -39,6 +39,13 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
     if action != UNMAP {
         native_protection = frame[3];
         if native_protection > 7 { return PageChange {}, knix_abi::ERR_INVAL; }
+    }
+    // A translating backend can stage generated code as writable data.
+    // Execution is unavailable until the guest explicitly seals the bytes RX.
+    if staged_code && action == PROTECT && native_protection == 7 &&
+       knix_execution::private_anonymous(memory.arena,
+           knix_execution::arena_range(address, length, knix_execution::arena_end(memory))) {
+        native_protection = 3;
     }
     let permissions = (((native_protection & 1) << 2) | (native_protection & 2) |
                        ((native_protection & 4) >> 2)) as u32;
@@ -139,7 +146,7 @@ fn plan_change(memory: const knix_execution::GuestMemory&, table: const knix_res
         let sparse_ro = !anonymous && host_ro_slot >= 0 &&
                         (permissions & (knix_execution::CAN_WRITE | knix_execution::CAN_EXEC)) == 0 &&
                         (range.limit - range.start) > 16 * 1024 * 1024;
-        if !knix_execution::with_mapping(available, range, permissions, next, limit, sparse_ro, vlen) {
+        if !knix_execution::with_mapping(available, range, permissions, next, limit, sparse_ro, vlen, staged_code && anonymous && !shared) {
             return PageChange {}, knix_abi::ERR_NOMEM;
         }
     } else {

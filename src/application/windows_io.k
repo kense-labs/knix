@@ -22,6 +22,7 @@ let MAX_IOV: i64 = 1024;
 let IOV_SIZE: i64 = 16;
 let MAX_RW_COUNT: u64 = 0x7ffff000;
 let FIONBIO: u64 = 0x5421;
+let FIOASYNC: u64 = 0x5452;
 let FIONCLEX: u64 = 0x5450;
 let FIOCLEX: u64 = 0x5451;
 
@@ -149,15 +150,20 @@ fn flags_ioctl(table: knix_resources::DescriptorTable&, memory: const knix_execu
         knix_resources::set_close_on_exec(table, fd, request == FIOCLEX);
         return 0;
     }
-    if request != FIONBIO { return knix_abi::ERR_NOTTY; }
+    let idx = knix_resources::slot(table, fd);
+    if idx < 0 { return knix_abi::ERR_BADF; }
+    if request != FIONBIO && !(request == FIOASYNC && table.descriptions[idx].kind == .UnixSocket) {
+        return knix_abi::ERR_NOTTY;
+    }
     if knix_execution::accessible(memory, knix_execution::GuestAddress { address }, knix_execution::CAN_READ) < 4 {
         return knix_abi::ERR_FAULT;
     }
     var bytes: u8[4] = [0; 4];
     knix_windows_code::read(code, address, bytes[..]);
     let file: knix_resources::OpenFileDescription& = table.descriptions[knix_resources::slot(table, fd)];
-    file.status_flags &= ~knix_io::O_NONBLOCK;
-    if knix_elf::le32(bytes[..], 0) != 0 { file.status_flags |= knix_io::O_NONBLOCK; }
+    let bit = if request == FIOASYNC { 0x2000 as u64 } else { knix_io::O_NONBLOCK };
+    file.status_flags &= ~bit;
+    if knix_elf::le32(bytes[..], 0) != 0 { file.status_flags |= bit; }
     return 0;
 }
 

@@ -31,6 +31,8 @@ let OFF_EXIT_GUEST_IP: u32 = 0x128;
 let OFF_EXIT_TARGET: u32 = 0x130;
 let OFF_CODE_TABLE: u32 = 0x138;
 let OFF_EXIT_PATCH: u32 = 0x140;
+// Only used with a relocated main image on Darwin x86-64.
+let OFF_IMG0_BIAS: u32 = 0x148;
 let OFF_XMM: u64 = 416;
 
 let EXIT_INIT: u64 = 0;
@@ -406,7 +408,18 @@ fn is_tier1_memory_op(op: knix_x64_user::Op) -> bool {
     return op == .Move || op == .Extend || op == .Add || op == .Subtract ||
            op == .And || op == .Or || op == .Xor || op == .Compare || op == .Test ||
            op == .Increment || op == .Decrement || op == .ConditionalMove ||
-           op == .SetCondition || op == .VectorMove;
+           op == .SetCondition || op == .Shift || op == .CompareExchange ||
+           op == .Exchange || op == .ExchangeAdd || op == .ScalarFromInteger || op == .ScalarToInteger ||
+           vector_memory_op(op);
+}
+
+fn vector_memory_op(op: knix_x64_user::Op) -> bool {
+    return op == .VectorMove || op == .VectorScalar || op == .ScalarFloatMove || op == .VectorInsertWord ||
+           op == .ScalarFloatMath || op == .ScalarFloatCompare || op == .VectorUnpack || op == .VectorFloatMath ||
+           op == .VectorAnd || op == .VectorAndNot || op == .VectorOr || op == .VectorXor ||
+           op == .VectorAddQwords || op == .VectorSubtractQwords ||
+           op == .VectorCompareBytes || op == .VectorCompareWords || op == .VectorCompareDwords ||
+           op == .VectorAddWords || op == .VectorAddDwords || op == .VectorMaxBytes || op == .VectorMinBytes;
 }
 
 fn insn_reads_flags(insn: knix_x64_user::Instruction, raw: const u8[:]) -> bool {
@@ -417,7 +430,7 @@ fn insn_reads_flags(insn: knix_x64_user::Instruction, raw: const u8[:]) -> bool 
     }
     let op = insn.op;
     return op == .ConditionalMove || op == .SetCondition || op == .AddCarry ||
-           op == .SubtractBorrow || op == .Increment || op == .Decrement ||
+           op == .SubtractBorrow || op == .Increment || op == .Decrement || op == .Shift ||
            op == .LoadString || op == .MoveString || op == .StoreString;
 }
 
@@ -459,7 +472,7 @@ fn emit_inline_window_check(out: u8[>..]&, cold: ColdWindowCheck[>..]&, addr_reg
     }
 }
 
-fn emit_cold_window_checks(out: u8[>..]&, cold: const ColdWindowCheck[:]) {
+fn emit_cold_window_checks(out: u8[>..]&, cold: const ColdWindowCheck[:], relocate_main: bool) {
     var i: i64 = 0;
     while i < cold.len {
         let entry = cold[i];
@@ -492,6 +505,12 @@ fn emit_cold_window_checks(out: u8[>..]&, cold: const ColdWindowCheck[:]) {
             if entry.keep_ea {
                 if w > 1 { emit_sub_r64_imm8(out, r, (w - 1) as u8); }
                 emit_alu_r64_rsp8(out, 0x03, r, bases[idx] + bias);
+                // Bounds are checked in guest coordinates. Only the final
+                // memory operand uses the backing address, never LEA or RIP.
+                if relocate_main && idx == 1 {
+                    out.append([rex(true, r >= 8, false, false), 0x03, modrm(2, r, 4), 0x24]);
+                    push_u32(out, OFF_IMG0_BIAS + bias);
+                }
             }
             let jmp_resume = emit_jmp_rel32(out);
             patch_rel(out, jmp_resume, entry.resume_pos);
@@ -567,8 +586,9 @@ fn emit_counted_yield_check(out: u8[>..]&, target_ip: u64, flags_live: bool, yie
 
 fn emit_tier1_instruction(out: u8[>..]&, traps: TrapSite[>..]&, cold: ColdWindowCheck[>..]&,
                           insn: knix_x64_user::Instruction, raw: const u8[:], ip: u64,
-                          flags_live: bool) -> bool {
+                          flags_live: bool, relocate_main: bool) -> bool {
     let next_ip = ip + (insn.length as u64);
+    if insn.op == .Prefetch { out.push(0x90); return true; }
     let op = insn.op;
 
     // 1. LEA (Op.Address) — touches RSP or RIP; no memory access!
@@ -664,12 +684,25 @@ fn emit_tier1_instruction(out: u8[>..]&, traps: TrapSite[>..]&, cold: ColdWindow
                 return true;
             }
         }
-        if (op == .Add || op == .Subtract) && insn.dst.location == .Register && insn.dst.reg == knix_x64_user::RSP &&
+        // RSP is the trusted frame pointer in translated code. Operate on
+        // the saved guest stack pointer for variable-size stack adjustments.
+        if (op == .Subtract || op == .Add || op == .And || op == .Compare || op == .Test) &&
+           insn.dst.location == .Register && insn.dst.reg == knix_x64_user::RSP && insn.dst.width == 8 &&
+           insn.src.location == .Register && insn.src.reg != knix_x64_user::RSP && insn.src.width == 8 {
+            let src = insn.src.reg as u8;
+            let opcode: u8 = if op == .Subtract { 0x29 } else if op == .And { 0x21 }
+                             else if op == .Compare { 0x39 } else if op == .Test { 0x85 } else { 0x01 };
+            out.append([rex(true, src >= 8, false, false), opcode, modrm(1, src & 7, 4), 0x24, OFF_GUEST_RSP]);
+            return true;
+        }
+        if (op == .Add || op == .Subtract || op == .Test || op == .Compare || op == .And) &&
+           insn.dst.location == .Register && insn.dst.reg == knix_x64_user::RSP &&
            insn.dst.width == 8 && insn.src.location == .Immediate {
             let imm = insn.src.value as! i64;
             if imm >= -2147483648 && imm <= 2147483647 {
-                let group: u8 = if op == .Add { 0 } else { 5 };
-                out.append([0x48, 0x81, modrm(1, group, 4), 0x24, OFF_GUEST_RSP]);
+                let group: u8 = if op == .Subtract { 5 } else if op == .Compare { 7 } else if op == .And { 4 } else { 0 };
+                let opcode: u8 = if op == .Test { 0xf7 } else { 0x81 };
+                out.append([0x48, opcode, modrm(1, group, 4), 0x24, OFF_GUEST_RSP]);
                 push_u32(out, (insn.src.value & 0xffffffff) as u32);
                 return true;
             }
@@ -684,9 +717,14 @@ fn emit_tier1_instruction(out: u8[>..]&, traps: TrapSite[>..]&, cold: ColdWindow
     let mem = if dst_mem { insn.dst } else { insn.src };
     let other = if dst_mem { insn.src } else { insn.dst };
     if other.location == .Memory && op != .Increment && op != .Decrement { return false; }
-    if other.location == .Register && op != .VectorMove && other.reg == knix_x64_user::RSP { return false; }
+    // cvtsi2ss/cvtsi2sd with a memory source writes an XMM register.
+    // XMM4 is not the stack pointer. Keep register-only conversions that
+    // touch guest RSP on the emulated path.
+    let vector_register = vector_memory_op(op) || (op == .ScalarFromInteger && mem.location == .Memory);
+    if (op == .ScalarFromInteger || op == .ScalarToInteger) && mem.location != .Memory { return false; }
+    if other.location == .Register && !vector_register && other.reg == knix_x64_user::RSP { return false; }
 
-    let needs_rewrite = mem.reg == knix_x64_user::RSP || mem.rip_relative || mem.fs_relative;
+    let needs_rewrite = relocate_main || mem.reg == knix_x64_user::RSP || mem.rip_relative || mem.fs_relative;
     if !needs_rewrite {
         // Verbatim fast path: compute EA into scratch, check guest windows, restore scratch, emit original bytes!
         let tmp = pick_scratch(mem.reg, mem.index);
@@ -700,7 +738,7 @@ fn emit_tier1_instruction(out: u8[>..]&, traps: TrapSite[>..]&, cold: ColdWindow
     }
 
     // Rewritten fast path for [rsp + ...], [rip + ...], fs:[...]!
-    let other_reg = if other.location == .Register && op != .VectorMove { other.reg } else { -1 };
+    let other_reg = if other.location == .Register && !vector_register { other.reg } else { -1 };
     let tmp = pick_scratch(other_reg, mem.reg, mem.index);
     emit_mov_rsp8_r64(out, OFF_SAVE_SCRATCH, tmp);
     emit_effective_address(out, tmp, mem, next_ip, flags_live);
@@ -715,7 +753,7 @@ fn emit_tier1_instruction(out: u8[>..]&, traps: TrapSite[>..]&, cold: ColdWindow
 }
 
 fn translate_block(code_map: const knix_x64_code::CodeMap&, start_ip: u64, time_slicing: bool,
-                   result: BlockResult&, base_offset: u64 = 0) {
+                   result: BlockResult&, base_offset: u64 = 0, relocate_main: bool = false) {
     reset_result(result);
     let region = knix_x64_code::region_at(code_map, start_ip);
     if region.size == 0 { return; }
@@ -851,7 +889,7 @@ fn translate_block(code_map: const knix_x64_code::CodeMap&, start_ip: u64, time_
             emit_mov_rsp32_r64(result.code, OFF_SAVE_SCRATCH2, 10);
             result.traps.push(TrapSite { result.code.len as u32, ip, 11, 10 });
             result.code.append([rex(true, true, false, true), 0x8b, modrm(0, 10, 11)]); // mov r10, [r11]
-            emit_lea_base_disp(result.code, 11, 11, 8);
+            emit_lea_base_disp(result.code, 11, 11, 8 + (insn.immediate as i64));
             emit_mov_rsp8_r64(result.code, OFF_GUEST_RSP, 11);
             emit_mov_r64_r64(result.code, 11, 10);
             emit_mov_r64_rsp32(result.code, 10, OFF_SAVE_SCRATCH2);
@@ -881,7 +919,7 @@ fn translate_block(code_map: const knix_x64_code::CodeMap&, start_ip: u64, time_
             let saved_len = result.code.len;
             let saved_traps = result.traps.len;
             let saved_cold = cold.len;
-            if !emit_tier1_instruction(result.code, result.traps, cold, insn, raw, ip, flags_live[i]) {
+            if !emit_tier1_instruction(result.code, result.traps, cold, insn, raw, ip, flags_live[i], relocate_main) {
                 result.code.resize(saved_len, 0);
                 result.traps.resize(saved_traps, TrapSite {});
                 cold.resize(saved_cold, ColdWindowCheck {});
@@ -898,7 +936,7 @@ fn translate_block(code_map: const knix_x64_code::CodeMap&, start_ip: u64, time_
     }
 
     // Pass 4: emit cold window checks, yield stubs, and inter-block branch miss stubs.
-    emit_cold_window_checks(result.code, cold[..]);
+    emit_cold_window_checks(result.code, cold[..], relocate_main);
 
     for y_idx in yields.len {
         let stub = result.code.len;

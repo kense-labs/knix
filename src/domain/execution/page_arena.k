@@ -11,6 +11,7 @@ struct RuntimeRegion {
     permissions: u32 = 0,
     sparse_ro: bool = false,
     virtual_len: u64 = 0,
+    private_anon: bool = false,
 }
 
 // Metadata only. The page budget remains independent of fragmentation.
@@ -24,6 +25,7 @@ struct SharedRange {
     pages: PageRange = PageRange {},
     lease: u64 = 0,
     first: u64 = 0,
+    read_only: bool = false,
 }
 
 struct SharedRanges {
@@ -40,12 +42,12 @@ fn retain_shared_ranges(current: const SharedRanges&, removed: PageRange, next: 
         }
         if pages.start < removed.start {
             if next.entries.len == 256 { return false; }
-            next.entries.push(SharedRange { PageRange { pages.start, removed.start }, binding.lease, binding.first });
+            next.entries.push(SharedRange { PageRange { pages.start, removed.start }, binding.lease, binding.first, binding.read_only });
         }
         if pages.limit > removed.limit {
             if next.entries.len == 256 { return false; }
             let first = binding.first + (removed.limit - pages.start) / PAGE_SIZE;
-            next.entries.push(SharedRange { PageRange { removed.limit, pages.limit }, binding.lease, first });
+            next.entries.push(SharedRange { PageRange { removed.limit, pages.limit }, binding.lease, first, binding.read_only });
         }
     }
     return true;
@@ -197,6 +199,20 @@ fn arena_access(arena: const PageArena&, address: u64, permissions: u32) -> u64 
     return limit - address;
 }
 
+// Keep the backing provenance through splits and protection changes. A
+// neighbouring file, shared mapping, or heap must never inherit JIT access.
+fn private_anonymous(arena: const PageArena&, range: PageRange) -> bool {
+    if range.limit <= range.start { return false; }
+    var cursor = range.start;
+    for i in region_at_or_after(arena, cursor)..arena.regions.len {
+        let region = arena.regions[i];
+        if region.pages.start > cursor || !region.private_anon { return false; }
+        if region.pages.limit >= range.limit { return true; }
+        cursor = region.pages.limit;
+    }
+    return false;
+}
+
 fn arena_range(address: u64, length: u64, limit: u64 = ARENA_END) -> PageRange {
     let bound = if limit > VA_ARENA_END { VA_ARENA_END } else { limit };
     if address < ARENA_START || address >= bound || address % PAGE_SIZE != 0 ||
@@ -243,34 +259,34 @@ fn virtual_region_len(arena: const PageArena&, start: u64, req_len: u64) -> u64 
     return 0;
 }
 
-fn append_region(arena: PageArena&, range: PageRange, permissions: u32, sparse_ro: bool = false, virtual_len: u64 = 0) -> bool {
+fn append_region(arena: PageArena&, range: PageRange, permissions: u32, sparse_ro: bool = false, virtual_len: u64 = 0, private_anon: bool = false) -> bool {
     if range.start == range.limit { return true; }
     if arena.regions.len > 0 {
         let i = arena.regions.len - 1;
         let previous = arena.regions[i];
         if previous.pages.limit > range.start { return false; }
         if previous.pages.limit == range.start && previous.permissions == permissions &&
-           previous.sparse_ro == sparse_ro && previous.virtual_len == 0 && virtual_len == 0 {
+           previous.sparse_ro == sparse_ro && previous.private_anon == private_anon && previous.virtual_len == 0 && virtual_len == 0 {
             arena.regions[i].pages.limit = range.limit;
             return true;
         }
     }
     if arena.regions.len == MAX_ARENA_REGIONS { return false; }
-    arena.regions.push(RuntimeRegion { range, permissions, sparse_ro, virtual_len });
+    arena.regions.push(RuntimeRegion { range, permissions, sparse_ro, virtual_len, private_anon });
     return true;
 }
 
-fn with_mapping(current: const PageArena&, range: PageRange, permissions: u32, result: PageArena&, limit: u64 = ARENA_END, sparse_ro: bool = false, virtual_len: u64 = 0) -> bool {
+fn with_mapping(current: const PageArena&, range: PageRange, permissions: u32, result: PageArena&, limit: u64 = ARENA_END, sparse_ro: bool = false, virtual_len: u64 = 0, private_anon: bool = false) -> bool {
     if !inside_arena(range, limit) || !valid_permissions(permissions) { return false; }
     var inserted = false;
     for region in current.regions {
         if !inserted && range.limit <= region.pages.start {
-            if !append_region(result, range, permissions, sparse_ro, virtual_len) { return false; }
+            if !append_region(result, range, permissions, sparse_ro, virtual_len, private_anon) { return false; }
             inserted = true;
         }
-        if !append_region(result, region.pages, region.permissions, region.sparse_ro, region.virtual_len) { return false; }
+        if !append_region(result, region.pages, region.permissions, region.sparse_ro, region.virtual_len, region.private_anon) { return false; }
     }
-    return inserted || append_region(result, range, permissions, sparse_ro, virtual_len);
+    return inserted || append_region(result, range, permissions, sparse_ro, virtual_len, private_anon);
 }
 
 fn with_page_change(current: const PageArena&, replaced: PageRange, permissions: u32,
@@ -279,7 +295,7 @@ fn with_page_change(current: const PageArena&, replaced: PageRange, permissions:
     for region in current.regions {
         let old = region.pages;
         if !overlaps(old, replaced) {
-            if !append_region(result, old, region.permissions, region.sparse_ro, region.virtual_len) { return false; }
+            if !append_region(result, old, region.permissions, region.sparse_ro, region.virtual_len, region.private_anon) { return false; }
             continue;
         }
         var start = old.start;
@@ -287,9 +303,9 @@ fn with_page_change(current: const PageArena&, replaced: PageRange, permissions:
         if old.start < replaced.start { start = replaced.start; }
         if old.limit > replaced.limit { lim = replaced.limit; }
         let keep_sparse = region.sparse_ro && (permissions & (CAN_WRITE | CAN_EXEC)) == 0;
-        if !append_region(result, PageRange { old.start, start }, region.permissions, region.sparse_ro) ||
-           (!release && !append_region(result, PageRange { start, lim }, permissions, keep_sparse)) ||
-           !append_region(result, PageRange { lim, old.limit }, region.permissions, region.sparse_ro) { return false; }
+        if !append_region(result, PageRange { old.start, start }, region.permissions, region.sparse_ro, 0, region.private_anon) ||
+           (!release && !append_region(result, PageRange { start, lim }, permissions, keep_sparse, 0, region.private_anon)) ||
+           !append_region(result, PageRange { lim, old.limit }, region.permissions, region.sparse_ro, 0, region.private_anon) { return false; }
     }
     return true;
 }

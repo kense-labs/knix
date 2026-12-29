@@ -1,0 +1,10 @@
+{"CreateAppContainerProfile":47,"CopyFileW":0,"SetFileSecurityW":16,"CreateProcessW":187,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":141,"total_ms":2867.05,"profile_to_cleanup_ms":641,"rc":0}
+{"CreateAppContainerProfile":140,"CopyFileW":0,"SetFileSecurityW":0,"CreateProcessW":141,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":469,"total_ms":2978.34,"profile_to_cleanup_ms":906,"rc":0}
+{"CreateAppContainerProfile":31,"CopyFileW":16,"SetFileSecurityW":0,"CreateProcessW":187,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":78,"total_ms":2619.07,"profile_to_cleanup_ms":531,"rc":0}
+{"CreateAppContainerProfile":31,"CopyFileW":0,"SetFileSecurityW":0,"CreateProcessW":156,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":78,"total_ms":2501.47,"profile_to_cleanup_ms":422,"rc":0}
+{"CreateAppContainerProfile":78,"CopyFileW":0,"SetFileSecurityW":0,"CreateProcessW":156,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":78,"total_ms":2584.01,"profile_to_cleanup_ms":468,"rc":0}
+{"CreateAppContainerProfile":32,"CopyFileW":0,"SetFileSecurityW":0,"CreateProcessW":141,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":62,"total_ms":2451.92,"profile_to_cleanup_ms":391,"rc":0}
+{"CreateAppContainerProfile":46,"CopyFileW":0,"SetFileSecurityW":0,"CreateProcessW":750,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":63,"total_ms":3058.46,"profile_to_cleanup_ms":1000,"rc":0}
+{"CreateAppContainerProfile":31,"CopyFileW":16,"SetFileSecurityW":0,"CreateProcessW":547,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":63,"total_ms":3280.73,"profile_to_cleanup_ms":797,"rc":0}
+{"CreateAppContainerProfile":31,"CopyFileW":0,"SetFileSecurityW":0,"CreateProcessW":844,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":63,"total_ms":3544.93,"profile_to_cleanup_ms":1063,"rc":0}
+{"CreateAppContainerProfile":31,"CopyFileW":0,"SetFileSecurityW":0,"CreateProcessW":1032,"DeleteFileW":0,"RemoveDirectoryW":0,"DeleteAppContainerProfile":63,"total_ms":3759.69,"profile_to_cleanup_ms":1266,"rc":0}
