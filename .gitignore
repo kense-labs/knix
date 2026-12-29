@@ -1,5 +1,6 @@
 /build/
 /.cache/
+/.zig-cache/
 __pycache__/
 
 .k-state/
