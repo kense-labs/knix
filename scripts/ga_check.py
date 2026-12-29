@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from delivery import encode, inspect_payload, sha, verify
 from qualification import applications, require
+import mount_matrix
 from stability_pair import bind, check_advance, paired
 from stability import SAMPLING, matrix
 from ga_reproduce import validate as reproduction
@@ -256,7 +257,7 @@ TRIALS = {
     "O33": (("O33", "operator_policy", "installed operator policy, audit and redaction passed"),),
     "O35": (("entry", "entry_matrix", ""),),
     "O36": (("integration", "integration", "Linux ELF runner integration passed"),
-            ("mounts", "workspace_mounts", "Linux workspace selection passed 99 launches")),
+            ("mounts", "workspace_mounts", "Linux workspace selection passed")),
     "O38": (("delivery", "test_delivery", "signature, integrity, identity, expiry, withdrawal and replay passed"),),
     "O39": (("O39", "rollback", "rollback passed"), ("git", "git_recovery", "rollback passed"),
             ("exclusive", "workspace_recovery", "SQLite recovery passed"),
@@ -289,9 +290,9 @@ def runtime_logs(gate, read, blob, binding, *, previous_controller):
         check_entry(read("entry.log"), read("rebuild.json"))
     if gate == "O36":
         files = read("rebuild.json")["matches"]
-        rows = [dict(read_only=n, no_workspace=42, deny_shared=126, deny_exclusive=126,
-                     allow_shared=0, conflict=126, exclusive=0) for n in range(16)]
-        rows.append(dict(read_only=16, no_workspace=42, full=126, full_shared=126))
+        limit = mount_matrix.capacity()
+        require(mount_matrix.marker(limit) in blob("mounts.log").decode().splitlines(), "workspace launch count")
+        rows = mount_matrix.expected_rows(limit)
         expected = dict(controller=files["knix"], fixture=files["example.elf"], rows=rows)
         require(encode(read("mounts.json")) == encode(expected), "workspace mount matrix")
     if gate == "O39":

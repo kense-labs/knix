@@ -120,6 +120,36 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(ValueError):
             ga.recovery(lambda n: {"upgrade": trial} if n == "sqlite-delete-exit.json" else read(n), old, new)
 
+    def test_workspace_receipt(self):
+        import mount_matrix
+        limit = mount_matrix.capacity()
+        rows = mount_matrix.expected_rows(limit)
+        self.assertEqual(limit, 192)
+        self.assertEqual(rows[191]["exclusive"], 0)
+        self.assertEqual(rows[192], dict(read_only=192, no_workspace=42, full=126, full_shared=126))
+        logs = {"integration.log": b"Linux ELF runner integration passed",
+                "mounts.log": b"Linux workspace selection passed 1155 launches"}
+        files = {"knix": "controller", "example.elf": "fixture"}
+
+        def check():
+            trials = {name: dict(test=test, exit=0, elapsed_ns=1, sha256=sha(logs[name + ".log"]))
+                      for name, test, _ in ga.TRIALS["O36"]}
+            inputs = {"runtime.json": dict(schema=1, binding={}, logs=trials),
+                      "rebuild.json": dict(matches=files),
+                      "mounts.json": dict(controller="controller", fixture="fixture", rows=rows)}
+            ga.runtime_logs("O36", inputs.__getitem__, logs.__getitem__, {}, previous_controller=None)
+
+        check()
+        rows[-1]["full_shared"] = 0
+        with self.assertRaisesRegex(ValueError, "workspace mount matrix"):
+            check()
+        rows = mount_matrix.expected_rows(16)
+        with self.assertRaisesRegex(ValueError, "workspace mount matrix"):
+            check()
+        logs["mounts.log"] = b"Linux workspace selection passed 99 launches"
+        with self.assertRaisesRegex(ValueError, "workspace launch count"):
+            check()
+
     def test_candidate_source(self):
         from ga_candidate import check_source, build
         from ga_fixture import synthetic_zip

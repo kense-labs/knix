@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -1001,6 +1002,8 @@ class Evidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invalid rollback duration"):
                     check_rollback(log, inventory, trial, previous)
 
+    # All runtime archives in this suite predate the change from 16 to 192 slots.
+    @patch("mount_matrix.capacity", new=lambda: 16)
     def check_runtime(self, package, binding, folder="runtime", *, legacy=False):
         directory = package / folder
         def blob(name):

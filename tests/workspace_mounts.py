@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from mount_matrix import capacity
+
 
 @contextmanager
 def locked(path, mode):
@@ -26,6 +28,7 @@ def exercise(root, binary, fixture):
     token = root / "input"
     token.write_bytes(b"knix")
     output = workspace / "result"
+    limit = capacity()
     rows = []
     grants = []
     busy = b"knix: workspace busy or locking unavailable\n"
@@ -49,9 +52,9 @@ def exercise(root, binary, fixture):
         return proc.returncode
 
     with ExitStack() as stack:
-        for n in range(17):
+        for n in range(limit + 1):
             row = dict(read_only=n, no_workspace=check(None))
-            if n == 16:
+            if n == limit:
                 row.update(full=check("--rw-exclusive", full), full_shared=check("--rw", full))
                 rows.append(row)
                 break
@@ -65,7 +68,7 @@ def exercise(root, binary, fixture):
             path.mkdir()
             stack.enter_context(locked(path, fcntl.LOCK_EX))
             grants.extend(["--ro-dir", f"/read{n}", path])
-        if any(list((root / str(i)).iterdir()) for i in range(16)):
+        if any(list((root / str(i)).iterdir()) for i in range(limit)):
             raise ValueError("unexpected read-only directory write")
     return rows
 

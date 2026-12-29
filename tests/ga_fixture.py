@@ -9,6 +9,7 @@ import time
 import zipfile
 
 import ga_check as ga
+import mount_matrix
 from compiler_inventory import pins
 from delivery import decision, encode, sha
 from ga_manifest import prepare as manifest
@@ -234,13 +235,13 @@ def prepare(root, limits, samples, *, with_findings=False):
             row.update(previous_controller=old, previous_commit="1"*40, previous_zip_sha256="2"*64)
         (root / (gate + ".json")).write_bytes(encode(row))
         (root / (gate + ".log")).write_text("synthetic test")
-    mounts = json.loads((previous / "mounts.json").read_bytes())
+    mounts = dict(rows=mount_matrix.expected_rows(mount_matrix.capacity()))
     mounts.update(controller=binary, fixture=inv["files"]["example.elf"]["sha256"])
     (root / "mounts.json").write_bytes(encode(mounts))
     logs = {}
     for trials in ga.TRIALS.values():
         for name, tool, marker in trials:
-            text = marker.encode()
+            text = (mount_matrix.marker(mount_matrix.capacity()) if name == "mounts" else marker).encode()
             if name in ("O32", "O33"):
                 log = DATA / "ga-check/rehearsal/linux-x64/operator-run" / (name + ".log")
                 prefix = b"diagnostics evidence " if name == "O32" else b"operator evidence "

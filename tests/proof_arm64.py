@@ -48,7 +48,8 @@ def run(args, work):
     match(snapshot(work), record["sources"], "ARM64 input inventory")
     for suite in ("formal", "entry_proof", "workspace_proof"):
         shutil.copytree(ROOT / "tests" / suite, work / "tests" / suite)
-    shutil.copyfile(ROOT / "tests/contracts.k", work / "tests/contracts.k")
+    for name in ("contracts.k", "mount_matrix.py"):
+        shutil.copyfile(ROOT / "tests" / name, work / "tests" / name)
     match(checksum(work / "tests/contracts.k"), bundle["contracts_sha256"], "contracts")
     wrapper = work / "arm64-cbmc"
     wrapper.write_text('#!/bin/sh\nexec "$REAL_CBMC" --arch arm64 "$@"\n')

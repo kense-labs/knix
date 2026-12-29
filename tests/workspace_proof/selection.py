@@ -14,6 +14,10 @@ def one(text, pattern):
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import mount_matrix
+
+limit = mount_matrix.capacity()
 subprocess.run([sys.executable, here / "verify.py", sys.argv[1]], check=True)
 out = Path("build/workspace-proof")
 source = Path(sys.argv[1]).read_text()
@@ -55,7 +59,8 @@ for name, flags, rc, expected in (
         ("scan_cover", ["-DWITNESSES", "--cover", "cover"], 0, "** 5 of 5 covered (100.0%)"),
         ("wrong_root", [], 10, "first writable root descriptor: FAILURE")):
     cmd = [os.environ.get("CBMC", "cbmc"), str(here / "selection.c"), "-I", str(bad if rc else out),
-           "-I", str(out), "--function", "check_selection", "--unwind", "17", "--drop-unused-functions",
+           "-I", str(out), "--function", "check_selection", f"-DMOUNT_LIMIT={limit}",
+           "--unwind", str(limit + 1), "--drop-unused-functions",
            *(flags or ["--unwinding-assertions", "--unsigned-overflow-check", "--slice-formula"])]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     (out / (name + ".log")).write_text(proc.stdout)
@@ -66,8 +71,8 @@ for name, flags, rc, expected in (
         tool = proc.stdout.splitlines()[0]
     print(expected)
 files = [Path(sys.argv[1]), here / "selection.py", here / "selection.c", here / "lock.c",
-         out / "selection.h", out / "lock.h"]
-report = dict(tool=tool, checks=checks, reachable=5, wrong_root="counterexample",
+         out / "selection.h", out / "lock.h", Path(mount_matrix.__file__)]
+report = dict(tool=tool, mount_limit=limit, checks=checks, reachable=5, wrong_root="counterexample",
               sha256={("controller.c" if i == 0 else p.name): hashlib.sha256(p.read_bytes()).hexdigest()
                       for i, p in enumerate(files)})
 (out / "selection.json").write_text(json.dumps(report, indent=2) + "\n")
