@@ -300,6 +300,18 @@ def check_static_musl():
         else:
             assert native.returncode == 42 and native.stdout == output and not native.stderr, native
 
+    status = FIXTURES / "proc-status"
+    subprocess.run([*shlex.split(compiler), "-static", "-O2", ROOT / "tests/fixtures/proc_status.c",
+                    "-o", status], check=True)
+    with TemporaryDirectory(prefix="knix-proc-") as scratch:
+        grant = Path(scratch) / "one"
+        for data in (None, b"", b"abcdef"):
+            grant.write_bytes(data or b"")
+            for identity in ((), ("--uid", "1234", "--gid", "4321"), ("--uid", "0", "--gid", "41")):
+                args = ("--ro", "/input", grant) if data is not None else ()
+                result = invoke("run", *identity, *args, "--", status)
+                assert result.returncode == 0 and not result.stderr, result
+
     binary = FIXTURES / "musl-directories"
     compile_libc_fixture("directories.k", binary, shlex.split(compiler), (), "static")
     with TemporaryDirectory(prefix="knix-directories-") as scratch:

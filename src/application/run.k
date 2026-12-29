@@ -310,7 +310,7 @@ fn restore_with_standard_streams<Read, Fork>(snapshot_path: const u8[:], inputs:
                    cwd_view, net_cfg, false, checkpoint_out, true, rst);
 }
 
-fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
+fn launch<Read, Fork>(argv: u8[:][:], grants: knix_policy::GrantSet, files: knix_resources::VirtualFiles&,
                       ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:], use_tty: bool, machine: u16,
                       scheduling: knix_limit_calls::SchedulingGrant,
                       identity: knix_identity_calls::IdentityGrant, read: Read, fork: Fork,
@@ -527,6 +527,9 @@ fn sync_fast_files(fast_map: u64, table: const knix_resources::DescriptorTable&,
     for fd_num in limit {
         let desc, found = knix_resources::describe(table, knix_resources::GuestFd { fd_num });
         if !found || desc.kind != .File || desc.references != 1 || (desc.status_flags & 0x200000) != 0 { continue; }
+        // Only launch grants are copied into the worker's snapshot. Runtime
+        // files share the descriptor kind but live after that byte range.
+        if desc.resource < 0 || desc.resource >= knix_resources::snapshot_count(files) { continue; }
         let id = knix_resources::FileId { desc.resource };
         let foff = knix_linux_fast::S_FILES + ((count * 32) as u64);
         knix_linux_kernel::store_u64(fast_map + foff + 0, fd_num as u64);
@@ -559,6 +562,38 @@ fn flush_fast_offsets(fast_map: u64, table: knix_resources::DescriptorTable&,
     }
 }
 
+struct ProcStatus {
+    file: knix_resources::FileId = knix_resources::FileId {},
+    pid: i32 = 0,
+    parent: i32 = 0,
+    credentials: knix_policy::Credentials = knix_policy::Credentials {},
+}
+
+fn reserve_status(files: knix_resources::VirtualFiles&, path: const u8[:]) -> ProcStatus {
+    // Room for eight 10-digit identity fields and two process IDs.
+    let room: u8[256] = [0; 256];
+    let id = files.records.len;
+    if !knix_resources::add_runtime_file(files, path, room[..]) { return ProcStatus {}; }
+    return ProcStatus { file: knix_resources::FileId { id } };
+}
+
+fn refresh_status(files: knix_resources::VirtualFiles&, status: ProcStatus&,
+                  pid: i32, parent: i32, creds: knix_policy::Credentials) {
+    if status.file.value < 0 ||
+       (status.pid == pid && status.parent == parent && status.credentials == creds) { return; }
+    let u = creds.user;
+    let g = creds.group;
+    let text = str("Name:\tkrun-job\nState:\tR (running)\nPid:\t", pid, "\nPPid:\t", parent,
+                   "\nUid:\t", u.real, "\t", u.effective, "\t", u.saved, "\t", u.filesystem,
+                   "\nGid:\t", g.real, "\t", g.effective, "\t", g.saved, "\t", g.filesystem,
+                   "\nVmSize:\t4096 kB\nVmRSS:\t2048 kB\nNoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n");
+    if knix_resources::update_runtime_file(files, status.file, text[..]) {
+        status.pid = pid;
+        status.parent = parent;
+        status.credentials = creds;
+    }
+}
+
 fn install_proc_mounts(files: knix_resources::VirtualFiles&, ro_mounts: const knix_ro_mount_io::HostMounts&) {
     var mountinfo: u8[>..] = [];
     var mounts: u8[>..] = [];
@@ -586,10 +621,6 @@ fn install_proc_mounts(files: knix_resources::VirtualFiles&, ro_mounts: const kn
     knix_resources::add_runtime_file(files, "/proc/self/mountinfo", mountinfo[..]);
     knix_resources::add_runtime_file(files, "/proc/self/mounts", mounts[..]);
     knix_resources::add_runtime_file(files, "/proc/mounts", mounts[..]);
-    knix_resources::add_runtime_file(files, "/proc/self/status",
-        "Name:\tkrun-job\nState:\tR (running)\nPid:\t1\nPPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmSize:\t4096 kB\nVmRSS:\t2048 kB\nNoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n");
-    knix_resources::add_runtime_file(files, "/proc/1/status",
-        "Name:\tkrun-job\nState:\tR (running)\nPid:\t1\nPPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nVmSize:\t4096 kB\nVmRSS:\t2048 kB\nNoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n");
     knix_resources::add_runtime_file(files, "/proc/1/stat",
         "1 (krun-job) R 0 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 1 4194304 512 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
     knix_resources::add_runtime_file(files, "/proc/1/cmdline", "krun-job\x00");
@@ -844,7 +875,7 @@ fn do_execve<Fork>(pool: knix_linux_procs::ProcessPool&, registry: knix_executio
 }
 
 fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
-                 grants: knix_policy::GrantSet, files: const knix_resources::VirtualFiles&,
+                 grants: knix_policy::GrantSet, files: knix_resources::VirtualFiles&,
                  ro_mounts: knix_ro_mount_io::HostMounts&, has_stdin: bool, stdin_bytes: const u8[:],
                  use_tty: bool, exe_path: const u8[:], machine: u16,
                  scheduling: knix_limit_calls::SchedulingGrant, credentials: knix_policy::Credentials,
@@ -929,6 +960,8 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
     knix_ro_mount_io::set_memfd_budget(ro_mounts, arena_bytes);
     pool.entries[0].limits = init_limits;
     pool.entries[0].identities[0] = credentials;
+    var self_status = reserve_status(files, "/proc/self/status");
+    var init_status = reserve_status(files, "/proc/1/status");
     knix_execution::add_thread(pool.entries[0].threads, 0, pid, 0);
     knix_linux_procs::set_proc_exe(pool.entries[0], exe_path);
     knix_linux_procs::sync_fs_in(pool.entries[0], fs);
@@ -1288,6 +1321,11 @@ fn execute<Fork>(pid: i32, deadline: i64, plan: const knix_execution::LoadPlan&,
         let target = thread.kernel_id;
         let host_group = pool.entries[proc_idx].host_pid;
         let self_vpid = registry.entries[proc_idx].pid;
+        // Each turn observes the scheduled guest's current IDs. PID 1 keeps
+        // the initial process's credentials even while a child runs.
+        refresh_status(files, self_status, self_vpid, registry.entries[proc_idx].parent,
+                       pool.entries[proc_idx].identities[slot]);
+        refresh_status(files, init_status, 1, 0, pool.entries[0].identities[0]);
         if thread.reply_pending {
             let restart = if pool.entries[proc_idx].reply_restart[slot] != 0 { pool.entries[proc_idx].reply_restart[slot] }
                           else { knix_futex::restart_call(thread.reply_futex) };

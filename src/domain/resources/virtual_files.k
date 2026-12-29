@@ -105,6 +105,19 @@ fn add_runtime_file(files: VirtualFiles&, path: const u8[:], data: const u8[:]) 
     return insert_file(files, path, data);
 }
 
+// Update a synthetic file in its original allocation. Keep all record IDs
+// and offsets stable, including open descriptions of adjacent files.
+fn update_runtime_file(files: VirtualFiles&, id: FileId, data: const u8[:]) -> bool {
+    if id.value < files.grants || id.value >= files.records.len { return false; }
+    let start = files.records[id.value].data_start;
+    let limit = if id.value + 1 < files.records.len { files.records[id.value + 1].data_start }
+                else { files.storage.len };
+    if data.len > limit - start { return false; }
+    for byte, i in data { files.storage[start + i] = byte; }
+    files.records[id.value].size = data.len;
+    return true;
+}
+
 fn has_runtime_files(files: const VirtualFiles&) -> bool { return files.records.len > files.grants; }
 
 fn file_path(files: const VirtualFiles&, id: FileId) -> const u8[:] {

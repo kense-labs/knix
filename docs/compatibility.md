@@ -52,6 +52,10 @@ On Linux, `--uid` and `--gid` set the virtual launch identity and default to
 credentials. Guest effective UID 0 can install up to 65,536 supplementary
 groups with `setgroups`. New threads inherit their creator's credentials and
 group list. The Linux controller applies these operations to its guest state.
+The synthetic `/proc/self/status` reports the scheduled guest's PID, parent
+and four UID and GID fields. `/proc/1/status` uses the initial guest's
+credentials. The memory, process state, capability and filtering fields are
+simulated values and do not measure the host.
 [Linux credentials implementation](https://github.com/torvalds/linux/blob/v6.14/kernel/sys.c)
 
 `set_robust_list` registers the calling thread's list and `get_robust_list`

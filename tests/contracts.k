@@ -1551,6 +1551,13 @@ fn check_input_snapshot() {
     assert(!knix_resources::add_runtime_file(files, "/input", "collision"));
     let mountinfo = knix_resources::find_file(files, "/proc/self/mountinfo");
     assert(mountinfo.value >= 0 && knix_resources::file_bytes(files, mountinfo, 0, 12) == "guest mounts");
+    assert(!knix_resources::update_runtime_file(files, knix_resources::FileId { 0 }, "x"));
+    assert(knix_resources::add_runtime_file(files, "/proc/self/status", "next"));
+    assert(knix_resources::update_runtime_file(files, mountinfo, "a"));
+    assert(!knix_resources::update_runtime_file(files, mountinfo, "over capacity"));
+    assert(knix_resources::update_runtime_file(files, mountinfo, "guest mounts"));
+    let status_file = knix_resources::find_file(files, "/proc/self/status");
+    assert(knix_resources::file_bytes(files, status_file, 0, 4) == "next");
     assert(knix_resources::snapshot_bytes(files) == "path" && knix_resources::remaining_bytes(files) == allowance);
     var packet: u8[>..] = [];
     var restored = knix_resources::VirtualFiles {};
