@@ -72,7 +72,12 @@ class MacInventory(unittest.TestCase):
         self.assertEqual(parse([first, nested]), {nested_name: uid})
         self.assertEqual(parse([first, direct]), {direct_name: uid})
         self.assertEqual(parse([first, library]), {library_name: uid})
-        for lines in ([first], [first, second, second], [first, "unexpected stderr"],
+        delayed = "dyld[7]: move loaded to delayed: XPCSupport"
+        loaded = "dyld[7]: move delayed to loaded: XPCSupport"
+        self.assertEqual(parse([delayed, first, framework, loaded]), {framework_name: uid})
+        for lines in ([first, delayed], [first, second, delayed.replace("[7]", "[8]")],
+                      [first, second, delayed.replace("XPCSupport", "/tmp/other")],
+                      [first], [first, second, second], [first, "unexpected stderr"],
                       [first, second.replace("[7]", "[8]")], [second, first],
                       [first, second.replace("/usr/lib/", "/usr/lib/../")],
                       [first, framework.replace("/Versions/A/", "/Versions/../")],

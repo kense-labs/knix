@@ -59,7 +59,15 @@ def image(data, kind):
 
 def trace(text, binary, identity):
     paths, process = {}, None
+    transitions = set()
     for line in text.splitlines():
+        # Recent dyld versions also report changes to the delayed-load list.
+        # Such a transition has no UUID or image path and cannot establish a load.
+        change = re.fullmatch(r"dyld\[(\d+)\]: move (?:loaded to delayed|delayed to loaded): "
+                              r"[A-Za-z0-9_][A-Za-z0-9_+.-]*", line)
+        if change:
+            transitions.add(change[1])
+            continue
         match = re.fullmatch(r"dyld\[(\d+)\]: <([0-9a-fA-F-]{36})> (.+)", line)
         require(match, f"unexpected dyld output: {line}")
         pid, raw, name = match.groups()
@@ -73,6 +81,7 @@ def trace(text, binary, identity):
                     f"unexpected loaded image: pid={pid} expected={process} name={name}")
             paths[name] = value
     require(paths, "missing dyld trace")
+    require(transitions <= {process}, "unexpected dyld transition process")
     return paths
 
 
