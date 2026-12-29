@@ -37,6 +37,10 @@ case "$(uname -s)/$(uname -m)" in
         ;;
     Linux/x86_64|Linux/aarch64)
         "$K" run scripts/linux_abi.k --offline > "$out/knix-linux-abi.S"
+        # The controller resolves its guest bootstrap beside its own executable.
+        # Use the same standalone worker and stack reserve as the native build.
+        "$K" -o "$out/knix-bootstrap.c" --standalone --stack-reserve 64K --offline knix_bootstrap.k
+        "$CC" -O2 -fPIE -pie -pthread -DKNIX_BUILD_BOOTSTRAP "$out/knix-bootstrap.c" "$out/knix-linux-abi.S" -lm -o "$out/knix-bootstrap"
         "$K" -o "$out/knix.c" --standalone --offline knix_linux.k
         "$CC" $SAN_BIN_FLAGS -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD "$out/knix.c" "$out/knix-linux-abi.S" -lm -o "$out/knix"
         python3 tests/portable_files.py "$out/portable-file-test" "$out/knix"
