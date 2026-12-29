@@ -65,10 +65,16 @@ for ar in admit_runs:
             r"return \w+;")
 
 # Verify windows_user_mode.k::run maps WORKSPACE_BUSY (-1) directly to stderr + exit 126.
-caller = one(source, r"knix_windows_admission_run_with_net_g\d+\([^;]+;\n(?:[^\n]+\n){0,4}"
-                     r"    status_g = \w+;\n"
-                     rf"    if \(\(uint8_t\)\(\(k_i64\)\(\(k_i64\)\(status_g\)\) == \(k_i64\)\({busy_code}\)\)\) \{{"
-                     r"(.*?)^    \}")
+# K reloads the stack slots used by the caller after admission. Only allow
+# those reloads, and require status_g to use the admission result itself.
+_, caller = one(
+    source,
+    r"^    (?P<result>t\d+) = knix_windows_admission_run_with_net_g\d+\([^;]+;\n"
+    r"(?:    (?!(?P=result) )t\d+ = K_STACK\(k_sp \+ \d+\)->top;\n)*"
+    r"    status_g = (?P=result);\n"
+    rf"    if \(\(uint8_t\)\(\(k_i64\)\(\(k_i64\)\(status_g\)\) == \(k_i64\)\({busy_code}\)\)\) \{{"
+    r"(.*?)^    \}",
+)
 one(caller, r"k_os_write_stderr\(\w+\);")
 exit_var = one(caller, r"^        return (\w+);$")
 exit_code = one(caller, rf"^        {exit_var} = (\d+);$")
