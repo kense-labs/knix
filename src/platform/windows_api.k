@@ -277,6 +277,17 @@ fn write_words(file: u64, buffer: const u64[:], size: u32, written: u32&, overla
 }
 fn temp_path(capacity: u32, output: u16[:]) -> u32 { return temp_path_raw(capacity, wide_ptr(output)); }
 fn module_path(module: u64, output: u16[:], capacity: u32) -> u32 { return module_path_raw(module, wide_ptr(output), capacity); }
+fn temp_path_utf8(out: u8[>..]&) -> bool {
+    var wide: u16[512] = [0; 512];
+    let n = temp_path(512, wide[..]);
+    if n <= 0 || n >= 511 { return false; }
+    var bytes: u8[512] = [0; 512];
+    let m = wide_to_utf8(65001, 0, wide[..], n as i32, bytes[0], 511, 0, 0);
+    if m <= 0 { return false; }
+    out.clear(); out.append(bytes[..m]);
+    while out.len > 0 && (out[out.len - 1] == '\\' || out[out.len - 1] == '/') { out.pop(); }
+    return out.len > 0;
+}
 fn create_directory(path: const u16[:], security: const SecurityAttributes&) -> i32 {
     return create_directory_raw(wide_ptr(path), security);
 }

@@ -70,7 +70,12 @@ fn parse_net_option(cfg: NetConfig&, argv: const u8[:][:], i: i64&, is_windows: 
         if i + 1 >= argv.len { return -1; }
         let v = argv[i + 1];
         cfg.pod = knix_pod_net::Scope {};
-        if !is_windows && knix_pod_net::parse(v,cfg.pod) { cfg.mode = if cfg.pod.host_net { .Online } else { .Loopback }; }
+        if knix_pod_net::parse(v,cfg.pod) {
+            // Windows uses the same private AF_UNIX pod directory as the
+            // host gateway.  The Windows net broker maps guest IPv4 sockets
+            // onto that directory while keeping the guest in loopback policy.
+            cfg.mode = if cfg.pod.host_net { .Online } else { .Loopback };
+        }
         else if v == "offline" || v == "none" { cfg.mode = .Offline; }
         else if v == "loopback" { cfg.mode = .Loopback; }
         else if v == "online" { cfg.mode = .Online; }

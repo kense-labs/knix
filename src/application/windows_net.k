@@ -109,13 +109,66 @@ fn close_all_host(b: HostNetBroker&) {
     }
 }
 
+fn pod_sockaddr(cfg: const knix_net_config::NetConfig&, raw: const u8[:], is_bind: bool,
+                udp: bool, out: u8[:]) -> i64 {
+    if cfg.pod.id.len != 64 || cfg.pod.host_net || raw.len < 8 { return knix_abi::ERR_INVAL; }
+    let port = ((raw[2] as i64) << 8) | raw[3];
+    if port <= 0 || port > 65535 { return knix_abi::ERR_INVAL; }
+    let loopback = raw[4] == 127 && raw[5] == 0 && raw[6] == 0 && raw[7] == 1;
+    let any = raw[4] == 0 && raw[5] == 0 && raw[6] == 0 && raw[7] == 0;
+    let digits = "0123456789abcdef";
+    var ip: u8[8] = [0; 8];
+    for i in 4 {
+        ip[i * 2] = digits[raw[4 + i] >> 4];
+        ip[i * 2 + 1] = digits[raw[4 + i] & 15];
+    }
+    // A pod route is the eight-byte IPv4 hex value followed by the immutable
+    // forty-byte sandbox id. Keep that suffix on both bind and connect so a
+    // guest endpoint resolves to the same directory created by krun_pod_dir.
+    var target: u8[>..] = [];
+    if is_bind || any || loopback {
+        target.append(cfg.pod.id[24..]);
+    } else {
+        target.append(ip[..]);
+        target.append(cfg.pod.id[32..]);
+    }
+    if udp {
+        // Windows Winsock has no AF_UNIX datagram implementation. Keep the
+        // private pod namespace by using the host loopback port selected by
+        // the pod endpoint. The krun host shim maps /u<port> binds to the
+        // same loopback address.
+        for i in out.len { out[i] = 0; }
+        out[0] = 2; out[1] = 0;
+        out[2] = (port >> 8) as u8; out[3] = port as u8;
+        out[4] = 127; out[5] = 0; out[6] = 0; out[7] = 1;
+        return 16;
+    }
+    let kind = if loopback { if udp { "\\d" } else { "\\l" } } else { if udp { "\\u" } else { "\\t" } };
+    var root: u8[>..] = [];
+    if !knix_win::temp_path_utf8(root) { return knix_abi::ERR_IO; }
+    // Winsock AF_UNIX limits sun_path to 108 bytes. Keep the Windows private
+    // root short enough for the 33-byte temp path while retaining the per-IP
+    // symlink created by krun_pod_dir.
+    let path = str(root[..], "\\k", cfg.pod.id[..24], "\\", target, kind, port);
+    if path.len + 3 > out.len { return knix_abi::ERR_NAMETOOLONG; }
+    for i in out.len { out[i] = 0; }
+    out[0] = AF_UNIX as u8;
+    out[1] = 0;
+    for i in path.len { out[2 + i] = path[i]; }
+    out[2 + path.len] = 0;
+    return (path.len + 3) as i64;
+}
+
 fn translate_sockaddr_to_win(cfg: const knix_net_config::NetConfig&, raw: const u8[:], is_bind: bool,
-                             out: u8[:], is_dns_out: bool&) -> i64 {
+                             udp: bool, out: u8[:], is_dns_out: bool&) -> i64 {
     is_dns_out = false;
     if raw.len < 2 { return knix_abi::ERR_INVAL; }
     let fam = knix_elf::le16(raw, 0);
     if fam == 2 {
         if raw.len < 16 { return knix_abi::ERR_INVAL; }
+        if cfg.pod.id.len == 64 && !cfg.pod.host_net {
+            return pod_sockaddr(cfg, raw, is_bind, udp, out);
+        }
         let port = ((raw[2] as u16) << 8) | raw[3];
         let ip4 = knix_net_policy::ipv4_be(raw[4], raw[5], raw[6], raw[7]);
         if cfg.mode == .Offline { return ERR_ENETUNREACH; }
@@ -319,10 +372,14 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         if b.cfg.mode == .Offline { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_AFNOSUPPORT }); }
         if !ensure_wsa(b) { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_IO }); }
         let dom_l = req.flags;
-        let af: i32 = if dom_l == AF_INET { 2 } else if dom_l == AF_INET6_LINUX { AF_INET6_WIN } else { -1 };
-        if af < 0 { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_AFNOSUPPORT }); }
         let base_t = req.target & 0xf;
         if base_t != SOCK_STREAM && base_t != SOCK_DGRAM { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_SOCKTNOSUPPORT }); }
+        let af: i32 = if b.cfg.pod.id.len == 64 && !b.cfg.pod.host_net && base_t == SOCK_DGRAM { 2 }
+                      else if b.cfg.pod.id.len == 64 && !b.cfg.pod.host_net { AF_UNIX as i32 }
+                      else if dom_l == AF_INET { 2 }
+                      else if dom_l == AF_INET6_LINUX { AF_INET6_WIN }
+                      else { -1 };
+        if af < 0 { return proto::send_reply(link, proto::Reply { result: knix_abi::ERR_AFNOSUPPORT }); }
         let s = knix_win::wsa_socket(af, base_t as i32, req.extra as i32);
         if s == INVALID_SOCKET { return proto::send_reply(link, proto::Reply { result: wsa_to_linux_errno(knix_win::wsa_last_error()) }); }
         if (req.target & SOCK_NONBLOCK) != 0 {
@@ -388,7 +445,8 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         if alen > 0 { let _ = knix_win::read_native_bytes(raw[0], data_addr, alen as u64); }
         var waddr: u8[128] = [0; 128];
         var is_dns = false;
-        let wlen = translate_sockaddr_to_win(b.cfg, raw[..alen], op == proto::NET_BIND, waddr[..], is_dns);
+        let wlen = translate_sockaddr_to_win(b.cfg, raw[..alen], op == proto::NET_BIND,
+                                             b.slots[slot].stype == SOCK_DGRAM, waddr[..], is_dns);
         if wlen < 0 { return proto::send_reply(link, proto::Reply { result: wlen }); }
         let rc = if op == proto::NET_CONNECT {
             b.slots[slot].dns_peer = is_dns;
@@ -445,7 +503,8 @@ fn serve_host(b: HostNetBroker&, link: proto::Link) -> bool {
         if alen > 0 {
             var waddr: u8[128] = [0; 128];
             var is_dns = false;
-            let wlen = translate_sockaddr_to_win(b.cfg, pkt[..alen], false, waddr[..], is_dns);
+            let wlen = translate_sockaddr_to_win(b.cfg, pkt[..alen], false,
+                                                 b.slots[slot].stype == SOCK_DGRAM, waddr[..], is_dns);
             if wlen < 0 { return proto::send_reply(link, proto::Reply { result: wlen }); }
             b.slots[slot].dns_peer = is_dns;
             sent = knix_win::wsa_sendto(s, pkt[alen], dlen as i32, 0, waddr[0], wlen as i32);
