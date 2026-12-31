@@ -30,6 +30,21 @@ fn main() {
     knix_darwin_text::lower_optional_cpu_ops(code[..]);
     assert(code[0] == 2 && code[1] == 0 && code[2] == 0xa6 && code[3] == 0x52);
     assert(code[4] == 0x40 && code[5] == 0xd0 && code[6] == 0x3b && code[7] == 0xd5);
+    // ELF64 section table with a NULL section and two RELA entries.
+    var rela: u8[240] = [0; 240];
+    rela[40] = 64; rela[58] = 64; rela[60] = 2;
+    rela[132] = 4; rela[136] = 2; rela[152] = 192;
+    rela[160] = 48; rela[184] = 24;
+    rela[224] = 8; rela[225] = 4;
+    assert(knix_darwin_run::fixed_ifunc_table(rela[..]));
+    assert(!knix_darwin_run::fixed_ifunc_table(rela[..239]));
+    assert(!knix_darwin_run::fixed_ifunc_table(rela[..63]));
+    rela[136] = 0;
+    assert(!knix_darwin_run::fixed_ifunc_table(rela[..]));
+    rela[136] = 2; rela[225] = 0;
+    assert(!knix_darwin_run::fixed_ifunc_table(rela[..]));
+    rela[225] = 4; rela[159] = 255;
+    assert(!knix_darwin_run::fixed_ifunc_table(rela[..]));
     let argv = args();
     if argv.len != 2 { write_stderr("usage: darwin-image-plan PROGRAM\n"); exit(2); }
     var image: u8[>..] = [];

@@ -99,7 +99,36 @@ fn read_le64(b: const u8[:], off: i64) -> u64 {
     return read_le32(b, off) | ((read_le32(b, off + 4) as u64) << 32);
 }
 
+// Non-PIE static startup can dereference the link-time address of the
+// IFUNC table before the first syscall. Only inspect allocated ELF64 RELA
+// records. Section headers are optional, never infer pointers from data.
+fn fixed_ifunc_table(image: const u8[:]) -> bool {
+    if image.len < 64 || read_le16(image,58) != 64 { return false; }
+    let table = read_le64(image,40);
+    let count = read_le16(image,60) as i64;
+    let size = image.len as u64;
+    if table == 0 || table > size || (count as u64) > (size-table)/64 { return false; }
+    var budget = size / 24;
+    for i in count {
+        let sh = (table as i64)+64*i;
+        if read_le32(image,sh+4) != 4 || (read_le64(image,sh+8)&2) == 0 ||
+           read_le64(image,sh+56) != 24 { continue; }
+        let off = read_le64(image,sh+24);
+        let len = read_le64(image,sh+32);
+        if off > size || len > size-off || len%24 != 0 { continue; }
+        // Overlapping sections must not cause unbounded repeated work.
+        if len/24 > budget { return false; }
+        budget -= len/24;
+        let entries = (len/24) as i64;
+        for j in entries {
+            if read_le32(image,(off as i64)+24*j+8) == 1032 { return true; }
+        }
+    }
+    return false;
+}
+
 root struct LoadedImage {
+    fixed_ifunc: bool = false,
     wide: knix_wide::Map = knix_wide::Map {},
     tail: knix_darwin_text::CodeTail = knix_darwin_text::CodeTail {},
     text_start: u64 = 0,
@@ -152,6 +181,7 @@ fn load_elf_into_process(image: const u8[:], out: LoadedImage&) -> bool {
     out.tail = knix_darwin_text::CodeTail {};
     out.entry = 0; out.load_bias = 0; out.phdr_va = 0; out.phent = 56; out.phnum = 0; out.brk_start = 0; out.stub_va = 0;
     out.interp_path.clear();
+    out.fixed_ifunc = false;
     if image.len < 64 || image[..4] != "\x7fELF" { return false; }
     if image[4] != 2 || image[5] != 1 || image[6] != 1 { return false; } // ELF64 LE
     let etype = read_le16(image, 16);
@@ -241,6 +271,10 @@ fn load_elf_into_process(image: const u8[:], out: LoadedImage&) -> bool {
     }
     if base_va < min_vaddr || e_entry < min_vaddr || e_entry >= max_vaddr { return false; }
     let load_bias = base_va - min_vaddr;
+    if etype == 2 && load_bias != 0 && out.interp_path.len == 0 && fixed_ifunc_table(image) {
+        out.fixed_ifunc = true;
+        return false;
+    }
 
     // Map & populate fast syscall trampoline stub page (W^X: RW -> write -> RX).
     let sm = knix_darwin_rt::sys_mmap(stub_va, PAGE_SIZE,
@@ -4399,7 +4433,9 @@ fn run_darwin_with_loaded<Read>(exec_img: const LoadedImage&, has_preloaded: boo
             }
         }
         if !load_owned_elf(image, local_img) {
-            report("invalid or forbidden AArch64 ELF image");
+            if local_img.fixed_ifunc {
+                report("unsupported static AArch64 ET_EXEC with R_AARCH64_IRELATIVE at a different load address");
+            } else { report("invalid or forbidden AArch64 ELF image"); }
             return 126;
         }
     }
