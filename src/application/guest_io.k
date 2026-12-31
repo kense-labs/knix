@@ -196,10 +196,29 @@ fn handle_file_lock(pid: i32, memory: const knix_execution::GuestMemory&, files:
     return src;
 }
 
+fn capacity_valid(unit: u64, blocks: u64, free_blocks: u64, available: u64) -> bool
+    ensures bounded: !result || (available <= free_blocks && free_blocks <= blocks)
+    ensures unit_range: !result || (unit > 0 && unit <= 65536)
+    ensures safe_bytes: !result || blocks <= 140737488355327
+    ensures accepts: unit == 0 || unit > 65536 || blocks > 140737488355327 || free_blocks > blocks || available > free_blocks || result
+{
+    return unit > 0 && unit <= 65536 && blocks <= 140737488355327 && free_blocks <= blocks && available <= free_blocks;
+}
+
 fn mount_filesystem(ro_mounts: const knix_ro_mount_io::HostMounts&, mount_idx: i64) -> knix_statfs::Statistics {
     let ro = knix_ro_mount_io::is_read_only(ro_mounts, mount_idx);
     let flags = if ro { knix_statfs::VALID | knix_statfs::READ_ONLY | knix_statfs::NO_SUID | knix_statfs::NO_DEV }
                 else { knix_statfs::VALID | knix_statfs::NO_SUID | knix_statfs::NO_DEV | knix_statfs::NO_EXEC };
+    if !ro && mount_idx >= 0 && mount_idx < ro_mounts.root_fds.len {
+        var record: u64[16] = [0;16];
+        if knix_linux_ro_mounts::filesystem_capacity(ro_mounts.root_fds[mount_idx], record) &&
+           capacity_valid(record[1], record[2], record[3], record[4]) {
+            return knix_statfs::Statistics {
+                magic: knix_statfs::TMPFS, block_size: record[1], blocks: record[2],
+                free: record[3], available: record[4], name_limit: 255, flags: flags,
+            };
+        }
+    }
     return knix_statfs::Statistics {
         magic: knix_statfs::TMPFS,
         block_size: knix_execution::PAGE_SIZE,
@@ -1039,26 +1058,40 @@ fn dispatch(pid: i32, memory: const knix_execution::GuestMemory&, files: const k
     return transferred;
 }
 
+// Regular files can serve database pages larger than the stream scratch buffer.
+// Never request bytes outside the checked guest span, even for a huge count.
+fn file_io_size(requested: u64, span: u64) -> u64
+    ensures requested_bound: result <= requested
+    ensures mapped_bound: result <= span
+    ensures allocation_bound: result <= 2097152
+    ensures complete: result == requested || result == span || result == 2097152
+{
+    let length = if requested < span { requested } else { span };
+    return if length > 2097152 { 2097152 } else { length };
+}
+
 fn read_host_file(pid: i32, memory: const knix_execution::GuestMemory&, table: knix_resources::DescriptorTable&,
                   fd: knix_resources::GuestFd, description: knix_resources::OpenFileDescription, host_fd: i32,
                   buf_addr: u64, count_raw: u64, explicit_offset: u64, use_explicit: bool, buffer: u8[:]) -> i64 {
-    let count = min(count_raw, MAX_IO) as i64;
     var offset = description.offset;
     if use_explicit {
         offset = explicit_offset;
         if offset > 0x7fffffffffffffff { return knix_abi::ERR_INVAL; }
     }
-    if count == 0 { return 0; }
+    if count_raw == 0 { return 0; }
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { buf_addr }, knix_execution::CAN_WRITE);
     if span == 0 { return knix_abi::ERR_FAULT; }
-    let want = min(count as u64, span) as i64;
+    let want = file_io_size(count_raw, span) as i64;
+    var large: u8[>..] = [];
+    if want > buffer.len { large.resize(want, 0); }
+    let data = if want > buffer.len { large[..] } else { buffer[..want] };
     var got: i64 = 0;
     while true {
-        got = knix_linux_ro_mounts::read_at(host_fd, buffer[..want], offset as i64);
+        got = knix_linux_ro_mounts::read_at(host_fd, data, offset as i64);
         if got != knix_abi::ERR_INTR { break; }
     }
     if got <= 0 { return got; }
-    let transferred = write_memory(pid, memory, buf_addr, buffer[..got]);
+    let transferred = write_memory(pid, memory, buf_addr, data[..got]);
     if transferred > 0 && !use_explicit {
         knix_resources::seek(table, fd, description.offset + (transferred as u64));
     }
@@ -1092,17 +1125,20 @@ fn write_host_file(pid: i32, memory: const knix_execution::GuestMemory&, ro_moun
     }
     let span = knix_execution::accessible(memory, knix_execution::GuestAddress { buf_addr }, knix_execution::CAN_READ);
     if span == 0 { return knix_abi::ERR_FAULT; }
-    var want = min(min(count_raw, MAX_IO), span) as i64;
+    var want = file_io_size(count_raw, span) as i64;
     if (want as u64) > fs.fsize_limit - offset { want = (fs.fsize_limit - offset) as i64; }
     if ro_mounts.open_mounts[slot] == knix_ro_mount_io::MEMFD_MOUNT &&
        (offset >= knix_ro_mount_io::memfd_limit(ro_mounts) || (want as u64) > knix_ro_mount_io::memfd_limit(ro_mounts) - offset) {
         return knix_abi::ERR_FBIG;
     }
-    let copied = knix_memory::read(pid, buf_addr, buffer[..want]);
+    var large: u8[>..] = [];
+    if want > buffer.len { large.resize(want, 0); }
+    let data = if want > buffer.len { large[..] } else { buffer[..want] };
+    let copied = knix_memory::read(pid, buf_addr, data);
     if copied <= 0 { return knix_abi::ERR_FAULT; }
     var written: i64 = 0;
     while true {
-        written = knix_linux_ro_mounts::write_at(host_fd, buffer[..copied], offset as i64);
+        written = knix_linux_ro_mounts::write_at(host_fd, data[..copied], offset as i64);
         if written != knix_abi::ERR_INTR { break; }
     }
     if written > 0 && !use_explicit {

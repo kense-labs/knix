@@ -157,6 +157,14 @@ fn reopen_dir(dirfd: i32) -> i32 {
                                      dirfd as! u64, address, flags) as i32;
 }
 
+// Linux x86-64 and AArch64 have the same leading 64-bit statfs fields.
+// Only copy capacity counters. Filesystem identity and host flags stay private.
+fn filesystem_capacity(fd: i32, record: u64[16]&) -> bool {
+    if fd < 0 || knix_linux_kernel::machine() == 0 { return false; }
+    let address = knix_linux_kernel::buffer_address(bytes_of(record));
+    return knix_linux_kernel::invoke(knix_linux_kernel::number(138, 44), fd as! u64, address) == 0;
+}
+
 fn fstat_fd(fd: i32, out: HostStat&) -> i32 {
     let host = knix_linux_kernel::machine();
     if host == 0 { return knix_linux_kernel::ERR_NOSYS as i32; }
