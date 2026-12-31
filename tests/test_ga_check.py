@@ -303,6 +303,10 @@ class Decisions(unittest.TestCase):
             git("commit", "--allow-empty", "--no-gpg-sign", "-qm", "candidate")
             second = git("rev-parse", "HEAD")
             verify_fixes(tmp, second, {first, second})
+            verify_fixes(tmp, second, set())
+            for invalid in ("0"*40, git("rev-parse", "HEAD^{tree}")):
+                with self.assertRaisesRegex(ValueError, "candidate absent"):
+                    verify_fixes(tmp, invalid, set())
             for invalid in (second, "0"*40, git("rev-parse", "HEAD^{tree}")):
                 with self.assertRaisesRegex(ValueError, "absent"):
                     verify_fixes(tmp, first, {invalid})

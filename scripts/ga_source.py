@@ -38,6 +38,10 @@ def verify_fixes(repo, commit, fixes):
         return subprocess.run(["git", "--no-replace-objects", *args], cwd=repo,
                               env=env, capture_output=True, timeout=60)
 
+    # A review with no closed findings still has to identify a real candidate.
+    candidate = git("cat-file", "-t", commit)
+    require(candidate.returncode == 0 and candidate.stdout == b"commit\n",
+            "review candidate absent from history")
     for fix in sorted(fixes):
         require(re.fullmatch("[0-9a-f]{40}", fix), "expected full fix commit")
         require(git("cat-file", "-t", fix).stdout == b"commit\n"
