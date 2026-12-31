@@ -17,7 +17,8 @@ class RecoveryTests(unittest.TestCase):
 
     def test_exclusive_cleanup(self):
         path = DOCS / "evidence/ga-dev/workspace/linux-x64/recovery.json"
-        for field, value in (("adopted_exits", []), ("locked_while_dirty", False), ("released", False)):
+        for field, value in (("adopted_exits", []), ("locked_while_dirty", False), ("released", False),
+                             ("released", 1), ("locked_while_dirty", 1)):
             records = json.loads(path.read_bytes())
             row = records["wal"]["kill"]["interrupt"]
             row["workspace"][field] = value
@@ -42,7 +43,10 @@ class RecoveryTests(unittest.TestCase):
                                ("interrupt", dict(exit=73)), ("interrupt", dict(seconds=.5)),
                                ("interrupt", dict(commit_frames=0)), ("interrupt", dict(pending_frames=0)),
                                ("recover", dict(stdout="(128, 8129)")), ("recover", dict(wal_bytes=512)),
-                               ("reopen", dict(sha256="0"*64))):
+                               ("reopen", dict(sha256="0"*64)), ("reopen", dict(bytes=1)),
+                               ("recover", dict(exit=False)), ("create", dict(bytes=True)),
+                               ("interrupt", dict(commit_frames=True)), ("interrupt", dict(pending_frames=True)),
+                               ("recover", dict(wal_bytes=False)), ("create", dict(seconds=True))):
             case = json.loads(path.read_bytes())["upgrade"]
             old, new = case["create"]["controller"], case["recover"]["controller"]
             case[phase].update(changes)

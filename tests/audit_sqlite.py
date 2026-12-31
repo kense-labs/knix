@@ -8,13 +8,17 @@ from qualification import require
 
 
 def check_case(record, writer, reader, journal, fault):
+    require(journal in ("delete", "wal"), "unknown journal")
     require(fault in ("exit", "timeout", "kill"), "unknown fault")
     phases = ("create", "interrupt", "recover", "reopen")
     require(set(record) == set(phases), "incomplete database history")
     for name in phases:
         row = record[name]
         require(row["controller"] == (writer if name in phases[:2] else reader), "controller mismatch")
-        require(0 < row["seconds"] < math.inf and row["bytes"] > 0, "invalid measurement")
+        require(type(row["seconds"]) in (int, float) and 0 < row["seconds"] < math.inf
+                and type(row["exit"]) is int and type(row["bytes"]) is int and row["bytes"] > 0
+                and all(type(row[k]) is int and row[k] >= 0 for k in ("wal_bytes", "journal_bytes")),
+                "invalid measurement")
         require(re.fullmatch("[0-9a-f]{64}", row["sha256"]), "invalid hash")
         if name == "interrupt":
             expected = 73 if fault == "exit" else (-9 if writer == "native" or fault == "kill" else 124)
@@ -23,7 +27,8 @@ def check_case(record, writer, reader, journal, fault):
                 require(row["seconds"] >= 2.95, "early timeout")
             if journal == "wal":
                 require(row["wal_bytes"] > 32 and row["journal_bytes"] == 0
-                        and row["commit_frames"] == 1 and row["pending_frames"] > 0
+                        and type(row["commit_frames"]) is int and row["commit_frames"] == 1
+                        and type(row["pending_frames"]) is int and row["pending_frames"] > 0
                         and row["sha256"] == record["create"]["sha256"], "missing WAL spill")
             else:
                 require(row["journal_bytes"] > 512 and row["wal_bytes"] == 0
@@ -32,7 +37,8 @@ def check_case(record, writer, reader, journal, fault):
             total = 8128 if name == "create" else (8139 if journal == "wal" else 8129)
             require(row["exit"] == 0 and row["stdout"] == f"(128, {total})", "unexpected ledger")
             require(row["journal_bytes"] == row["wal_bytes"] == 0, "unremoved journal")
-    require(record["recover"]["sha256"] == record["reopen"]["sha256"], "unstable database")
+    require(all(record["recover"][key] == record["reopen"][key] for key in ("sha256", "bytes")),
+            "unstable database")
     return record["reopen"]["sha256"]
 
 
@@ -50,7 +56,8 @@ def check_exclusive(records, controller, hashes):
                 dirty = phase == "interrupt"
                 expected = dict(adopted_exits=[-9] if dirty and case == "kill" else [],
                                 locked_while_dirty=dirty, released=True)
-                require(row.get("workspace") == expected, "invalid workspace recovery")
+                require(row.get("workspace") == expected and row["workspace"]["released"] is True
+                        and row["workspace"]["locked_while_dirty"] is dirty, "invalid workspace recovery")
                 if not dirty:
                     require(row["sha256"] == cases["native"][phase]["sha256"], "native mismatch")
 
