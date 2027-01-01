@@ -83,6 +83,22 @@ jobs:
           sudo apt-get install -y z3
           TLA2TOOLS_JAR=/tmp/tla2tools.jar make check-darwin-sleep
 
+  native-k-verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare locked K dependencies
+        run: |
+          K="$(sh scripts/toolchain.sh)"
+          make deps K="$K"
+      - name: Verify frozen native K isolation and x86-64 decoder contracts
+        run: |
+          K="$(sh scripts/toolchain.sh)"
+          make verify-isolation K="$K"
+          "$K" verify src/domain/execution/x86_64_decode_ctx.k --solver builtin --stats --no-cache
+          python3 -B tests/architecture.py
+
   contracts:
     strategy:
       fail-fast: false

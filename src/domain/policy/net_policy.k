@@ -255,3 +255,25 @@ fn pod_connect_result(datagram: bool, status: i64) -> i64
     if datagram && status == -2 { return -111; }
     return status;
 }
+
+// Corporate proxy egress gate: --block-private must never be bypassed by routing private targets through a proxy.
+fn proxy_target_allowed(block_private: bool, target_is_private: bool, proxy_configured: bool, proxy_host_allowed: bool) -> bool
+    ensures blocks_private: !(block_private && target_is_private) || !result
+    ensures requires_allowed_proxy: !(proxy_configured && !proxy_host_allowed) || !result
+    ensures exact: result == (!(block_private && target_is_private) && (!proxy_configured || proxy_host_allowed))
+{
+    if block_private && target_is_private { return false; }
+    if proxy_configured && !proxy_host_allowed { return false; }
+    return true;
+}
+
+// Corporate CA bundle mount path gate: must be absolute, bounded, NUL-free, and traversal-free.
+fn ca_bundle_path_ok(path_len: i64, is_abs: bool, has_dotdot: bool, has_nul: bool) -> bool
+    requires path_len >= 0 && path_len <= 65536
+    ensures requires_abs: is_abs || !result
+    ensures no_traversal: !has_dotdot || !result
+    ensures no_nul: !has_nul || !result
+    ensures exact: result == (path_len >= 2 && path_len <= 4096 && is_abs && !has_dotdot && !has_nul)
+{
+    return path_len >= 2 && path_len <= 4096 && is_abs && !has_dotdot && !has_nul;
+}

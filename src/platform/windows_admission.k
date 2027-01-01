@@ -36,8 +36,11 @@ let TOKEN_CAPABILITIES: i32 = 30;
 let TOKEN_APPCONTAINER_SID: i32 = 31;
 let TOKEN_BUFFER_SIZE: u32 = 88;
 let ATTRIBUTE_HANDLE_LIST: u64 = 0x20002;
+let ATTRIBUTE_MITIGATION_POLICY: u64 = 0x20007;
 let ATTRIBUTE_SECURITY_CAPABILITIES: u64 = 0x20009;
 let ATTRIBUTE_JOB_LIST: u64 = 0x2000d;
+// Block unsigned third-party DLL injection + Win32 extension points in AppContainer workers.
+let MITIGATION_BLOCK_NON_MS_DLLS: u64 = 0x0000100100000000;
 let EXTENDED_JOB_LIMITS: i32 = 9;
 let CREATE_SUSPENDED: u32 = 0x4;
 let CREATE_UNICODE_ENVIRONMENT: u32 = 0x400;
@@ -435,13 +438,13 @@ fn launch_worker<ServeNet>(sandbox: u64, directory: const u16[:], executable: co
     if knix_win::set_job_limits(job, EXTENDED_JOB_LIMITS, limits, 144) == 0 { return win_error(), "setting worker job limits"; }
 
     var bytes: u64 = 0;
-    knix_win::initialize_attributes(0, 3, 0, bytes);
+    knix_win::initialize_attributes(0, 4, 0, bytes);
     if bytes == 0 { return win_error(), "sizing process attributes"; }
     let heap = knix_win::heap();
     let attributes = knix_win::heap_alloc(heap, 0, bytes);
     if attributes == 0 { return 14, "allocating process attributes"; }
     defer knix_win::heap_free(heap, 0, attributes);
-    if knix_win::initialize_attributes(attributes, 3, 0, bytes) == 0 { return win_error(), "initializing process attributes"; }
+    if knix_win::initialize_attributes(attributes, 4, 0, bytes) == 0 { return win_error(), "initializing process attributes"; }
     defer knix_win::delete_attributes(attributes);
 
     let capabilities = knix_win::SecurityCapabilities { sid: sandbox };
@@ -459,11 +462,13 @@ fn launch_worker<ServeNet>(sandbox: u64, directory: const u16[:], executable: co
     }
     let handle_bytes = (handle_count * 8) as u64;
     let job_list: u64[1] = [job];
+    let mitigation_policy: u64[1] = [MITIGATION_BLOCK_NON_MS_DLLS];
     if knix_win::set_capabilities(attributes, 0, ATTRIBUTE_SECURITY_CAPABILITIES, capabilities, 24, 0, 0) == 0 ||
        knix_win::set_handle_list(attributes, 0, ATTRIBUTE_HANDLE_LIST, inherited[..], handle_bytes, 0, 0) == 0 ||
        knix_win::set_handle_list(attributes, 0, ATTRIBUTE_JOB_LIST, job_list[..], 8, 0, 0) == 0 {
         return win_error(), "setting worker launch constraints";
     }
+    let _ = knix_win::set_handle_list(attributes, 0, ATTRIBUTE_MITIGATION_POLICY, mitigation_policy[..], 8, 0, 0);
     let startup = knix_win::StartupInfo { input: input, output: output, diagnostics: diagnostics, attributes: attributes };
     var process = knix_win::ProcessInformation {};
     var command: u16[64] = [0; 64];
@@ -901,10 +906,10 @@ fn start_persistent_ac(ac: const AppContainerEnv&, pac: PersistentAppContainer&)
         return win_error(), "preparing persistent AC resources";
     }
     var bytes: u64 = 0;
-    knix_win::initialize_attributes(0, 3, 0, bytes);
+    knix_win::initialize_attributes(0, 4, 0, bytes);
     let heap = knix_win::heap();
     let attributes = if bytes > 0 { knix_win::heap_alloc(heap, 0, bytes) } else { 0 };
-    if attributes == 0 || knix_win::initialize_attributes(attributes, 3, 0, bytes) == 0 {
+    if attributes == 0 || knix_win::initialize_attributes(attributes, 4, 0, bytes) == 0 {
         if attributes != 0 { knix_win::heap_free(heap, 0, attributes); }
         knix_win::unmap_view(view); knix_win::close_handle(section);
         knix_win::close_handle(ws_req); knix_win::close_handle(ws_rep); knix_win::close_handle(rep_done);
@@ -918,6 +923,7 @@ fn start_persistent_ac(ac: const AppContainerEnv&, pac: PersistentAppContainer&)
     let capabilities = knix_win::SecurityCapabilities { sid: ac.sandbox };
     var inherited: u64[6] = [req_r, rep_w, inh_sec, ws_req, ws_rep, rep_done];
     let job_list: u64[1] = [job];
+    let mitigation_policy: u64[1] = [MITIGATION_BLOCK_NON_MS_DLLS];
     if knix_win::set_capabilities(attributes, 0, ATTRIBUTE_SECURITY_CAPABILITIES, capabilities, 24, 0, 0) == 0 ||
        knix_win::set_handle_list(attributes, 0, ATTRIBUTE_HANDLE_LIST, inherited[..], 48, 0, 0) == 0 ||
        knix_win::set_handle_list(attributes, 0, ATTRIBUTE_JOB_LIST, job_list[..], 8, 0, 0) == 0 {
@@ -926,6 +932,7 @@ fn start_persistent_ac(ac: const AppContainerEnv&, pac: PersistentAppContainer&)
         knix_win::close_handle(job); knix_win::close_handle(req_w); knix_win::close_handle(rep_r);
         return win_error(), "setting persistent AC launch constraints";
     }
+    let _ = knix_win::set_handle_list(attributes, 0, ATTRIBUTE_MITIGATION_POLICY, mitigation_policy[..], 8, 0, 0);
     let startup = knix_win::StartupInfo { input: req_r, output: rep_w, diagnostics: inh_sec, attributes: attributes };
     var pi = knix_win::ProcessInformation {};
     var command: u16[64] = [0; 64];

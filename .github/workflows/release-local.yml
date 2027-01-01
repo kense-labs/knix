@@ -1,0 +1,105 @@
+name: Local Multi-Platform Release (KAct)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-all:
+    name: Build KNix Multi-Platform (darwin-arm64, linux-x86_64, linux-aarch64, windows-x86_64)
+    runs-on: macos-latest
+    steps:
+      - name: Build & Package All 4 Platforms via Klang + Zig 0.16
+        shell: bash
+        run: |
+          set -euo pipefail
+          KBIN="${KBIN:-/Volumes/GXF-Q-8T/kense/klang/build/k}"
+          ZIG="${ZIG:-/opt/homebrew/bin/zig}"
+          TAG="${RELEASE_TAG:-v1.0.0}"
+          KFLAGS="--offline --locked"
+
+          "$KBIN" install --locked
+          "$KBIN" vendor --offline --locked
+          mkdir -p build dist out
+
+          echo "=== 1. darwin-arm64 ==="
+          make K="$KBIN" build
+          STAGE="dist/knix-${TAG}-darwin-arm64"
+          rm -rf "$STAGE" && mkdir -p "$STAGE/bin"
+          cp build/knix "$STAGE/bin/knix"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "$STAGE/"
+          "$STAGE/bin/knix" version --json
+
+          echo "=== 2. linux-x86_64 (zig cc cross-compile) ==="
+          mkdir -p build/linux-x86_64
+          "$ZIG" cc -target x86_64-linux-gnu -nostdlib -shared \
+            -Wl,--hash-style=sysv,--build-id=none,-soname,linux-vdso.so.1,-T,scripts/linux_clock.ld \
+            scripts/linux_clock.S -o build/clock.so
+          "$KBIN" run scripts/linux_abi.k $KFLAGS > build/linux-x86_64/knix-linux-abi.S
+          "$KBIN" -o build/linux-x86_64/knix-bootstrap.c --standalone --stack-reserve 64K $KFLAGS knix_bootstrap.k
+          "$ZIG" cc -target x86_64-linux-gnu.2.28 -O2 -fPIE -pie -pthread -DKNIX_BUILD_BOOTSTRAP \
+            build/linux-x86_64/knix-bootstrap.c build/linux-x86_64/knix-linux-abi.S -lm \
+            -o build/linux-x86_64/knix-bootstrap
+          "$KBIN" -o build/linux-x86_64/knix.c --standalone $KFLAGS knix_linux.k
+          "$ZIG" cc -target x86_64-linux-gnu.2.28 -O2 -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD \
+            build/linux-x86_64/knix.c build/linux-x86_64/knix-linux-abi.S -lm \
+            -o build/linux-x86_64/knix
+          file build/linux-x86_64/knix build/linux-x86_64/knix-bootstrap
+          STAGE="dist/knix-${TAG}-linux-x86_64"
+          rm -rf "$STAGE" && mkdir -p "$STAGE/bin"
+          cp build/linux-x86_64/knix build/linux-x86_64/knix-bootstrap "$STAGE/bin/"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "$STAGE/"
+
+          echo "=== 3. linux-aarch64 (zig cc cross-compile) ==="
+          mkdir -p build/linux-aarch64
+          printf 'unused' > build/clock.so
+          "$KBIN" -o build/linux-aarch64/knix-bootstrap.c --standalone --stack-reserve 64K $KFLAGS knix_bootstrap.k
+          "$ZIG" cc -target aarch64-linux-gnu.2.28 -O2 -fPIE -pie -pthread -DKNIX_BUILD_BOOTSTRAP \
+            build/linux-aarch64/knix-bootstrap.c build/linux-x86_64/knix-linux-abi.S -lm \
+            -o build/linux-aarch64/knix-bootstrap
+          "$KBIN" -o build/linux-aarch64/knix.c --standalone $KFLAGS knix_linux.k
+          "$ZIG" cc -target aarch64-linux-gnu.2.28 -O2 -fPIE -pie -pthread -DKNIX_LINUX_NATIVE_BUILD \
+            build/linux-aarch64/knix.c build/linux-x86_64/knix-linux-abi.S -lm \
+            -o build/linux-aarch64/knix
+          file build/linux-aarch64/knix build/linux-aarch64/knix-bootstrap
+          STAGE="dist/knix-${TAG}-linux-aarch64"
+          rm -rf "$STAGE" && mkdir -p "$STAGE/bin"
+          cp build/linux-aarch64/knix build/linux-aarch64/knix-bootstrap "$STAGE/bin/"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "$STAGE/"
+
+          echo "=== 4. windows-x86_64 (zig cc cross-compile) ==="
+          make K="$KBIN" ZIG="$ZIG" windows-x64
+          file build/windows-x64/knix.exe
+          STAGE="dist/knix-${TAG}-windows-x86_64"
+          rm -rf "$STAGE" && mkdir -p "$STAGE/bin"
+          cp build/windows-x64/knix.exe "$STAGE/bin/knix.exe"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "$STAGE/"
+
+          echo "=== 5. Package archives + SBOM + SHA256SUMS ==="
+          rm -f out/knix-${TAG}-* out/SHA256SUMS
+          python3 - "$TAG" <<'PY'
+          import hashlib, json, subprocess, sys, zipfile
+          from pathlib import Path
+          tag = sys.argv[1]
+          for plat in ["darwin-arm64", "linux-x86_64", "linux-aarch64", "windows-x86_64"]:
+              stage = Path("dist") / f"knix-{tag}-{plat}"
+              files = [
+                  {"path": str(p.relative_to(stage)).replace("\\", "/"), "size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
+                  for p in sorted(stage.rglob("*")) if p.is_file()
+              ]
+              (stage / "sbom.json").write_text(json.dumps({
+                  "schema": "knix.sbom.v1", "name": "knix", "version": tag,
+                  "platform": plat, "language": "Pure K", "license": "Apache-2.0", "files": files,
+              }, indent=2) + "\n")
+              if plat.startswith("windows"):
+                  arc = Path("out") / f"knix-{tag}-{plat}.zip"
+                  with zipfile.ZipFile(arc, "w", zipfile.ZIP_DEFLATED) as zf:
+                      for p in sorted(stage.rglob("*")):
+                          if p.is_file():
+                              zf.write(p, f"{stage.name}/{p.relative_to(stage)}")
+              else:
+                  arc = Path("out") / f"knix-{tag}-{plat}.tar.gz"
+                  subprocess.run(["tar", "-C", "dist", "-czf", str(arc), stage.name], check=True, env={"COPYFILE_DISABLE": "1", "PATH": "/usr/bin:/bin"})
+              h = hashlib.sha256(arc.read_bytes()).hexdigest()
+              (Path("out") / f"{arc.name}.sha256").write_text(f"{h}  {arc.name}\n")
+          PY
+          (cd out && shasum -a 256 knix-${TAG}-*.tar.gz knix-${TAG}-*.zip > SHA256SUMS && cat SHA256SUMS)
