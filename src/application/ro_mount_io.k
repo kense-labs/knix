@@ -331,6 +331,7 @@ fn resolve_open(host: const HostMounts&, base_path: const u8[:], raw_path: const
             }
             if cur_fd < 0 && resolved[..] == "/dev" && host.mounts.root_layer >= 0 &&
                comp != "shm" && comp != "pts" && comp != "ptmx" && comp != "tty" &&
+               comp != "stdin" && comp != "stdout" && comp != "stderr" && comp != "fd" &&
                knix_devices::find(comp) < 0 {
                 let dev_fd = knix_linux_ro_mounts::open_component(host.root_fds[host.mounts.root_layer], "dev", true);
                 if dev_fd >= 0 {
